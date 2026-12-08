@@ -1,0 +1,162 @@
+"""Request authentication and tenant context.
+
+Tenant selection: the client sends X-Organization-Id. The value is never trusted
+as such; it only selects among the caller's ACTIVE memberships. A non-member gets
+the same 404 as a non-existent organization, so organization ids cannot be probed.
+"""
+
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
+
+from fastapi import Depends, Header, Request
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.db import get_db
+from app.core.errors import Forbidden, NotFound, Unauthenticated
+from app.core.models import Membership, Organization, RoleAssignment, User, UserSession
+from app.core.permissions import ROLE_PERMISSIONS, Perm, Role
+from app.core.security import digest_equals, token_digest
+
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+DbSession = Annotated[Session, Depends(get_db)]
+
+
+@dataclass
+class Principal:
+    user: User
+    session: UserSession
+
+
+@dataclass
+class TenantContext:
+    user: User
+    organization: Organization
+    membership: Membership
+    # (role, department_id or None for organization-wide)
+    assignments: list[tuple[Role, uuid.UUID | None]] = field(default_factory=list)
+    correlation_id: str | None = None
+
+    @property
+    def org_id(self) -> uuid.UUID:
+        return self.organization.id
+
+    @property
+    def user_id(self) -> uuid.UUID:
+        return self.user.id
+
+    def has(self, perm: Perm, department_id: uuid.UUID | None = None) -> bool:
+        """True if an org-wide assignment grants `perm`, or a department-scoped one
+        grants it for exactly `department_id`."""
+        for role, scope in self.assignments:
+            if perm in ROLE_PERMISSIONS[role] and (scope is None or scope == department_id):
+                return True
+        return False
+
+    def has_org_wide(self, perm: Perm) -> bool:
+        return any(perm in ROLE_PERMISSIONS[r] and s is None for r, s in self.assignments)
+
+    def scoped_departments(self, perm: Perm) -> set[uuid.UUID]:
+        return {s for r, s in self.assignments if s is not None and perm in ROLE_PERMISSIONS[r]}
+
+    def has_any_scope(self, perm: Perm) -> bool:
+        return any(perm in ROLE_PERMISSIONS[r] for r, _ in self.assignments)
+
+    def require(self, perm: Perm, department_id: uuid.UUID | None = None) -> None:
+        if not self.has(perm, department_id):
+            raise Forbidden(f"Missing permission: {perm.value}", code="permission_denied",
+                            details={"permission": perm.value})
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def get_principal(request: Request, db: DbSession) -> Principal:
+    settings = get_settings()
+    token = request.cookies.get(settings.session_cookie_name)
+    if not token:
+        raise Unauthenticated("Authentication required")
+    sess = db.scalar(select(UserSession).where(UserSession.token_hash == token_digest(token)))
+    now = _now()
+    if sess is None or sess.revoked_at is not None or sess.expires_at <= now:
+        raise Unauthenticated("Session expired or revoked")
+    idle = timedelta(minutes=settings.session_idle_timeout_minutes)
+    if sess.last_seen_at + idle <= now:
+        raise Unauthenticated("Session expired or revoked")
+    user = db.get(User, sess.user_id)
+    if user is None or user.status != "ACTIVE":
+        raise Unauthenticated("Account is not active")
+
+    if request.method not in SAFE_METHODS:
+        csrf = request.headers.get("x-csrf-token", "")
+        if not csrf or not digest_equals(csrf, sess.csrf_hash):
+            raise Forbidden("CSRF token missing or invalid", code="csrf_failed")
+
+    # Throttle last_seen writes to one per minute.
+    if now - sess.last_seen_at > timedelta(minutes=1):
+        sess.last_seen_at = now
+        db.commit()
+    return Principal(user=user, session=sess)
+
+
+CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
+
+
+def get_tenant(
+    request: Request,
+    db: DbSession,
+    principal: CurrentPrincipal,
+    x_organization_id: Annotated[str | None, Header()] = None,
+) -> TenantContext:
+    if not x_organization_id:
+        raise AppHeaderMissing()
+    try:
+        org_id = uuid.UUID(x_organization_id)
+    except ValueError:
+        raise NotFound("Organization not found") from None
+    row = db.execute(
+        select(Membership, Organization)
+        .join(Organization, Organization.id == Membership.organization_id)
+        .where(
+            Membership.organization_id == org_id,
+            Membership.user_id == principal.user.id,
+            Membership.status == "ACTIVE",
+        )
+    ).first()
+    if row is None:
+        raise NotFound("Organization not found")
+    membership, org = row
+    if org.status != "ACTIVE":
+        raise Forbidden("Organization is not active", code="organization_inactive")
+    assignments = [
+        (Role(r), d)
+        for r, d in db.execute(
+            select(RoleAssignment.role, RoleAssignment.department_id).where(
+                RoleAssignment.organization_id == org.id,
+                RoleAssignment.membership_id == membership.id,
+            )
+        )
+    ]
+    return TenantContext(
+        user=principal.user,
+        organization=org,
+        membership=membership,
+        assignments=assignments,
+        correlation_id=getattr(request.state, "correlation_id", None),
+    )
+
+
+class AppHeaderMissing(Forbidden):
+    status_code = 400
+    code = "organization_header_required"
+
+    def __init__(self):
+        super().__init__("X-Organization-Id header is required")
+
+
+Tenant = Annotated[TenantContext, Depends(get_tenant)]

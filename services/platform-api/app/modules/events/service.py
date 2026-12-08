@@ -1,0 +1,435 @@
+"""Events domain logic. Services flush but never commit; the HTTP layer owns the
+transaction boundary."""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import and_, exists, false, func, or_, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
+
+from app.core import audit, domain_events, modules
+from app.core.context import TenantContext
+from app.core.errors import (
+    Conflict,
+    Forbidden,
+    InvalidState,
+    NotFound,
+    PreconditionFailed,
+    UnprocessableEntity,
+)
+from app.core.models import Department, Membership, User
+from app.core.permissions import Perm
+from app.modules.events.models import Event, EventParticipant, EventTemplate
+from app.modules.events.schemas import (
+    EventCreate,
+    EventsSettings,
+    EventUpdate,
+    InviteIn,
+    RsvpChoice,
+    TemplateCreate,
+    TemplateUpdate,
+)
+from app.modules.events.state import EDITABLE, INVITABLE, PUBLIC, TRANSITIONS, S, target
+
+MODULE_ID = "events"
+EVENT_CANCELLED = "events.event_cancelled"
+
+
+def _audit(db, ctx: TenantContext, action: str, entity_id, data=None):
+    audit.record(db, action=action, entity_type="event", entity_id=entity_id,
+                 organization_id=ctx.org_id, actor_user_id=ctx.user_id,
+                 correlation_id=ctx.correlation_id, data=data)
+
+
+def _settings(db, ctx) -> EventsSettings:
+    return modules.module_settings(db, ctx.org_id, MODULE_ID)  # type: ignore[return-value]
+
+
+# ------------------------------------------------------------------ visibility
+
+
+def visibility_filter(ctx: TenantContext):
+    """SQL predicate for events the caller may see. Used for list AND detail, so
+    an invisible event is indistinguishable from a non-existent one (404)."""
+    if ctx.has_org_wide(Perm.EVENTS_VIEW_ORGANIZATION):
+        return Event.organization_id == ctx.org_id
+    my_dept = ctx.membership.department_id
+    scoped = ctx.scoped_departments(Perm.EVENTS_VIEW_DEPARTMENT) | ctx.scoped_departments(
+        Perm.EVENTS_APPROVE)
+    is_participant = exists().where(EventParticipant.event_id == Event.id,
+                                    EventParticipant.user_id == ctx.user_id)
+    public = and_(
+        Event.status.in_([s.value for s in PUBLIC]),
+        or_(
+            Event.visibility == "ORGANIZATION",
+            and_(Event.visibility == "DEPARTMENT", Event.department_id == my_dept)
+            if my_dept else false(),
+            is_participant,
+        ),
+    )
+    return and_(
+        Event.organization_id == ctx.org_id,
+        or_(
+            Event.organizer_user_id == ctx.user_id,
+            Event.department_id.in_(scoped) if scoped else false(),
+            public,
+        ),
+    )
+
+
+def get_visible(db: Session, ctx: TenantContext, event_id: uuid.UUID, *, lock=False) -> Event:
+    stmt = select(Event).where(Event.id == event_id, visibility_filter(ctx))
+    if lock:
+        stmt = stmt.with_for_update(of=Event)
+    ev = db.scalar(stmt)
+    if ev is None:
+        raise NotFound("Event not found")
+    return ev
+
+
+def _is_organizer(ctx, ev: Event) -> bool:
+    return ev.organizer_user_id == ctx.user_id
+
+
+def _can_manage(ctx, ev: Event) -> bool:
+    return _is_organizer(ctx, ev) or ctx.has(Perm.EVENTS_UPDATE, ev.department_id)
+
+
+def can_link_resources(ctx: TenantContext, ev: Event) -> bool:
+    """Public contract used by the Booking module."""
+    return _can_manage(ctx, ev)
+
+
+# ------------------------------------------------------------------ templates
+
+
+def list_templates(db, ctx, include_archived=False):
+    stmt = select(EventTemplate).where(
+        or_(EventTemplate.organization_id.is_(None), EventTemplate.organization_id == ctx.org_id))
+    if not include_archived:
+        stmt = stmt.where(EventTemplate.archived.is_(False))
+    return db.scalars(stmt.order_by(EventTemplate.organization_id.nulls_first(),
+                                    EventTemplate.name)).all()
+
+
+def _template(db, ctx, template_id) -> EventTemplate:
+    t = db.scalar(select(EventTemplate).where(
+        EventTemplate.id == template_id,
+        or_(EventTemplate.organization_id.is_(None), EventTemplate.organization_id == ctx.org_id)))
+    if t is None:
+        raise UnprocessableEntity("Unknown template", code="unknown_template")
+    return t
+
+
+def create_template(db, ctx, body: TemplateCreate) -> EventTemplate:
+    ctx.require(Perm.EVENTS_MANAGE_TEMPLATES)
+    exists_ = db.scalar(select(EventTemplate.id).where(
+        or_(EventTemplate.organization_id.is_(None), EventTemplate.organization_id == ctx.org_id),
+        EventTemplate.key == body.key))
+    if exists_:
+        raise Conflict("Template key already exists", code="template_key_taken")
+    data = body.model_dump(mode="json")
+    t = EventTemplate(organization_id=ctx.org_id, **data)
+    db.add(t)
+    db.flush()
+    audit.record(db, action="event_template.created", entity_type="event_template",
+                 entity_id=t.id, organization_id=ctx.org_id, actor_user_id=ctx.user_id,
+                 correlation_id=ctx.correlation_id, data={"key": t.key})
+    return t
+
+
+def update_template(db, ctx, template_id, body: TemplateUpdate) -> EventTemplate:
+    ctx.require(Perm.EVENTS_MANAGE_TEMPLATES)
+    t = db.scalar(select(EventTemplate).where(EventTemplate.id == template_id,
+                                              EventTemplate.organization_id == ctx.org_id)
+                  .with_for_update())
+    if t is None:
+        # System templates are read-only; to tenants they look like "not yours".
+        raise NotFound("Template not found")
+    changes = body.model_dump(exclude_unset=True, mode="json")
+    for k, v in changes.items():
+        if v is None:
+            raise UnprocessableEntity(f"{k} cannot be null")
+        setattr(t, k, v)
+    t.version += 1  # existing events keep their snapshot and template_version
+    audit.record(db, action="event_template.updated", entity_type="event_template",
+                 entity_id=t.id, organization_id=ctx.org_id, actor_user_id=ctx.user_id,
+                 correlation_id=ctx.correlation_id, data=changes)
+    db.flush()
+    return t
+
+
+# ------------------------------------------------------------------ events
+
+
+def _check_department(db, ctx, department_id):
+    if department_id is None:
+        return
+    if db.scalar(select(Department.id).where(Department.organization_id == ctx.org_id,
+                                             Department.id == department_id)) is None:
+        raise UnprocessableEntity("Unknown department", code="unknown_department")
+    if department_id != ctx.membership.department_id and not ctx.has(Perm.EVENTS_UPDATE,
+                                                                     department_id):
+        raise Forbidden("Cannot create or move events for another department",
+                        code="permission_denied")
+
+
+def _validate(ev: Event, settings: EventsSettings) -> None:
+    if ev.ends_at <= ev.starts_at:
+        raise UnprocessableEntity("ends_at must be after starts_at", code="invalid_period")
+    if ev.registration_deadline and ev.registration_deadline > ev.starts_at:
+        raise UnprocessableEntity("registration_deadline must not be after starts_at",
+                                  code="invalid_deadline")
+    if ev.visibility == "DEPARTMENT" and ev.department_id is None:
+        raise UnprocessableEntity("department_id is required for DEPARTMENT visibility",
+                                  code="department_required")
+    if ev.location_mode in ("ONLINE", "HYBRID") and not ev.online_url:
+        raise UnprocessableEntity("online_url is required for ONLINE/HYBRID events",
+                                  code="online_url_required")
+    if settings.max_capacity and ev.capacity and ev.capacity > settings.max_capacity:
+        raise UnprocessableEntity("capacity exceeds organization limit", code="capacity_limit")
+
+
+def create_event(db, ctx, body: EventCreate) -> Event:
+    ctx.require(Perm.EVENTS_CREATE)
+    settings = _settings(db, ctx)
+    tpl = _template(db, ctx, body.template_id) if body.template_id else None
+    if tpl is not None and tpl.archived:
+        raise UnprocessableEntity("Template is archived", code="template_archived")
+    caps = set(tpl.capabilities) if tpl else set()
+    caps |= {c.value for c in (body.capabilities or [])}
+    requires_approval = (tpl.requires_approval if tpl else False) or bool(body.requires_approval)
+    duration = timedelta(minutes=tpl.default_duration_minutes if tpl else 60)
+    _check_department(db, ctx, body.department_id)
+    ev = Event(
+        organization_id=ctx.org_id,
+        organizer_user_id=ctx.user_id,
+        organizer_membership_id=ctx.membership.id,
+        department_id=body.department_id,
+        template_id=tpl.id if tpl else None,
+        template_version=tpl.version if tpl else None,
+        category=body.category or (tpl.category if tpl else "custom"),
+        capabilities=sorted(caps),
+        requires_approval=requires_approval,
+        title=body.title,
+        description=body.description or "",
+        visibility=(body.visibility or (tpl.default_visibility if tpl else "ORGANIZATION")),
+        location_mode=body.location_mode or "ONSITE",
+        location_text=body.location_text,
+        online_url=str(body.online_url) if body.online_url else None,
+        starts_at=body.starts_at,
+        ends_at=body.ends_at or body.starts_at + duration,
+        timezone=body.timezone or ctx.organization.timezone,
+        capacity=body.capacity,
+        registration_deadline=body.registration_deadline,
+        status=S.DRAFT,
+    )
+    _validate(ev, settings)
+    db.add(ev)
+    db.flush()
+    _audit(db, ctx, "event.created", ev.id, {"title": ev.title, "template_id": str(ev.template_id)
+                                              if ev.template_id else None})
+    return ev
+
+
+def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) -> Event:
+    ev = get_visible(db, ctx, event_id, lock=True)
+    if not _can_manage(ctx, ev):
+        raise Forbidden("Only the organizer can edit this event", code="permission_denied")
+    if ev.version != if_match_version:
+        raise PreconditionFailed("Event was modified by someone else",
+                                 details={"current_version": ev.version})
+    if S(ev.status) not in EDITABLE:
+        raise InvalidState(f"Event in status {ev.status} cannot be edited")
+    changes = body.model_dump(exclude_unset=True, mode="json")
+    for k in ("title", "visibility", "location_mode", "starts_at", "ends_at", "timezone"):
+        if k in changes and changes[k] is None:
+            raise UnprocessableEntity(f"{k} cannot be null")
+    if "department_id" in changes and body.department_id != ev.department_id:
+        _check_department(db, ctx, body.department_id)
+    for k in changes:
+        v = getattr(body, k)
+        setattr(ev, k, str(v) if k == "online_url" and v is not None else v)
+    _validate(ev, _settings(db, ctx))
+    if ev.capacity is not None:
+        accepted = _accepted_count(db, ev.id)
+        if ev.capacity < accepted:
+            raise Conflict("capacity is below the number of accepted participants",
+                           code="capacity_below_accepted", details={"accepted": accepted})
+    try:
+        db.flush()
+    except StaleDataError:
+        raise PreconditionFailed("Event was modified by someone else") from None
+    _audit(db, ctx, "event.updated", ev.id, changes)
+    return ev
+
+
+def transition(db, ctx, event_id, action: str, reason: str | None = None) -> Event:
+    if action not in TRANSITIONS:
+        raise NotFound("Unknown action")
+    ev = get_visible(db, ctx, event_id, lock=True)
+    _authorize_transition(db, ctx, ev, action)
+    to = target(action, ev.status)
+    if to is None:
+        raise InvalidState(f"Cannot {action} an event in status {ev.status}",
+                           details={"status": ev.status, "action": action})
+    approval_needed = ev.requires_approval or _settings(db, ctx).require_approval_for_all
+    if action == "publish" and ev.status == S.DRAFT and approval_needed:
+        raise InvalidState("This event must be approved before publishing",
+                           code="approval_required")
+    if action == "submit" and not approval_needed:
+        raise InvalidState("This event does not require approval; publish it directly",
+                           code="approval_not_required")
+    if action in ("submit", "publish") and ev.starts_at <= datetime.now(UTC):
+        raise UnprocessableEntity("Event start is in the past", code="event_in_past")
+    before = ev.status
+    ev.status = to
+    ev.status_reason = reason
+    if action == "approve":
+        ev.approved_by_user_id = ctx.user_id
+    if action == "revise":
+        ev.approved_by_user_id = None
+    db.flush()
+    _audit(db, ctx, f"event.{action}", ev.id, {"from": before, "to": to, "reason": reason})
+    if to == S.CANCELLED:
+        domain_events.publish(db, EVENT_CANCELLED, {
+            "organization_id": ctx.org_id, "event_id": ev.id, "actor_user_id": ctx.user_id,
+            "correlation_id": ctx.correlation_id})
+    return ev
+
+
+def _authorize_transition(db, ctx, ev: Event, action: str) -> None:
+    dept = ev.department_id
+    organizer = _is_organizer(ctx, ev)
+    if action in ("approve", "reject"):
+        if not ctx.has(Perm.EVENTS_APPROVE, dept):
+            raise Forbidden("Missing permission: events.approve", code="permission_denied")
+        if organizer:
+            raise Forbidden("Organizers cannot approve their own events",
+                            code="self_approval_forbidden")
+    elif action == "publish":
+        if not (organizer or ctx.has(Perm.EVENTS_PUBLISH, dept)):
+            raise Forbidden("Missing permission: events.publish", code="permission_denied")
+    elif action == "cancel":
+        if not (organizer or ctx.has(Perm.EVENTS_CANCEL, dept)):
+            raise Forbidden("Missing permission: events.cancel", code="permission_denied")
+    elif not _can_manage(ctx, ev):
+        raise Forbidden("Only the organizer can do this", code="permission_denied")
+
+
+def list_events(db, ctx, *, status=None, starts_from=None, starts_to=None, department_id=None,
+                mine=False, limit=50, offset=0):
+    stmt = select(Event).where(visibility_filter(ctx))
+    if status:
+        stmt = stmt.where(Event.status == status)
+    if starts_from:
+        stmt = stmt.where(Event.starts_at >= starts_from)
+    if starts_to:
+        stmt = stmt.where(Event.starts_at < starts_to)
+    if department_id:
+        stmt = stmt.where(Event.department_id == department_id)
+    if mine:
+        stmt = stmt.where(Event.organizer_user_id == ctx.user_id)
+    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+    items = db.scalars(stmt.order_by(Event.starts_at, Event.id).limit(limit).offset(offset)).all()
+    return items, total
+
+
+# ------------------------------------------------------------------ participation
+
+
+def _accepted_count(db, event_id) -> int:
+    return db.scalar(select(func.count()).where(EventParticipant.event_id == event_id,
+                                                EventParticipant.rsvp_status == "ACCEPTED"))
+
+
+def invite(db, ctx, event_id, body: InviteIn) -> tuple[int, int]:
+    ev = get_visible(db, ctx, event_id, lock=True)
+    if not _can_manage(ctx, ev):
+        raise Forbidden("Only the organizer can invite participants", code="permission_denied")
+    if S(ev.status) not in INVITABLE:
+        raise InvalidState(f"Cannot invite to an event in status {ev.status}")
+    user_ids: set[uuid.UUID] = set()
+    if body.user_ids:
+        found = set(db.scalars(select(Membership.user_id).where(
+            Membership.organization_id == ctx.org_id, Membership.status == "ACTIVE",
+            Membership.user_id.in_(body.user_ids))))
+        unknown = set(body.user_ids) - found
+        if unknown:
+            # Users of other tenants look exactly like non-existent users.
+            raise UnprocessableEntity("Some users are not members of this organization",
+                                      code="unknown_users",
+                                      details={"user_ids": sorted(map(str, unknown))})
+        user_ids |= found
+    if body.department_ids:
+        depts = set(db.scalars(select(Department.id).where(
+            Department.organization_id == ctx.org_id, Department.id.in_(body.department_ids))))
+        if depts != set(body.department_ids):
+            raise UnprocessableEntity("Unknown department", code="unknown_department")
+        user_ids |= set(db.scalars(select(Membership.user_id).where(
+            Membership.organization_id == ctx.org_id, Membership.status == "ACTIVE",
+            Membership.department_id.in_(depts))))
+    if not user_ids:
+        return 0, 0
+    # ON CONFLICT DO NOTHING makes repeated invitations idempotent (no duplicates).
+    res = db.execute(
+        insert(EventParticipant)
+        .values([{"id": uuid.uuid4(), "organization_id": ctx.org_id, "event_id": ev.id,
+                  "user_id": u, "rsvp_status": "INVITED", "source": "INVITATION"}
+                 for u in user_ids])
+        .on_conflict_do_nothing(constraint="uq_event_participants_event_user")
+        .returning(EventParticipant.user_id)
+    )
+    invited = len(res.all())
+    _audit(db, ctx, "event.participants_invited", ev.id, {"invited": invited})
+    return invited, len(user_ids) - invited
+
+
+def rsvp(db, ctx, event_id, choice: RsvpChoice) -> EventParticipant:
+    # Row lock on the event serialises concurrent RSVPs, so capacity cannot be oversold.
+    ev = get_visible(db, ctx, event_id, lock=True)
+    if "rsvp" not in ev.capabilities:
+        raise InvalidState("This event does not collect RSVPs", code="rsvp_disabled")
+    if ev.status != S.SCHEDULED:
+        raise InvalidState(f"RSVP is closed for an event in status {ev.status}",
+                           code="rsvp_closed")
+    now = datetime.now(UTC)
+    if now >= (ev.registration_deadline or ev.starts_at):
+        raise InvalidState("Registration deadline has passed", code="registration_closed")
+    p = db.scalar(select(EventParticipant).where(EventParticipant.event_id == ev.id,
+                                                 EventParticipant.user_id == ctx.user_id))
+    if p is None and ev.visibility == "INVITE_ONLY":
+        raise Forbidden("This event is invitation-only", code="not_invited")
+    if p is not None and p.rsvp_status == "CANCELLED":
+        raise Forbidden("Your participation was cancelled by the organizer",
+                        code="participation_cancelled")
+    if choice == RsvpChoice.ACCEPTED and ev.capacity is not None and (
+            p is None or p.rsvp_status != "ACCEPTED"):
+        if _accepted_count(db, ev.id) >= ev.capacity:
+            raise Conflict("Event is at capacity", code="capacity_reached")
+    if p is None:
+        p = EventParticipant(organization_id=ctx.org_id, event_id=ev.id, user_id=ctx.user_id,
+                             source="SELF_REGISTRATION", rsvp_status=choice.value)
+        db.add(p)
+    p.rsvp_status = choice.value
+    p.responded_at = now
+    db.flush()
+    _audit(db, ctx, "event.rsvp", ev.id, {"status": choice.value})
+    return p
+
+
+def participants(db, ctx, event_id, *, rsvp_status=None, limit=50, offset=0):
+    ev = get_visible(db, ctx, event_id)
+    base = select(EventParticipant, User.full_name).join(
+        User, User.id == EventParticipant.user_id).where(EventParticipant.event_id == ev.id)
+    if rsvp_status:
+        base = base.where(EventParticipant.rsvp_status == rsvp_status)
+    total = db.scalar(select(func.count()).select_from(base.subquery()))
+    rows = db.execute(base.order_by(User.full_name, EventParticipant.id).limit(limit)
+                      .offset(offset)).all()
+    summary = dict(db.execute(select(EventParticipant.rsvp_status, func.count())
+                              .where(EventParticipant.event_id == ev.id)
+                              .group_by(EventParticipant.rsvp_status)).all())
+    return rows, total, summary

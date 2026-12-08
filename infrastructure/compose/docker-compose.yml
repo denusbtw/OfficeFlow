@@ -1,0 +1,53 @@
+# Local development stack for the first slice: PostgreSQL + platform API.
+# Usage (from repo root):
+#   cp .env.example infrastructure/compose/.env   # then set a password
+#   docker compose -f infrastructure/compose/docker-compose.yml up --build
+name: officeflow
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-officeflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: officeflow
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d officeflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build: ../../services/platform-api
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      OFFICEFLOW_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-officeflow}:${POSTGRES_PASSWORD}@postgres:5432/officeflow
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  platform-api:
+    build: ../../services/platform-api
+    environment:
+      OFFICEFLOW_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-officeflow}:${POSTGRES_PASSWORD}@postgres:5432/officeflow
+      # Plain HTTP on localhost only. Keep true behind TLS.
+      OFFICEFLOW_COOKIE_SECURE: ${OFFICEFLOW_COOKIE_SECURE:-false}
+      OFFICEFLOW_ENVIRONMENT: development
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

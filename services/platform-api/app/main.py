@@ -1,0 +1,55 @@
+import logging
+
+from fastapi import APIRouter, FastAPI
+from sqlalchemy import text
+
+from app.core import api_auth, api_org, modules
+from app.core.config import get_settings
+from app.core.db import get_engine
+from app.core.errors import install_error_handlers
+from app.core.middleware import BodySizeLimitMiddleware, CorrelationIdMiddleware
+
+API_PREFIX = "/api/v1"
+
+
+def _register_builtin_modules() -> None:
+    from app.modules import booking, events
+
+    for spec in (events.SPEC, booking.SPEC):
+        if spec.id not in {s.id for s in modules.registered()}:
+            modules.register(spec)
+
+
+def create_app() -> FastAPI:
+    logging.basicConfig(level=logging.INFO)
+    settings = get_settings()
+    _register_builtin_modules()
+    app = FastAPI(title="OfficeFlow Platform API", version="0.1.0",
+                  openapi_url=f"{API_PREFIX}/openapi.json", docs_url=f"{API_PREFIX}/docs")
+    # Order: the last added middleware runs first; correlation id must exist
+    # before the body-size check emits an error.
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_body_bytes)
+    app.add_middleware(CorrelationIdMiddleware)
+    install_error_handlers(app)
+
+    api = APIRouter(prefix=API_PREFIX)
+    api.include_router(api_auth.router)
+    api.include_router(api_org.router)
+    for spec in modules.registered():
+        api.include_router(spec.router_factory())
+    app.include_router(api)
+
+    @app.get("/healthz", tags=["ops"])
+    def healthz():
+        return {"status": "ok"}
+
+    @app.get("/readyz", tags=["ops"])
+    def readyz():
+        with get_engine().connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return {"status": "ready"}
+
+    return app
+
+
+app = create_app()
