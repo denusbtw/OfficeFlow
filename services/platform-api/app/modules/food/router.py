@@ -1,0 +1,151 @@
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends
+from fastapi.responses import Response
+
+from app.core.context import DbSession, TenantContext
+from app.core.modules import require_enabled
+from app.modules.food import service
+from app.modules.food.schemas import (
+    GroupAction,
+    MenuItemCreate,
+    MenuItemOut,
+    MenuItemUpdate,
+    MyOrderIn,
+    MyOrderOut,
+    SessionCreate,
+    SessionOut,
+    SharedItemCreate,
+    SummaryOut,
+    VendorCreate,
+    VendorOut,
+    VendorUpdate,
+)
+
+Ctx = Annotated[TenantContext, Depends(require_enabled(service.MODULE_ID))]
+
+
+def build_router() -> APIRouter:
+    r = APIRouter(prefix="/food", tags=["food"])
+
+    @r.get("/vendors", response_model=list[VendorOut])
+    def list_vendors(ctx: Ctx, db: DbSession, include_inactive: bool = False):
+        return service.list_vendors(db, ctx, include_inactive)
+
+    @r.post("/vendors", status_code=201, response_model=VendorOut)
+    def create_vendor(body: VendorCreate, ctx: Ctx, db: DbSession):
+        v = service.create_vendor(db, ctx, body)
+        db.commit()
+        return v
+
+    @r.patch("/vendors/{vendor_id}", response_model=VendorOut)
+    def update_vendor(vendor_id: uuid.UUID, body: VendorUpdate, ctx: Ctx, db: DbSession):
+        v = service.update_vendor(db, ctx, vendor_id, body)
+        db.commit()
+        return v
+
+    @r.get("/vendors/{vendor_id}/menu", response_model=list[MenuItemOut])
+    def get_menu(vendor_id: uuid.UUID, ctx: Ctx, db: DbSession,
+                 include_unavailable: bool = False):
+        return service.menu(db, ctx, vendor_id, include_unavailable)
+
+    @r.post("/vendors/{vendor_id}/menu", status_code=201, response_model=MenuItemOut)
+    def add_item(vendor_id: uuid.UUID, body: MenuItemCreate, ctx: Ctx, db: DbSession):
+        m = service.add_menu_item(db, ctx, vendor_id, body)
+        db.commit()
+        return m
+
+    @r.patch("/menu-items/{item_id}", response_model=MenuItemOut)
+    def update_item(item_id: uuid.UUID, body: MenuItemUpdate, ctx: Ctx, db: DbSession):
+        m = service.update_menu_item(db, ctx, item_id, body)
+        db.commit()
+        return m
+
+    @r.get("/sessions", response_model=list[SessionOut])
+    def list_sessions(ctx: Ctx, db: DbSession, status: str | None = None):
+        return [service.session_out(db, s) for s in service.list_sessions(db, ctx, status)]
+
+    @r.post("/sessions", status_code=201, response_model=SessionOut)
+    def create_session(body: SessionCreate, ctx: Ctx, db: DbSession):
+        s = service.create_session(db, ctx, body)
+        db.commit()
+        return service.session_out(db, s)
+
+    @r.get("/sessions/{session_id}", response_model=SessionOut)
+    def get_session(session_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return service.session_out(db, service.get_session(db, ctx, session_id))
+
+    @r.get("/sessions/{session_id}/my-order", response_model=MyOrderOut)
+    def get_my_order(session_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return service.my_order(db, ctx, session_id)
+
+    @r.put("/sessions/{session_id}/my-order", response_model=MyOrderOut)
+    def put_my_order(session_id: uuid.UUID, body: MyOrderIn, ctx: Ctx, db: DbSession):
+        service.set_my_order(db, ctx, session_id, body)
+        db.commit()
+        return service.my_order(db, ctx, session_id)
+
+    @r.post("/sessions/{session_id}/shared-items", status_code=201, response_model=MyOrderOut)
+    def add_shared(session_id: uuid.UUID, body: SharedItemCreate, ctx: Ctx, db: DbSession):
+        service.add_shared_item(db, ctx, session_id, body)
+        db.commit()
+        return service.my_order(db, ctx, session_id)
+
+    @r.delete("/shared-items/{shared_item_id}", status_code=204)
+    def remove_shared(shared_item_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        service.remove_shared_item(db, ctx, shared_item_id)
+        db.commit()
+
+    @r.get("/sessions/{session_id}/summary", response_model=SummaryOut)
+    def get_summary(session_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return service.summary(db, ctx, session_id)
+
+    def _session_action(name, fn):
+        def handler(session_id: uuid.UUID, ctx: Ctx, db: DbSession,
+                    body: GroupAction | None = None):
+            note = body.note if body else None
+            s = fn(db, ctx, session_id, note) if name == "cancel" else fn(db, ctx, session_id)
+            db.commit()
+            return service.session_out(db, s)
+
+        handler.__name__ = f"{name}_session"
+        r.add_api_route(f"/sessions/{{session_id}}/{name}", handler, methods=["POST"],
+                        response_model=SessionOut)
+
+    _session_action("close", service.close)
+    _session_action("finalize", service.finalize)
+    _session_action("cancel", lambda db, ctx, sid, note=None: service.cancel(db, ctx, sid, note))
+
+    def _group_action(name):
+        def handler(group_id: uuid.UUID, ctx: Ctx, db: DbSession,
+                    body: GroupAction | None = None):
+            b = body or GroupAction()
+            if name == "drop":
+                service.drop_group(db, ctx, group_id, b.note)
+            elif name == "keep":
+                service.keep_group(db, ctx, group_id, b.note)
+            elif name == "submit":
+                service.submit_group(db, ctx, group_id)
+            elif name == "confirm":
+                service.confirm_group(db, ctx, group_id, b.external_ref, b.note)
+            elif name == "deliver":
+                service.deliver_group(db, ctx, group_id, b.note)
+            else:
+                service.fail_group(db, ctx, group_id, b.note)
+            db.commit()
+            return Response(status_code=204)
+
+        handler.__name__ = f"{name}_group"
+        r.add_api_route(f"/groups/{{group_id}}/{name}", handler, methods=["POST"],
+                        status_code=204)
+
+    for a in ("drop", "keep", "submit", "confirm", "deliver", "fail"):
+        _group_action(a)
+
+    @r.get("/groups/{group_id}/export.csv", response_class=Response)
+    def export(group_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return Response(service.export_csv(db, ctx, group_id), media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{group_id}.csv"'})
+
+    return r

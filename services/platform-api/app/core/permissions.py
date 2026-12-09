@@ -30,6 +30,9 @@ class Perm(StrEnum):
     FINANCE_VIEW_REPORTS = "finance.view_reports"
     FINANCE_MANAGE_POLICIES = "finance.manage_policies"
     OUTBOX_OPERATE = "outbox.operate"
+    FOOD_CREATE_SESSION = "food.create_session"
+    FOOD_MANAGE_SESSION = "food.manage_session"  # act on sessions organised by others
+    FOOD_MANAGE_VENDORS = "food.manage_vendors"
 
 
 class Role(StrEnum):
@@ -56,6 +59,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Perm]] = {
             Perm.EVENTS_PUBLISH,
             Perm.FINANCE_APPROVE,
             Perm.FINANCE_VIEW_REPORTS,
+            Perm.FOOD_CREATE_SESSION,
         }
     ),
     Role.EVENT_ORGANIZER: frozenset(
@@ -67,9 +71,14 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Perm]] = {
             Perm.EVENTS_APPROVE,
             Perm.EVENTS_VIEW_ORGANIZATION,
             Perm.EVENTS_MANAGE_TEMPLATES,
+            Perm.FOOD_CREATE_SESSION,
         }
     ),
-    Role.OFFICE_MANAGER: frozenset(_EMPLOYEE | {Perm.BOOKINGS_MANAGE_RESOURCES}),
+    Role.OFFICE_MANAGER: frozenset(
+        _EMPLOYEE
+        | {Perm.BOOKINGS_MANAGE_RESOURCES, Perm.FOOD_CREATE_SESSION, Perm.FOOD_MANAGE_SESSION,
+           Perm.FOOD_MANAGE_VENDORS}
+    ),
     Role.FINANCE_APPROVER: frozenset(
         _EMPLOYEE
         | {Perm.FINANCE_APPROVE, Perm.FINANCE_VIEW_REPORTS, Perm.FINANCE_MANAGE_POLICIES}

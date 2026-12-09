@@ -13,9 +13,9 @@ API_PREFIX = "/api/v1"
 
 
 def _register_builtin_modules() -> None:
-    from app.modules import booking, events, finance
+    from app.modules import booking, events, finance, food
 
-    for spec in (events.SPEC, booking.SPEC, finance.SPEC):
+    for spec in (events.SPEC, booking.SPEC, finance.SPEC, food.SPEC):
         if spec.id not in {s.id for s in modules.registered()}:
             modules.register(spec)
 

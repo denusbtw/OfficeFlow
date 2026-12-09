@@ -1,11 +1,12 @@
 # Implementation status
 
-Last verified: 2026-12-09 (slice 2). Verification = `make test` (93 passed),
-`make lint` (clean), `alembic upgrade → downgrade 0001 → upgrade` and
+Last verified: 2026-12-09 (slice 3). Verification = `make test` (113 passed),
+`make lint` (clean), `alembic upgrade → downgrade 0002 → upgrade` and
 `alembic check` (no drift). Docker image built; API and outbox worker ran as
 separate containers against PostgreSQL 16: signup → organization → invitation →
 expense request → submit → worker delivers "Approval needed" → approve → worker
-delivers "Request approved", both deliveries DELIVERED. The compose file itself
+delivers "Request approved", both deliveries DELIVERED (slice 2; slice 3 was not
+re-run in Docker). The compose file itself
 was validated with `docker compose config` only (image pulls from ghcr are
 blocked in the build environment).
 
@@ -56,7 +57,7 @@ stated gaps. **Not implemented** = nothing in the code.
 | Notifications on publish/cancel | Implemented | In-app, to invited/accepted/tentative participants. |
 | Reminders, calendar publication | Not implemented | Need a scheduler. |
 | Finance capability | Implemented | Expense requests can link to events with the `finance` capability; event cancellation cancels open requests. |
-| Food capability | Flag only | Food module not implemented. |
+| Food capability | Implemented | Food sessions can link to events with the `food` capability; event cancellation cancels them. |
 
 ## Booking module
 
@@ -88,13 +89,32 @@ stated gaps. **Not implemented** = nothing in the code.
 | Expense records, overspend guard, duplicate guard | Implemented | `external_ref` unique per tenant. |
 | Reports: by category / department / status / event, budget utilization, approval stats | Implemented | Per currency. Period filter on `expected_on`. |
 | Estimated vs actual report | Partial | Summary has estimated/approved/actual columns; no variance view. |
-| Food-order expenses | Not implemented | Food module missing. |
+| Food-order expenses | Implemented | Finalizing a company-funded food session creates and submits a finance request. |
 | Attachments (receipts) | Not implemented | Needs file storage and upload security. |
 | Currency conversion | Not implemented | By design; no rates source. |
 
+## Food module
+
+| Area | Status | Notes |
+|---|---|---|
+| Vendors, menus, availability, dietary labels | Implemented | Office manager manages. |
+| Menu modifiers | Not implemented | |
+| Sessions: deadline, vendor policy (single/multiple), audience (org/department) | Implemented | |
+| Funding: company / employee / mixed allowance | Implemented | Per-person split in the summary. |
+| Individual orders: edit and remove before deadline, price snapshot | Implemented | |
+| Shared items with weighted, deterministic split | Implemented | Largest remainder, ADR-0008. |
+| Per-vendor fulfillment groups | Implemented | Independent submit/confirm/deliver/fail. |
+| Vendor threshold and minimum order, explicit drop/keep | Implemented | Affected people are notified on drop. |
+| Finance hand-off and decision feedback | Implemented | |
+| CSV export per vendor | Implemented | Formula-injection guarded. |
+| Simulated vendor adapter | Implemented | Outbox consumer; deterministic `SIM-` reference. |
+| Real provider integrations | Not implemented | None claimed. |
+| Automatic lock at deadline | Not implemented | Ordering is refused after the deadline; closing is manual. |
+| Payment collection from employees | Not implemented | Summary shows who owes what. |
+
 ## Not started
 
-Food Orders, AI agent service and RAG, n8n automation,
+AI agent service and RAG, n8n automation,
 Telegram bot and Mini App, React frontend, Kubernetes/Helm, CI pipeline,
 observability.
 

@@ -2,9 +2,9 @@
 
 Multi-tenant workplace automation platform for companies of 10–100 people.
 
-Built so far (slices 1–2): the platform backend with tenancy, identity, scoped
-RBAC, the module system, Events, Booking, Finance & Approvals, a transactional
-outbox with a worker, and in-app notifications. Food, AI service, n8n, calendar
+Built so far (slices 1–3): the platform backend with tenancy, identity, scoped
+RBAC, the module system, Events, Booking, Finance & Approvals, Food orders, a
+transactional outbox with a worker, and in-app notifications. AI service, n8n, calendar
 sync, Telegram, frontend and Kubernetes are **not built yet**.
 See [docs/implementation-status.md](docs/implementation-status.md) for the exact,
 verified state.
@@ -17,9 +17,10 @@ services/platform-api/     FastAPI modular monolith (the only service so far)
   app/modules/events/      templates, lifecycle state machine, invitations, RSVP
   app/modules/booking/     resources, collision-safe bookings, availability
   app/modules/finance/     expense requests, approval policies, budgets, reports
+  app/modules/food/        vendors, menus, group orders, shared items, fulfillment groups
   app/core/outbox.py       transactional outbox + dispatcher (app/worker.py runs it)
-  migrations/              Alembic revisions 0001, 0002
-  tests/                   93 API-level tests against real PostgreSQL
+  migrations/              Alembic revisions 0001–0003
+  tests/                   113 tests (API-level + allocation property test) against real PostgreSQL
 packages/api-contracts/    openapi.json exported from the running app
 infrastructure/compose/    PostgreSQL + migrate job + API
 docs/                      ADRs, implementation status, security notes

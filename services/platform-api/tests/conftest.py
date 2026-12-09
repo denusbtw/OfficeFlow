@@ -28,6 +28,9 @@ from app.core.config import get_settings  # noqa: E402
 from app.core.db import reset_engine  # noqa: E402
 
 TABLES = [
+    "food.fulfillment_groups", "food.shared_item_shares", "food.shared_items",
+    "food.order_lines", "food.session_vendors", "food.sessions", "food.menu_items",
+    "food.vendors",
     "finance.expense_records", "finance.approval_steps", "finance.expense_requests",
     "finance.approval_policy_steps", "finance.approval_policies", "finance.budgets",
     "finance.delegations", "finance.categories", "core.notifications",

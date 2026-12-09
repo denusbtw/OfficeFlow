@@ -21,7 +21,7 @@ from sqlalchemy import String, and_, case, cast, exists, false, func, or_, selec
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core import audit, modules, outbox
+from app.core import audit, domain_events, modules, outbox
 from app.core.context import TenantContext
 from app.core.errors import (
     Conflict,
@@ -66,6 +66,8 @@ EV_SUBMITTED = "finance.request_submitted"
 EV_STEP_PENDING = "finance.approval_step_pending"
 EV_APPROVED = "finance.request_approved"
 EV_REJECTED = "finance.request_rejected"
+# In-process, same transaction: lets other modules react to final decisions.
+DECIDED = "finance.request_decided"
 
 
 def _settings(db, ctx) -> FinanceSettings:
@@ -588,6 +590,8 @@ def approve(db, ctx, request_id, comment=None) -> ExpenseRequest:
         r.decided_at = datetime.now(UTC)
         db.flush()
         _emit(db, ctx, EV_APPROVED, {"request_id": str(r.id)})
+        domain_events.publish(db, DECIDED, {"organization_id": ctx.org_id,
+                                            "request_id": r.id, "status": "APPROVED"})
     _audit(db, ctx, "finance.step_approved", "finance_request", r.id,
            {"step": step.position, "role": step.role, "comment": comment,
             "on_behalf_of": str(auth.on_behalf_of) if auth.on_behalf_of else None,
@@ -607,6 +611,8 @@ def reject(db, ctx, request_id, comment: str) -> ExpenseRequest:
            {"step": step.position, "role": step.role, "comment": comment,
             "on_behalf_of": str(auth.on_behalf_of) if auth.on_behalf_of else None})
     _emit(db, ctx, EV_REJECTED, {"request_id": str(r.id), "comment": comment})
+    domain_events.publish(db, DECIDED, {"organization_id": ctx.org_id, "request_id": r.id,
+                                        "status": "REJECTED"})
     return r
 
 

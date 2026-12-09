@@ -6,3 +6,4 @@ from app.core import outbox as outbox_models  # noqa: F401
 from app.modules.booking import models as booking_models  # noqa: F401
 from app.modules.events import models as events_models  # noqa: F401
 from app.modules.finance import models as finance_models  # noqa: F401
+from app.modules.food import models as food_models  # noqa: F401

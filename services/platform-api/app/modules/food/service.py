@@ -1,0 +1,744 @@
+"""Food orders: vendors, menus, ordering sessions, shared items, per-vendor
+fulfillment groups, cost allocation, finance hand-off.
+
+Session lifecycle:
+  OPEN --close--> LOCKED --finalize--> PENDING_APPROVAL (company money + finance
+  category) --finance approved--> READY_FOR_SUBMISSION ; or LOCKED --finalize-->
+  READY_FOR_SUBMISSION directly. READY --submit a group--> SUBMITTED --all
+  remaining groups delivered/failed--> COMPLETED. CANCELLED from OPEN, LOCKED,
+  PENDING_APPROVAL, READY_FOR_SUBMISSION. Finance rejection returns to LOCKED.
+
+Group lifecycle (one per vendor):
+  PENDING | INELIGIBLE --drop--> DROPPED (affected people are notified)
+  INELIGIBLE --keep--> PENDING (explicit organizer override, audited)
+  PENDING --submit--> SUBMITTED --confirm--> CONFIRMED --deliver--> DELIVERED
+  SUBMITTED | CONFIRMED --fail--> FAILED
+"""
+
+import hashlib
+import uuid
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+from sqlalchemy import delete, or_, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core import audit, modules, outbox
+from app.core.errors import Conflict, Forbidden, InvalidState, NotFound, UnprocessableEntity
+from app.core.models import Membership
+from app.core.permissions import Perm
+from app.modules.food.allocation import allocate
+from app.modules.food.models import (
+    FoodSession,
+    FulfillmentGroup,
+    MenuItem,
+    OrderLine,
+    SessionVendor,
+    SharedItem,
+    SharedItemShare,
+    Vendor,
+)
+from app.modules.food.schemas import (
+    MenuItemCreate,
+    MenuItemUpdate,
+    MyOrderIn,
+    SessionCreate,
+    SharedItemCreate,
+    VendorCreate,
+    VendorUpdate,
+)
+
+MODULE_ID = "food"
+EV_LOCKED = "food.session_locked"
+EV_GROUP_DROPPED = "food.group_dropped"
+EV_GROUP_SUBMITTED = "food.group_submitted"
+CANCELLABLE = ("OPEN", "LOCKED", "PENDING_APPROVAL", "READY_FOR_SUBMISSION")
+
+
+def _audit(db, ctx, action, entity_type, entity_id, data=None):
+    audit.record(db, action=action, entity_type=entity_type, entity_id=entity_id,
+                 organization_id=ctx.org_id, actor_user_id=ctx.user_id,
+                 correlation_id=ctx.correlation_id, data=data)
+
+
+def _emit(db, ctx, event_type, payload):
+    outbox.emit(db, organization_id=ctx.org_id, event_type=event_type, payload=payload,
+                correlation_id=ctx.correlation_id)
+
+
+# ------------------------------------------------------------------ vendors & menu
+
+
+def get_vendor(db, ctx, vendor_id) -> Vendor:
+    v = db.scalar(select(Vendor).where(Vendor.organization_id == ctx.org_id,
+                                       Vendor.id == vendor_id))
+    if v is None:
+        raise NotFound("Vendor not found")
+    return v
+
+
+def list_vendors(db, ctx, include_inactive=False):
+    stmt = select(Vendor).where(Vendor.organization_id == ctx.org_id)
+    if not include_inactive:
+        stmt = stmt.where(Vendor.status == "ACTIVE")
+    return db.scalars(stmt.order_by(Vendor.name)).all()
+
+
+def create_vendor(db, ctx, body: VendorCreate) -> Vendor:
+    ctx.require(Perm.FOOD_MANAGE_VENDORS)
+    v = Vendor(organization_id=ctx.org_id, **body.model_dump(mode="json"))
+    db.add(v)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise Conflict("Vendor already exists", code="vendor_exists") from None
+    _audit(db, ctx, "food.vendor_created", "food_vendor", v.id, {"name": v.name})
+    return v
+
+
+def update_vendor(db, ctx, vendor_id, body: VendorUpdate) -> Vendor:
+    ctx.require(Perm.FOOD_MANAGE_VENDORS)
+    v = get_vendor(db, ctx, vendor_id)
+    for k, val in body.model_dump(exclude_unset=True).items():
+        if val is None:
+            raise UnprocessableEntity(f"{k} cannot be null")
+        setattr(v, k, val)
+    db.flush()
+    _audit(db, ctx, "food.vendor_updated", "food_vendor", v.id,
+           body.model_dump(exclude_unset=True))
+    return v
+
+
+def menu(db, ctx, vendor_id, include_unavailable=False):
+    get_vendor(db, ctx, vendor_id)
+    stmt = select(MenuItem).where(MenuItem.organization_id == ctx.org_id,
+                                  MenuItem.vendor_id == vendor_id)
+    if not include_unavailable:
+        stmt = stmt.where(MenuItem.available.is_(True))
+    return db.scalars(stmt.order_by(MenuItem.category, MenuItem.name)).all()
+
+
+def add_menu_item(db, ctx, vendor_id, body: MenuItemCreate) -> MenuItem:
+    ctx.require(Perm.FOOD_MANAGE_VENDORS)
+    v = get_vendor(db, ctx, vendor_id)
+    m = MenuItem(organization_id=ctx.org_id, vendor_id=v.id, **body.model_dump())
+    db.add(m)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise Conflict("Menu item already exists", code="menu_item_exists") from None
+    _audit(db, ctx, "food.menu_item_created", "food_menu_item", m.id,
+           {"name": m.name, "price_minor": m.price_minor})
+    return m
+
+
+def update_menu_item(db, ctx, item_id, body: MenuItemUpdate) -> MenuItem:
+    """Price changes apply to future selections only; existing lines keep the
+    price snapshotted when they were added."""
+    ctx.require(Perm.FOOD_MANAGE_VENDORS)
+    m = db.scalar(select(MenuItem).where(MenuItem.organization_id == ctx.org_id,
+                                         MenuItem.id == item_id))
+    if m is None:
+        raise NotFound("Menu item not found")
+    for k, val in body.model_dump(exclude_unset=True).items():
+        if val is None:
+            raise UnprocessableEntity(f"{k} cannot be null")
+        setattr(m, k, val)
+    db.flush()
+    _audit(db, ctx, "food.menu_item_updated", "food_menu_item", m.id,
+           body.model_dump(exclude_unset=True))
+    return m
+
+
+# ------------------------------------------------------------------ sessions
+
+
+def _visible(ctx):
+    preds = [FoodSession.organizer_user_id == ctx.user_id,
+             FoodSession.audience == "ORGANIZATION"]
+    if ctx.membership.department_id:
+        preds.append(FoodSession.department_id == ctx.membership.department_id)
+    if ctx.has_org_wide(Perm.FOOD_MANAGE_SESSION):
+        preds.append(FoodSession.organization_id == ctx.org_id)
+    return (FoodSession.organization_id == ctx.org_id) & or_(*preds)
+
+
+def get_session(db, ctx, session_id, *, lock=False) -> FoodSession:
+    stmt = select(FoodSession).where(FoodSession.id == session_id, _visible(ctx))
+    if lock:
+        stmt = stmt.with_for_update(of=FoodSession)
+    s = db.scalar(stmt)
+    if s is None:
+        raise NotFound("Session not found")
+    return s
+
+
+def vendor_ids(db, s: FoodSession) -> list[uuid.UUID]:
+    return list(db.scalars(select(SessionVendor.vendor_id)
+                           .where(SessionVendor.session_id == s.id)))
+
+
+def list_sessions(db, ctx, status=None):
+    stmt = select(FoodSession).where(_visible(ctx))
+    if status:
+        stmt = stmt.where(FoodSession.status == status)
+    return db.scalars(stmt.order_by(FoodSession.deadline_at.desc())).all()
+
+
+def _can_manage(ctx, s) -> bool:
+    return s.organizer_user_id == ctx.user_id or ctx.has_org_wide(Perm.FOOD_MANAGE_SESSION)
+
+
+def _require_manage(ctx, s):
+    if not _can_manage(ctx, s):
+        raise Forbidden("Only the organizer can do this", code="permission_denied")
+
+
+def create_session(db, ctx, body: SessionCreate) -> FoodSession:
+    ctx.require(Perm.FOOD_CREATE_SESSION)
+    if body.deadline_at <= datetime.now(UTC):
+        raise UnprocessableEntity("deadline_at must be in the future", code="deadline_in_past")
+    vendors = [get_vendor(db, ctx, v) for v in dict.fromkeys(body.vendor_ids)]
+    currency = ctx.organization.currency
+    for v in vendors:
+        if v.status != "ACTIVE":
+            raise InvalidState(f"Vendor {v.name} is inactive", code="vendor_inactive")
+        if v.currency != currency:
+            raise UnprocessableEntity("All vendors must use the organization currency",
+                                      code="currency_mismatch")
+    if body.department_id is not None:
+        from app.core.api_org import _department
+
+        _department(db, ctx, body.department_id)
+    if body.event_id:
+        _check_event(db, ctx, body.event_id)
+    if body.finance_category_id:
+        if not modules.is_enabled(db, ctx.org_id, "finance"):
+            raise UnprocessableEntity("Finance module is disabled", code="module_disabled")
+        from app.modules.finance.service import _category
+
+        _category(db, ctx, body.finance_category_id)
+    s = FoodSession(organization_id=ctx.org_id, organizer_user_id=ctx.user_id,
+                    currency=currency,
+                    **body.model_dump(exclude={"vendor_ids"}))
+    db.add(s)
+    db.flush()
+    for v in vendors:
+        db.add(SessionVendor(organization_id=ctx.org_id, session_id=s.id, vendor_id=v.id))
+    db.flush()
+    _audit(db, ctx, "food.session_created", "food_session", s.id,
+           {"vendors": [str(v.id) for v in vendors], "funding": s.funding})
+    return s
+
+
+def _check_event(db, ctx, event_id):
+    if not modules.is_enabled(db, ctx.org_id, "events"):
+        raise UnprocessableEntity("Events module is disabled", code="module_disabled")
+    from app.modules.events import service as events
+
+    ev = events.get_visible(db, ctx, event_id)
+    if not events.can_link_resources(ctx, ev):
+        raise Forbidden("Only the event organizer can attach a food session",
+                        code="permission_denied")
+    if ev.status in ("CANCELLED", "COMPLETED", "REJECTED"):
+        raise InvalidState(f"Cannot attach food to an event in status {ev.status}")
+    if "food" not in ev.capabilities:
+        raise InvalidState("Event does not have the food capability",
+                           code="food_capability_missing")
+
+
+def _in_audience(db, ctx, s: FoodSession, user_id) -> bool:
+    m = db.scalar(select(Membership).where(Membership.organization_id == ctx.org_id,
+                                           Membership.user_id == user_id,
+                                           Membership.status == "ACTIVE"))
+    if m is None:
+        return False
+    return s.audience == "ORGANIZATION" or m.department_id == s.department_id
+
+
+def _require_open(s: FoodSession):
+    if s.status != "OPEN" or datetime.now(UTC) >= s.deadline_at:
+        raise InvalidState("Ordering is closed for this session", code="ordering_closed")
+
+
+def _item_for(db, ctx, s, item_id) -> MenuItem:
+    m = db.scalar(select(MenuItem).join(Vendor, Vendor.id == MenuItem.vendor_id).where(
+        MenuItem.organization_id == ctx.org_id, MenuItem.id == item_id,
+        MenuItem.available.is_(True), Vendor.status == "ACTIVE",
+        MenuItem.vendor_id.in_(vendor_ids(db, s))))
+    if m is None:
+        raise UnprocessableEntity("Item is not orderable in this session",
+                                  code="item_not_orderable", details={"menu_item_id": str(item_id)})
+    return m
+
+
+def set_my_order(db, ctx, session_id, body: MyOrderIn):
+    s = get_session(db, ctx, session_id, lock=True)
+    _require_open(s)
+    if not _in_audience(db, ctx, s, ctx.user_id):
+        raise Forbidden("You are not in this session's audience", code="not_in_audience")
+    items = [(_item_for(db, ctx, s, ln.menu_item_id), ln) for ln in body.lines]
+    db.execute(delete(OrderLine).where(OrderLine.session_id == s.id,
+                                       OrderLine.user_id == ctx.user_id))
+    for m, ln in items:
+        db.add(OrderLine(organization_id=ctx.org_id, session_id=s.id, user_id=ctx.user_id,
+                         menu_item_id=m.id, vendor_id=m.vendor_id, quantity=ln.quantity,
+                         unit_price_minor=m.price_minor, note=ln.note))
+    db.flush()
+    _audit(db, ctx, "food.order_set", "food_session", s.id, {"lines": len(items)})
+    return s
+
+
+def add_shared_item(db, ctx, session_id, body: SharedItemCreate) -> SharedItem:
+    s = get_session(db, ctx, session_id, lock=True)
+    _require_open(s)
+    if not _in_audience(db, ctx, s, ctx.user_id):
+        raise Forbidden("You are not in this session's audience", code="not_in_audience")
+    users = [sh.user_id for sh in body.shares]
+    if len(set(users)) != len(users):
+        raise UnprocessableEntity("Duplicate participant in shares", code="duplicate_share")
+    if ctx.user_id not in users:
+        raise UnprocessableEntity("You must be one of the sharers", code="creator_not_sharing")
+    outsiders = [str(u) for u in users if not _in_audience(db, ctx, s, u)]
+    if outsiders:
+        raise UnprocessableEntity("Some sharers are not in this session's audience",
+                                  code="unknown_users", details={"user_ids": outsiders})
+    m = _item_for(db, ctx, s, body.menu_item_id)
+    si = SharedItem(organization_id=ctx.org_id, session_id=s.id, created_by_user_id=ctx.user_id,
+                    menu_item_id=m.id, vendor_id=m.vendor_id, quantity=body.quantity,
+                    unit_price_minor=m.price_minor)
+    db.add(si)
+    db.flush()
+    for sh in body.shares:
+        db.add(SharedItemShare(organization_id=ctx.org_id, shared_item_id=si.id,
+                               user_id=sh.user_id, weight=sh.weight))
+    db.flush()
+    _audit(db, ctx, "food.shared_item_added", "food_session", s.id,
+           {"shared_item_id": str(si.id), "sharers": len(users)})
+    return si
+
+
+def remove_shared_item(db, ctx, shared_item_id) -> None:
+    si = db.scalar(select(SharedItem).where(SharedItem.organization_id == ctx.org_id,
+                                            SharedItem.id == shared_item_id))
+    if si is None:
+        raise NotFound("Shared item not found")
+    s = get_session(db, ctx, si.session_id, lock=True)
+    if si.created_by_user_id != ctx.user_id:
+        raise Forbidden("Only the creator can remove a shared item", code="permission_denied")
+    _require_open(s)
+    db.delete(si)
+    db.flush()
+    _audit(db, ctx, "food.shared_item_removed", "food_session", s.id,
+           {"shared_item_id": str(si.id)})
+
+
+# ------------------------------------------------------------------ cost model
+
+
+@dataclass
+class Breakdown:
+    lines: list[OrderLine]
+    shared: list[tuple[SharedItem, list[tuple[uuid.UUID, int, int]]]]  # (user, weight, share)
+    vendor_users: dict[uuid.UUID, set[uuid.UUID]] = field(default_factory=dict)
+    vendor_subtotal: dict[uuid.UUID, int] = field(default_factory=dict)
+    user_vendor_items: dict[tuple[uuid.UUID, uuid.UUID], int] = field(default_factory=dict)
+    user_items: dict[uuid.UUID, int] = field(default_factory=dict)
+    user_fee: dict[uuid.UUID, int] = field(default_factory=dict)
+    vendor_fee: dict[uuid.UUID, int] = field(default_factory=dict)
+
+
+def compute(db, s: FoodSession, *, excluded_vendors: set[uuid.UUID] | None = None,
+            fees: dict[uuid.UUID, int] | None = None) -> Breakdown:
+    excluded = excluded_vendors or set()
+    lines = [ln for ln in db.scalars(select(OrderLine).where(OrderLine.session_id == s.id))
+             if ln.vendor_id not in excluded and ln.status == "ACTIVE"]
+    shared = []
+    for si in db.scalars(select(SharedItem).where(SharedItem.session_id == s.id)
+                         .order_by(SharedItem.created_at, SharedItem.id)):
+        if si.vendor_id in excluded or si.status != "ACTIVE":
+            continue
+        shares = sorted(db.scalars(select(SharedItemShare).where(
+            SharedItemShare.shared_item_id == si.id)), key=lambda x: str(x.user_id))
+        parts = allocate(si.quantity * si.unit_price_minor, [x.weight for x in shares])
+        shared.append((si, [(x.user_id, x.weight, p) for x, p in zip(shares, parts,
+                                                                       strict=True)]))
+    b = Breakdown(lines=lines, shared=shared)
+    uv: dict[tuple[uuid.UUID, uuid.UUID], int] = defaultdict(int)
+    for ln in lines:
+        uv[(ln.user_id, ln.vendor_id)] += ln.quantity * ln.unit_price_minor
+    for si, parts in shared:
+        for u, _, p in parts:
+            uv[(u, si.vendor_id)] += p
+    b.user_vendor_items = dict(uv)
+    for (u, v), amt in uv.items():
+        b.vendor_users.setdefault(v, set()).add(u)
+        b.vendor_subtotal[v] = b.vendor_subtotal.get(v, 0) + amt
+        b.user_items[u] = b.user_items.get(u, 0) + amt
+    # Delivery fee of each vendor is split over that vendor's participants in
+    # proportion to what they ordered from it.
+    fees = fees if fees is not None else {}
+    for v, users in b.vendor_users.items():
+        fee = fees.get(v, 0)
+        b.vendor_fee[v] = fee
+        ordered = sorted(users, key=str)
+        weights = [b.user_vendor_items[(u, v)] for u in ordered]
+        for u, part in zip(ordered, allocate(fee, weights) if sum(weights) else
+                           [0] * len(ordered), strict=True):
+            b.user_fee[u] = b.user_fee.get(u, 0) + part
+    return b
+
+
+def _fees(db, s, vendor_list=None) -> dict[uuid.UUID, int]:
+    ids = vendor_list or vendor_ids(db, s)
+    rows = db.scalars(select(Vendor).where(Vendor.id.in_(ids)))
+    return {v.id: v.delivery_fee_minor for v in rows}
+
+
+def participant_costs(s: FoodSession, b: Breakdown) -> list[dict]:
+    out = []
+    for u in sorted(b.user_items, key=str):
+        total = b.user_items[u] + b.user_fee.get(u, 0)
+        company = {"COMPANY": total, "EMPLOYEE": 0,
+                   "MIXED": min(total, s.company_allowance_minor or 0)}[s.funding]
+        out.append({"user_id": u, "items_minor": b.user_items[u],
+                    "delivery_fee_share_minor": b.user_fee.get(u, 0), "total_minor": total,
+                    "company_pays_minor": company, "employee_pays_minor": total - company})
+    return out
+
+
+def my_order(db, ctx, session_id) -> dict:
+    s = get_session(db, ctx, session_id)
+    names = {m.id: m.name for m in db.scalars(select(MenuItem).where(
+        MenuItem.organization_id == ctx.org_id))}
+    b = compute(db, s, excluded_vendors=_dropped(db, s))
+    lines = [{"menu_item_id": ln.menu_item_id, "vendor_id": ln.vendor_id,
+              "name": names.get(ln.menu_item_id, ""), "quantity": ln.quantity,
+              "unit_price_minor": ln.unit_price_minor,
+              "total_minor": ln.quantity * ln.unit_price_minor, "note": ln.note}
+             for ln in b.lines if ln.user_id == ctx.user_id]
+    shared = [{"shared_item_id": si.id, "menu_item_id": si.menu_item_id,
+               "vendor_id": si.vendor_id, "name": names.get(si.menu_item_id, ""),
+               "quantity": si.quantity, "item_total_minor": si.quantity * si.unit_price_minor,
+               "weight": w, "my_share_minor": p}
+              for si, parts in b.shared for u, w, p in parts if u == ctx.user_id]
+    return {"session_id": s.id, "currency": s.currency, "lines": lines, "shared": shared,
+            "items_minor": b.user_items.get(ctx.user_id, 0),
+            "note": "Delivery fees are split over each vendor's participants when the "
+                    "session is locked." if s.status == "OPEN" else ""}
+
+
+def _dropped(db, s) -> set[uuid.UUID]:
+    return set(db.scalars(select(FulfillmentGroup.vendor_id).where(
+        FulfillmentGroup.session_id == s.id, FulfillmentGroup.status == "DROPPED")))
+
+
+def summary(db, ctx, session_id) -> dict:
+    s = get_session(db, ctx, session_id)
+    _require_manage(ctx, s)
+    groups = {g.vendor_id: g for g in db.scalars(select(FulfillmentGroup).where(
+        FulfillmentGroup.session_id == s.id))}
+    b = compute(db, s, excluded_vendors=_dropped(db, s), fees=_fees(db, s))
+    vendors = {v.id: v for v in db.scalars(select(Vendor).where(
+        Vendor.id.in_(vendor_ids(db, s))))}
+    names = {m.id: m.name for m in db.scalars(select(MenuItem).where(
+        MenuItem.organization_id == ctx.org_id))}
+    out_groups = []
+    for vid in sorted(set(b.vendor_users) | set(groups), key=lambda v: vendors[v].name):
+        g = groups.get(vid)
+        agg: dict[tuple[uuid.UUID, int], int] = defaultdict(int)
+        for ln in b.lines:
+            if ln.vendor_id == vid:
+                agg[(ln.menu_item_id, ln.unit_price_minor)] += ln.quantity
+        for si, _ in b.shared:
+            if si.vendor_id == vid:
+                agg[(si.menu_item_id, si.unit_price_minor)] += si.quantity
+        sub = b.vendor_subtotal.get(vid, 0)
+        fee = b.vendor_fee.get(vid, 0)
+        out_groups.append({
+            "id": g.id if g else None, "vendor_id": vid, "vendor_name": vendors[vid].name,
+            "status": g.status if g else "COLLECTING",
+            "ineligible_reasons": g.ineligible_reasons if g else [],
+            "participants": len(b.vendor_users.get(vid, ())), "subtotal_minor": sub,
+            "delivery_fee_minor": fee, "total_minor": sub + fee,
+            "external_ref": g.external_ref if g else None,
+            "lines": [{"menu_item_id": m, "name": names.get(m, ""), "quantity": q,
+                       "unit_price_minor": p, "total_minor": q * p}
+                      for (m, p), q in sorted(agg.items(), key=lambda x: names.get(x[0][0], ""))]})
+    costs = participant_costs(s, b)
+    return {"session": session_out(db, s), "participants_total": len(b.user_items),
+            "groups": out_groups, "participants": costs,
+            "total_minor": sum(c["total_minor"] for c in costs),
+            "company_total_minor": sum(c["company_pays_minor"] for c in costs),
+            "employee_total_minor": sum(c["employee_pays_minor"] for c in costs)}
+
+
+def session_out(db, s) -> dict:
+    from app.modules.food.schemas import SessionOut
+
+    return SessionOut.model_validate(s).model_copy(update={"vendor_ids": vendor_ids(db, s)})
+
+
+# ------------------------------------------------------------------ lifecycle
+
+
+def close(db, ctx, session_id) -> FoodSession:
+    """Lock ordering and build one fulfillment group per vendor.
+
+    Vendor eligibility (only when threshold_percent is set):
+      denominator = number of distinct people with at least one item in the session;
+      numerator   = number of those people with at least one item from the vendor;
+      eligible if numerator * 100 >= threshold_percent * denominator.
+    A vendor below its min_order_minor is also ineligible. Ineligible groups are
+    NOT removed: the organizer must explicitly drop them (people are notified) or
+    keep them. If no vendor qualifies, every group waits for that decision.
+    """
+    s = get_session(db, ctx, session_id, lock=True)
+    _require_manage(ctx, s)
+    if s.status != "OPEN":
+        raise InvalidState(f"Cannot close a session in status {s.status}")
+    vendors = {v.id: v for v in db.scalars(select(Vendor).where(
+        Vendor.id.in_(vendor_ids(db, s))))}
+    b = compute(db, s, fees=_fees(db, s))
+    if not b.user_items:
+        raise InvalidState("Nobody has ordered anything", code="empty_session")
+    denom = len(b.user_items)
+    for vid, users in b.vendor_users.items():
+        reasons = []
+        if s.threshold_percent and len(users) * 100 < s.threshold_percent * denom:
+            reasons.append("BELOW_THRESHOLD")
+        if b.vendor_subtotal[vid] < vendors[vid].min_order_minor:
+            reasons.append("MIN_ORDER_NOT_MET")
+        db.add(FulfillmentGroup(
+            organization_id=ctx.org_id, session_id=s.id, vendor_id=vid,
+            status="INELIGIBLE" if reasons else "PENDING", ineligible_reasons=reasons,
+            participants=len(users), subtotal_minor=b.vendor_subtotal[vid],
+            delivery_fee_minor=b.vendor_fee[vid], updated_at=datetime.now(UTC)))
+    s.status = "LOCKED"
+    db.flush()
+    _audit(db, ctx, "food.session_locked", "food_session", s.id, {"participants": denom})
+    _emit(db, ctx, EV_LOCKED, {"session_id": str(s.id)})
+    return s
+
+
+def _group(db, ctx, group_id, *, lock=True) -> tuple[FulfillmentGroup, FoodSession]:
+    g = db.scalar(select(FulfillmentGroup).where(FulfillmentGroup.organization_id == ctx.org_id,
+                                                 FulfillmentGroup.id == group_id)
+                  .with_for_update() if lock else select(FulfillmentGroup).where(
+                      FulfillmentGroup.organization_id == ctx.org_id,
+                      FulfillmentGroup.id == group_id))
+    if g is None:
+        raise NotFound("Group not found")
+    s = get_session(db, ctx, g.session_id, lock=True)
+    _require_manage(ctx, s)
+    return g, s
+
+
+def drop_group(db, ctx, group_id, note=None):
+    g, s = _group(db, ctx, group_id)
+    if s.status != "LOCKED" or g.status not in ("PENDING", "INELIGIBLE"):
+        raise InvalidState("Groups can only be dropped while the session is LOCKED")
+    g.status, g.status_note, g.updated_at = "DROPPED", note, datetime.now(UTC)
+    db.execute(update(OrderLine).where(OrderLine.session_id == s.id,
+                                       OrderLine.vendor_id == g.vendor_id)
+               .values(status="DROPPED"))
+    db.execute(update(SharedItem).where(SharedItem.session_id == s.id,
+                                        SharedItem.vendor_id == g.vendor_id)
+               .values(status="DROPPED"))
+    db.flush()
+    _audit(db, ctx, "food.group_dropped", "food_session", s.id,
+           {"vendor_id": str(g.vendor_id), "note": note})
+    _emit(db, ctx, EV_GROUP_DROPPED, {"group_id": str(g.id), "note": note})
+    return g
+
+
+def keep_group(db, ctx, group_id, note=None):
+    g, s = _group(db, ctx, group_id)
+    if s.status != "LOCKED" or g.status != "INELIGIBLE":
+        raise InvalidState("Only an INELIGIBLE group of a LOCKED session can be kept")
+    g.status, g.status_note, g.updated_at = "PENDING", note, datetime.now(UTC)
+    db.flush()
+    _audit(db, ctx, "food.group_kept", "food_session", s.id,
+           {"vendor_id": str(g.vendor_id), "reasons": g.ineligible_reasons, "note": note})
+    return g
+
+
+def finalize(db, ctx, session_id) -> FoodSession:
+    s = get_session(db, ctx, session_id, lock=True)
+    _require_manage(ctx, s)
+    if s.status != "LOCKED":
+        raise InvalidState(f"Cannot finalize a session in status {s.status}")
+    groups = db.scalars(select(FulfillmentGroup).where(FulfillmentGroup.session_id == s.id)).all()
+    if any(g.status == "INELIGIBLE" for g in groups):
+        raise InvalidState("Decide on ineligible vendor groups first (drop or keep)",
+                           code="ineligible_groups_pending")
+    if not any(g.status == "PENDING" for g in groups):
+        raise InvalidState("No vendor groups left to order", code="nothing_to_order")
+    company = sum(c["company_pays_minor"] for c in participant_costs(
+        s, compute(db, s, excluded_vendors=_dropped(db, s), fees=_fees(db, s))))
+    if company > 0 and s.finance_category_id and modules.is_enabled(db, ctx.org_id, "finance"):
+        from app.modules.finance import service as fin
+        from app.modules.finance.schemas import RequestCreate
+
+        day = (s.delivery_at or s.deadline_at).date()
+        req = fin.create_request(db, ctx, RequestCreate(
+            title=f"Food: {s.title}"[:200], category_id=s.finance_category_id,
+            event_id=None, estimated_amount_minor=company, expected_on=day,
+            description=f"Company share of food session {s.id}"))
+        fin.submit(db, ctx, req.id)
+        s.finance_request_id, s.status = req.id, "PENDING_APPROVAL"
+    else:
+        s.status = "READY_FOR_SUBMISSION"
+    s.status_reason = None
+    db.flush()
+    _audit(db, ctx, "food.session_finalized", "food_session", s.id,
+           {"company_minor": company, "status": s.status})
+    return s
+
+
+def submit_group(db, ctx, group_id) -> FulfillmentGroup:
+    g, s = _group(db, ctx, group_id)
+    if s.status not in ("READY_FOR_SUBMISSION", "SUBMITTED") or g.status != "PENDING":
+        raise InvalidState("Group cannot be submitted now")
+    g.status, g.updated_at = "SUBMITTED", datetime.now(UTC)
+    s.status = "SUBMITTED"
+    db.flush()
+    _audit(db, ctx, "food.group_submitted", "food_session", s.id, {"group_id": str(g.id)})
+    _emit(db, ctx, EV_GROUP_SUBMITTED, {"group_id": str(g.id)})
+    return g
+
+
+def _set_group(db, ctx, group_id, allowed, to, note=None, ref=None):
+    g, s = _group(db, ctx, group_id)
+    if g.status not in allowed:
+        raise InvalidState(f"Group in status {g.status} cannot become {to}")
+    g.status, g.updated_at = to, datetime.now(UTC)
+    if note:
+        g.status_note = note
+    if ref:
+        g.external_ref = ref
+    _maybe_complete(db, s)
+    db.flush()
+    _audit(db, ctx, f"food.group_{to.lower()}", "food_session", s.id,
+           {"group_id": str(g.id), "note": note, "external_ref": ref})
+    return g
+
+
+def _maybe_complete(db, s):
+    st = [g.status for g in db.scalars(select(FulfillmentGroup).where(
+        FulfillmentGroup.session_id == s.id, FulfillmentGroup.status != "DROPPED"))]
+    if st and all(x in ("DELIVERED", "FAILED") for x in st) and "DELIVERED" in st:
+        s.status = "COMPLETED"
+
+
+def confirm_group(db, ctx, gid, ref=None, note=None):
+    return _set_group(db, ctx, gid, ("SUBMITTED",), "CONFIRMED", note, ref)
+
+
+def deliver_group(db, ctx, gid, note=None):
+    return _set_group(db, ctx, gid, ("CONFIRMED",), "DELIVERED", note)
+
+
+def fail_group(db, ctx, gid, note=None):
+    return _set_group(db, ctx, gid, ("SUBMITTED", "CONFIRMED"), "FAILED", note)
+
+
+def _cancel(db, s, reason) -> bool:
+    if s.status not in CANCELLABLE:
+        return False
+    s.status, s.status_reason = "CANCELLED", reason
+    if s.finance_request_id:
+        from app.modules.finance.models import ExpenseRequest
+        from app.modules.finance.service import _cancel as cancel_request
+
+        r = db.get(ExpenseRequest, s.finance_request_id, with_for_update=True)
+        if r is not None:
+            cancel_request(db, r, "food session cancelled")
+    return True
+
+
+def cancel(db, ctx, session_id, reason=None) -> FoodSession:
+    s = get_session(db, ctx, session_id, lock=True)
+    _require_manage(ctx, s)
+    if not _cancel(db, s, reason or "cancelled"):
+        raise InvalidState(f"Session in status {s.status} cannot be cancelled")
+    db.flush()
+    _audit(db, ctx, "food.session_cancelled", "food_session", s.id, {"reason": reason})
+    return s
+
+
+def export_csv(db, ctx, group_id) -> str:
+    import csv
+    import io
+
+    g, s = _group(db, ctx, group_id, lock=False)
+    data = summary(db, ctx, s.id)
+    grp = next(x for x in data["groups"] if x["id"] == g.id)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["vendor", grp["vendor_name"]])
+    w.writerow(["session", s.title])
+    w.writerow(["delivery_at", s.delivery_at.isoformat() if s.delivery_at else ""])
+    w.writerow([])
+    w.writerow(["item", "quantity", "unit_price_minor", "total_minor"])
+    for ln in grp["lines"]:
+        name = ln["name"]
+        if name[:1] in ("=", "+", "-", "@"):  # CSV formula injection guard
+            name = "'" + name
+        w.writerow([name, ln["quantity"], ln["unit_price_minor"], ln["total_minor"]])
+    w.writerow(["subtotal", "", "", grp["subtotal_minor"]])
+    w.writerow(["delivery_fee", "", "", grp["delivery_fee_minor"]])
+    w.writerow(["total", "", "", grp["total_minor"]])
+    return buf.getvalue()
+
+
+# ------------------------------------------------------------------ cross-module hooks
+
+
+def on_event_cancelled(db: Session, payload: dict) -> None:
+    for s in db.scalars(select(FoodSession).where(
+            FoodSession.organization_id == payload["organization_id"],
+            FoodSession.event_id == payload["event_id"]).with_for_update()):
+        if _cancel(db, s, "event cancelled"):
+            audit.record(db, action="food.session_cancelled", entity_type="food_session",
+                         entity_id=s.id, organization_id=payload["organization_id"],
+                         actor_user_id=payload["actor_user_id"],
+                         correlation_id=payload.get("correlation_id"),
+                         data={"reason": "event cancelled"})
+    db.flush()
+
+
+def on_finance_decided(db: Session, payload: dict) -> None:
+    s = db.scalar(select(FoodSession).where(
+        FoodSession.organization_id == payload["organization_id"],
+        FoodSession.finance_request_id == payload["request_id"],
+        FoodSession.status == "PENDING_APPROVAL").with_for_update())
+    if s is None:
+        return
+    if payload["status"] == "APPROVED":
+        s.status, s.status_reason = "READY_FOR_SUBMISSION", None
+    else:
+        s.status = "LOCKED"
+        s.status_reason = f"finance request {payload['status'].lower()}"
+        s.finance_request_id = None
+    db.flush()
+
+
+def simulated_vendor(db: Session, event: outbox.OutboxEvent,
+                     delivery: outbox.OutboxDelivery) -> None:
+    """Demo adapter: confirms orders for SIMULATED vendors with a deterministic
+    reference. It never contacts a real provider."""
+    g = db.get(FulfillmentGroup, uuid.UUID(event.payload["group_id"]), with_for_update=True)
+    if g is None or g.status != "SUBMITTED":
+        return
+    v = db.get(Vendor, g.vendor_id)
+    if v is None or v.integration != "SIMULATED":
+        return
+    g.status = "CONFIRMED"
+    g.external_ref = "SIM-" + hashlib.sha256(str(g.id).encode()).hexdigest()[:10].upper()
+    g.status_note = "confirmed by simulated vendor adapter"
+    g.updated_at = datetime.now(UTC)
