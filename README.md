@@ -2,10 +2,10 @@
 
 Multi-tenant workplace automation platform for companies of 10–100 people.
 
-This repository currently contains **slice 1** only: the platform backend with
-tenancy, identity, scoped RBAC, the module system, the Events module and the
-Booking module. Everything else in the master specification (Food, Finance, AI
-service, n8n, calendar sync, Telegram, frontend, Kubernetes) is **not built yet**.
+Built so far (slices 1–2): the platform backend with tenancy, identity, scoped
+RBAC, the module system, Events, Booking, Finance & Approvals, a transactional
+outbox with a worker, and in-app notifications. Food, AI service, n8n, calendar
+sync, Telegram, frontend and Kubernetes are **not built yet**.
 See [docs/implementation-status.md](docs/implementation-status.md) for the exact,
 verified state.
 
@@ -16,8 +16,10 @@ services/platform-api/     FastAPI modular monolith (the only service so far)
   app/core/                identity, tenancy, permissions, module registry, audit, idempotency
   app/modules/events/      templates, lifecycle state machine, invitations, RSVP
   app/modules/booking/     resources, collision-safe bookings, availability
-  migrations/              Alembic (single initial revision)
-  tests/                   65 API-level tests against real PostgreSQL
+  app/modules/finance/     expense requests, approval policies, budgets, reports
+  app/core/outbox.py       transactional outbox + dispatcher (app/worker.py runs it)
+  migrations/              Alembic revisions 0001, 0002
+  tests/                   93 API-level tests against real PostgreSQL
 packages/api-contracts/    openapi.json exported from the running app
 infrastructure/compose/    PostgreSQL + migrate job + API
 docs/                      ADRs, implementation status, security notes
@@ -32,6 +34,8 @@ make install
 export OFFICEFLOW_DATABASE_URL=postgresql+psycopg://officeflow:officeflow@localhost:5432/officeflow
 make migrate
 make run            # http://localhost:8000/api/v1/docs
+# in another shell: deliver outbox events (notifications)
+cd services/platform-api && uv run python -m app.worker
 ```
 
 With Docker:
@@ -59,6 +63,9 @@ schema through the Alembic migration, so migrations are tested on every run.
   among the caller's active memberships; a non-member gets 404.
 - Errors: `{"error": {"code", "message", "details", "correlation_id"}}`.
 - `X-Request-ID` is accepted or generated and echoed back.
-- `Idempotency-Key` on `POST /events` and `POST /bookings`.
-- `PATCH /events/{id}` requires `If-Match` with the `ETag` from `GET` (428 / 412).
+- `Idempotency-Key` on `POST /events`, `POST /bookings`, `POST /finance/requests`
+  and `POST /finance/requests/{id}/expenses`.
+- `PATCH /events/{id}` and `PATCH /finance/requests/{id}` require `If-Match` with
+  the `ETag` from `GET` (428 / 412).
+- Money: integer minor units (`*_amount_minor`) plus ISO 4217 `currency`.
 - Lists: `limit` (≤200) / `offset`, response `{items, total, limit, offset}`.

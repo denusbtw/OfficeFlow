@@ -28,6 +28,10 @@ from app.core.config import get_settings  # noqa: E402
 from app.core.db import reset_engine  # noqa: E402
 
 TABLES = [
+    "finance.expense_records", "finance.approval_steps", "finance.expense_requests",
+    "finance.approval_policy_steps", "finance.approval_policies", "finance.budgets",
+    "finance.delegations", "finance.categories", "core.notifications",
+    "integration.outbox_deliveries", "integration.outbox_events",
     "booking.bookings", "booking.resources", "events.event_participants", "events.events",
     "audit.audit_events", "core.idempotency_keys", "core.module_configurations",
     "core.invitations", "core.role_assignments", "core.memberships", "core.departments",
@@ -174,3 +178,18 @@ def admin(app) -> Api:
     a = signup_login(app, name="Alice Admin")
     create_org(a)
     return a
+
+
+def drain() -> dict[str, int]:
+    """Run the outbox dispatcher until nothing is due (what the worker does)."""
+    from app.core import db as dbmod
+    from app.core.outbox import dispatch_once
+
+    dbmod.get_engine()
+    total = {"delivered": 0, "retried": 0, "dead": 0}
+    while True:
+        stats = dispatch_once(dbmod._SessionLocal)
+        for k, v in stats.items():
+            total[k] += v
+        if not any(stats.values()):
+            return total

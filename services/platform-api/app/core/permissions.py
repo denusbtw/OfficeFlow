@@ -23,6 +23,13 @@ class Perm(StrEnum):
     EVENTS_MANAGE_TEMPLATES = "events.manage_templates"
     BOOKINGS_CREATE = "bookings.create"
     BOOKINGS_MANAGE_RESOURCES = "bookings.manage_resources"
+    FINANCE_CREATE_REQUEST = "finance.create_request"
+    # Marks a role as usable in an approval-policy step. Who approves a given
+    # request is decided by the policy, not by this permission alone.
+    FINANCE_APPROVE = "finance.approve"
+    FINANCE_VIEW_REPORTS = "finance.view_reports"
+    FINANCE_MANAGE_POLICIES = "finance.manage_policies"
+    OUTBOX_OPERATE = "outbox.operate"
 
 
 class Role(StrEnum):
@@ -30,18 +37,26 @@ class Role(StrEnum):
     DEPARTMENT_MANAGER = "department_manager"
     EVENT_ORGANIZER = "event_organizer"  # "HR Manager / Event Organizer"
     OFFICE_MANAGER = "office_manager"
+    FINANCE_APPROVER = "finance_approver"
     EMPLOYEE = "employee"
 
 
 # Roles that are meaningful only with a department scope.
 DEPARTMENT_SCOPED_ROLES = {Role.DEPARTMENT_MANAGER}
 
-_EMPLOYEE = {Perm.EVENTS_CREATE, Perm.BOOKINGS_CREATE}
+_EMPLOYEE = {Perm.EVENTS_CREATE, Perm.BOOKINGS_CREATE, Perm.FINANCE_CREATE_REQUEST}
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Perm]] = {
     Role.ORG_ADMIN: frozenset(Perm),
     Role.DEPARTMENT_MANAGER: frozenset(
-        _EMPLOYEE | {Perm.EVENTS_VIEW_DEPARTMENT, Perm.EVENTS_APPROVE, Perm.EVENTS_PUBLISH}
+        _EMPLOYEE
+        | {
+            Perm.EVENTS_VIEW_DEPARTMENT,
+            Perm.EVENTS_APPROVE,
+            Perm.EVENTS_PUBLISH,
+            Perm.FINANCE_APPROVE,
+            Perm.FINANCE_VIEW_REPORTS,
+        }
     ),
     Role.EVENT_ORGANIZER: frozenset(
         _EMPLOYEE
@@ -55,5 +70,9 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Perm]] = {
         }
     ),
     Role.OFFICE_MANAGER: frozenset(_EMPLOYEE | {Perm.BOOKINGS_MANAGE_RESOURCES}),
+    Role.FINANCE_APPROVER: frozenset(
+        _EMPLOYEE
+        | {Perm.FINANCE_APPROVE, Perm.FINANCE_VIEW_REPORTS, Perm.FINANCE_MANAGE_POLICIES}
+    ),
     Role.EMPLOYEE: frozenset(_EMPLOYEE),
 }

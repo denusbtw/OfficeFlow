@@ -11,7 +11,7 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-SCHEMAS = {"identity", "core", "events", "booking", "audit"}
+SCHEMAS = {"identity", "core", "events", "booking", "audit", "finance", "integration"}
 
 
 def include_name(name, type_, parent_names):

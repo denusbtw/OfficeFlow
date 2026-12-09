@@ -1,0 +1,56 @@
+# ADR-0007: Finance requests and approval policies
+
+Status: accepted, 2026-12-09
+
+## Money
+
+- Amounts are `BIGINT` minor units plus an explicit ISO 4217 code. The API takes
+  and returns `*_amount_minor` integers; fractional values are rejected.
+- Reports group by currency; amounts in different currencies are never summed.
+  There is no conversion; an expense in another currency than its request is
+  refused.
+- Distinguished amounts: estimated (requester), approved (fixed at final
+  approval), committed (approved and not completed), actual (sum of expense
+  records). Approval is not payment; OfficeFlow records spending, it does not
+  move money.
+
+## Policies
+
+- A policy matches by currency, amount band `[min, max)`, optional category and
+  department. The active match with the highest priority wins; priorities are
+  unique per organization.
+- Steps are `(role, scope)`. `ORGANIZATION` requires an org-wide holder of the
+  role; `REQUEST_DEPARTMENT` also accepts a holder scoped to the request's
+  department. Only roles carrying `finance.approve` can be steps.
+- No match → built-in fallback: one `org_admin` step. Documented rather than
+  hidden; organizations should configure policies.
+- Submission snapshots the steps into `approval_steps` with a round number.
+  Policy edits or deactivation never change a request in flight; revisions after
+  rejection start a new round and keep the old one as history.
+- Thresholds and steps of a policy are immutable; to change them, create a new
+  policy and deactivate the old one.
+
+## Safety rules
+
+- No self-approval by default (`allow_self_approval=false`), including through a
+  delegation of the requester's own authority.
+- Distinct approvers per round by default: one person (or the person they act
+  for) cannot approve two steps.
+- Submit fails with `no_eligible_approver` when nobody could approve the first
+  step, so requests cannot get stuck silently.
+- Delegation: an approver grants their authority to a member for a time window;
+  decisions record both `decided_by` and `on_behalf_of`. Revocable.
+- Budgets are checked at final approval with the matching budget rows locked
+  (`FOR UPDATE`), so concurrent approvals cannot overshoot. Tested with four
+  parallel approvals against one budget.
+- Expense records: overspend above the approved amount (plus configurable
+  tolerance) is refused; `external_ref` (invoice number) is unique per tenant and
+  `Idempotency-Key` is supported, so a retried integration call cannot record an
+  expense twice.
+- An AI agent will never hold approval authority: approval requires an
+  authenticated human session with a matching role or delegation.
+
+## State machine
+
+See the docstring of `app/modules/finance/service.py`. `SUBMITTED` from the spec
+is not modelled because submission and step creation are one transaction.

@@ -1,0 +1,254 @@
+import uuid
+from datetime import date
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi.responses import JSONResponse
+
+from app.core.context import DbSession, TenantContext
+from app.core.errors import PreconditionFailed, PreconditionRequired
+from app.core.idempotency import run_idempotent
+from app.core.modules import require_enabled
+from app.core.permissions import Perm
+from app.core.schemas import Page, PageParams, page_params
+from app.modules.finance import service
+from app.modules.finance.models import REQUEST_STATUSES, ExpenseRequest
+from app.modules.finance.schemas import (
+    ApprovalStats,
+    BudgetCreate,
+    BudgetOut,
+    BudgetUtilizationOut,
+    CategoryCreate,
+    CategoryOut,
+    CategoryUpdate,
+    DecisionIn,
+    DelegationCreate,
+    DelegationOut,
+    ExpenseRecordIn,
+    ExpenseRecordOut,
+    PolicyCreate,
+    PolicyOut,
+    PolicyStepOut,
+    PolicyUpdate,
+    RejectIn,
+    RequestCreate,
+    RequestOut,
+    RequestUpdate,
+    StepOut,
+    SummaryRow,
+)
+
+Ctx = Annotated[TenantContext, Depends(require_enabled(service.MODULE_ID))]
+Paging = Annotated[PageParams, Depends(page_params)]
+
+
+def build_router() -> APIRouter:
+    r = APIRouter(prefix="/finance", tags=["finance"])
+
+    def req_out(db, x: ExpenseRequest, with_steps=True) -> RequestOut:
+        data = {c: getattr(x, c) for c in RequestOut.model_fields
+                if c not in ("steps", "actual_amount_minor")}
+        return RequestOut(**data, actual_amount_minor=service.actual_amount(db, x.id),
+                          steps=[StepOut.model_validate(s) for s in service.steps_of(db, x)]
+                          if with_steps else [])
+
+    def policy_out(db, p) -> PolicyOut:
+        return PolicyOut(
+            id=p.id, name=p.name, priority=p.priority, currency=p.currency,
+            min_amount_minor=p.min_amount_minor, max_amount_minor=p.max_amount_minor,
+            category_id=p.category_id, department_id=p.department_id, active=p.active,
+            version=p.version,
+            steps=[PolicyStepOut(position=s.position, role=s.role, scope=s.scope)
+                   for s in service.policy_steps(db, p.id)])
+
+    # ---------------------------------------------------------- configuration
+
+    @r.get("/categories", response_model=list[CategoryOut])
+    def list_categories(ctx: Ctx, db: DbSession, include_archived: bool = False):
+        return service.list_categories(db, ctx, include_archived)
+
+    @r.post("/categories", status_code=201, response_model=CategoryOut)
+    def create_category(body: CategoryCreate, ctx: Ctx, db: DbSession):
+        c = service.create_category(db, ctx, body)
+        db.commit()
+        return c
+
+    @r.patch("/categories/{category_id}", response_model=CategoryOut)
+    def update_category(category_id: uuid.UUID, body: CategoryUpdate, ctx: Ctx, db: DbSession):
+        c = service.update_category(db, ctx, category_id, body)
+        db.commit()
+        return c
+
+    @r.get("/policies", response_model=list[PolicyOut])
+    def list_policies(ctx: Ctx, db: DbSession):
+        ctx.require(Perm.FINANCE_MANAGE_POLICIES)
+        return [policy_out(db, p) for p in service.list_policies(db, ctx)]
+
+    @r.post("/policies", status_code=201, response_model=PolicyOut)
+    def create_policy(body: PolicyCreate, ctx: Ctx, db: DbSession):
+        p = service.create_policy(db, ctx, body)
+        db.commit()
+        return policy_out(db, p)
+
+    @r.patch("/policies/{policy_id}", response_model=PolicyOut)
+    def update_policy(policy_id: uuid.UUID, body: PolicyUpdate, ctx: Ctx, db: DbSession):
+        p = service.update_policy(db, ctx, policy_id, body)
+        db.commit()
+        return policy_out(db, p)
+
+    @r.post("/budgets", status_code=201, response_model=BudgetOut)
+    def create_budget(body: BudgetCreate, ctx: Ctx, db: DbSession):
+        b = service.create_budget(db, ctx, body)
+        db.commit()
+        return b
+
+    @r.get("/delegations", response_model=list[DelegationOut])
+    def list_delegations(ctx: Ctx, db: DbSession):
+        return service.list_delegations(db, ctx)
+
+    @r.post("/delegations", status_code=201, response_model=DelegationOut)
+    def create_delegation(body: DelegationCreate, ctx: Ctx, db: DbSession):
+        d = service.create_delegation(db, ctx, body)
+        db.commit()
+        return d
+
+    @r.post("/delegations/{delegation_id}/revoke", response_model=DelegationOut)
+    def revoke_delegation(delegation_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        d = service.revoke_delegation(db, ctx, delegation_id)
+        db.commit()
+        return d
+
+    # ---------------------------------------------------------- requests
+
+    @r.get("/requests", response_model=Page[RequestOut])
+    def list_requests(
+        ctx: Ctx, db: DbSession, paging: Paging,
+        status: Annotated[str | None,
+                          Query(pattern="^(" + "|".join(REQUEST_STATUSES) + ")$")] = None,
+        mine: bool = False, awaiting_my_approval: bool = False,
+        event_id: uuid.UUID | None = None,
+    ):
+        items, total = service.list_requests(
+            db, ctx, status=status, mine=mine, awaiting_my_approval=awaiting_my_approval,
+            event_id=event_id, limit=paging.limit, offset=paging.offset)
+        return Page(items=[req_out(db, x, with_steps=False) for x in items], total=total,
+                    limit=paging.limit, offset=paging.offset)
+
+    @r.post("/requests", status_code=201, response_model=RequestOut)
+    def create_request(body: RequestCreate, ctx: Ctx, db: DbSession,
+                       idempotency_key: Annotated[str | None, Header()] = None):
+        code, payload, replayed = run_idempotent(
+            db, ctx, "finance.requests.create", idempotency_key, body.model_dump(mode="json"),
+            lambda: req_out(db, service.create_request(db, ctx, body)))
+        headers = {"ETag": f'"{payload["version"]}"'}
+        if replayed:
+            headers["Idempotent-Replayed"] = "true"
+        return JSONResponse(payload, status_code=code, headers=headers)
+
+    @r.get("/requests/{request_id}", response_model=RequestOut)
+    def get_request(request_id: uuid.UUID, ctx: Ctx, db: DbSession, response: Response):
+        x = service.get_visible(db, ctx, request_id)
+        response.headers["ETag"] = f'"{x.version}"'
+        return req_out(db, x)
+
+    @r.patch("/requests/{request_id}", response_model=RequestOut)
+    def update_request(request_id: uuid.UUID, body: RequestUpdate, ctx: Ctx, db: DbSession,
+                       response: Response, if_match: Annotated[str | None, Header()] = None):
+        if not if_match:
+            raise PreconditionRequired("If-Match header with the request ETag is required")
+        try:
+            version = int(if_match.strip().removeprefix("W/").strip('"'))
+        except ValueError:
+            raise PreconditionFailed("Malformed If-Match header") from None
+        x = service.update_request(db, ctx, request_id, body, version)
+        db.commit()
+        response.headers["ETag"] = f'"{x.version}"'
+        return req_out(db, x)
+
+    @r.post("/requests/{request_id}/submit", response_model=RequestOut)
+    def submit(request_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        x = service.submit(db, ctx, request_id)
+        db.commit()
+        return req_out(db, x)
+
+    @r.post("/requests/{request_id}/approve", response_model=RequestOut)
+    def approve(request_id: uuid.UUID, ctx: Ctx, db: DbSession, body: DecisionIn | None = None):
+        x = service.approve(db, ctx, request_id, body.comment if body else None)
+        db.commit()
+        return req_out(db, x)
+
+    @r.post("/requests/{request_id}/reject", response_model=RequestOut)
+    def reject(request_id: uuid.UUID, body: RejectIn, ctx: Ctx, db: DbSession):
+        x = service.reject(db, ctx, request_id, body.comment)
+        db.commit()
+        return req_out(db, x)
+
+    @r.post("/requests/{request_id}/revise", response_model=RequestOut)
+    def revise(request_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        x = service.revise(db, ctx, request_id)
+        db.commit()
+        return req_out(db, x)
+
+    @r.post("/requests/{request_id}/cancel", response_model=RequestOut)
+    def cancel(request_id: uuid.UUID, ctx: Ctx, db: DbSession, body: DecisionIn | None = None):
+        x = service.cancel(db, ctx, request_id, body.comment if body else None)
+        db.commit()
+        return req_out(db, x)
+
+    @r.post("/requests/{request_id}/complete", response_model=RequestOut)
+    def complete(request_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        x = service.complete(db, ctx, request_id)
+        db.commit()
+        return req_out(db, x)
+
+    @r.get("/requests/{request_id}/expenses", response_model=list[ExpenseRecordOut])
+    def list_expenses(request_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return service.expense_records(db, service.get_visible(db, ctx, request_id))
+
+    @r.post("/requests/{request_id}/expenses", status_code=201,
+            response_model=ExpenseRecordOut)
+    def record_expense(request_id: uuid.UUID, body: ExpenseRecordIn, ctx: Ctx, db: DbSession,
+                       idempotency_key: Annotated[str | None, Header()] = None):
+        code, payload, replayed = run_idempotent(
+            db, ctx, f"finance.expenses.{request_id}", idempotency_key,
+            body.model_dump(mode="json"),
+            lambda: ExpenseRecordOut.model_validate(
+                service.record_expense(db, ctx, request_id, body)))
+        return JSONResponse(payload, status_code=code,
+                            headers={"Idempotent-Replayed": "true"} if replayed else None)
+
+    # ---------------------------------------------------------- reports
+
+    @r.get("/reports/summary", response_model=list[SummaryRow])
+    def report_summary(ctx: Ctx, db: DbSession,
+                       group_by: Literal["category", "department", "status", "event"],
+                       starts: Annotated[date | None, Query(alias="from")] = None,
+                       ends: Annotated[date | None, Query(alias="to")] = None):
+        return service.summary(db, ctx, group_by=group_by, starts=starts, ends=ends)
+
+    @r.get("/reports/budgets", response_model=list[BudgetUtilizationOut])
+    def report_budgets(ctx: Ctx, db: DbSession, on: date | None = None):
+        ctx.require(Perm.FINANCE_VIEW_REPORTS)
+        from sqlalchemy import select
+
+        from app.modules.finance.models import Budget
+
+        stmt = select(Budget).where(Budget.organization_id == ctx.org_id)
+        if on:
+            stmt = stmt.where(Budget.period_start <= on, Budget.period_end > on)
+        out = []
+        for b in db.scalars(stmt.order_by(Budget.period_start, Budget.name)):
+            u = service.budget_usage(db, b)
+            out.append(BudgetUtilizationOut(
+                **BudgetOut.model_validate(b).model_dump(), **u,
+                remaining_minor=b.limit_minor - u["used_minor"],
+                utilization_percent=round(100 * u["used_minor"] / b.limit_minor, 2)))
+        return out
+
+    @r.get("/reports/approvals", response_model=ApprovalStats)
+    def report_approvals(ctx: Ctx, db: DbSession,
+                         starts: Annotated[date | None, Query(alias="from")] = None,
+                         ends: Annotated[date | None, Query(alias="to")] = None):
+        return service.approval_stats(db, ctx, starts, ends)
+
+    return r

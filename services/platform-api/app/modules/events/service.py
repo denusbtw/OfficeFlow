@@ -9,7 +9,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.core import audit, domain_events, modules
+from app.core import audit, domain_events, modules, outbox
 from app.core.context import TenantContext
 from app.core.errors import (
     Conflict,
@@ -35,6 +35,8 @@ from app.modules.events.state import EDITABLE, INVITABLE, PUBLIC, TRANSITIONS, S
 
 MODULE_ID = "events"
 EVENT_CANCELLED = "events.event_cancelled"
+OUTBOX_PUBLISHED = "events.event_published"
+OUTBOX_CANCELLED = "events.event_cancelled"
 
 
 def _audit(db, ctx: TenantContext, action: str, entity_id, data=None):
@@ -293,6 +295,11 @@ def transition(db, ctx, event_id, action: str, reason: str | None = None) -> Eve
         ev.approved_by_user_id = None
     db.flush()
     _audit(db, ctx, f"event.{action}", ev.id, {"from": before, "to": to, "reason": reason})
+    if to in (S.SCHEDULED, S.CANCELLED):
+        outbox.emit(db, organization_id=ctx.org_id,
+                    event_type=OUTBOX_PUBLISHED if to == S.SCHEDULED else OUTBOX_CANCELLED,
+                    payload={"event_id": str(ev.id), "reason": reason},
+                    correlation_id=ctx.correlation_id)
     if to == S.CANCELLED:
         domain_events.publish(db, EVENT_CANCELLED, {
             "organization_id": ctx.org_id, "event_id": ev.id, "actor_user_id": ctx.user_id,

@@ -1,10 +1,13 @@
 # Implementation status
 
-Last verified: 2026-12-08. Verification = `make test` (65 passed), `make lint`
-(clean), `alembic upgrade → downgrade → upgrade` and `alembic check` (no drift),
-Docker image built and smoke-tested (migrate, `/readyz`, signup → login → create
-organization → list templates). The full compose stack was validated with
-`docker compose config` only; it has not been brought up end to end here.
+Last verified: 2026-12-09 (slice 2). Verification = `make test` (93 passed),
+`make lint` (clean), `alembic upgrade → downgrade 0001 → upgrade` and
+`alembic check` (no drift). Docker image built; API and outbox worker ran as
+separate containers against PostgreSQL 16: signup → organization → invitation →
+expense request → submit → worker delivers "Approval needed" → approve → worker
+delivers "Request approved", both deliveries DELIVERED. The compose file itself
+was validated with `docker compose config` only (image pulls from ghcr are
+blocked in the build environment).
 
 Legend: **Implemented** = code + automated tests. **Partial** = works, with the
 stated gaps. **Not implemented** = nothing in the code.
@@ -18,7 +21,7 @@ stated gaps. **Not implemented** = nothing in the code.
 | Memberships, invitations | Partial | Token is returned to the inviter once; **no email delivery**. Invitation is bound to the invited email. |
 | Roles and scoped assignments | Implemented | Static role catalog in code; department-scoped `department_manager`. Privilege-escalation and last-admin guards. |
 | Platform Operator role | Not implemented | `is_platform_operator` column exists and grants nothing. |
-| Finance Approver role | Not implemented | Arrives with the Finance module. |
+| Finance Approver role | Implemented | `finance.approve`, `finance.view_reports`, `finance.manage_policies`. |
 | Session auth (cookie, CSRF, idle and absolute expiry, logout, logout-all) | Implemented | |
 | Password hashing | Implemented | Argon2id (argon2-cffi defaults), rehash on login. |
 | Login abuse protection | Partial | Per-account lockout after 5 failures for 15 min. No per-IP rate limit; lockout can be abused to lock a victim out. |
@@ -27,7 +30,10 @@ stated gaps. **Not implemented** = nothing in the code.
 | Module registry, per-org enable/settings, API enforcement, dependency checks | Implemented | Contract test registers a demo module. |
 | Audit log | Implemented | Same transaction as the change; `GET /audit-events` for admins. |
 | Idempotency keys | Implemented | `POST /events`, `POST /bookings`. |
-| Transactional outbox / external delivery | Not implemented | In-process domain events only (see ADR-0005). |
+| Transactional outbox | Implemented | Per-consumer deliveries, backoff, DEAD state, replay API, parallel workers (SKIP LOCKED). ADR-0006. |
+| In-app notifications | Implemented | First outbox consumer; idempotent; tenant-filtered recipients. |
+| Email / Telegram / webhook delivery | Not implemented | No external consumer exists yet. |
+| Outbox retention / cleanup | Not implemented | Delivered rows accumulate. |
 | PostgreSQL Row-Level Security | Not implemented | Tenant isolation = app filters + composite FKs. |
 | Rate limiting (general) | Not implemented | Only login lockout and a Content-Length cap. |
 
@@ -47,8 +53,10 @@ stated gaps. **Not implemented** = nothing in the code.
 | Automatic ACTIVE/COMPLETED by time | Not implemented | Transitions are manual; no scheduler yet. |
 | Recurring events, multi-session agenda | Not implemented | |
 | Attendance (actual presence) | Not implemented | RSVP is kept separate so it can be added. |
-| Reminders, notifications, calendar publication | Not implemented | |
-| Food and finance capabilities | Flag only | Stored on the event; no behaviour until those modules exist. |
+| Notifications on publish/cancel | Implemented | In-app, to invited/accepted/tentative participants. |
+| Reminders, calendar publication | Not implemented | Need a scheduler. |
+| Finance capability | Implemented | Expense requests can link to events with the `finance` capability; event cancellation cancels open requests. |
+| Food capability | Flag only | Food module not implemented. |
 
 ## Booking module
 
@@ -64,9 +72,29 @@ stated gaps. **Not implemented** = nothing in the code.
 | Operating hours, recurring bookings | Not implemented | |
 | External calendar mode, Google Calendar, mock calendar | Not implemented | Statuses for external confirmation are deliberately absent until the adapter exists. |
 
+## Finance module
+
+| Area | Status | Notes |
+|---|---|---|
+| Categories | Implemented | Archive instead of delete. |
+| Expense requests (purchase, reimbursement) | Implemented | Integer minor units + ISO currency; ETag/If-Match; Idempotency-Key. |
+| Approval policies: thresholds, category, department, priority | Implemented | Fallback: single `org_admin` step. ADR-0007. |
+| Multi-stage approval with department scope | Implemented | Steps snapshotted per round. |
+| Reject → revise → resubmit, history | Implemented | |
+| Cancellation | Implemented | Not after expenses are recorded. |
+| Self-approval ban, distinct approvers | Implemented | Configurable per organization. |
+| Delegation | Implemented | Time-boxed, revocable, recorded as `on_behalf_of`. |
+| Budgets with limits | Implemented | Enforced at final approval under row lock; concurrency-tested. |
+| Expense records, overspend guard, duplicate guard | Implemented | `external_ref` unique per tenant. |
+| Reports: by category / department / status / event, budget utilization, approval stats | Implemented | Per currency. Period filter on `expected_on`. |
+| Estimated vs actual report | Partial | Summary has estimated/approved/actual columns; no variance view. |
+| Food-order expenses | Not implemented | Food module missing. |
+| Attachments (receipts) | Not implemented | Needs file storage and upload security. |
+| Currency conversion | Not implemented | By design; no rates source. |
+
 ## Not started
 
-Food Orders, Finance & Approvals, AI agent service and RAG, n8n automation,
+Food Orders, AI agent service and RAG, n8n automation,
 Telegram bot and Mini App, React frontend, Kubernetes/Helm, CI pipeline,
 observability.
 

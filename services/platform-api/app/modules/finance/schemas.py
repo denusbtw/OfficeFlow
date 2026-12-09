@@ -1,0 +1,255 @@
+import uuid
+from datetime import date, datetime
+from enum import StrEnum
+
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
+
+from app.core.permissions import Role
+from app.core.schemas import Currency, Out, Strict
+
+# Upper bound keeps sums far below BIGINT overflow.
+MinorAmount = Field(gt=0, le=10**13)
+
+
+class FinanceSettings(BaseModel):
+    model_config = {"extra": "forbid"}
+    allow_self_approval: bool = False
+    distinct_approvers: bool = True
+    enforce_budgets: bool = True
+    overspend_tolerance_percent: int = Field(0, ge=0, le=100)
+
+
+class StepScope(StrEnum):
+    ORGANIZATION = "ORGANIZATION"
+    REQUEST_DEPARTMENT = "REQUEST_DEPARTMENT"
+
+
+class RequestKind(StrEnum):
+    PURCHASE = "PURCHASE"
+    REIMBURSEMENT = "REIMBURSEMENT"
+
+
+# ------------------------------------------------------------------ configuration
+
+
+class CategoryCreate(Strict):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class CategoryUpdate(Strict):
+    name: str | None = Field(None, min_length=1, max_length=120)
+    archived: bool | None = None
+
+
+class CategoryOut(Out):
+    id: uuid.UUID
+    name: str
+    archived: bool
+
+
+class PolicyStepIn(Strict):
+    role: Role
+    scope: StepScope = StepScope.ORGANIZATION
+
+
+class PolicyCreate(Strict):
+    name: str = Field(min_length=1, max_length=200)
+    priority: int = Field(ge=0, le=10_000)
+    currency: Currency
+    min_amount_minor: int = Field(0, ge=0, le=10**13)
+    max_amount_minor: int | None = Field(None, gt=0, le=10**13)
+    category_id: uuid.UUID | None = None
+    department_id: uuid.UUID | None = None
+    steps: list[PolicyStepIn] = Field(min_length=1, max_length=5)
+
+    @model_validator(mode="after")
+    def _band(self):
+        if self.max_amount_minor is not None and self.max_amount_minor <= self.min_amount_minor:
+            raise ValueError("max_amount_minor must be greater than min_amount_minor")
+        return self
+
+
+class PolicyUpdate(Strict):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    active: bool | None = None
+
+
+class PolicyStepOut(BaseModel):
+    position: int
+    role: str
+    scope: str
+
+
+class PolicyOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    priority: int
+    currency: str
+    min_amount_minor: int
+    max_amount_minor: int | None
+    category_id: uuid.UUID | None
+    department_id: uuid.UUID | None
+    active: bool
+    version: int
+    steps: list[PolicyStepOut]
+
+
+class BudgetCreate(Strict):
+    name: str = Field(min_length=1, max_length=200)
+    department_id: uuid.UUID | None = None
+    category_id: uuid.UUID | None = None
+    currency: Currency
+    period_start: date
+    period_end: date
+    limit_minor: int = MinorAmount
+
+    @model_validator(mode="after")
+    def _period(self):
+        if self.period_end <= self.period_start:
+            raise ValueError("period_end must be after period_start")
+        return self
+
+
+class BudgetOut(Out):
+    id: uuid.UUID
+    name: str
+    department_id: uuid.UUID | None
+    category_id: uuid.UUID | None
+    currency: str
+    period_start: date
+    period_end: date
+    limit_minor: int
+
+
+class BudgetUtilizationOut(BudgetOut):
+    committed_minor: int  # approved, not yet completed
+    actual_minor: int  # recorded spending of completed and approved requests
+    used_minor: int  # committed (approved amount) for open requests + actual for completed
+    remaining_minor: int
+    utilization_percent: float
+
+
+class DelegationCreate(Strict):
+    delegate_user_id: uuid.UUID
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def _period(self):
+        if self.ends_at <= self.starts_at:
+            raise ValueError("ends_at must be after starts_at")
+        return self
+
+
+class DelegationOut(Out):
+    id: uuid.UUID
+    delegator_user_id: uuid.UUID
+    delegate_user_id: uuid.UUID
+    starts_at: datetime
+    ends_at: datetime
+    revoked_at: datetime | None
+
+
+# ------------------------------------------------------------------ requests
+
+
+class RequestCreate(Strict):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field("", max_length=10_000)
+    kind: RequestKind = RequestKind.PURCHASE
+    category_id: uuid.UUID
+    department_id: uuid.UUID | None = None
+    event_id: uuid.UUID | None = None
+    currency: Currency | None = None  # defaults to the organization currency
+    estimated_amount_minor: int = MinorAmount
+    expected_on: date
+
+
+class RequestUpdate(Strict):
+    title: str | None = Field(None, min_length=1, max_length=200)
+    description: str | None = Field(None, max_length=10_000)
+    category_id: uuid.UUID | None = None
+    estimated_amount_minor: int | None = Field(None, gt=0, le=10**13)
+    expected_on: date | None = None
+
+
+class DecisionIn(Strict):
+    comment: str | None = Field(None, max_length=500)
+
+
+class RejectIn(Strict):
+    comment: str = Field(min_length=1, max_length=500)
+
+
+class StepOut(Out):
+    id: uuid.UUID
+    round: int
+    position: int
+    role: str
+    scope: str
+    status: str
+    decided_by_user_id: uuid.UUID | None
+    on_behalf_of_user_id: uuid.UUID | None
+    comment: str | None
+    decided_at: datetime | None
+
+
+class ExpenseRecordIn(Strict):
+    amount_minor: int = MinorAmount
+    currency: Currency
+    incurred_on: date
+    note: str = Field("", max_length=500)
+    external_ref: str | None = Field(None, min_length=1, max_length=120)
+
+
+class ExpenseRecordOut(Out):
+    id: uuid.UUID
+    amount_minor: int
+    currency: str
+    incurred_on: date
+    note: str
+    external_ref: str | None
+    recorded_by_user_id: uuid.UUID
+    created_at: datetime
+
+
+class RequestOut(Out):
+    id: uuid.UUID
+    requester_user_id: uuid.UUID
+    department_id: uuid.UUID | None
+    category_id: uuid.UUID
+    event_id: uuid.UUID | None
+    kind: str
+    title: str
+    description: str
+    currency: str
+    estimated_amount_minor: int
+    approved_amount_minor: int | None
+    actual_amount_minor: int
+    expected_on: date
+    status: str
+    status_reason: str | None
+    policy_id: uuid.UUID | None
+    approval_round: int
+    submitted_at: datetime | None
+    decided_at: datetime | None
+    version: int
+    created_at: datetime
+    steps: list[StepOut] = []
+
+
+class SummaryRow(BaseModel):
+    key: str | None
+    currency: str
+    requests: int
+    estimated_minor: int
+    approved_minor: int
+    actual_minor: int
+
+
+class ApprovalStats(BaseModel):
+    pending: int
+    approved: int
+    rejected: int
+    cancelled: int
+    avg_hours_to_decision: float | None
