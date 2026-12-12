@@ -1,12 +1,14 @@
 API := services/platform-api
 AI := services/ai-agent
+WEB := apps/web
 COMPOSE := docker compose -f infrastructure/compose/docker-compose.yml
 
-.PHONY: install test test-n8n e2e-n8n test-ai eval-ai e2e-ai lint migrate run up down
+.PHONY: install test test-n8n e2e-n8n test-ai eval-ai e2e-ai test-web build-web run-web lint migrate run up down
 
 install:
 	cd $(API) && uv sync
 	cd $(AI) && uv sync
+	cd $(WEB) && npm ci
 
 # Needs a PostgreSQL 14+ superuser URL; the suite creates and drops `officeflow_test`.
 test:
@@ -32,9 +34,20 @@ eval-ai:
 e2e-ai:
 	cd $(AI) && uv run python scripts/e2e_platform.py
 
+# Web app: unit/component tests, typecheck + production build, dev server.
+test-web:
+	cd $(WEB) && npm test
+
+build-web:
+	cd $(WEB) && npm run build
+
+run-web:
+	cd $(WEB) && npm run dev
+
 lint:
 	cd $(API) && uv run ruff check .
 	cd $(AI) && uv run ruff check app tests migrations scripts
+	cd $(WEB) && npm run typecheck
 
 migrate:
 	cd $(API) && uv run alembic upgrade head

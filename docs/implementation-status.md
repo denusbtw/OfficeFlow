@@ -1,11 +1,36 @@
 # Implementation status
 
-Last verified: 2026-12-12 (slice 13). Platform: `make test` (215 passed),
-`make lint` (clean), migrations unchanged (0001–0012). AI service
-(`services/ai-agent`, ADR-0017): `make test-ai` (34 passed, PostgreSQL 16 +
-pgvector 1.0 in Docker), eval suite (9 knowledge + 10 agent cases, all passed
-**with the deterministic test implementation**, not a model), AI migration 0001
-upgrade → downgrade → upgrade and `alembic check` clean.
+Last verified: 2026-12-12 (slice 14). Web app (`apps/web`, ADR-0018):
+`npm run typecheck` (clean), `npm test` (35 passed: navigation by permissions and
+modules, sign-in and session expiry, role dashboards, event lifecycle rules,
+builder steps/validation/creation, If-Match on edit, booking 409 conflict, food
+order PUT, finance approval and requester guard, AI confirmation with proposal
+hash and expired-proposal message, AI unavailable and test-mode states,
+notifications, Mini App sign-in states), `npm run build` (app + Mini App
+entries), `npm audit` (0 vulnerabilities). Platform and AI service code unchanged
+in this slice, so their slice-13 results below still apply.
+
+**Slice 14 live runs** (`apps/web/scripts/live-smoke.mjs`, Chrome via Playwright),
+twice, against the real platform API and AI service as local uvicorn processes on
+fresh PostgreSQL databases (AI with the deterministic test model):
+(1) Vite dev server with its proxy, (2) the production image (`apps/web/Dockerfile`,
+nginx, CSP on) with the upstreams mapped to the local processes. Steps: signup →
+organization setup → navigation shows all sections for the owner → dashboard →
+department added → room added → room booked and listed in "My bookings" → event
+created through the builder and shown as Scheduled → finance page → AI page shows
+the test-mode label, a conversation answers (abstains: no documents) through the
+proxy with the session cookie → integration status → activity → account → sign out
+→ Mini App outside Telegram explains itself. No console errors, no CSP violations.
+Three defects found by the live run and fixed: the dashboard showed "No integration
+permissions" while queries were still loading; creating an AI conversation failed
+silently when the AI database was missing (now a toast); `/platform/jobs` is for
+platform operators only, which the Integrations tab now says.
+
+**Not verified in slice 14:** the Mini App inside a real Telegram client (needs a
+bot token and a public HTTPS URL; covered by unit tests and the platform's
+initData tests), the `web` service in a full `docker compose up` (the image was run
+on its own), screen-reader testing, the Ukrainian translation beyond navigation
+and common strings.
 
 **Slice 13 end-to-end runs** (`services/ai-agent/scripts/e2e_platform.py`), twice:
 (1) both services as local uvicorn processes on real PostgreSQL databases,
@@ -197,7 +222,7 @@ stated gaps. **Not implemented** = nothing in the code.
 | Direct notifications | Implemented | Same recipients as in-app notifications; members only; opt-out. |
 | Group announcements | Implemented | Admin-approved chats, group-safe renderers only (org-wide events). |
 | Sender | Implemented | Queue with retry, 429 `retry_after`, blocked bot detection; mock mode. |
-| Mini App frontend | Not implemented | Planned with the web frontend (slice 14). |
+| Mini App frontend | Implemented | `apps/web/mini.html`: initData sign-in, events + RSVP, food orders, my bookings, assistant. Not run inside Telegram. |
 | Live Telegram run | Not done | Needs a bot token and a public HTTPS endpoint. |
 
 ## Automation and e-mail (ADR-0016)
@@ -213,10 +238,28 @@ stated gaps. **Not implemented** = nothing in the code.
 | Invitation e-mails | Implemented | Body encrypted at rest, wiped after send. |
 | Multi-organization n8n | Not implemented | One organization per workflow set. |
 
+## Web frontend (ADR-0018)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Sign-in, signup, session expiry, organization setup, invitation code | Implemented | Cookie session + CSRF; 401 anywhere shows the expired screen. |
+| Permission- and module-aware navigation | Implemented | From `my-access` and `modules`; server still enforces. |
+| Role dashboards | Implemented | Employee, HR/organizer, office manager, finance, admin sections from real data only. |
+| Events: list, builder, detail, lifecycle, RSVP, invitations, edit | Implemented | Builder steps follow template capabilities and modules; edits use If-Match. |
+| Resources: availability, booking, conflict feedback, my bookings, reschedule/cancel, catalog | Implemented | 409 `booking_conflict` has its own message. |
+| Food: sessions, menu, my order, shared items, organizer summary and group actions | Implemented | CSV export not linked (needs the org header; download via API). |
+| Finance: my requests, approval inbox, all requests, budgets, detail with approval chain, record expense | Implemented | Policies/categories/delegations admin screens not built (API only). |
+| AI assistant: chat, citations, proposal review/confirm/reject, tool activity, knowledge upload | Implemented | Test-model label; unavailable state. |
+| Administration: organization, departments, members/roles, invitations, modules, audit | Implemented | No invitation list (no API for it). |
+| Integration status: webhooks + deliveries, API tokens, calendars + sync issues, Telegram groups, outbox, jobs | Implemented | Secrets shown once. Jobs need a platform operator. |
+| Account: profile, language, Telegram linking | Implemented | |
+| i18n | Partial | English complete; Ukrainian for navigation and common strings, English fallback. |
+| Image | Implemented | nginx, unprivileged, CSP; compose service `web` on 127.0.0.1:5173. |
+
 ## Not started
 
-AI agent service and RAG, React frontend and Mini App UI,
-Kubernetes/Helm, CI pipeline, observability.
+Kubernetes/Helm, CI pipeline, observability, synthetic demo company,
+browser E2E scenarios.
 
 ## Known limitations and debt
 

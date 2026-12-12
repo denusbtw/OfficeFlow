@@ -1,0 +1,283 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
+import { get } from "../api/client";
+import type {
+  Booking, BudgetUtilization, EventT, FinanceRequest, FoodSession, Job, Notification, OutboxDelivery,
+  Page, ParticipantsPage, Resource, Subscription, SummaryRow, SyncIssue,
+} from "../api/types";
+import { useSession } from "../app/session";
+import { useI18n } from "../i18n";
+import { DateTime, Money, TimeRange } from "../ui/format";
+import { Badge, Card, Empty, Loading, PageHeader, Query, Stat } from "../ui/ui";
+
+const now = () => new Date().toISOString();
+const inDays = (d: number) => new Date(Date.now() + d * 86400000).toISOString();
+
+function UpcomingEvents() {
+  const { t } = useI18n();
+  const q = useQuery({
+    queryKey: ["events", "upcoming"],
+    queryFn: () => get<Page<EventT>>("events", { from: now(), limit: 5 }),
+  });
+  return (
+    <Card title={t("dash.upcoming")} actions={<Link to="/events">All</Link>}>
+      <Query q={q} empty={(d) => d.items.length === 0}>
+        {(d) => (
+          <ul className="list">
+            {d.items.map((e) => (
+              <li key={e.id} className="row between">
+                <span><Link to={`/events/${e.id}`}>{e.title}</Link><br /><span className="muted small"><TimeRange start={e.starts_at} end={e.ends_at} /></span></span>
+                <Badge value={e.status} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Query>
+    </Card>
+  );
+}
+
+function Notifications({ title, filter }: { title: string; filter?: (n: Notification) => boolean }) {
+  const q = useQuery({
+    queryKey: ["notifications", "unread"],
+    queryFn: () => get<Page<Notification>>("notifications", { unread_only: true, limit: 20 }),
+  });
+  return (
+    <Card title={title} actions={<Link to="/activity">Open</Link>}>
+      <Query q={q}>
+        {(d) => {
+          const items = filter ? d.items.filter(filter) : d.items;
+          return items.length === 0 ? <Empty /> : (
+            <ul className="list">
+              {items.slice(0, 5).map((n) => (
+                <li key={n.id}><strong>{n.title}</strong><br /><span className="muted small">{n.body}</span></li>
+              ))}
+            </ul>
+          );
+        }}
+      </Query>
+    </Card>
+  );
+}
+
+function OpenFood() {
+  const { t } = useI18n();
+  const q = useQuery({ queryKey: ["food", "sessions", "OPEN"], queryFn: () => get<FoodSession[]>("food/sessions", { status: "OPEN" }) });
+  return (
+    <Card title={t("dash.food")} actions={<Link to="/food">All</Link>}>
+      <Query q={q} empty={(d) => d.length === 0}>
+        {(d) => (
+          <ul className="list">
+            {d.slice(0, 5).map((s) => (
+              <li key={s.id}><Link to={`/food/${s.id}`}>{s.title}</Link><br />
+                <span className="muted small">{t("food.deadline")} <DateTime iso={s.deadline_at} /></span></li>
+            ))}
+          </ul>
+        )}
+      </Query>
+    </Card>
+  );
+}
+
+function MyBookings() {
+  const { t } = useI18n();
+  const q = useQuery({ queryKey: ["bookings", "mine", "upcoming"], queryFn: () => get<Page<Booking>>("bookings", { mine: true, from: now(), limit: 5 }) });
+  const rq = useQuery({ queryKey: ["resources"], queryFn: () => get<Resource[]>("resources") });
+  const name = (id: string) => rq.data?.find((r) => r.id === id)?.name ?? "…";
+  return (
+    <Card title={t("dash.bookings")} actions={<Link to="/resources">Book</Link>}>
+      <Query q={q} empty={(d) => d.items.length === 0}>
+        {(d) => (
+          <ul className="list">
+            {d.items.map((b) => (
+              <li key={b.id} className="row between"><span>{name(b.resource_id)}<br /><span className="muted small"><TimeRange start={b.starts_at} end={b.ends_at} /></span></span><Badge value={b.status} /></li>
+            ))}
+          </ul>
+        )}
+      </Query>
+    </Card>
+  );
+}
+
+function PendingEvents() {
+  const { t } = useI18n();
+  const q = useQuery({ queryKey: ["events", "PENDING_APPROVAL"], queryFn: () => get<Page<EventT>>("events", { status: "PENDING_APPROVAL", limit: 10 }) });
+  return (
+    <Card title={t("dash.pendingEvents")}>
+      <Query q={q} empty={(d) => d.items.length === 0}>
+        {(d) => (
+          <ul className="list">{d.items.map((e) => <li key={e.id}><Link to={`/events/${e.id}`}>{e.title}</Link> <span className="muted small"><DateTime iso={e.starts_at} /></span></li>)}</ul>
+        )}
+      </Query>
+    </Card>
+  );
+}
+
+function AttendanceSummaries() {
+  const { t } = useI18n();
+  const q = useQuery({
+    queryKey: ["events", "attendance-summary"],
+    queryFn: async () => {
+      const evs = await get<Page<EventT>>("events", { status: "SCHEDULED", from: now(), limit: 5 });
+      return Promise.all(evs.items.map(async (e) => ({
+        e, s: (await get<ParticipantsPage>(`events/${e.id}/participants`, { limit: 1 })).summary as Record<string, number>,
+      })));
+    },
+  });
+  return (
+    <Card title={t("dash.attendance")}>
+      <Query q={q} empty={(d) => d.length === 0}>
+        {(d) => (
+          <table><thead><tr><th>Event</th><th>Accepted</th><th>Declined</th><th>No answer</th></tr></thead>
+            <tbody>{d.map(({ e, s }) => (
+              <tr key={e.id}><td><Link to={`/events/${e.id}`}>{e.title}</Link></td>
+                <td className="num">{s.ACCEPTED ?? 0}</td><td className="num">{s.DECLINED ?? 0}</td>
+                <td className="num">{(s.INVITED ?? 0) + (s.TENTATIVE ?? 0)}</td></tr>
+            ))}</tbody></table>
+        )}
+      </Query>
+    </Card>
+  );
+}
+
+function ResourceUse() {
+  const { t } = useI18n();
+  const q = useQuery({
+    queryKey: ["bookings", "week"],
+    queryFn: async () => {
+      const [res, bk] = await Promise.all([
+        get<Resource[]>("resources"),
+        get<Page<Booking>>("bookings", { from: now(), to: inDays(7), status: "CONFIRMED", limit: 200 }),
+      ]);
+      return res.map((r) => ({
+        r,
+        hours: bk.items.filter((b) => b.resource_id === r.id)
+          .reduce((h, b) => h + (new Date(b.ends_at).getTime() - new Date(b.starts_at).getTime()) / 3600000, 0),
+        count: bk.items.filter((b) => b.resource_id === r.id).length,
+      }));
+    },
+  });
+  return (
+    <Card title={t("dash.resources")} actions={<Link to="/resources">Resources</Link>}>
+      <Query q={q} empty={(d) => d.length === 0}>
+        {(d) => (
+          <table><thead><tr><th>Resource</th><th>Bookings</th><th>Hours booked</th></tr></thead>
+            <tbody>{d.map((x) => <tr key={x.r.id}><td>{x.r.name}</td><td className="num">{x.count}</td><td className="num">{x.hours.toFixed(1)}</td></tr>)}</tbody></table>
+        )}
+      </Query>
+    </Card>
+  );
+}
+
+function Approvals() {
+  const { t } = useI18n();
+  const q = useQuery({ queryKey: ["finance", "inbox"], queryFn: () => get<Page<FinanceRequest>>("finance/requests", { awaiting_my_approval: true, limit: 10 }) });
+  return (
+    <Card title={t("dash.approvals")} actions={<Link to="/finance?tab=inbox">Inbox</Link>}>
+      <Query q={q} empty={(d) => d.items.length === 0}>
+        {(d) => (
+          <ul className="list">{d.items.map((r) => (
+            <li key={r.id} className="row between"><Link to={`/finance/requests/${r.id}`}>{r.title}</Link><Money minor={r.estimated_amount_minor} currency={r.currency} /></li>
+          ))}</ul>
+        )}
+      </Query>
+    </Card>
+  );
+}
+
+export function BudgetBars() {
+  const { t } = useI18n();
+  const q = useQuery({ queryKey: ["finance", "budgets"], queryFn: () => get<BudgetUtilization[]>("finance/reports/budgets") });
+  return (
+    <Card title={t("dash.budgets")}>
+      <Query q={q} empty={(d) => d.length === 0}>
+        {(d) => (
+          <ul className="list">{d.map((b) => (
+            <li key={b.id}>
+              <div className="row between"><span>{b.name}</span><span className="small"><Money minor={b.used_minor} currency={b.currency} /> / <Money minor={b.limit_minor} currency={b.currency} /></span></div>
+              <div className={`bar ${b.utilization_percent > 100 ? "over" : ""}`} role="meter" aria-valuemin={0} aria-valuemax={100}
+                aria-valuenow={Math.round(b.utilization_percent)} aria-label={`${b.name} utilization`}>
+                <span style={{ width: `${Math.min(100, b.utilization_percent)}%` }} />
+              </div>
+            </li>
+          ))}</ul>
+        )}
+      </Query>
+    </Card>
+  );
+}
+
+function SpendSummary() {
+  const { t } = useI18n();
+  const q = useQuery({ queryKey: ["finance", "summary"], queryFn: () => get<SummaryRow[]>("finance/reports/summary", { group_by: "status" }) });
+  return (
+    <Card title={t("dash.spend")}>
+      <Query q={q} empty={(d) => d.length === 0}>
+        {(d) => (
+          <table><thead><tr><th>Status</th><th>Requests</th><th>Estimated</th><th>Approved</th><th>Actual</th></tr></thead>
+            <tbody>{d.map((r) => (
+              <tr key={`${r.key}-${r.currency}`}><td>{r.key ? <Badge value={r.key} /> : "—"}</td><td className="num">{r.requests}</td>
+                <td><Money minor={r.estimated_minor} currency={r.currency} /></td><td><Money minor={r.approved_minor} currency={r.currency} /></td>
+                <td><Money minor={r.actual_minor} currency={r.currency} /></td></tr>
+            ))}</tbody></table>
+        )}
+      </Query>
+    </Card>
+  );
+}
+
+function AdminHealth() {
+  const { t } = useI18n();
+  const s = useSession();
+  const hooks = useQuery({ queryKey: ["webhooks"], queryFn: () => get<Subscription[]>("webhooks"), enabled: s.can("integrations.manage_webhooks") });
+  const dead = useQuery({ queryKey: ["outbox", "DEAD"], queryFn: () => get<Page<OutboxDelivery>>("outbox/deliveries", { status: "DEAD", limit: 1 }), enabled: s.can("outbox.operate") });
+  const issues = useQuery({ queryKey: ["calendar", "issues", "OPEN"], queryFn: () => get<Page<SyncIssue>>("calendar-sync-issues", { status: "OPEN", limit: 1 }), enabled: s.can("integrations.manage_calendars") });
+  const jobs = useQuery({ queryKey: ["jobs"], queryFn: () => get<Job[]>("platform/jobs"), enabled: s.can("outbox.operate") });
+  return (
+    <>
+      <Card title={t("dash.modules")} actions={<Link to="/admin">Configure</Link>}>
+        <ul className="list">{s.modules.map((m) => <li key={m.id} className="row between"><span>{m.id}</span><Badge value={m.enabled ? "ACTIVE" : "INACTIVE"} /></li>)}</ul>
+      </Card>
+      <Card title={t("dash.integrations")} actions={<Link to="/integrations">Details</Link>}>
+        <div className="stats">
+          {hooks.data ? <Stat label="Active webhooks" value={hooks.data.filter((h) => h.active).length} /> : null}
+          {dead.data ? <Stat label="Dead outbox deliveries" value={dead.data.total} /> : null}
+          {issues.data ? <Stat label="Open calendar sync issues" value={issues.data.total} /> : null}
+          {jobs.data ? <Stat label="Failing background jobs" value={jobs.data.filter((j) => j.last_status === "FAILED").length} /> : null}
+        </div>
+        {[hooks, dead, issues, jobs].some((q) => q.isFetching) ? <Loading /> : null}
+        {!["integrations.manage_webhooks", "outbox.operate", "integrations.manage_calendars"].some(s.can)
+          ? <Empty>No integration permissions.</Empty> : null}
+      </Card>
+    </>
+  );
+}
+
+export function Dashboard() {
+  const { t } = useI18n();
+  const s = useSession();
+  const events = s.moduleOn("events");
+  const hr = events && (s.can("events.approve") || s.can("events.view_organization"));
+  const office = s.moduleOn("booking") && s.can("bookings.manage_resources");
+  const finance = s.moduleOn("finance") && (s.can("finance.approve") || s.can("finance.view_reports"));
+  const admin = s.can("organization.manage") || s.can("modules.configure");
+  return (
+    <>
+      <PageHeader title={t("dash.title")}><p className="muted">{s.organization?.name}</p></PageHeader>
+      <div className="grid">
+        {events ? <UpcomingEvents /> : null}
+        {events ? <Notifications title={t("dash.invitations")} filter={(n) => n.kind.startsWith("events.")} /> : null}
+        {s.moduleOn("food") ? <OpenFood /> : null}
+        {s.moduleOn("booking") ? <MyBookings /> : null}
+        <Notifications title={t("dash.notifications")} />
+        {hr ? <PendingEvents /> : null}
+        {hr ? <AttendanceSummaries /> : null}
+        {office ? <ResourceUse /> : null}
+        {finance && s.can("finance.approve") ? <Approvals /> : null}
+        {finance && s.can("finance.view_reports") ? <BudgetBars /> : null}
+        {finance && s.can("finance.view_reports") ? <SpendSummary /> : null}
+        {admin ? <AdminHealth /> : null}
+      </div>
+    </>
+  );
+}

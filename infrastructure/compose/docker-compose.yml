@@ -139,6 +139,19 @@ services:
       timeout: 3s
       retries: 10
 
+  # Web app + Telegram Mini App (ADR-0018): static bundle behind nginx, which also proxies
+  # /api/v1 to the platform and /api/v1/ai, /api/v1/knowledge to the AI service (one origin,
+  # so the HttpOnly session cookie and CSRF work unchanged). Open http://localhost:5173.
+  web:
+    build: ../../apps/web
+    ports:
+      - "127.0.0.1:5173:8080"
+    depends_on:
+      platform-api:
+        condition: service_healthy
+      ai-agent:
+        condition: service_healthy
+
   # Integration runtime (ADR-0016). Optional: docker compose --profile automation up
   # Own database and role, no access to the OfficeFlow database; UI bound to
   # localhost only. Workflows: automation/n8n (import + publish, see its README).

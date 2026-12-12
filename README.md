@@ -33,8 +33,9 @@ services/platform-api/     FastAPI modular monolith (business core)
   migrations/              Alembic revisions 0001–0012
   tests/                   215 tests (API-level + allocation property test) against real PostgreSQL
 services/ai-agent/         AI service: RAG, LangGraph agent, evals (own DB, pgvector)
+apps/web/                  React web app + Telegram Mini App (one origin via proxy)
 packages/api-contracts/    openapi.json (platform) and ai-openapi.json (AI service)
-infrastructure/compose/    PostgreSQL (pgvector image) + migrate jobs + API + worker + AI service (+ n8n profile)
+infrastructure/compose/    PostgreSQL (pgvector image) + migrate jobs + API + worker + AI service + web (+ n8n profile)
 docs/                      ADRs, implementation status, security notes
 ```
 
@@ -51,11 +52,14 @@ make run            # http://localhost:8000/api/v1/docs
 cd services/platform-api && uv run python -m app.worker
 ```
 
+Web app (Node 22): `cd apps/web && npm ci && npm run dev` → http://localhost:5173
+(see [apps/web/README.md](apps/web/README.md); start the AI service too for the assistant).
+
 With Docker:
 
 ```bash
 cp .env.example infrastructure/compose/.env   # set POSTGRES_PASSWORD, AI_DB_PASSWORD (and OFFICEFLOW_SECRETS_KEYS)
-make up             # http://localhost:8000/api/v1/docs
+make up             # web: http://localhost:5173, API docs: http://localhost:8000/api/v1/docs
 ```
 
 ## Tests
