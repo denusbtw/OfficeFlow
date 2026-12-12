@@ -23,6 +23,9 @@ TEST_URL = f"{_base}/{TEST_DB}".replace("postgresql://", "postgresql+psycopg://"
 
 os.environ["OFFICEFLOW_DATABASE_URL"] = TEST_URL
 os.environ["OFFICEFLOW_COOKIE_SECURE"] = "false"
+# Stored secrets are encrypted in tests too (ADR-0012); random key per run.
+os.environ.setdefault("OFFICEFLOW_SECRETS_KEYS",
+                      "t1:" + __import__("base64").b64encode(os.urandom(32)).decode())
 
 from app.core.config import get_settings  # noqa: E402
 from app.core.db import reset_engine  # noqa: E402

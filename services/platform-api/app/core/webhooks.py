@@ -43,7 +43,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
-from app.core import outbox
+from app.core import crypto, outbox
 from app.core.config import get_settings
 from app.core.db import Base, created_at_col, uuid_pk
 from app.core.errors import UnprocessableEntity
@@ -72,9 +72,9 @@ class WebhookSubscription(Base):
     description: Mapped[str] = mapped_column(String(500), nullable=False, default="")
     event_types: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    # Needed in plaintext to compute HMACs. Not encrypted at rest yet (see ADR-0010).
-    secret: Mapped[str] = mapped_column(String(200), nullable=False)
-    previous_secret: Mapped[str | None] = mapped_column(String(200))
+    # AES-GCM encrypted (app.core.crypto, ADR-0012); read via plain_secret().
+    secret: Mapped[str] = mapped_column(String(300), nullable=False)
+    previous_secret: Mapped[str | None] = mapped_column(String(300))
     previous_secret_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column()
     created_at: Mapped[datetime] = created_at_col()
@@ -132,6 +132,37 @@ def new_secret() -> str:
     return SECRET_PREFIX + base64.b64encode(secrets.token_bytes(32)).decode()
 
 
+def _aad(sub: "WebhookSubscription", field: str) -> str:
+    return f"webhook_subscriptions:{sub.id}:{field}"
+
+
+def plain_secret(sub: "WebhookSubscription") -> str:
+    return crypto.decrypt(sub.secret, _aad(sub, "secret"))
+
+
+def plain_previous_secret(sub: "WebhookSubscription") -> str | None:
+    if sub.previous_secret is None:
+        return None
+    return crypto.decrypt(sub.previous_secret, _aad(sub, "previous_secret"))
+
+
+def set_secret(sub: "WebhookSubscription", plain: str) -> None:
+    """New current secret; the old current one becomes `previous`."""
+    sub.secret = crypto.encrypt(plain, _aad(sub, "secret"))
+
+
+def reencrypt(sub: "WebhookSubscription") -> bool:
+    changed = False
+    if crypto.needs_reencrypt(sub.secret):
+        sub.secret = crypto.encrypt(plain_secret(sub), _aad(sub, "secret"))
+        changed = True
+    if crypto.needs_reencrypt(sub.previous_secret):
+        sub.previous_secret = crypto.encrypt(plain_previous_secret(sub),
+                                             _aad(sub, "previous_secret"))
+        changed = True
+    return changed
+
+
 def sign(secret: str, msg_id: str, timestamp: int, body: bytes) -> str:
     key = base64.b64decode(secret.removeprefix(SECRET_PREFIX))
     content = f"{msg_id}.{timestamp}.".encode() + body
@@ -142,10 +173,10 @@ def signature_header(sub: WebhookSubscription, msg_id: str, timestamp: int, body
                      now: datetime) -> str:
     """Space-separated signatures; during the rotation grace period the previous
     secret signs too, so receivers can switch keys without dropping messages."""
-    sigs = [sign(sub.secret, msg_id, timestamp, body)]
+    sigs = [sign(plain_secret(sub), msg_id, timestamp, body)]
     if sub.previous_secret and sub.previous_secret_expires_at and \
             sub.previous_secret_expires_at > now:
-        sigs.append(sign(sub.previous_secret, msg_id, timestamp, body))
+        sigs.append(sign(plain_previous_secret(sub), msg_id, timestamp, body))
     return " ".join(sigs)
 
 

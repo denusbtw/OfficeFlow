@@ -1,8 +1,17 @@
-import json, sys, time
+"""End-to-end smoke setup against a running API (see README).
+
+Env: OF_API (default http://127.0.0.1:8800/api/v1), OF_HOOK_URL (URL the
+*worker* can reach, default http://127.0.0.1:9911/hook), OF_STATE_DIR (where the
+receiver reads the secret and this script writes state.json, default /tmp/smoke).
+"""
+import json, os, sys, time
 from datetime import UTC, datetime, timedelta
 import httpx
 
-B = "http://127.0.0.1:8800/api/v1"
+B = os.environ.get("OF_API", "http://127.0.0.1:8800/api/v1")
+HOOK = os.environ.get("OF_HOOK_URL", "http://127.0.0.1:9911/hook")
+STATE = os.environ.get("OF_STATE_DIR", "/tmp/smoke")
+os.makedirs(STATE, exist_ok=True)
 st = {}
 def show(label, r, expect):
     ok = r.status_code == expect
@@ -20,8 +29,8 @@ org = r.json()["id"]; h["X-Organization-Id"] = org
 show("me", c.get(f"{B}/auth/me"), 200)
 show("csrf enforced", c.post(f"{B}/departments", json={"name": "x"}, headers={"X-Organization-Id": org}), 403)
 
-r = show("webhook create", c.post(f"{B}/webhooks", headers=h, json={"url": "http://127.0.0.1:9911/hook", "event_types": ["events.event_published", "events.event_cancelled", "events.event_reminder", "food.session_locked"]}), 201)
-sub = r.json()["id"]; open("/tmp/smoke/secret", "w").write(r.json()["secret"])
+r = show("webhook create", c.post(f"{B}/webhooks", headers=h, json={"url": HOOK, "event_types": ["events.event_published", "events.event_cancelled", "events.event_reminder", "food.session_locked"]}), 201)
+sub = r.json()["id"]; open(f"{STATE}/secret", "w").write(r.json()["secret"])
 show("webhook ping", c.post(f"{B}/webhooks/{sub}/ping", headers=h), 202)
 
 r = show("token create", c.post(f"{B}/api-tokens", headers=h, json={"name": "n8n", "scopes": ["events.create", "events.publish", "events.view_organization"], "expires_in_days": 7}), 201)
@@ -48,5 +57,5 @@ r = show("food session", c.post(f"{B}/food/sessions", headers=h, json={"title": 
 fid = r.json()["id"]
 show("order", c.put(f"{B}/food/sessions/{fid}/my-order", headers=h, json={"lines": [{"menu_item_id": item, "quantity": 1}]}), 200)
 r = show("empty food session", c.post(f"{B}/food/sessions", headers=h, json={"title": "Empty", "vendor_ids": [vid], "vendor_policy": "SINGLE", "funding": "COMPANY", "deadline_at": deadline}), 201)
-json.dump({"email": email, "csrf": csrf, "org": org, "uid": uid, "sub": sub, "tok": tok, "tok_id": tok_id, "eid": eid, "fid": fid, "fid_empty": r.json()["id"], "cookies": dict(c.cookies)}, open("/tmp/smoke/state.json", "w"))
+json.dump({"email": email, "csrf": csrf, "org": org, "uid": uid, "sub": sub, "tok": tok, "tok_id": tok_id, "eid": eid, "fid": fid, "fid_empty": r.json()["id"], "cookies": dict(c.cookies)}, open(f"{STATE}/state.json", "w"))
 print("setup done at", datetime.now(UTC).isoformat(), "event start", start.isoformat(), "deadline", deadline)

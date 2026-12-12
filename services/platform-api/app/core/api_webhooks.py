@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 
-from app.core import audit, webhooks
+from app.core import audit, crypto, webhooks
 from app.core.context import DbSession, Tenant
 from app.core.errors import Conflict, NotFound, UnprocessableEntity
 from app.core.permissions import Perm
@@ -77,7 +77,7 @@ class DeliveryOut(BaseModel):
 
 def _out(s: WebhookSubscription, cls=SubscriptionOut, **extra):
     return cls(id=s.id, url=s.url, description=s.description, event_types=s.event_types,
-               active=s.active, secret_hint=s.secret[-4:], created_at=s.created_at,
+               active=s.active, secret_hint=webhooks.plain_secret(s)[-4:], created_at=s.created_at,
                updated_at=s.updated_at, **extra)
 
 
@@ -126,15 +126,17 @@ def create_subscription(body: SubscriptionCreate, ctx: Tenant, db: DbSession):
     if count >= webhooks.MAX_SUBSCRIPTIONS_PER_ORG:
         raise Conflict("Webhook limit reached", code="webhook_limit",
                        details={"limit": webhooks.MAX_SUBSCRIPTIONS_PER_ORG})
-    s = WebhookSubscription(organization_id=ctx.org_id, url=body.url,
+    s = WebhookSubscription(id=uuid.uuid4(), organization_id=ctx.org_id, url=body.url,
                             description=body.description, event_types=body.event_types,
-                            active=True, secret=webhooks.new_secret(),
-                            created_by_user_id=ctx.user_id, updated_at=datetime.now(UTC))
+                            active=True, created_by_user_id=ctx.user_id,
+                            updated_at=datetime.now(UTC))
+    plain = webhooks.new_secret()
+    webhooks.set_secret(s, plain)
     db.add(s)
     db.flush()
     _audit(db, ctx, "webhook.created", s.id, {"url": s.url, "event_types": s.event_types})
     db.commit()
-    return _out(s, SubscriptionWithSecret, secret=s.secret)
+    return _out(s, SubscriptionWithSecret, secret=plain)
 
 
 @router.get("/{sub_id}", response_model=SubscriptionOut)
@@ -178,12 +180,15 @@ def rotate_secret(sub_id: uuid.UUID, ctx: Tenant, db: DbSession):
     ctx.require(Perm.WEBHOOKS_MANAGE)
     s = _get(db, ctx, sub_id, lock=True)
     now = datetime.now(UTC)
-    s.previous_secret, s.previous_secret_expires_at = s.secret, now + \
-        webhooks.PREVIOUS_SECRET_GRACE
-    s.secret, s.updated_at = webhooks.new_secret(), now
+    old = webhooks.plain_secret(s)
+    s.previous_secret = crypto.encrypt(old, webhooks._aad(s, "previous_secret"))
+    s.previous_secret_expires_at = now + webhooks.PREVIOUS_SECRET_GRACE
+    plain = webhooks.new_secret()
+    webhooks.set_secret(s, plain)
+    s.updated_at = now
     _audit(db, ctx, "webhook.secret_rotated", s.id)
     db.commit()
-    return _out(s, SubscriptionWithSecret, secret=s.secret)
+    return _out(s, SubscriptionWithSecret, secret=plain)
 
 
 @router.post("/{sub_id}/ping", response_model=DeliveryOut, status_code=202)

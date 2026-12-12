@@ -38,6 +38,8 @@ services:
       # Plain HTTP on localhost only. Keep true behind TLS.
       OFFICEFLOW_COOKIE_SECURE: ${OFFICEFLOW_COOKIE_SECURE:-false}
       OFFICEFLOW_ENVIRONMENT: development
+      # Keyring for stored secrets (ADR-0012); see .env.example.
+      OFFICEFLOW_SECRETS_KEYS: ${OFFICEFLOW_SECRETS_KEYS:-}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -54,6 +56,8 @@ services:
     command: ["python", "-m", "app.worker"]
     environment:
       OFFICEFLOW_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-officeflow}:${POSTGRES_PASSWORD}@postgres:5432/officeflow
+      OFFICEFLOW_ENVIRONMENT: development
+      OFFICEFLOW_SECRETS_KEYS: ${OFFICEFLOW_SECRETS_KEYS:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

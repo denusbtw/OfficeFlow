@@ -58,6 +58,24 @@ def cleanup(db: Session, ctx: JobContext) -> dict:
             "token_usage_windows": usage}
 
 
+def reencrypt_secrets(db: Session, ctx: JobContext) -> dict:
+    """Move stored secrets to the active key (legacy plaintext or an older kid)."""
+    from app.core import crypto, webhooks
+
+    kid = crypto.active_kid()
+    if kid is None:
+        return {"skipped": "no keyring"}
+    current = f"{crypto.PREFIX}{kid}:%"
+    rows = db.scalars(select(webhooks.WebhookSubscription).where(or_(
+        ~webhooks.WebhookSubscription.secret.like(current),
+        webhooks.WebhookSubscription.previous_secret.is_not(None)
+        & ~webhooks.WebhookSubscription.previous_secret.like(current)))
+        .limit(get_settings().job_batch_size).with_for_update(skip_locked=True)).all()
+    changed = sum(webhooks.reencrypt(s) for s in rows)
+    return {"webhook_subscriptions": changed, "active_kid": kid}
+
+
 def register() -> None:
+    register_job(Job("secrets.reencrypt", timedelta(minutes=10), reencrypt_secrets))
     register_job(Job("outbox.retention", timedelta(hours=1), outbox_retention))
     register_job(Job("core.cleanup", timedelta(hours=1), cleanup))

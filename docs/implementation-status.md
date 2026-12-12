@@ -1,8 +1,21 @@
 # Implementation status
 
-Last verified: 2026-12-12 (slice 7). Verification = `make test` (155 passed),
-`make lint` (clean), `alembic upgrade → downgrade 0006 → upgrade` and
+Last verified: 2026-12-12 (slice 8). Verification = `make test` (163 passed),
+`make lint` (clean), `alembic upgrade → downgrade 0007 → upgrade` and
 `alembic check` (no drift).
+
+**Docker Compose run (slice 8)** with the current code: image built from
+`services/platform-api/Dockerfile` (CA added only in a temporary build context
+because of the sandbox proxy), `docker compose up` with postgres, migrate (0001→0007,
+later 0008), platform-api (healthy), **two** outbox-worker replicas and a webhook
+receiver container. The slice-7 smoke ran inside compose with the same results as
+below (auth, token calls without CSRF, food autoclose, ACTIVE by scheduler, reminder,
+webhooks signed and delivered once, 429 rate limit, rotation, revoke). Then the
+image was rebuilt with slice 8 and services recreated: migration 0008 applied, the
+`secrets.reencrypt` job encrypted the subscription created by the old code, and
+new deliveries still verified against the original secret. No 500s, no errors in
+worker logs. A compose override was used for the smoke (different API port, no
+host port for postgres, local webhook flags on API and worker, receiver service).
 
 **Live run (slice 7)**, as real processes, not Docker: PostgreSQL 16, `uvicorn`
 API, **two** worker replicas, a local HTTP webhook receiver
@@ -48,7 +61,7 @@ stated gaps. **Not implemented** = nothing in the code.
 | Transactional outbox | Implemented | Per-consumer deliveries, backoff, DEAD state, replay API, parallel workers (SKIP LOCKED). ADR-0006. |
 | In-app notifications | Implemented | First outbox consumer; idempotent; tenant-filtered recipients. |
 | Outbound webhooks | Implemented | Org admin CRUD, event-type filter, Standard Webhooks HMAC signature, secret rotation with 24 h overlap, per-endpoint retries/DEAD, delivery log, redeliver, ping, SSRF guard (https only, public IPs only, re-checked per send, no redirects). ADR-0010. |
-| Webhook secrets at rest | Partial | Stored in plaintext (needed for HMAC); no KMS/envelope encryption. |
+| Webhook secrets at rest | Implemented | AES-256-GCM with an app keyring (`OFFICEFLOW_SECRETS_KEYS`), row-bound AAD, key rotation via `secrets.reencrypt` job. Required outside development. No external KMS. ADR-0012. |
 | API tokens / service accounts | Implemented | Org admin issues `oft_` bearer tokens (SHA-256 stored, shown once, 1–365 days, max 20 active). Scopes ⊆ creator's org-wide permissions; admin, role, module, webhook, token and approval permissions are never grantable. Organization fixed by the token; no CSRF. Service account = password-less user + SERVICE membership, hidden from member lists and invitations. ADR-0011. |
 | Token rotation | Implemented | `POST /api-tokens/{id}/rotate`: new secret, same service account and scopes; old secret valid for `grace_hours` (0–168, default 24). |
 | Per-token rate limit | Implemented | Fixed one-minute window in PostgreSQL (shared by all replicas), `OFFICEFLOW_API_TOKEN_RATE_LIMIT_PER_MINUTE` (120); 429 + `Retry-After`. Up to 2× burst across a window boundary. People (cookie sessions) are not rate-limited. |

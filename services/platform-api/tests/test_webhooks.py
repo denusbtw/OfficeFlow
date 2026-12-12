@@ -225,3 +225,71 @@ def test_cleanup_job(admin):
     assert r["core.cleanup"]["sessions"] == 1
     assert r["core.cleanup"]["idempotency_records"] == 1
     assert admin.get("auth/me", org=None).status_code == 200  # live session untouched
+
+
+def test_secrets_encrypted_at_rest_and_bound_to_row(admin, net):
+    from app.core import crypto
+    from app.core.webhooks import WebhookSubscription
+
+    a = _create(admin).json()
+    b = _create(admin).json()
+    with _sf()() as db:
+        sa = db.get(WebhookSubscription, uuid.UUID(a["id"]))
+        sb = db.get(WebhookSubscription, uuid.UUID(b["id"]))
+        assert sa.secret.startswith("enc:v1:") and a["secret"] not in sa.secret
+        assert webhooks.plain_secret(sa) == a["secret"]
+        # A ciphertext copied into another row does not decrypt (AAD = row id).
+        sb.secret = sa.secret
+        with pytest.raises(Exception):  # noqa: B017 - cryptography InvalidTag
+            webhooks.plain_secret(sb)
+        db.rollback()
+    # Rotation keeps the previous secret encrypted too.
+    rotated = admin.post(f"webhooks/{a['id']}/rotate-secret").json()
+    with _sf()() as db:
+        sa = db.get(WebhookSubscription, uuid.UUID(a["id"]))
+        assert sa.previous_secret.startswith("enc:v1:")
+        assert webhooks.plain_previous_secret(sa) == a["secret"]
+        assert webhooks.plain_secret(sa) == rotated["secret"]
+    assert crypto.needs_reencrypt("whsec_plain") is True
+
+
+def test_reencrypt_job_moves_legacy_and_old_keys(admin, monkeypatch):
+    from app.core import crypto
+    from app.core.config import get_settings
+    from app.core.webhooks import WebhookSubscription
+
+    created = _create(admin).json()
+    sid = uuid.UUID(created["id"])
+    with _sf()() as db:  # simulate a row written before slice 8
+        db.get(WebhookSubscription, sid).secret = created["secret"]
+        db.commit()
+    old_ring = get_settings().secrets_keys
+    new_ring = f"k2:{crypto.generate_key()},{old_ring}"
+    monkeypatch.setattr(get_settings(), "secrets_keys", new_ring)
+    r = run_due(_sf(), only={"secrets.reencrypt"})
+    assert r["secrets.reencrypt"] == {"webhook_subscriptions": 1, "active_kid": "k2"}
+    with _sf()() as db:
+        s = db.get(WebhookSubscription, sid)
+        assert s.secret.startswith("enc:v1:k2:")
+        assert webhooks.plain_secret(s) == created["secret"]
+    assert admin.get(f"webhooks/{sid}").json()["secret_hint"] == created["secret"][-4:]
+
+
+@pytest.mark.parametrize("ring", ["nokid", "k1:notbase64!!", "k1:" + "QUFB", "a-b:" + "A" * 44])
+def test_malformed_keyring_rejected(ring):
+    from app.core import crypto
+
+    with pytest.raises(crypto.KeyringError):
+        crypto.parse_keyring(ring)
+
+
+def test_production_requires_keyring(monkeypatch):
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(environment="production", secrets_keys=None)
+    with pytest.raises(ValidationError):
+        Settings(environment="production", secrets_keys="k1:" + "A" * 43 + "=",
+                 webhook_allow_http=True)

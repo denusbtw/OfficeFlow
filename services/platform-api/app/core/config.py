@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -39,6 +39,23 @@ class Settings(BaseSettings):
 
     # API tokens (ADR-0011): requests per token per minute, shared by all replicas.
     api_token_rate_limit_per_minute: int = Field(default=120, ge=1)
+
+    # Keyring for stored secrets (ADR-0012): "<kid>:<base64 32 bytes>,...", first
+    # one encrypts. Required outside development.
+    secrets_keys: str | None = Field(default=None, repr=False)
+
+    @model_validator(mode="after")
+    def _check_secrets(self):
+        from app.core.crypto import parse_keyring
+
+        if self.secrets_keys:
+            parse_keyring(self.secrets_keys)  # fail fast on a malformed keyring
+        elif self.environment not in ("development", "test"):
+            raise ValueError("OFFICEFLOW_SECRETS_KEYS is required outside development")
+        if self.environment not in ("development", "test") and (
+                self.webhook_allow_http or self.webhook_allow_private_networks):
+            raise ValueError("webhook_allow_* switches are for development only")
+        return self
 
 
 @lru_cache
