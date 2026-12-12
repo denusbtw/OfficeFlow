@@ -15,6 +15,7 @@ dependencies = [
   "email-validator>=2.2",
   "httpx>=0.28",
   "cryptography>=44",
+  "prometheus-client>=0.26,<0.27",
 ]
 
 [dependency-groups]

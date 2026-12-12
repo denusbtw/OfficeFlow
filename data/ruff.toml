@@ -1,0 +1,6 @@
+# Seed and tooling scripts follow the services' style.
+line-length = 100
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "I", "UP", "B"]

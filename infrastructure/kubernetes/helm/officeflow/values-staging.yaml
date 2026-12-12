@@ -1,0 +1,24 @@
+# Staging: production shape at smaller scale; secrets created out of band (e.g. External Secrets).
+global:
+  environment: staging
+image:
+  tag: ""                          # set by the deploy pipeline (--set image.tag=<git sha>)
+ingress:
+  host: officeflow.staging.example.com
+  tls:
+    secretName: officeflow-staging-tls
+web:
+  replicas: 1
+  pdb: {enabled: false}
+platformApi:
+  replicas: 2
+  config:
+    ENVIRONMENT: staging
+    PUBLIC_WEB_URL: https://officeflow.staging.example.com
+    LOG_LEVEL: DEBUG
+    EMAIL_MODE: "off"           # console is rejected outside development (config validator)
+aiAgent:
+  config:
+    ENVIRONMENT: production
+n8n:
+  enabled: true

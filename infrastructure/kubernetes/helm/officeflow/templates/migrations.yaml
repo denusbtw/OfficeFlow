@@ -1,0 +1,52 @@
+{{- if .Values.migrations.enabled }}
+{{- $m := .Values.migrations }}
+{{- range $job := list "platform" "ai" }}
+{{- if or (eq $job "platform") $.Values.aiAgent.enabled }}
+{{- $c := dict "root" $ "component" (printf "migrate-%s" $job) }}
+{{- $v := ternary $.Values.platformApi $.Values.aiAgent (eq $job "platform") }}
+---
+# Runs before the new pods (pre-install/pre-upgrade). Reads only the Secret, which must exist
+# before the release (or is itself a hook with a lower weight when localSecrets.create is on).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "of.name" $c }}
+  labels: {{- include "of.labels" $c | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ $m.backoffLimit }}
+  activeDeadlineSeconds: {{ $m.activeDeadlineSeconds }}
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {{- include "of.labels" $c | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "of.podSecurity" (dict "root" $ "uid" $v.uid) | nindent 6 }}
+      containers:
+        - name: migrate
+          image: {{ include "of.image" (dict "root" $ "repository" $v.repository) }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          {{- if eq $job "platform" }}
+          args: ["alembic", "upgrade", "head"]
+          {{- else }}
+          args: ["python", "-m", "app.manage", "migrate"]
+          {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ $v.existingSecret }}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          securityContext: {{- toYaml $.Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 32Mi}
+{{- end }}
+{{- end }}
+{{- end }}

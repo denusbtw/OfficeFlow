@@ -1,0 +1,7 @@
+apiVersion: v2
+name: officeflow
+description: OfficeFlow - web app, platform API, outbox worker, AI service and optional n8n (ADR-0020)
+type: application
+version: 0.15.0
+appVersion: "0.15.0"
+kubeVersion: ">=1.29.0-0"

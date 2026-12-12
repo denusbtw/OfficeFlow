@@ -1,0 +1,147 @@
+{
+ "organization": {
+  "name": "Borealis Logistics (DEMO)",
+  "slug": "borealis-logistics-demo",
+  "timezone": "Europe/Warsaw",
+  "currency": "PLN",
+  "locale": "en"
+ },
+ "email_domain": "borealis-logistics.example.com",
+ "departments": [
+  "Administration",
+  "Logistics"
+ ],
+ "people": [
+  {
+   "name": "Agnieszka Nowak",
+   "email": "agnieszka.nowak@borealis-logistics.example.com",
+   "department": "Administration",
+   "roles": [
+    {
+     "role": "org_admin",
+     "scoped": false
+    },
+    {
+     "role": "event_organizer",
+     "scoped": false
+    }
+   ]
+  },
+  {
+   "name": "Piotr Zielinski",
+   "email": "piotr.zielinski@borealis-logistics.example.com",
+   "department": "Administration",
+   "roles": [
+    {
+     "role": "finance_approver",
+     "scoped": false
+    }
+   ]
+  },
+  {
+   "name": "Marek Wojcik",
+   "email": "marek.wojcik@borealis-logistics.example.com",
+   "department": "Logistics",
+   "roles": [
+    {
+     "role": "department_manager",
+     "scoped": true
+    },
+    {
+     "role": "office_manager",
+     "scoped": false
+    }
+   ]
+  },
+  {
+   "name": "Ewa Kaminska",
+   "email": "ewa.kaminska@borealis-logistics.example.com",
+   "department": "Logistics",
+   "roles": []
+  },
+  {
+   "name": "Tomasz Lewandowski",
+   "email": "tomasz.lewandowski@borealis-logistics.example.com",
+   "department": "Logistics",
+   "roles": []
+  },
+  {
+   "name": "Zofia Dabrowska",
+   "email": "zofia.dabrowska@borealis-logistics.example.com",
+   "department": "Logistics",
+   "roles": []
+  }
+ ],
+ "resources": [
+  {
+   "resource_type": "ROOM",
+   "name": "Harbour room",
+   "location": "HQ",
+   "capacity": 10,
+   "max_booking_minutes": 120
+  },
+  {
+   "resource_type": "ROOM",
+   "name": "Warehouse briefing area",
+   "location": "Warehouse",
+   "capacity": 25,
+   "max_booking_minutes": 120
+  }
+ ],
+ "vendors": [
+  {
+   "name": "Borealis Canteen (demo)",
+   "kind": "CAFETERIA",
+   "min_order_minor": 0,
+   "delivery_fee_minor": 0,
+   "menu": [
+    [
+     "Pierogi",
+     "lunch",
+     2800,
+     [
+      "vegetarian"
+     ]
+    ],
+    [
+     "Zurek",
+     "soups",
+     1900,
+     []
+    ],
+    [
+     "Coffee",
+     "drinks",
+     900,
+     [
+      "vegan"
+     ]
+    ]
+   ]
+  }
+ ],
+ "categories": [
+  "Team events",
+  "Operations"
+ ],
+ "policies": [
+  {
+   "name": "All expenses above 1000 PLN",
+   "priority": 10,
+   "min_amount_minor": 100000,
+   "max_amount_minor": null,
+   "steps": [
+    {
+     "role": "finance_approver",
+     "scope": "ORGANIZATION"
+    }
+   ]
+  }
+ ],
+ "budgets_quarter_minor": {
+  "Administration": 2000000,
+  "Logistics": 3000000
+ },
+ "knowledge_dir": "knowledge/borealis",
+ "require_approval_for_all_events": true
+}

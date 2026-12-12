@@ -5,6 +5,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from app.core.observability import correlation_id
+
 _SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
@@ -15,7 +17,11 @@ class CorrelationIdMiddleware(BaseHTTPMiddleware):
         incoming = request.headers.get("x-request-id", "")
         cid = incoming if _SAFE_ID.match(incoming) else str(uuid.uuid4())
         request.state.correlation_id = cid
-        response = await call_next(request)
+        token = correlation_id.set(cid)
+        try:
+            response = await call_next(request)
+        finally:
+            correlation_id.reset(token)
         response.headers["X-Request-ID"] = cid
         return response
 

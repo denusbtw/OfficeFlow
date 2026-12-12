@@ -10,6 +10,13 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://officeflow:officeflow@localhost:5432/officeflow"
     environment: str = "development"
+    # Observability (ADR-0019): JSON logs by default; "text" for local reading.
+    log_format: str = Field(default="json", pattern="^(json|text)$")
+    log_level: str = "INFO"
+    # Bearer token for GET /metrics. Empty: no token (keep /metrics off the ingress).
+    metrics_token: SecretStr | None = None
+    # Worker exposes its own /metrics on this port (0 disables).
+    worker_metrics_port: int = Field(default=9101, ge=0, le=65535)
 
     session_cookie_name: str = "of_session"
     csrf_cookie_name: str = "of_csrf"

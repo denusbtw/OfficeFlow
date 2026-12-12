@@ -1,0 +1,11 @@
+OfficeFlow {{ .Chart.AppVersion }} ({{ .Values.global.environment }}) installed as {{ .Release.Name }}.
+{{- if .Values.ingress.enabled }}
+  App: {{ if .Values.ingress.tls.enabled }}https{{ else }}http{{ end }}://{{ .Values.ingress.host }}/
+{{- end }}
+Migrations ran as pre-install/pre-upgrade hooks; check them with
+  kubectl get jobs -l app.kubernetes.io/instance={{ .Release.Name }}
+Metrics are not exposed through the Ingress. Prometheus scrapes the pods via the
+prometheus.io/* annotations{{ if .Values.networkPolicy.enabled }} from namespace "{{ .Values.networkPolicy.monitoringNamespace }}"{{ end }}.
+{{- if .Values.n8n.enabled }}
+n8n editor (internal): kubectl port-forward svc/{{ include "of.name" (dict "root" . "component" "n8n") }} 5678
+{{- end }}

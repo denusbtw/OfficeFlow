@@ -1,0 +1,43 @@
+{{- if .Values.ingress.enabled }}
+{{- $c := dict "root" . "component" "ingress" }}
+{{- $api := include "of.name" (dict "root" . "component" "platform-api") }}
+{{- $ai := include "of.name" (dict "root" . "component" "ai-agent") }}
+{{- $web := include "of.name" (dict "root" . "component" "web") }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "of.fullname" . }}
+  labels: {{- include "of.labels" $c | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts: [{{ .Values.ingress.host | quote }}]
+      secretName: {{ .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        # Longest prefix wins. Only the app and /api/v1 are routed: the services' /metrics,
+        # /healthz and /readyz live outside /api/v1 and are therefore not reachable from outside.
+        paths:
+          {{- if .Values.aiAgent.enabled }}
+          - path: /api/v1/ai
+            pathType: Prefix
+            backend: {service: {name: {{ $ai }}, port: {name: http}}}
+          - path: /api/v1/knowledge
+            pathType: Prefix
+            backend: {service: {name: {{ $ai }}, port: {name: http}}}
+          {{- end }}
+          - path: /api/v1
+            pathType: Prefix
+            backend: {service: {name: {{ $api }}, port: {name: http}}}
+          {{- if .Values.web.enabled }}
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: {{ $web }}, port: {name: http}}}
+          {{- end }}
+{{- end }}

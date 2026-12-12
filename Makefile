@@ -3,7 +3,10 @@ AI := services/ai-agent
 WEB := apps/web
 COMPOSE := docker compose -f infrastructure/compose/docker-compose.yml
 
-.PHONY: install test test-n8n e2e-n8n test-ai eval-ai e2e-ai test-web build-web run-web lint migrate run up down
+.PHONY: setup seed obs-up install test test-n8n e2e-n8n test-ai eval-ai e2e-ai test-web build-web run-web lint migrate run up down
+
+# First-time local setup: dependencies + platform schema.
+setup: install migrate
 
 install:
 	cd $(API) && uv sync
@@ -55,8 +58,16 @@ migrate:
 run:
 	cd $(API) && OFFICEFLOW_COOKIE_SECURE=false uv run uvicorn app.main:app --reload
 
+# Synthetic demo companies through the API (see data/README.md). Platform must be running.
+seed:
+	uv run --project $(API) python data/seed/seed_demo.py $(ARGS)
+
 up:
 	$(COMPOSE) up --build
+
+# Prometheus (:9090) + Grafana (:3000) next to the stack.
+obs-up:
+	$(COMPOSE) --profile observability up -d prometheus grafana
 
 down:
 	$(COMPOSE) down

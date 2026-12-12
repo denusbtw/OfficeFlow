@@ -1,0 +1,484 @@
+{
+ "organization": {
+  "name": "Atlas Digital (DEMO)",
+  "slug": "atlas-digital-demo",
+  "timezone": "Europe/Kyiv",
+  "currency": "UAH",
+  "locale": "uk"
+ },
+ "email_domain": "atlas-digital.example.com",
+ "departments": [
+  "Engineering",
+  "Operations",
+  "HR",
+  "Finance"
+ ],
+ "people": [
+  {
+   "name": "Iryna Melnyk",
+   "email": "iryna.melnyk@atlas-digital.example.com",
+   "department": "Operations",
+   "roles": [
+    {
+     "role": "org_admin",
+     "scoped": false
+    }
+   ]
+  },
+  {
+   "name": "Oksana Bondar",
+   "email": "oksana.bondar@atlas-digital.example.com",
+   "department": "HR",
+   "roles": [
+    {
+     "role": "event_organizer",
+     "scoped": false
+    },
+    {
+     "role": "department_manager",
+     "scoped": true
+    }
+   ]
+  },
+  {
+   "name": "Taras Hnatyuk",
+   "email": "taras.hnatyuk@atlas-digital.example.com",
+   "department": "HR",
+   "roles": [
+    {
+     "role": "event_organizer",
+     "scoped": false
+    }
+   ]
+  },
+  {
+   "name": "Marta Kostiuk",
+   "email": "marta.kostiuk@atlas-digital.example.com",
+   "department": "Operations",
+   "roles": [
+    {
+     "role": "office_manager",
+     "scoped": false
+    },
+    {
+     "role": "department_manager",
+     "scoped": true
+    }
+   ]
+  },
+  {
+   "name": "Andrii Savchuk",
+   "email": "andrii.savchuk@atlas-digital.example.com",
+   "department": "Finance",
+   "roles": [
+    {
+     "role": "finance_approver",
+     "scoped": false
+    },
+    {
+     "role": "department_manager",
+     "scoped": true
+    }
+   ]
+  },
+  {
+   "name": "Halyna Rudenko",
+   "email": "halyna.rudenko@atlas-digital.example.com",
+   "department": "Finance",
+   "roles": [
+    {
+     "role": "finance_approver",
+     "scoped": false
+    }
+   ]
+  },
+  {
+   "name": "Dmytro Lysenko",
+   "email": "dmytro.lysenko@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": [
+    {
+     "role": "department_manager",
+     "scoped": true
+    }
+   ]
+  },
+  {
+   "name": "Sofiia Tkachenko",
+   "email": "sofiia.tkachenko@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Bohdan Kravets",
+   "email": "bohdan.kravets@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Yuliia Pavlenko",
+   "email": "yuliia.pavlenko@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Oleh Shevchuk",
+   "email": "oleh.shevchuk@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Nazar Ivanyshyn",
+   "email": "nazar.ivanyshyn@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Kateryna Marchuk",
+   "email": "kateryna.marchuk@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Roman Zinchenko",
+   "email": "roman.zinchenko@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Anastasiia Hrytsenko",
+   "email": "anastasiia.hrytsenko@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Vitalii Polishchuk",
+   "email": "vitalii.polishchuk@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Daryna Fedorenko",
+   "email": "daryna.fedorenko@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Maksym Tymoshenko",
+   "email": "maksym.tymoshenko@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Liliia Kovalchuk",
+   "email": "liliia.kovalchuk@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Serhii Moroz",
+   "email": "serhii.moroz@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Viktoriia Oliinyk",
+   "email": "viktoriia.oliinyk@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Artem Kuzmenko",
+   "email": "artem.kuzmenko@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Olena Dovzhenko",
+   "email": "olena.dovzhenko@atlas-digital.example.com",
+   "department": "Operations",
+   "roles": []
+  },
+  {
+   "name": "Pavlo Stepanenko",
+   "email": "pavlo.stepanenko@atlas-digital.example.com",
+   "department": "Operations",
+   "roles": []
+  },
+  {
+   "name": "Khrystyna Vovk",
+   "email": "khrystyna.vovk@atlas-digital.example.com",
+   "department": "Operations",
+   "roles": []
+  },
+  {
+   "name": "Yaroslav Petrenko",
+   "email": "yaroslav.petrenko@atlas-digital.example.com",
+   "department": "Operations",
+   "roles": []
+  },
+  {
+   "name": "Mariana Sydorenko",
+   "email": "mariana.sydorenko@atlas-digital.example.com",
+   "department": "HR",
+   "roles": []
+  },
+  {
+   "name": "Ihor Panchenko",
+   "email": "ihor.panchenko@atlas-digital.example.com",
+   "department": "Finance",
+   "roles": []
+  },
+  {
+   "name": "Zoriana Bilyk",
+   "email": "zoriana.bilyk@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  },
+  {
+   "name": "Vasyl Holub",
+   "email": "vasyl.holub@atlas-digital.example.com",
+   "department": "Engineering",
+   "roles": []
+  }
+ ],
+ "resources": [
+  {
+   "resource_type": "ROOM",
+   "name": "Kyiv meeting room",
+   "location": "Floor 2",
+   "capacity": 8,
+   "max_booking_minutes": 240
+  },
+  {
+   "resource_type": "ROOM",
+   "name": "Lviv meeting room",
+   "location": "Floor 2",
+   "capacity": 6,
+   "max_booking_minutes": 240
+  },
+  {
+   "resource_type": "ROOM",
+   "name": "Focus booth",
+   "location": "Floor 2",
+   "capacity": 2,
+   "max_booking_minutes": 120
+  },
+  {
+   "resource_type": "ROOM",
+   "name": "Conference Hall",
+   "location": "Floor 1",
+   "capacity": 40,
+   "max_booking_minutes": 480
+  },
+  {
+   "resource_type": "EQUIPMENT",
+   "name": "Projector P1",
+   "location": "Operations cabinet",
+   "capacity": null,
+   "max_booking_minutes": 480
+  },
+  {
+   "resource_type": "EQUIPMENT",
+   "name": "Portable speaker",
+   "location": "Operations cabinet",
+   "capacity": null,
+   "max_booking_minutes": 480
+  }
+ ],
+ "vendors": [
+  {
+   "name": "Smachno Bistro (demo)",
+   "kind": "RESTAURANT",
+   "min_order_minor": 100000,
+   "delivery_fee_minor": 15000,
+   "menu": [
+    [
+     "Borscht with pampushky",
+     "soups",
+     16000,
+     [
+      "vegetarian"
+     ]
+    ],
+    [
+     "Chicken Kyiv",
+     "mains",
+     24000,
+     []
+    ],
+    [
+     "Varenyky with potato",
+     "mains",
+     15000,
+     [
+      "vegetarian"
+     ]
+    ],
+    [
+     "Greek salad",
+     "salads",
+     14000,
+     [
+      "vegetarian",
+      "gluten-free"
+     ]
+    ],
+    [
+     "Uzvar",
+     "drinks",
+     4000,
+     [
+      "vegan"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "Pizza Napoli (demo)",
+   "kind": "RESTAURANT",
+   "min_order_minor": 50000,
+   "delivery_fee_minor": 8000,
+   "menu": [
+    [
+     "Margherita 40 cm",
+     "pizza",
+     28000,
+     [
+      "vegetarian"
+     ]
+    ],
+    [
+     "Pepperoni 40 cm",
+     "pizza",
+     32000,
+     []
+    ],
+    [
+     "Quattro formaggi 40 cm",
+     "pizza",
+     34000,
+     [
+      "vegetarian"
+     ]
+    ],
+    [
+     "Caesar salad",
+     "salads",
+     17000,
+     []
+    ],
+    [
+     "Lemonade 1 l",
+     "drinks",
+     9000,
+     [
+      "vegan"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "Atlas Cafeteria (demo)",
+   "kind": "CAFETERIA",
+   "min_order_minor": 0,
+   "delivery_fee_minor": 0,
+   "menu": [
+    [
+     "Business lunch",
+     "lunch",
+     19000,
+     []
+    ],
+    [
+     "Vegan bowl",
+     "lunch",
+     17000,
+     [
+      "vegan"
+     ]
+    ],
+    [
+     "Syrnyky",
+     "breakfast",
+     9000,
+     [
+      "vegetarian"
+     ]
+    ],
+    [
+     "Americano",
+     "drinks",
+     4500,
+     [
+      "vegan"
+     ]
+    ]
+   ]
+  }
+ ],
+ "categories": [
+  "Team events",
+  "Food",
+  "Equipment",
+  "Training",
+  "Travel"
+ ],
+ "policies": [
+  {
+   "name": "Small expenses",
+   "priority": 30,
+   "min_amount_minor": 0,
+   "max_amount_minor": 500000,
+   "steps": [
+    {
+     "role": "department_manager",
+     "scope": "REQUEST_DEPARTMENT"
+    }
+   ]
+  },
+  {
+   "name": "Medium expenses",
+   "priority": 20,
+   "min_amount_minor": 500000,
+   "max_amount_minor": 2000000,
+   "steps": [
+    {
+     "role": "department_manager",
+     "scope": "REQUEST_DEPARTMENT"
+    },
+    {
+     "role": "finance_approver",
+     "scope": "ORGANIZATION"
+    }
+   ]
+  },
+  {
+   "name": "Large expenses",
+   "priority": 10,
+   "min_amount_minor": 2000000,
+   "max_amount_minor": null,
+   "steps": [
+    {
+     "role": "department_manager",
+     "scope": "REQUEST_DEPARTMENT"
+    },
+    {
+     "role": "finance_approver",
+     "scope": "ORGANIZATION"
+    },
+    {
+     "role": "org_admin",
+     "scope": "ORGANIZATION"
+    }
+   ]
+  }
+ ],
+ "budgets_quarter_minor": {
+  "Engineering": 12000000,
+  "Operations": 6000000,
+  "HR": 8000000,
+  "Finance": 3000000
+ },
+ "knowledge_dir": "knowledge/atlas"
+}

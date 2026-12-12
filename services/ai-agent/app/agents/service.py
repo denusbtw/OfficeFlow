@@ -6,6 +6,7 @@ A confirmation is accepted only through an atomic PENDING -> CONFIRMED update
 that also checks owner, expiry and the exact proposal hash.
 """
 
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -18,6 +19,7 @@ from app.db import get_sessionmaker
 from app.errors import Conflict, NotFound, Unprocessable
 from app.graphs import planner
 from app.models import Action, Conversation, Message, Run, ToolCall
+from app.observability import RUN_DURATION, RUNS
 from app.providers.llm import model_info
 from app.security.access import Caller
 from app.tools.catalog import ToolContext
@@ -114,6 +116,7 @@ def post_message(db: Session, caller: Caller, conv: Conversation, content: str) 
     db.commit()
 
     graph = planner.compiled()
+    started = time.monotonic()
     try:
         graph.invoke({"message": content[: s.max_message_chars], "now": planner.now_iso(),
                       "prior_intent": prior_intent}, _config(run),
@@ -125,6 +128,8 @@ def post_message(db: Session, caller: Caller, conv: Conversation, content: str) 
                   "error": type(exc).__name__,
                   "reply": "Something went wrong while handling this request."}
     _apply(db, run, values)
+    RUNS.labels(kind=run.kind.lower(), status=run.status.lower()).inc()
+    RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
     if run.status == "AWAITING_CONFIRMATION":
         db.add(Action(run_id=run.id, organization_id=a.organization_id, user_id=a.user_id,
                       proposal=values["proposal"], proposal_hash=values["proposal_hash"],

@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,6 +11,11 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     environment: Literal["development", "test", "production"] = "development"
+    # Observability (ADR-0019).
+    log_format: Literal["json", "text"] = Field("json", validation_alias="AI_LOG_FORMAT")
+    log_level: str = Field("INFO", validation_alias="AI_LOG_LEVEL")
+    # Bearer token for GET /metrics; empty = none (keep /metrics off the ingress).
+    metrics_token: SecretStr | None = Field(None, validation_alias="AI_METRICS_TOKEN")
     database_url: str = Field(
         "postgresql+psycopg://postgres@localhost:5433/officeflow_ai",
         validation_alias="AI_DATABASE_URL")

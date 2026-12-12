@@ -1,0 +1,77 @@
+{{- if .Values.n8n.enabled }}
+{{- $c := dict "root" . "component" "n8n" }}
+{{- $v := .Values.n8n }}
+# Internal only: no Ingress. Workflows call the platform's Service; operators reach the editor
+# with kubectl port-forward.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "of.name" $c }}
+  labels: {{- include "of.labels" $c | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $v.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $v.persistence.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "of.name" $c }}
+  labels: {{- include "of.labels" $c | nindent 4 }}
+spec:
+  replicas: 1
+  # One writer on a ReadWriteOnce volume: stop the old pod before starting the new one.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {{- include "of.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "of.labels" $c | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmaps.yaml") . | sha256sum }}
+    spec:
+      {{- include "of.podSecurity" (dict "root" . "uid" 1000) | nindent 6 }}
+      containers:
+        - name: n8n
+          image: {{ $v.image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "of.name" $c }}
+            - secretRef:
+                name: {{ required "n8n.existingSecret is required" $v.existingSecret }}
+          ports:
+            - {name: http, containerPort: {{ $v.port }}}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: {path: /healthz/readiness, port: http}
+            periodSeconds: 10
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: data, mountPath: /home/node/.n8n}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "of.name" $c }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "of.name" $c }}
+  labels: {{- include "of.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "of.selector" $c | nindent 4 }}
+  ports:
+    - {name: http, port: {{ $v.port }}, targetPort: http}
+{{- end }}

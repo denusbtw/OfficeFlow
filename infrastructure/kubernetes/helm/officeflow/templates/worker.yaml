@@ -1,0 +1,47 @@
+{{- $c := dict "root" . "component" "outbox-worker" }}
+{{- $v := .Values.worker }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "of.name" $c }}
+  labels: {{- include "of.labels" $c | nindent 4 }}
+spec:
+  replicas: {{ $v.replicas }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {{- include "of.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "of.labels" $c | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmaps.yaml") . | sha256sum }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ $v.metricsPort | quote }}
+        prometheus.io/path: /metrics
+    spec:
+      {{- include "of.podSecurity" (dict "root" . "uid" .Values.platformApi.uid) | nindent 6 }}
+      # The worker finishes the current batch on SIGTERM (app/worker.py).
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: outbox-worker
+          image: {{ include "of.image" (dict "root" . "repository" .Values.platformApi.repository) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["python", "-m", "app.worker"]
+          {{- include "of.platformEnv" (dict "root" .) | nindent 10 }}
+          ports:
+            - {name: metrics, containerPort: {{ $v.metricsPort }}}
+          # No HTTP API: liveness is the metrics listener of the worker process.
+          livenessProbe:
+            tcpSocket: {port: metrics}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}

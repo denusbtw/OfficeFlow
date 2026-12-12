@@ -1,6 +1,6 @@
-import logging
+import hmac
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Header, Response
 from sqlalchemy import text
 
 from app.core import (
@@ -20,6 +20,12 @@ from app.core.config import get_settings
 from app.core.db import get_engine
 from app.core.errors import install_error_handlers
 from app.core.middleware import BodySizeLimitMiddleware, CorrelationIdMiddleware
+from app.core.observability import (
+    MetricsMiddleware,
+    configure_logging,
+    install_backlog_metrics,
+    metrics_payload,
+)
 
 API_PREFIX = "/api/v1"
 
@@ -35,14 +41,17 @@ def _register_builtin_modules() -> None:
 
 
 def create_app() -> FastAPI:
-    logging.basicConfig(level=logging.INFO)
     settings = get_settings()
+    configure_logging(settings.log_format, settings.log_level)
+    install_backlog_metrics(get_engine)
     _register_builtin_modules()
     webhooks.register()  # after modules: subscribes to their business events
     app = FastAPI(title="OfficeFlow Platform API", version="0.1.0",
                   openapi_url=f"{API_PREFIX}/openapi.json", docs_url=f"{API_PREFIX}/docs")
     # Order: the last added middleware runs first; correlation id must exist
     # before the body-size check emits an error.
+    # Metrics innermost: it must see the matched route, which BaseHTTPMiddleware hides.
+    app.add_middleware(MetricsMiddleware)
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_body_bytes)
     app.add_middleware(CorrelationIdMiddleware)
     install_error_handlers(app)
@@ -63,6 +72,14 @@ def create_app() -> FastAPI:
     @app.get("/healthz", tags=["ops"])
     def healthz():
         return {"status": "ok"}
+
+    @app.get("/metrics", tags=["ops"], include_in_schema=False)
+    def metrics(authorization: str | None = Header(default=None)):
+        token = settings.metrics_token.get_secret_value() if settings.metrics_token else ""
+        if token and not hmac.compare_digest(authorization or "", f"Bearer {token}"):
+            return Response(status_code=401)
+        body, ctype = metrics_payload()
+        return Response(body, media_type=ctype)
 
     @app.get("/readyz", tags=["ops"])
     def readyz():

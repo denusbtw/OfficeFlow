@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.errors import Forbidden
 from app.models import ToolCall
+from app.observability import TOOL_CALLS
 from app.platform.client import PlatformClient, PlatformError
 from app.security.access import Access
 
@@ -143,6 +144,7 @@ def call(ctx: ToolContext, name: str, **kwargs):
 def _trace(ctx: ToolContext, tool: Tool, kwargs: dict, status: str, summary: str | None,
            error: str | None, started: float) -> None:
     duration = int((time.monotonic() - started) * 1000) if started else 0
+    TOOL_CALLS.labels(tool=tool.name, result=status.lower()).inc()
     with ctx.sessions() as db:  # own transaction: traces survive a failed run
         db.add(ToolCall(run_id=ctx.run_id, organization_id=ctx.access.organization_id,
                         user_id=ctx.access.user_id, tool=tool.name,

@@ -1,0 +1,68 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+{{- $ingressFrom := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $np.ingressNamespace)) }}
+{{- $monFrom := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $np.monitoringNamespace)) }}
+# Platform API: from the ingress controller, the AI service and n8n (same release), and
+# Prometheus. Everything else in the cluster is denied.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "of.name" (dict "root" . "component" "platform-api") }}
+  labels: {{- include "of.labels" (dict "root" . "component" "platform-api") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "of.selector" (dict "root" . "component" "platform-api") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - {{ toJson $ingressFrom }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: ai-agent
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: n8n
+        {{- if $np.monitoringNamespace }}
+        - {{ toJson $monFrom }}
+        {{- end }}
+      ports:
+        - {port: {{ .Values.platformApi.port }}}
+{{- range $comp := list "ai-agent" "web" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "of.name" (dict "root" $ "component" $comp) }}
+  labels: {{- include "of.labels" (dict "root" $ "component" $comp) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "of.selector" (dict "root" $ "component" $comp) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - {{ toJson $ingressFrom }}
+        {{- if and $np.monitoringNamespace (eq $comp "ai-agent") }}
+        - {{ toJson $monFrom }}
+        {{- end }}
+{{- end }}
+---
+# Worker: only Prometheus may connect (it has no API).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "of.name" (dict "root" . "component" "outbox-worker") }}
+  labels: {{- include "of.labels" (dict "root" . "component" "outbox-worker") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "of.selector" (dict "root" . "component" "outbox-worker") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    {{- if $np.monitoringNamespace }}
+    - from:
+        - {{ toJson $monFrom }}
+      ports:
+        - {port: {{ .Values.worker.metricsPort }}}
+    {{- end }}
+{{- end }}

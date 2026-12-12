@@ -11,6 +11,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ValidationError
 
 from app.config import get_settings
+from app.observability import LLM_CALLS, LLM_LATENCY
 
 
 class LLMError(Exception):
@@ -72,17 +73,24 @@ def _invoke(system: str, user: str) -> str:
     if not sem.acquire(timeout=s.llm_timeout):
         raise LLMBusy("The language model is busy; try again shortly")
     started = time.monotonic()
+    provider = s.llm_provider if OVERRIDE is None else "override"
+    outcome = "error"
     try:
         result = model.invoke([SystemMessage(system), HumanMessage(user)])
+        outcome = "ok"
     except TimeoutError as exc:
+        outcome = "timeout"
         raise LLMTimeout("The language model did not answer in time") from exc
     except Exception as exc:  # provider SDKs raise their own timeout/HTTP types
         name = type(exc).__name__.lower()
         if "timeout" in name:
+            outcome = "timeout"
             raise LLMTimeout("The language model did not answer in time") from exc
         raise LLMError(f"Language model call failed: {type(exc).__name__}") from exc
     finally:
         sem.release()
+        LLM_CALLS.labels(provider=provider, result=outcome).inc()
+        LLM_LATENCY.labels(provider=provider).observe(time.monotonic() - started)
     if time.monotonic() - started > s.llm_timeout:
         raise LLMTimeout("The language model did not answer in time")
     return str(result.content)

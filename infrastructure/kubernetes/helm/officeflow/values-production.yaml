@@ -1,0 +1,23 @@
+# Production: pin images by digest from the release pipeline, external secrets, TLS on ingress.
+global:
+  environment: production
+image:
+  pullPolicy: IfNotPresent
+ingress:
+  host: officeflow.example.com
+web:
+  replicas: 2
+platformApi:
+  replicas: 3
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 768Mi}
+worker:
+  replicas: 2
+aiAgent:
+  replicas: 2
+  pdb: {enabled: true, minAvailable: 1}
+n8n:
+  enabled: true
+  persistence:
+    size: 5Gi

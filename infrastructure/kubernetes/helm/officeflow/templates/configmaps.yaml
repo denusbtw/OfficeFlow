@@ -1,0 +1,78 @@
+{{- include "of.validate" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "of.name" (dict "root" . "component" "platform") }}
+  labels: {{- include "of.labels" (dict "root" . "component" "platform") | nindent 4 }}
+data:
+  {{- range $k, $v := .Values.platformApi.config }}
+  OFFICEFLOW_{{ $k }}: {{ $v | toString | quote }}
+  {{- end }}
+  OFFICEFLOW_WORKER_METRICS_PORT: {{ .Values.worker.metricsPort | quote }}
+  FORWARDED_ALLOW_IPS: {{ .Values.platformApi.forwardedAllowIps | quote }}
+{{- if .Values.aiAgent.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "of.name" (dict "root" . "component" "ai") }}
+  labels: {{- include "of.labels" (dict "root" . "component" "ai-agent") | nindent 4 }}
+data:
+  {{- range $k, $v := .Values.aiAgent.config }}
+  {{ $k }}: {{ $v | toString | quote }}
+  {{- end }}
+  PLATFORM_API_URL: {{ printf "http://%s:%v/api/v1" (include "of.name" (dict "root" . "component" "platform-api")) .Values.platformApi.port | quote }}
+  FORWARDED_ALLOW_IPS: {{ .Values.platformApi.forwardedAllowIps | quote }}
+{{- end }}
+{{- if .Values.web.enabled }}
+---
+# The image's nginx.conf also proxies /api/v1 for docker compose; here the Ingress routes the API,
+# so the web pod serves static files only, with the same security headers.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "of.name" (dict "root" . "component" "web") }}
+  labels: {{- include "of.labels" (dict "root" . "component" "web") | nindent 4 }}
+data:
+  default.conf: |
+    server {
+        listen {{ .Values.web.port }};
+        server_name _;
+        root /usr/share/nginx/html;
+        location = /healthz { access_log off; add_header Content-Type text/plain; return 200 "ok"; }
+        set $csp "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy same-origin always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        location = /mini.html {
+            add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org; base-uri 'none'" always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header Cache-Control "no-cache" always;
+        }
+        location /assets/ {
+            add_header Cache-Control "public, max-age=31536000, immutable" always;
+            add_header X-Content-Type-Options nosniff always;
+        }
+        location / {
+            add_header Content-Security-Policy $csp always;
+            add_header X-Frame-Options DENY always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header Cache-Control "no-cache" always;
+            try_files $uri /index.html;
+        }
+    }
+{{- end }}
+{{- if .Values.n8n.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "of.name" (dict "root" . "component" "n8n") }}
+  labels: {{- include "of.labels" (dict "root" . "component" "n8n") | nindent 4 }}
+data:
+  {{- range $k, $v := .Values.n8n.config }}
+  {{ $k }}: {{ $v | toString | quote }}
+  {{- end }}
+  N8N_LISTEN_ADDRESS: "0.0.0.0"
+  N8N_PORT: {{ .Values.n8n.port | quote }}
+{{- end }}

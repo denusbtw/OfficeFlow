@@ -1,0 +1,76 @@
+{{- $c := dict "root" . "component" "platform-api" }}
+{{- $v := .Values.platformApi }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "of.name" $c }}
+  labels: {{- include "of.labels" $c | nindent 4 }}
+spec:
+  replicas: {{ $v.replicas }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {{- include "of.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "of.labels" $c | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmaps.yaml") . | sha256sum }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ $v.port | quote }}
+        prometheus.io/path: /metrics
+    spec:
+      {{- include "of.podSecurity" (dict "root" . "uid" $v.uid) | nindent 6 }}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: platform-api
+          image: {{ include "of.image" (dict "root" . "repository" $v.repository) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "{{ $v.port }}", "--proxy-headers"]
+          {{- include "of.platformEnv" (dict "root" .) | nindent 10 }}
+          ports:
+            - {name: http, containerPort: {{ $v.port }}}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "of.name" $c }}
+  labels: {{- include "of.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "of.selector" $c | nindent 4 }}
+  ports:
+    - {name: http, port: {{ $v.port }}, targetPort: http}
+{{- if and $v.pdb.enabled (gt (int $v.replicas) 1) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "of.name" $c }}
+  labels: {{- include "of.labels" $c | nindent 4 }}
+spec:
+  minAvailable: {{ $v.pdb.minAvailable }}
+  selector:
+    matchLabels: {{- include "of.selector" $c | nindent 6 }}
+{{- end }}

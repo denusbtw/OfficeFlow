@@ -14,6 +14,7 @@ from app.ingestion import chunking
 from app.ingestion.extract import ExtractionError, Validated, extract, validate
 from app.ingestion.storage import STORE
 from app.models import Chunk, Document, DocumentVersion
+from app.observability import INDEXING
 from app.providers.embeddings import EmbeddingError, embed_documents, embedding_model_id
 
 EMBED_BATCH = 32
@@ -56,6 +57,7 @@ def index_version(db: Session, doc: Document, version: DocumentVersion,
             vectors += embed_documents([f"{p.section}\n{p.text}".strip() for p in batch])
     except (ExtractionError, EmbeddingError) as exc:
         version.status, version.error = "FAILED", str(exc)[:500]
+        INDEXING.labels(result="failed").inc()
         db.flush()
         return
     db.execute(delete(Chunk).where(Chunk.version_id == version.id))
@@ -66,6 +68,7 @@ def index_version(db: Session, doc: Document, version: DocumentVersion,
                      embedding=vec, embedding_model=model, embedding_dimension=dim))
     version.extracted_text = extracted
     version.status, version.error = "READY", None
+    INDEXING.labels(result="ok").inc()
     version.embedding_model, version.embedding_dimension = model, dim
     version.chunking_version, version.chunk_count = s.chunking_version, len(pieces)
     version.indexed_at = datetime.now(UTC)

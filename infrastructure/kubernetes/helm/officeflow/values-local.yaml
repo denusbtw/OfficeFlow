@@ -1,0 +1,37 @@
+# kind / k3d / Docker Desktop. Images built locally and loaded into the cluster
+# (kind load docker-image ...). PostgreSQL runs outside the chart (e.g. the compose one).
+global:
+  environment: development
+image:
+  registry: docker.io/library      # images tagged officeflow-*:local
+  tag: local
+  pullPolicy: Never
+ingress:
+  host: officeflow.localtest.me
+  tls:
+    enabled: false
+networkPolicy:
+  enabled: false
+web:
+  replicas: 1
+  pdb: {enabled: false}
+platformApi:
+  replicas: 1
+  pdb: {enabled: false}
+  config:
+    ENVIRONMENT: development
+    COOKIE_SECURE: "false"
+    PUBLIC_WEB_URL: http://officeflow.localtest.me
+    EMAIL_MODE: console
+aiAgent:
+  config:
+    ENVIRONMENT: development
+    LLM_PROVIDER: fake              # labelled deterministic test implementation (ADR-0017)
+    EMBEDDING_PROVIDER: fake
+    EMBEDDING_DIMENSION: "256"
+localSecrets:
+  create: true
+  platform:
+    OFFICEFLOW_DATABASE_URL: postgresql+psycopg://officeflow:change-me-locally@host.docker.internal:5432/officeflow
+  ai:
+    AI_DATABASE_URL: postgresql+psycopg://officeflow_ai:change-me-locally@host.docker.internal:5432/officeflow_ai

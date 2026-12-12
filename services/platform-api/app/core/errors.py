@@ -7,6 +7,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.core.observability import record_error_code
+
 
 class AppError(Exception):
     status_code = 400
@@ -86,6 +88,7 @@ def _body(request: Request, code: str, message: str, details: Any = None) -> dic
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(request: Request, exc: AppError):
+        record_error_code(exc.code, exc.status_code)
         return JSONResponse(_body(request, exc.code, exc.message, exc.details), exc.status_code,
                             headers=getattr(exc, "headers", None))
 
@@ -108,4 +111,5 @@ def install_error_handlers(app: FastAPI) -> None:
         import logging
 
         logging.getLogger("officeflow").exception("Unhandled error", exc_info=exc)
+        record_error_code("internal_error", 500)
         return JSONResponse(_body(request, "internal_error", "Internal server error"), 500)
