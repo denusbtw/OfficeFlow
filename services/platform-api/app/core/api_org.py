@@ -155,7 +155,7 @@ def list_members(ctx: Tenant, db: DbSession, paging: Paging,
                  department_id: uuid.UUID | None = None,
                  q: Annotated[str | None, Query(max_length=100)] = None):
     stmt = (select(Membership, User).join(User, User.id == Membership.user_id)
-            .where(Membership.organization_id == ctx.org_id))
+            .where(Membership.organization_id == ctx.org_id, Membership.kind == "MEMBER"))
     if department_id:
         stmt = stmt.where(Membership.department_id == department_id)
     if q:
@@ -186,7 +186,8 @@ def _validate_assignments(db, ctx: TenantContext, items: list[RoleAssignmentIn])
 
 def _membership(db, ctx: TenantContext, membership_id: uuid.UUID) -> Membership:
     m = db.scalar(select(Membership).where(Membership.organization_id == ctx.org_id,
-                                           Membership.id == membership_id))
+                                           Membership.id == membership_id,
+                                           Membership.kind == "MEMBER"))
     if m is None:
         raise NotFound("Member not found")
     return m

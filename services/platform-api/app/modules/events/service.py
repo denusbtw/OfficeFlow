@@ -362,7 +362,7 @@ def invite(db, ctx, event_id, body: InviteIn) -> tuple[int, int]:
     if body.user_ids:
         found = set(db.scalars(select(Membership.user_id).where(
             Membership.organization_id == ctx.org_id, Membership.status == "ACTIVE",
-            Membership.user_id.in_(body.user_ids))))
+            Membership.kind == "MEMBER", Membership.user_id.in_(body.user_ids))))
         unknown = set(body.user_ids) - found
         if unknown:
             # Users of other tenants look exactly like non-existent users.

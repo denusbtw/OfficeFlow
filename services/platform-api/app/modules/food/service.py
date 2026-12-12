@@ -254,7 +254,8 @@ def _check_event(db, ctx, event_id):
 def _in_audience(db, ctx, s: FoodSession, user_id) -> bool:
     m = db.scalar(select(Membership).where(Membership.organization_id == ctx.org_id,
                                            Membership.user_id == user_id,
-                                           Membership.status == "ACTIVE"))
+                                           Membership.status == "ACTIVE",
+                                           Membership.kind == "MEMBER"))
     if m is None:
         return False
     return s.audience == "ORGANIZATION" or m.department_id == s.department_id

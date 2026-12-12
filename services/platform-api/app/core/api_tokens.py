@@ -1,0 +1,197 @@
+"""Organization API tokens for integrations such as n8n (ADR-0011).
+
+A token belongs to a service account: an identity.users row without a password
+plus a SERVICE membership in exactly one organization. Requests authenticate
+with `Authorization: Bearer oft_...`; the organization comes from the token,
+permissions from the token's scopes (a subset of the creator's org-wide
+permissions, minus administrative ones). Only the SHA-256 of the token is stored.
+"""
+
+import secrets
+import uuid
+from datetime import UTC, datetime, timedelta
+
+from fastapi import APIRouter, Response
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import DateTime, ForeignKey, Index, String, func, select
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core import audit
+from app.core.context import DbSession, Tenant, TenantContext
+from app.core.db import Base, created_at_col, uuid_pk
+from app.core.errors import Conflict, Forbidden, NotFound, UnprocessableEntity
+from app.core.models import Membership, User
+from app.core.permissions import Perm
+from app.core.schemas import Strict
+from app.core.security import token_digest
+
+TOKEN_PREFIX = "oft_"  # noqa: S105 - format prefix, not a secret
+MAX_ACTIVE_TOKENS_PER_ORG = 20
+
+# Never grantable to a token: administration and approval decisions stay with
+# people (an automated approver would void segregation of duties).
+FORBIDDEN_SCOPES = frozenset({
+    Perm.ORGANIZATION_MANAGE, Perm.USERS_INVITE, Perm.USERS_ASSIGN_ROLES,
+    Perm.MODULES_CONFIGURE, Perm.WEBHOOKS_MANAGE, Perm.API_TOKENS_MANAGE,
+    Perm.EVENTS_APPROVE, Perm.FINANCE_APPROVE, Perm.FINANCE_MANAGE_POLICIES,
+})
+GRANTABLE_SCOPES = sorted(p.value for p in Perm if p not in FORBIDDEN_SCOPES)
+
+
+class ApiToken(Base):
+    __tablename__ = "api_tokens"
+    __table_args__ = (
+        Index("ix_api_tokens_org", "organization_id"),
+        {"schema": "identity"},
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
+                                                       nullable=False)
+    service_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
+                                                       nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    display_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    scopes: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
+                                                          nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = created_at_col()
+
+
+def new_token() -> str:
+    return TOKEN_PREFIX + secrets.token_urlsafe(32)
+
+
+def looks_like_token(value: str) -> bool:
+    return value.startswith(TOKEN_PREFIX)
+
+
+def lookup(db, raw: str) -> ApiToken | None:
+    return db.scalar(select(ApiToken).where(ApiToken.token_hash == token_digest(raw)))
+
+
+# ------------------------------------------------------------------ API
+
+router = APIRouter(prefix="/api-tokens", tags=["integrations"])
+
+
+class TokenCreate(Strict):
+    name: str = Field(min_length=1, max_length=100)
+    scopes: list[str] = Field(min_length=1, max_length=len(GRANTABLE_SCOPES))
+    expires_in_days: int = Field(90, ge=1, le=365)
+
+    @field_validator("scopes")
+    @classmethod
+    def _known(cls, v: list[str]) -> list[str]:
+        bad = sorted(set(v) - set(GRANTABLE_SCOPES))
+        if bad:
+            raise ValueError(f"Scopes not grantable to tokens: {', '.join(bad)}")
+        return sorted(set(v))
+
+
+class TokenOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    display_prefix: str
+    scopes: list[str]
+    service_user_id: uuid.UUID
+    created_by_user_id: uuid.UUID
+    expires_at: datetime
+    last_used_at: datetime | None
+    revoked_at: datetime | None
+    created_at: datetime
+
+
+class TokenCreated(TokenOut):
+    token: str  # shown once
+
+
+def _out(t: ApiToken, cls=TokenOut, **extra):
+    return cls.model_validate({**{k: getattr(t, k) for k in TokenOut.model_fields}, **extra})
+
+
+def _require_person(ctx: TenantContext) -> None:
+    """Tokens never manage tokens: that would let a leaked token persist itself."""
+    if ctx.token_scopes is not None:
+        raise Forbidden("API tokens cannot manage API tokens", code="person_required")
+    ctx.require(Perm.API_TOKENS_MANAGE)
+
+
+def _audit(db, ctx, action, t: ApiToken, data=None):
+    audit.record(db, action=action, entity_type="api_token", entity_id=t.id,
+                 organization_id=ctx.org_id, actor_user_id=ctx.user_id,
+                 correlation_id=ctx.correlation_id, data=data)
+
+
+@router.get("/scopes", response_model=list[str])
+def scopes(ctx: Tenant):
+    _require_person(ctx)
+    return GRANTABLE_SCOPES
+
+
+@router.get("", response_model=list[TokenOut])
+def list_tokens(ctx: Tenant, db: DbSession):
+    _require_person(ctx)
+    rows = db.scalars(select(ApiToken).where(ApiToken.organization_id == ctx.org_id)
+                      .order_by(ApiToken.created_at.desc()))
+    return [_out(t) for t in rows]
+
+
+@router.post("", response_model=TokenCreated, status_code=201)
+def create_token(body: TokenCreate, ctx: Tenant, db: DbSession):
+    _require_person(ctx)
+    # No privilege escalation: the creator must hold every scope organization-wide.
+    missing = [s for s in body.scopes if not ctx.has_org_wide(Perm(s))]
+    if missing:
+        raise UnprocessableEntity("You cannot grant permissions you do not hold",
+                                  code="scope_not_held", details={"scopes": missing})
+    db.execute(select(func.pg_advisory_xact_lock(
+        func.hashtextextended(f"api_tokens:{ctx.org_id}", 0))))
+    now = datetime.now(UTC)
+    active = db.scalar(select(func.count()).select_from(ApiToken).where(
+        ApiToken.organization_id == ctx.org_id, ApiToken.revoked_at.is_(None),
+        ApiToken.expires_at > now))
+    if active >= MAX_ACTIVE_TOKENS_PER_ORG:
+        raise Conflict("API token limit reached", code="api_token_limit",
+                       details={"limit": MAX_ACTIVE_TOKENS_PER_ORG})
+    token_id = uuid.uuid4()
+    svc = User(email=f"svc-{token_id}@service.officeflow.invalid",
+               full_name=f"API token: {body.name}", password_hash=None, status="ACTIVE")
+    db.add(svc)
+    db.flush()
+    db.add(Membership(organization_id=ctx.org_id, user_id=svc.id, kind="SERVICE",
+                      status="ACTIVE"))
+    raw = new_token()
+    t = ApiToken(id=token_id, organization_id=ctx.org_id, service_user_id=svc.id,
+                 name=body.name, token_hash=token_digest(raw), display_prefix=raw[:12],
+                 scopes=body.scopes, created_by_user_id=ctx.user_id,
+                 expires_at=now + timedelta(days=body.expires_in_days))
+    db.add(t)
+    db.flush()
+    _audit(db, ctx, "api_token.created", t, {"name": t.name, "scopes": t.scopes,
+                                              "expires_at": t.expires_at.isoformat()})
+    db.commit()
+    return _out(t, TokenCreated, token=raw)
+
+
+@router.delete("/{token_id}", status_code=204)
+def revoke_token(token_id: uuid.UUID, ctx: Tenant, db: DbSession):
+    _require_person(ctx)
+    t = db.scalar(select(ApiToken).where(ApiToken.organization_id == ctx.org_id,
+                                         ApiToken.id == token_id).with_for_update())
+    if t is None:
+        raise NotFound("API token not found")
+    if t.revoked_at is None:
+        t.revoked_at = datetime.now(UTC)
+        m = db.scalar(select(Membership).where(Membership.organization_id == ctx.org_id,
+                                               Membership.user_id == t.service_user_id))
+        if m is not None:
+            m.status = "DEACTIVATED"
+        _audit(db, ctx, "api_token.revoked", t)
+        db.commit()
+    return Response(status_code=204)

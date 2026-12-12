@@ -29,7 +29,9 @@ DbSession = Annotated[Session, Depends(get_db)]
 @dataclass
 class Principal:
     user: User
-    session: UserSession
+    session: UserSession | None
+    # Set for API-token callers (ADR-0011); then session is None.
+    token: object | None = None
 
 
 @dataclass
@@ -40,6 +42,9 @@ class TenantContext:
     # (role, department_id or None for organization-wide)
     assignments: list[tuple[Role, uuid.UUID | None]] = field(default_factory=list)
     correlation_id: str | None = None
+    # API-token callers: permissions are exactly these scopes, organization-wide;
+    # role assignments are ignored. None for people.
+    token_scopes: frozenset[Perm] | None = None
 
     @property
     def org_id(self) -> uuid.UUID:
@@ -52,18 +57,26 @@ class TenantContext:
     def has(self, perm: Perm, department_id: uuid.UUID | None = None) -> bool:
         """True if an org-wide assignment grants `perm`, or a department-scoped one
         grants it for exactly `department_id`."""
+        if self.token_scopes is not None:
+            return perm in self.token_scopes
         for role, scope in self.assignments:
             if perm in ROLE_PERMISSIONS[role] and (scope is None or scope == department_id):
                 return True
         return False
 
     def has_org_wide(self, perm: Perm) -> bool:
+        if self.token_scopes is not None:
+            return perm in self.token_scopes
         return any(perm in ROLE_PERMISSIONS[r] and s is None for r, s in self.assignments)
 
     def scoped_departments(self, perm: Perm) -> set[uuid.UUID]:
+        if self.token_scopes is not None:
+            return set()
         return {s for r, s in self.assignments if s is not None and perm in ROLE_PERMISSIONS[r]}
 
     def has_any_scope(self, perm: Perm) -> bool:
+        if self.token_scopes is not None:
+            return perm in self.token_scopes
         return any(perm in ROLE_PERMISSIONS[r] for r, _ in self.assignments)
 
     def require(self, perm: Perm, department_id: uuid.UUID | None = None) -> None:
@@ -104,21 +117,55 @@ def get_principal(request: Request, db: DbSession) -> Principal:
     return Principal(user=user, session=sess)
 
 
+# Session-only: identity endpoints (logout, me, create organization, accept
+# invitation, platform) are for people. A bearer token there gets 401.
 CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
+
+
+def get_caller(request: Request, db: DbSession) -> Principal:
+    """Tenant endpoints: a person's session, or an organization API token."""
+    auth = request.headers.get("authorization")
+    if not auth:
+        return get_principal(request, db)
+    from app.core import api_tokens
+
+    scheme, _, raw = auth.partition(" ")
+    raw = raw.strip()
+    if scheme.lower() != "bearer" or not api_tokens.looks_like_token(raw):
+        raise Unauthenticated("Unsupported Authorization header")
+    t = api_tokens.lookup(db, raw)
+    now = _now()
+    if t is None or t.revoked_at is not None or t.expires_at <= now:
+        raise Unauthenticated("API token is invalid, expired or revoked")
+    user = db.get(User, t.service_user_id)
+    if user is None or user.status != "ACTIVE":
+        raise Unauthenticated("API token is invalid, expired or revoked")
+    if t.last_used_at is None or now - t.last_used_at > timedelta(minutes=1):
+        t.last_used_at = now
+        db.commit()
+    # No CSRF check: a bearer token is not an ambient browser credential.
+    return Principal(user=user, session=None, token=t)
 
 
 def get_tenant(
     request: Request,
     db: DbSession,
-    principal: CurrentPrincipal,
+    principal: Annotated[Principal, Depends(get_caller)],
     x_organization_id: Annotated[str | None, Header()] = None,
 ) -> TenantContext:
-    if not x_organization_id:
-        raise AppHeaderMissing()
-    try:
-        org_id = uuid.UUID(x_organization_id)
-    except ValueError:
-        raise NotFound("Organization not found") from None
+    token = principal.token
+    if token is not None:
+        # The token fixes the organization; a conflicting header is a client bug.
+        org_id = token.organization_id
+        if x_organization_id and x_organization_id != str(org_id):
+            raise NotFound("Organization not found")
+    else:
+        if not x_organization_id:
+            raise AppHeaderMissing()
+        try:
+            org_id = uuid.UUID(x_organization_id)
+        except ValueError:
+            raise NotFound("Organization not found") from None
     row = db.execute(
         select(Membership, Organization)
         .join(Organization, Organization.id == Membership.organization_id)
@@ -133,6 +180,11 @@ def get_tenant(
     membership, org = row
     if org.status != "ACTIVE":
         raise Forbidden("Organization is not active", code="organization_inactive")
+    if token is not None:
+        return TenantContext(
+            user=principal.user, organization=org, membership=membership, assignments=[],
+            correlation_id=getattr(request.state, "correlation_id", None),
+            token_scopes=frozenset(Perm(s) for s in token.scopes))
     assignments = [
         (Role(r), d)
         for r, d in db.execute(

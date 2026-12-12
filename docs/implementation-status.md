@@ -1,7 +1,7 @@
 # Implementation status
 
-Last verified: 2026-12-12 (slice 5). Verification = `make test` (138 passed),
-`make lint` (clean), `alembic upgrade → downgrade 0004 → upgrade` and
+Last verified: 2026-12-12 (slice 6). Verification = `make test` (152 passed),
+`make lint` (clean), `alembic upgrade → downgrade 0005 → upgrade` and
 `alembic check` (no drift). The worker loop (scheduler, webhook sender) was not
 run as a process or in Docker in slices 4–5; jobs and the sender are tested by
 calling them directly, with an injected clock and a mocked HTTP transport/DNS.
@@ -38,7 +38,8 @@ stated gaps. **Not implemented** = nothing in the code.
 | In-app notifications | Implemented | First outbox consumer; idempotent; tenant-filtered recipients. |
 | Outbound webhooks | Implemented | Org admin CRUD, event-type filter, Standard Webhooks HMAC signature, secret rotation with 24 h overlap, per-endpoint retries/DEAD, delivery log, redeliver, ping, SSRF guard (https only, public IPs only, re-checked per send, no redirects). ADR-0010. |
 | Webhook secrets at rest | Partial | Stored in plaintext (needed for HMAC); no KMS/envelope encryption. |
-| API tokens / service accounts | Not implemented | n8n can receive webhooks but cannot call the API back (cookie sessions only). |
+| API tokens / service accounts | Implemented | Org admin issues `oft_` bearer tokens (SHA-256 stored, shown once, 1–365 days, max 20 active). Scopes ⊆ creator's org-wide permissions; admin, role, module, webhook, token and approval permissions are never grantable. Organization fixed by the token; no CSRF. Service account = password-less user + SERVICE membership, hidden from member lists and invitations. ADR-0011. |
+| Token rotation, per-token rate limit, IP allow-list | Not implemented | Rotate = create new + revoke old. |
 | Email / Telegram delivery | Not implemented | |
 | Outbox retention / cleanup | Implemented | Hourly job deletes events older than `OFFICEFLOW_OUTBOX_RETENTION_DAYS` (30) whose deliveries are all DELIVERED; PENDING/DEAD kept. |
 | Background job scheduler | Implemented | In the worker; advisory lock per job, state in `integration.scheduled_jobs`, `GET /platform/jobs`. ADR-0009. Fixed intervals, no cron expressions. |

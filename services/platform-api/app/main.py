@@ -8,6 +8,7 @@ from app.core import (
     api_org,
     api_outbox,
     api_platform,
+    api_tokens,
     api_webhooks,
     jobs,
     modules,
@@ -52,6 +53,7 @@ def create_app() -> FastAPI:
     api.include_router(api_outbox.router)
     api.include_router(api_platform.router)
     api.include_router(api_webhooks.router)
+    api.include_router(api_tokens.router)
     for spec in modules.registered():
         api.include_router(spec.router_factory())
     app.include_router(api)

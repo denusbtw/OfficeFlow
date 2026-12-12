@@ -123,6 +123,8 @@ class Membership(Base):
             name="fk_memberships_department",
         ),
         CheckConstraint("status IN ('ACTIVE','DEACTIVATED')", name="status"),
+        CheckConstraint("kind IN ('MEMBER','SERVICE')", name="kind"),
+        CheckConstraint("kind = 'MEMBER' OR department_id IS NULL", name="service_no_department"),
         Index("ix_memberships_user_id", "user_id"),
         {"schema": "core"},
     )
@@ -134,6 +136,11 @@ class Membership(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"), nullable=False)
     department_id: Mapped[uuid.UUID | None] = mapped_column()
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="ACTIVE")
+    # SERVICE = API-token service account (ADR-0011): never a person, excluded
+    # from member lists, audiences and invitations; permissions come from the
+    # token's scopes, never from role assignments.
+    kind: Mapped[str] = mapped_column(String(10), nullable=False, default="MEMBER",
+                                      server_default="MEMBER")
     created_at: Mapped[datetime] = created_at_col()
 
 

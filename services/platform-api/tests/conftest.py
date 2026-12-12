@@ -40,7 +40,7 @@ TABLES = [
     "booking.bookings", "booking.resources", "events.event_participants", "events.events",
     "audit.audit_events", "core.idempotency_keys", "core.module_configurations",
     "core.invitations", "core.role_assignments", "core.memberships", "core.departments",
-    "identity.sessions",
+    "identity.api_tokens", "identity.sessions",
 ]
 
 
