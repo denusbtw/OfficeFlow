@@ -1,11 +1,12 @@
 # Implementation status
 
-Last verified: 2026-12-12 (slice 10). Verification = `make test` (194 passed),
-`make lint` (clean), `alembic upgrade → downgrade 0009 → upgrade` and
-`alembic check` (no drift). Slices 9 (series, attendance, agenda) and 10
-(calendar sync) are verified by API tests against PostgreSQL only; they were not
-exercised in the live/compose runs. The Google Calendar adapter is tested only
-against a fake HTTP transport, never against Google.
+Last verified: 2026-12-12 (slice 11). Verification = `make test` (207 passed),
+`make lint` (clean), `alembic upgrade → downgrade 0010 → upgrade` and
+`alembic check` (no drift). Slices 9 (series, attendance, agenda), 10 (calendar
+sync) and 11 (Telegram) are verified by API tests against PostgreSQL only; they
+were not exercised in the live/compose runs. The Google Calendar adapter and the
+Telegram Bot API client are tested only against fake HTTP transports, never
+against Google or Telegram.
 (Correction: the slice-8 report said 163 tests; the real count after slice 8 was 162.)
 
 **Docker Compose run (slice 8)** with the current code: image built from
@@ -158,11 +159,23 @@ stated gaps. **Not implemented** = nothing in the code.
 | Automatic lock at deadline | Implemented | Job every minute: sessions with orders are locked (same path as manual close), empty ones cancelled. Up to ~1 min lag. |
 | Payment collection from employees | Not implemented | Summary shows who owes what. |
 
+## Telegram (ADR-0015)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Account linking | Implemented | One-time deep-link code, claim in bot, confirmation in the web session; unique both ways; unlink web or `/unlink`. |
+| Mini App sign-in | Implemented (backend) | Server-side initData HMAC, freshness, single use; cookie session for the linked user. |
+| Bot webhook | Implemented | Secret-token header, update de-duplication, commands `/start`, `/unlink`, `/notifications_on|off`; groups: `/connect` only. |
+| Direct notifications | Implemented | Same recipients as in-app notifications; members only; opt-out. |
+| Group announcements | Implemented | Admin-approved chats, group-safe renderers only (org-wide events). |
+| Sender | Implemented | Queue with retry, 429 `retry_after`, blocked bot detection; mock mode. |
+| Mini App frontend | Not implemented | Planned with the web frontend (slice 14). |
+| Live Telegram run | Not done | Needs a bot token and a public HTTPS endpoint. |
+
 ## Not started
 
-AI agent service and RAG, n8n automation,
-Telegram bot and Mini App, React frontend, Kubernetes/Helm, CI pipeline,
-observability.
+AI agent service and RAG, n8n automation, React frontend and Mini App UI,
+Kubernetes/Helm, CI pipeline, observability.
 
 ## Known limitations and debt
 

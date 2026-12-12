@@ -47,6 +47,9 @@ TABLES = [
     "events.event_attendance", "events.event_sessions",
     "audit.audit_events", "core.idempotency_keys", "core.module_configurations",
     "core.invitations", "core.role_assignments", "core.memberships", "core.departments",
+    "integration.telegram_messages", "integration.telegram_destinations",
+    "integration.telegram_updates", "identity.telegram_auth_replays",
+    "identity.telegram_link_codes", "identity.telegram_accounts",
     "identity.api_token_usage", "identity.api_tokens", "identity.sessions",
 ]
 

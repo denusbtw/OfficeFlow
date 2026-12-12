@@ -6,6 +6,7 @@ import logging
 import signal
 import time
 
+from app.core import telegram
 from app.core.config import get_settings
 from app.core.db import get_engine
 from app.core.outbox import dispatch_once
@@ -41,7 +42,8 @@ def main(poll_seconds: float = 2.0) -> None:
                 log.exception("scheduler pass failed")
         stats = dispatch_once(dbmod._SessionLocal)
         sent = send_due(dbmod._SessionLocal)
-        if not any(stats.values()) and not any(sent.values()):
+        tg = telegram.send_due(dbmod._SessionLocal)
+        if not any(stats.values()) and not any(sent.values()) and not any(tg.values()):
             time.sleep(poll_seconds)
     log.info("worker stopped")
 

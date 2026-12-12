@@ -1,6 +1,7 @@
 from functools import lru_cache
+from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -42,6 +43,17 @@ class Settings(BaseSettings):
     # API tokens (ADR-0011): requests per token per minute, shared by all replicas.
     api_token_rate_limit_per_minute: int = Field(default=120, ge=1)
 
+    # Telegram (ADR-0015). off: no bot. mock: everything runs except the network
+    # call to Telegram (messages are recorded as sent). live: real Bot API.
+    telegram_mode: Literal["off", "mock", "live"] = "off"
+    telegram_bot_token: SecretStr | None = Field(default=None, repr=False)
+    # Echoed by Telegram in X-Telegram-Bot-Api-Secret-Token (setWebhook secret_token).
+    telegram_webhook_secret: SecretStr | None = Field(default=None, repr=False)
+    telegram_bot_username: str | None = None
+    telegram_mini_app_url: str | None = None
+    telegram_init_data_max_age_seconds: int = Field(default=300, ge=30, le=86_400)
+    telegram_link_code_ttl_minutes: int = Field(default=10, ge=1, le=60)
+
     # Keyring for stored secrets (ADR-0012): "<kid>:<base64 32 bytes>,...", first
     # one encrypts. Required outside development.
     secrets_keys: str | None = Field(default=None, repr=False)
@@ -57,6 +69,16 @@ class Settings(BaseSettings):
         if self.environment not in ("development", "test") and (
                 self.webhook_allow_http or self.webhook_allow_private_networks):
             raise ValueError("webhook_allow_* switches are for development only")
+        if self.telegram_mode != "off":
+            if not (self.telegram_bot_token and self.telegram_webhook_secret
+                    and self.telegram_bot_username):
+                raise ValueError("telegram_mode needs bot token, webhook secret and bot username")
+            if len(self.telegram_webhook_secret.get_secret_value()) < 32:
+                raise ValueError("telegram_webhook_secret must be at least 32 characters")
+            if self.telegram_mode == "mock" and self.environment not in ("development", "test"):
+                raise ValueError("telegram_mode=mock is for development only")
+        if self.telegram_mini_app_url and not self.telegram_mini_app_url.startswith("https://"):
+            raise ValueError("telegram_mini_app_url must be https (Telegram requirement)")
         return self
 
 

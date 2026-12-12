@@ -54,8 +54,10 @@ def cleanup(db: Session, ctx: JobContext) -> dict:
 
     usage = db.execute(delete(ApiTokenUsage).where(
         ApiTokenUsage.window_start < ctx.now - timedelta(hours=1))).rowcount
+    from app.core import telegram
+
     return {"sessions": sessions, "idempotency_records": idem, "webhook_deliveries": hooks,
-            "token_usage_windows": usage}
+            "token_usage_windows": usage, **telegram.cleanup(db, ctx.now)}
 
 
 def reencrypt_secrets(db: Session, ctx: JobContext) -> dict:

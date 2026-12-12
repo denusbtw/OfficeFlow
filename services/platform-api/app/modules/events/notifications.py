@@ -40,3 +40,33 @@ def register() -> None:
     register_builder(OUTBOX_UPDATED, _participants("Event changed"))
     # Reminders go only to people who said they are coming (or might).
     register_builder(OUTBOX_REMINDER, _participants("Reminder", ("ACCEPTED", "TENTATIVE")))
+    register_group()
+
+
+def _group(prefix: str):
+    """Group-safe text (ADR-0015): organization-wide events only, title and local
+    start time; no description, location, participants or budget."""
+
+    def render(db: Session, ev: OutboxEvent) -> str | None:
+        from zoneinfo import ZoneInfo
+
+        from app.core.models import Organization
+
+        event = db.get(Event, uuid.UUID(ev.payload["event_id"]))
+        if event is None or event.visibility != "ORGANIZATION":
+            return None
+        org = db.get(Organization, event.organization_id)
+        local = event.starts_at.astimezone(ZoneInfo(org.timezone))
+        return f"{prefix}: {event.title}\n{local:%Y-%m-%d %H:%M} ({org.timezone})"
+
+    return render
+
+
+def register_group() -> None:
+    from app.core.telegram import register_group_renderer
+    from app.modules.events.series import OUTBOX_UPDATED
+    from app.modules.events.service import OUTBOX_CANCELLED, OUTBOX_PUBLISHED
+
+    register_group_renderer(OUTBOX_PUBLISHED, _group("New event"))
+    register_group_renderer(OUTBOX_CANCELLED, _group("Event cancelled"))
+    register_group_renderer(OUTBOX_UPDATED, _group("Event changed"))

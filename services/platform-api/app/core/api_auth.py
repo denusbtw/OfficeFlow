@@ -79,6 +79,14 @@ def login(body: LoginIn, db: DbSession, request: Request, response: Response):
     user.locked_until = None
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(body.password)
+    return start_session(db, user, request, response, method="password")
+
+
+def start_session(db, user: User, request: Request, response: Response, *,
+                  method: str) -> LoginOut:
+    """Create a cookie session (+ CSRF token), commit, set cookies."""
+    s = get_settings()
+    now = datetime.now(UTC)
     token, csrf = new_token(), new_token()
     ttl = timedelta(hours=s.session_absolute_timeout_hours)
     sess = UserSession(
@@ -89,7 +97,7 @@ def login(body: LoginIn, db: DbSession, request: Request, response: Response):
     db.add(sess)
     audit.record(db, action="user.login", entity_type="user", entity_id=user.id,
                  organization_id=None, actor_user_id=user.id,
-                 correlation_id=request.state.correlation_id)
+                 correlation_id=request.state.correlation_id, data={"method": method})
     db.commit()
     _set_cookies(response, token, csrf, int(ttl.total_seconds()))
     return LoginOut(user=UserOut.model_validate(user), csrf_token=csrf, expires_at=sess.expires_at)
