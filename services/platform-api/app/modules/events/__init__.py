@@ -10,9 +10,10 @@ def _router():
 
 
 def _on_register():
-    from app.modules.events import notifications
+    from app.modules.events import jobs, notifications
 
     notifications.register()
+    jobs.register()
 
 
 SPEC = ModuleSpec(
@@ -26,6 +27,7 @@ SPEC = ModuleSpec(
         Perm.EVENTS_MANAGE_TEMPLATES,
     }),
     settings_model=EventsSettings,
-    business_events=("events.event_published", "events.event_cancelled"),
+    business_events=("events.event_published", "events.event_cancelled",
+                     "events.event_reminder"),
     on_register=_on_register,
 )

@@ -46,6 +46,7 @@ class OutboxEvent(Base):
     __tablename__ = "outbox_events"
     __table_args__ = (
         Index("ix_outbox_events_org_created", "organization_id", "created_at"),
+        Index("ix_outbox_events_created", "created_at"),  # retention job
         {"schema": "integration"},
     )
 

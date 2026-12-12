@@ -1364,6 +1364,31 @@
         }
       }
     },
+    "/api/v1/platform/jobs": {
+      "get": {
+        "tags": [
+          "operations"
+        ],
+        "summary": "List Jobs",
+        "operationId": "list_jobs_api_v1_platform_jobs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/JobOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Jobs Api V1 Platform Jobs Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/event-templates": {
       "get": {
         "tags": [
@@ -8895,6 +8920,110 @@
           "already_participating"
         ],
         "title": "InviteOut"
+      },
+      "JobOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "interval_seconds": {
+            "type": "integer",
+            "title": "Interval Seconds"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          },
+          "last_started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Started At"
+          },
+          "last_finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Finished At"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Result"
+          },
+          "run_count": {
+            "type": "integer",
+            "title": "Run Count"
+          },
+          "failure_count": {
+            "type": "integer",
+            "title": "Failure Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "interval_seconds",
+          "next_run_at",
+          "last_started_at",
+          "last_finished_at",
+          "last_status",
+          "last_error",
+          "last_result",
+          "run_count",
+          "failure_count"
+        ],
+        "title": "JobOut"
       },
       "LineIn": {
         "properties": {

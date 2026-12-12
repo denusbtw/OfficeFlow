@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     invitation_ttl_hours: int = Field(default=7 * 24, ge=1)
     max_request_body_bytes: int = Field(default=1_000_000, ge=1024)
 
+    # Background jobs (ADR-0009).
+    scheduler_enabled: bool = True
+    outbox_retention_days: int = Field(default=30, ge=1)
+    job_batch_size: int = Field(default=500, ge=1, le=10_000)
+
 
 @lru_cache
 def get_settings() -> Settings:

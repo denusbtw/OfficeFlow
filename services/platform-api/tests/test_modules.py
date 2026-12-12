@@ -8,7 +8,8 @@ from tests.conftest import add_member
 def test_list_modules(admin):
     mods = {m["id"]: m for m in admin.get("modules").json()}
     assert mods["events"]["enabled"] and mods["booking"]["enabled"]
-    assert mods["events"]["settings"] == {"require_approval_for_all": False, "max_capacity": None}
+    assert mods["events"]["settings"] == {"require_approval_for_all": False, "max_capacity": None,
+                                          "auto_lifecycle": True, "reminder_hours_before": 24}
 
 
 def test_disabled_module_is_enforced_at_api_and_data_retained(admin):

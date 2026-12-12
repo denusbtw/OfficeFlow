@@ -3,7 +3,7 @@ import logging
 from fastapi import APIRouter, FastAPI
 from sqlalchemy import text
 
-from app.core import api_auth, api_org, api_outbox, modules, notifications
+from app.core import api_auth, api_org, api_outbox, api_platform, jobs, modules, notifications
 from app.core.config import get_settings
 from app.core.db import get_engine
 from app.core.errors import install_error_handlers
@@ -14,6 +14,8 @@ API_PREFIX = "/api/v1"
 
 def _register_builtin_modules() -> None:
     from app.modules import booking, events, finance, food
+
+    jobs.register()
 
     for spec in (events.SPEC, booking.SPEC, finance.SPEC, food.SPEC):
         if spec.id not in {s.id for s in modules.registered()}:
@@ -37,6 +39,7 @@ def create_app() -> FastAPI:
     api.include_router(api_org.router)
     api.include_router(notifications.router)
     api.include_router(api_outbox.router)
+    api.include_router(api_platform.router)
     for spec in modules.registered():
         api.include_router(spec.router_factory())
     app.include_router(api)

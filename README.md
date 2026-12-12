@@ -2,9 +2,10 @@
 
 Multi-tenant workplace automation platform for companies of 10–100 people.
 
-Built so far (slices 1–3): the platform backend with tenancy, identity, scoped
+Built so far (slices 1–4): the platform backend with tenancy, identity, scoped
 RBAC, the module system, Events, Booking, Finance & Approvals, Food orders, a
-transactional outbox with a worker, and in-app notifications. AI service, n8n, calendar
+transactional outbox with a worker, background jobs (deadlines, event lifecycle,
+reminders, retention), and in-app notifications. AI service, n8n, calendar
 sync, Telegram, frontend and Kubernetes are **not built yet**.
 See [docs/implementation-status.md](docs/implementation-status.md) for the exact,
 verified state.
@@ -19,8 +20,9 @@ services/platform-api/     FastAPI modular monolith (the only service so far)
   app/modules/finance/     expense requests, approval policies, budgets, reports
   app/modules/food/        vendors, menus, group orders, shared items, fulfillment groups
   app/core/outbox.py       transactional outbox + dispatcher (app/worker.py runs it)
-  migrations/              Alembic revisions 0001–0003
-  tests/                   113 tests (API-level + allocation property test) against real PostgreSQL
+  app/core/scheduler.py    periodic jobs, run by the same worker
+  migrations/              Alembic revisions 0001–0004
+  tests/                   122 tests (API-level + allocation property test) against real PostgreSQL
 packages/api-contracts/    openapi.json exported from the running app
 infrastructure/compose/    PostgreSQL + migrate job + API
 docs/                      ADRs, implementation status, security notes
@@ -35,7 +37,7 @@ make install
 export OFFICEFLOW_DATABASE_URL=postgresql+psycopg://officeflow:officeflow@localhost:5432/officeflow
 make migrate
 make run            # http://localhost:8000/api/v1/docs
-# in another shell: deliver outbox events (notifications)
+# in another shell: outbox delivery + scheduled jobs
 cd services/platform-api && uv run python -m app.worker
 ```
 

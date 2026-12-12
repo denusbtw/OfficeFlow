@@ -140,3 +140,23 @@ class EventParticipant(Base):
     source: Mapped[str] = mapped_column(String(20), nullable=False)
     created_at: Mapped[datetime] = created_at_col()
     responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EventReminder(Base):
+    """One row per (event, kind) that was sent: the uniqueness makes the reminder
+    job idempotent across runs and replicas."""
+
+    __tablename__ = "event_reminders"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id", "event_id"],
+                             ["events.events.organization_id", "events.events.id"],
+                             name="fk_event_reminders_event", ondelete="CASCADE"),
+        UniqueConstraint("event_id", "kind", name="uq_event_reminders_event_kind"),
+        {"schema": "events"},
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    organization_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    event_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)
+    sent_at: Mapped[datetime] = created_at_col()

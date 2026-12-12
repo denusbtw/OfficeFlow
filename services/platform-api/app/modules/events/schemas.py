@@ -38,6 +38,10 @@ class EventsSettings(BaseModel):
     model_config = {"extra": "forbid"}
     require_approval_for_all: bool = False
     max_capacity: int | None = Field(None, ge=1, le=100_000)
+    # Background jobs (ADR-0009): SCHEDULED -> ACTIVE at start, ACTIVE -> COMPLETED at end.
+    auto_lifecycle: bool = True
+    # Reminder to ACCEPTED/TENTATIVE participants this many hours before start; 0 disables.
+    reminder_hours_before: int = Field(24, ge=0, le=168)
 
 
 # ------------------------------------------------------------------ templates

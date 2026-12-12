@@ -11,14 +11,14 @@ from app.core.outbox import OutboxEvent
 from app.modules.events.models import Event, EventParticipant
 
 
-def _participants(title: str):
+def _participants(title: str, statuses=("INVITED", "ACCEPTED", "TENTATIVE")):
     def build(db: Session, ev: OutboxEvent) -> list[Message]:
         event = db.get(Event, uuid.UUID(ev.payload["event_id"]))
         if event is None:
             return []
         users = db.scalars(select(EventParticipant.user_id).where(
             EventParticipant.event_id == event.id,
-            EventParticipant.rsvp_status.in_(("INVITED", "ACCEPTED", "TENTATIVE"))))
+            EventParticipant.rsvp_status.in_(statuses)))
         body = event.starts_at.isoformat()
         if ev.payload.get("reason"):
             body += f" - {ev.payload['reason']}"
@@ -30,7 +30,10 @@ def _participants(title: str):
 
 def register() -> None:
     from app.core.notifications import register_builder
+    from app.modules.events.jobs import OUTBOX_REMINDER
     from app.modules.events.service import OUTBOX_CANCELLED, OUTBOX_PUBLISHED
 
     register_builder(OUTBOX_PUBLISHED, _participants("Event published"))
     register_builder(OUTBOX_CANCELLED, _participants("Event cancelled"))
+    # Reminders go only to people who said they are coming (or might).
+    register_builder(OUTBOX_REMINDER, _participants("Reminder", ("ACCEPTED", "TENTATIVE")))

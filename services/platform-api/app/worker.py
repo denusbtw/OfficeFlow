@@ -1,12 +1,15 @@
-"""Outbox worker: `python -m app.worker`. Safe to run several replicas
-(deliveries are claimed with SKIP LOCKED)."""
+"""Background worker: `python -m app.worker`. Dispatches the outbox and runs due
+scheduled jobs (ADR-0009). Safe to run several replicas: deliveries are claimed
+with SKIP LOCKED, each job runs under an advisory lock."""
 
 import logging
 import signal
 import time
 
+from app.core.config import get_settings
 from app.core.db import get_engine
 from app.core.outbox import dispatch_once
+from app.core.scheduler import run_due
 from app.main import create_app
 
 log = logging.getLogger("officeflow.worker")
@@ -25,12 +28,18 @@ def main(poll_seconds: float = 2.0) -> None:
 
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
-    log.info("outbox worker started")
+    scheduler_enabled = get_settings().scheduler_enabled
+    log.info("worker started (scheduler %s)", "on" if scheduler_enabled else "off")
     while _running:
+        if scheduler_enabled:
+            try:
+                run_due(dbmod._SessionLocal)
+            except Exception:  # noqa: BLE001 - e.g. DB unavailable; retried next loop
+                log.exception("scheduler pass failed")
         stats = dispatch_once(dbmod._SessionLocal)
         if not any(stats.values()):
             time.sleep(poll_seconds)
-    log.info("outbox worker stopped")
+    log.info("worker stopped")
 
 
 if __name__ == "__main__":

@@ -501,6 +501,11 @@ def close(db, ctx, session_id) -> FoodSession:
     _require_manage(ctx, s)
     if s.status != "OPEN":
         raise InvalidState(f"Cannot close a session in status {s.status}")
+    return lock_session(db, s, actor_user_id=ctx.user_id, correlation_id=ctx.correlation_id)
+
+
+def lock_session(db, s: FoodSession, *, actor_user_id, correlation_id) -> FoodSession:
+    """Shared by the organizer's close and the deadline job (actor_user_id=None)."""
     vendors = {v.id: v for v in db.scalars(select(Vendor).where(
         Vendor.id.in_(vendor_ids(db, s))))}
     b = compute(db, s, fees=_fees(db, s))
@@ -514,14 +519,17 @@ def close(db, ctx, session_id) -> FoodSession:
         if b.vendor_subtotal[vid] < vendors[vid].min_order_minor:
             reasons.append("MIN_ORDER_NOT_MET")
         db.add(FulfillmentGroup(
-            organization_id=ctx.org_id, session_id=s.id, vendor_id=vid,
+            organization_id=s.organization_id, session_id=s.id, vendor_id=vid,
             status="INELIGIBLE" if reasons else "PENDING", ineligible_reasons=reasons,
             participants=len(users), subtotal_minor=b.vendor_subtotal[vid],
             delivery_fee_minor=b.vendor_fee[vid], updated_at=datetime.now(UTC)))
     s.status = "LOCKED"
     db.flush()
-    _audit(db, ctx, "food.session_locked", "food_session", s.id, {"participants": denom})
-    _emit(db, ctx, EV_LOCKED, {"session_id": str(s.id)})
+    audit.record(db, action="food.session_locked", entity_type="food_session", entity_id=s.id,
+                 organization_id=s.organization_id, actor_user_id=actor_user_id,
+                 correlation_id=correlation_id, data={"participants": denom})
+    outbox.emit(db, organization_id=s.organization_id, event_type=EV_LOCKED,
+                payload={"session_id": str(s.id)}, correlation_id=correlation_id)
     return s
 
 

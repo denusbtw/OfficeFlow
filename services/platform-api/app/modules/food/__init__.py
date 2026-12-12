@@ -10,12 +10,13 @@ def _router():
 
 def _on_register():
     from app.core import domain_events
-    from app.modules.food import notifications
+    from app.modules.food import jobs, notifications
     from app.modules.food.service import on_event_cancelled, on_finance_decided
 
     domain_events.subscribe("events.event_cancelled", on_event_cancelled)
     domain_events.subscribe("finance.request_decided", on_finance_decided)
     notifications.register()
+    jobs.register()
 
 
 SPEC = ModuleSpec(

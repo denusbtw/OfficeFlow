@@ -1,8 +1,10 @@
 # Implementation status
 
-Last verified: 2026-12-09 (slice 3). Verification = `make test` (113 passed),
-`make lint` (clean), `alembic upgrade → downgrade 0002 → upgrade` and
-`alembic check` (no drift). Docker image built; API and outbox worker ran as
+Last verified: 2026-12-12 (slice 4). Verification = `make test` (122 passed),
+`make lint` (clean), `alembic upgrade → downgrade 0003 → upgrade` and
+`alembic check` (no drift). The worker loop with the scheduler was not run as a
+process or in Docker in slice 4; jobs are tested by calling `run_due` with an
+injected clock. Docker image built; API and outbox worker ran as
 separate containers against PostgreSQL 16: signup → organization → invitation →
 expense request → submit → worker delivers "Approval needed" → approve → worker
 delivers "Request approved", both deliveries DELIVERED (slice 2; slice 3 was not
@@ -21,7 +23,7 @@ stated gaps. **Not implemented** = nothing in the code.
 | Departments | Implemented | Hierarchy via `parent_id`; no teams entity yet. |
 | Memberships, invitations | Partial | Token is returned to the inviter once; **no email delivery**. Invitation is bound to the invited email. |
 | Roles and scoped assignments | Implemented | Static role catalog in code; department-scoped `department_manager`. Privilege-escalation and last-admin guards. |
-| Platform Operator role | Not implemented | `is_platform_operator` column exists and grants nothing. |
+| Platform Operator role | Partial | `is_platform_operator` grants only `GET /platform/jobs`. No API to set it (database only). |
 | Finance Approver role | Implemented | `finance.approve`, `finance.view_reports`, `finance.manage_policies`. |
 | Session auth (cookie, CSRF, idle and absolute expiry, logout, logout-all) | Implemented | |
 | Password hashing | Implemented | Argon2id (argon2-cffi defaults), rehash on login. |
@@ -34,7 +36,9 @@ stated gaps. **Not implemented** = nothing in the code.
 | Transactional outbox | Implemented | Per-consumer deliveries, backoff, DEAD state, replay API, parallel workers (SKIP LOCKED). ADR-0006. |
 | In-app notifications | Implemented | First outbox consumer; idempotent; tenant-filtered recipients. |
 | Email / Telegram / webhook delivery | Not implemented | No external consumer exists yet. |
-| Outbox retention / cleanup | Not implemented | Delivered rows accumulate. |
+| Outbox retention / cleanup | Implemented | Hourly job deletes events older than `OFFICEFLOW_OUTBOX_RETENTION_DAYS` (30) whose deliveries are all DELIVERED; PENDING/DEAD kept. |
+| Background job scheduler | Implemented | In the worker; advisory lock per job, state in `integration.scheduled_jobs`, `GET /platform/jobs`. ADR-0009. Fixed intervals, no cron expressions. |
+| Audit/session/idempotency-key retention | Not implemented | Expired sessions and idempotency records accumulate. |
 | PostgreSQL Row-Level Security | Not implemented | Tenant isolation = app filters + composite FKs. |
 | Rate limiting (general) | Not implemented | Only login lockout and a Content-Length cap. |
 
@@ -51,11 +55,12 @@ stated gaps. **Not implemented** = nothing in the code.
 | Invitations (users, departments) | Implemented | Idempotent; foreign users rejected. |
 | RSVP with capacity and deadline | Implemented | Concurrency-safe (row lock), tested with 8 parallel requests. |
 | Optimistic concurrency (ETag / If-Match) | Implemented | |
-| Automatic ACTIVE/COMPLETED by time | Not implemented | Transitions are manual; no scheduler yet. |
+| Automatic ACTIVE/COMPLETED by time | Implemented | Job every minute; org setting `auto_lifecycle` (default on). Manual transitions still work. |
 | Recurring events, multi-session agenda | Not implemented | |
 | Attendance (actual presence) | Not implemented | RSVP is kept separate so it can be added. |
 | Notifications on publish/cancel | Implemented | In-app, to invited/accepted/tentative participants. |
-| Reminders, calendar publication | Not implemented | Need a scheduler. |
+| Reminders | Implemented | In-app, once per event, `reminder_hours_before` (default 24, 0 = off) to ACCEPTED/TENTATIVE. An event published inside the window gets its reminder on the next run. |
+| Calendar publication | Not implemented | |
 | Finance capability | Implemented | Expense requests can link to events with the `finance` capability; event cancellation cancels open requests. |
 | Food capability | Implemented | Food sessions can link to events with the `food` capability; event cancellation cancels them. |
 
@@ -109,7 +114,7 @@ stated gaps. **Not implemented** = nothing in the code.
 | CSV export per vendor | Implemented | Formula-injection guarded. |
 | Simulated vendor adapter | Implemented | Outbox consumer; deterministic `SIM-` reference. |
 | Real provider integrations | Not implemented | None claimed. |
-| Automatic lock at deadline | Not implemented | Ordering is refused after the deadline; closing is manual. |
+| Automatic lock at deadline | Implemented | Job every minute: sessions with orders are locked (same path as manual close), empty ones cancelled. Up to ~1 min lag. |
 | Payment collection from employees | Not implemented | Summary shows who owes what. |
 
 ## Not started
