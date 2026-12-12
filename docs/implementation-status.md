@@ -40,7 +40,9 @@ from 5432, which the sandbox's own PostgreSQL occupies.
 passed (ruff, format, mypy, contracts, pytest 221/40/23, migration roundtrip, AI evals,
 pip-audit, npm ci/lint/generated types/typecheck/test/build/audit, Helm lint/template/kubeconform
 for three profiles, guard rails, compose config, promtool, actionlint); the image jobs were
-reproduced with `docker build`. Not run on GitHub itself. Found and fixed: the Helm steps now pin
+reproduced with `docker build`. **On GitHub** (private repository, 2026-12-12, commit 52e054e): all
+four workflows passed, 13 of 13 jobs (platform-api lint/test/audit/image, ai-agent
+lint/test/audit/image, web check/image, deploy-config helm/compose-and-monitoring/actionlint). Found and fixed: the Helm steps now pin
 `--kube-version 1.31.0`, because helm's built-in default depends on how the binary was built.
 
 **Not verified in slice 16:** everything listed under "Blocking before any production use" in

@@ -123,8 +123,8 @@ verified only in part. **Not verified** = built, never run against the real depe
    thresholds on real embeddings.
 2. Install the Helm chart on a real cluster; verify Ingress, TLS, NetworkPolicies, the migration
    hook and rolling upgrades.
-3. Run the GitHub workflows on GitHub (every step has been reproduced locally) and add the E2E
-   suite as a workflow on top of the Compose stack.
+3. Add the E2E suite as a GitHub workflow on top of the Compose stack (the four existing
+   workflows pass on GitHub, see below).
 4. Connect Google Calendar, Telegram and an SMTP provider with real credentials in a staging
    organization.
 5. External security review or penetration test; red-team the AI with a real model.

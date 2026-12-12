@@ -101,7 +101,7 @@ Defects the E2E suite found and that were fixed in slice 16:
 ## Known limitations of the test evidence
 
 - No real LLM or embedding model was run; RAG quality with real embeddings is unmeasured.
-- The GitHub workflows have been reproduced step by step locally, not run on GitHub.
+- The browser E2E suite is not part of the GitHub workflows (the four workflows pass on GitHub).
 - No Kubernetes cluster install; Helm is validated by lint, template and kubeconform only.
 - Google Calendar, Telegram and SMTP are verified against mocks and local receivers only.
 - E2E runs in Chrome only (Chromium engine); no Firefox or Safari. Phone size is covered by one
