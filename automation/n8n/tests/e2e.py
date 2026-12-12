@@ -42,8 +42,11 @@ def n8n(*args, check=True):
 
 
 def post(body: bytes, headers: dict) -> int:
-    req = urllib.request.Request("http://127.0.0.1:5678/webhook/officeflow-events", data=body,
-                                 headers={"Content-Type": "application/json", **headers})
+    req = urllib.request.Request(
+        "http://127.0.0.1:5678/webhook/officeflow-events",
+        data=body,
+        headers={"Content-Type": "application/json", **headers},
+    )
     try:
         with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310
             return r.status
@@ -81,23 +84,58 @@ def stop() -> None:
 def main() -> int:
     mock = subprocess.Popen([sys.executable, str(HERE / "mock_officeflow.py")])  # noqa: S603
     tmp = pathlib.Path(tempfile.mkdtemp())
-    (tmp / "creds.json").write_text(json.dumps([{
-        "id": "officeflow-api", "name": "OfficeFlow API token", "type": "httpHeaderAuth",
-        "data": {"name": "Authorization", "value": f"Bearer {TOKEN}"}}]))
+    (tmp / "creds.json").write_text(
+        json.dumps(
+            [
+                {
+                    "id": "officeflow-api",
+                    "name": "OfficeFlow API token",
+                    "type": "httpHeaderAuth",
+                    "data": {"name": "Authorization", "value": f"Bearer {TOKEN}"},
+                }
+            ]
+        )
+    )
     tmp.chmod(0o755)
     (tmp / "creds.json").chmod(0o644)
     sh("docker", "rm", "-f", NAME, check=False)
     try:
-        sh("docker", "run", "-d", "--name", NAME, "--network", "host",
-           "-e", "N8N_ENCRYPTION_KEY=e2e-only-key-0123456789",
-           "-e", "NODE_FUNCTION_ALLOW_BUILTIN=crypto", "-e", "N8N_BLOCK_ENV_ACCESS_IN_NODE=false",
-           "-e", "N8N_DIAGNOSTICS_ENABLED=false", "-e", "N8N_LISTEN_ADDRESS=127.0.0.1",
-           "-e", "OFFICEFLOW_API_URL=http://127.0.0.1:9920/api/v1",
-           "-e", f"OFFICEFLOW_WEBHOOK_SECRET={SECRET}",
-           "-e", "OFFICEFLOW_CHAT_WEBHOOK_URL=http://127.0.0.1:9920/chat",
-           "-e", "OFFICEFLOW_TIMEZONE=Europe/Kyiv",
-           "-v", f"{WF_DIR}:/workflows:ro", "-v", f"{tmp}:/e2e:ro",
-           "--entrypoint", "sh", IMAGE, "-c", "sleep 3600")
+        sh(
+            "docker",
+            "run",
+            "-d",
+            "--name",
+            NAME,
+            "--network",
+            "host",
+            "-e",
+            "N8N_ENCRYPTION_KEY=e2e-only-key-0123456789",
+            "-e",
+            "NODE_FUNCTION_ALLOW_BUILTIN=crypto",
+            "-e",
+            "N8N_BLOCK_ENV_ACCESS_IN_NODE=false",
+            "-e",
+            "N8N_DIAGNOSTICS_ENABLED=false",
+            "-e",
+            "N8N_LISTEN_ADDRESS=127.0.0.1",
+            "-e",
+            "OFFICEFLOW_API_URL=http://127.0.0.1:9920/api/v1",
+            "-e",
+            f"OFFICEFLOW_WEBHOOK_SECRET={SECRET}",
+            "-e",
+            "OFFICEFLOW_CHAT_WEBHOOK_URL=http://127.0.0.1:9920/chat",
+            "-e",
+            "OFFICEFLOW_TIMEZONE=Europe/Kyiv",
+            "-v",
+            f"{WF_DIR}:/workflows:ro",
+            "-v",
+            f"{tmp}:/e2e:ro",
+            "--entrypoint",
+            "sh",
+            IMAGE,
+            "-c",
+            "sleep 3600",
+        )
         # First start bootstraps n8n's own encryption keys in its database.
         if not start_and_wait():
             return 1
@@ -106,8 +144,9 @@ def main() -> int:
         print(n8n("import:workflow", "--separate", "--input=/workflows").stdout.strip()[-200:])
         listed = n8n("list:workflow").stdout
         print(listed.strip())
-        wid = next(line.split("|")[0] for line in listed.splitlines()
-                   if "event announcement" in line)
+        wid = next(
+            line.split("|")[0] for line in listed.splitlines() if "event announcement" in line
+        )
         act = n8n("publish:workflow", f"--id={wid}", check=False)
         if act.returncode != 0:
             act = n8n("update:workflow", f"--id={wid}", "--active=true")
@@ -115,12 +154,17 @@ def main() -> int:
         if not start_and_wait():
             return 1
         time.sleep(3)
-        body = json.dumps({"data": {"event_id": "e1"}, "id": "m1",
-                           "type": "events.event_published"}, separators=(",", ":"),
-                          sort_keys=True).encode()
+        body = json.dumps(
+            {"data": {"event_id": "e1"}, "id": "m1", "type": "events.event_published"},
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode()
         ts = int(time.time())
-        good = {"webhook-id": "m1", "webhook-timestamp": str(ts),
-                "webhook-signature": sign(SECRET, "m1", ts, body)}
+        good = {
+            "webhook-id": "m1",
+            "webhook-timestamp": str(ts),
+            "webhook-signature": sign(SECRET, "m1", ts, body),
+        }
         results = {"valid": post(body, good)}
         time.sleep(1)
         results["duplicate"] = post(body, good)
@@ -131,10 +175,13 @@ def main() -> int:
         chats = [r["chat"]["text"] for r in rec if "chat" in r]
         print("statuses:", results)
         print("mock received:", rec)
-        ok = (results["valid"] == 204 and results["duplicate"] == 204
-              and results["bad_signature"] >= 400
-              and chats == ["New event: Summer party (2026-07-01 18:00)"]
-              and not any("unauthorized" in r for r in rec))
+        ok = (
+            results["valid"] == 204
+            and results["duplicate"] == 204
+            and results["bad_signature"] >= 400
+            and chats == ["New event: Summer party (2026-07-01 18:00)"]
+            and not any("unauthorized" in r for r in rec)
+        )
         if not ok:
             print(sh("docker", "exec", NAME, "tail", "-80", "/tmp/n8n.log").stdout)
         print("E2E", "PASSED" if ok else "FAILED")

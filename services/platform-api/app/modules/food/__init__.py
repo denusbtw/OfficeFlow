@@ -24,8 +24,9 @@ SPEC = ModuleSpec(
     version="0.1.0",
     description="Group food orders: vendors, menus, shared items, per-vendor fulfillment",
     router_factory=_router,
-    permissions=frozenset({Perm.FOOD_CREATE_SESSION, Perm.FOOD_MANAGE_SESSION,
-                           Perm.FOOD_MANAGE_VENDORS}),
+    permissions=frozenset(
+        {Perm.FOOD_CREATE_SESSION, Perm.FOOD_MANAGE_SESSION, Perm.FOOD_MANAGE_VENDORS}
+    ),
     business_events=("food.session_locked", "food.group_dropped", "food.group_submitted"),
     on_register=_on_register,
 )

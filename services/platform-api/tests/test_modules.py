@@ -8,8 +8,12 @@ from tests.conftest import add_member
 def test_list_modules(admin):
     mods = {m["id"]: m for m in admin.get("modules").json()}
     assert mods["events"]["enabled"] and mods["booking"]["enabled"]
-    assert mods["events"]["settings"] == {"require_approval_for_all": False, "max_capacity": None,
-                                          "auto_lifecycle": True, "reminder_hours_before": 24}
+    assert mods["events"]["settings"] == {
+        "require_approval_for_all": False,
+        "max_capacity": None,
+        "auto_lifecycle": True,
+        "reminder_hours_before": 24,
+    }
 
 
 def test_disabled_module_is_enforced_at_api_and_data_retained(admin):
@@ -49,8 +53,13 @@ def test_extension_contract(app, admin):
 
         return r
 
-    spec = ModuleSpec(id="demo", version="0.0.1", description="contract test",
-                      router_factory=router, depends_on=("events",))
+    spec = ModuleSpec(
+        id="demo",
+        version="0.0.1",
+        description="contract test",
+        router_factory=router,
+        depends_on=("events",),
+    )
     modules.register(spec)
     try:
         from fastapi.testclient import TestClient
@@ -65,11 +74,15 @@ def test_extension_contract(app, admin):
         # Disabling a dependency is refused while the dependent is enabled.
         r = client.patch("/api/v1/modules/events", json={"enabled": False}, headers=h)
         assert r.status_code == 409 and r.json()["error"]["code"] == "module_has_dependents"
-        assert client.patch("/api/v1/modules/demo", json={"enabled": False},
-                            headers=h).status_code == 200
+        assert (
+            client.patch("/api/v1/modules/demo", json={"enabled": False}, headers=h).status_code
+            == 200
+        )
         assert client.get("/api/v1/demo-ping", headers=h).status_code == 403
-        assert client.patch("/api/v1/modules/events", json={"enabled": False},
-                            headers=h).status_code == 200
+        assert (
+            client.patch("/api/v1/modules/events", json={"enabled": False}, headers=h).status_code
+            == 200
+        )
         r = client.patch("/api/v1/modules/demo", json={"enabled": True}, headers=h)
         assert r.status_code == 409 and r.json()["error"]["code"] == "module_dependency_disabled"
     finally:

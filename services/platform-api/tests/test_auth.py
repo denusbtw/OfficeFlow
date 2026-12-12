@@ -23,11 +23,17 @@ def test_session_cookie_flags(app):
 def test_duplicate_signup_and_weak_password(app):
     signup_login(app, "dup@example.com")
     api = Api(app, "x")
-    r = api.post("auth/signup", {"email": "DUP@example.com", "password": PASSWORD,
-                                 "full_name": "X"}, org=None)
+    r = api.post(
+        "auth/signup",
+        {"email": "DUP@example.com", "password": PASSWORD, "full_name": "X"},
+        org=None,
+    )
     assert r.status_code == 409  # citext: case-insensitive uniqueness
-    r = api.post("auth/signup", {"email": "weak@example.com", "password": "short",
-                                 "full_name": "X"}, org=None)
+    r = api.post(
+        "auth/signup",
+        {"email": "weak@example.com", "password": "short", "full_name": "X"},
+        org=None,
+    )
     assert r.status_code == 422
     assert r.json()["error"]["code"] == "validation_error"
 
@@ -56,11 +62,19 @@ def test_unauthenticated(app):
 
 def test_csrf_required_for_unsafe_methods(app):
     api = signup_login(app)
-    r = api.post("organizations", {"name": "A", "slug": "acme-csrf", "timezone": "UTC",
-                                   "currency": "EUR"}, org=None, csrf=False)
+    r = api.post(
+        "organizations",
+        {"name": "A", "slug": "acme-csrf", "timezone": "UTC", "currency": "EUR"},
+        org=None,
+        csrf=False,
+    )
     assert r.status_code == 403 and r.json()["error"]["code"] == "csrf_failed"
-    r = api.post("organizations", {"name": "A", "slug": "acme-csrf", "timezone": "UTC",
-                                   "currency": "EUR"}, org=None, headers={"X-CSRF-Token": "bad"})
+    r = api.post(
+        "organizations",
+        {"name": "A", "slug": "acme-csrf", "timezone": "UTC", "currency": "EUR"},
+        org=None,
+        headers={"X-CSRF-Token": "bad"},
+    )
     assert r.status_code == 403
 
 
@@ -91,6 +105,9 @@ def test_correlation_id_and_error_schema(app):
 
 def test_body_size_limit(app):
     api = Api(app, "anon")
-    r = api.client.post("/api/v1/auth/signup", content=b"x" * 2_000_000,
-                        headers={"content-type": "application/json"})
+    r = api.client.post(
+        "/api/v1/auth/signup",
+        content=b"x" * 2_000_000,
+        headers={"content-type": "application/json"},
+    )
     assert r.status_code == 413

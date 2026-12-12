@@ -31,8 +31,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, b'{"error":{"code":"unauthenticated"}}')
         received.append({"api": self.path})
         if self.path.startswith("/api/v1/events/"):
-            ev = {"id": self.path.rsplit("/", 1)[1], "title": "Summer party",
-                  "visibility": "ORGANIZATION", "starts_at": "2026-07-01T15:00:00+00:00"}
+            ev = {
+                "id": self.path.rsplit("/", 1)[1],
+                "title": "Summer party",
+                "visibility": "ORGANIZATION",
+                "starts_at": "2026-07-01T15:00:00+00:00",
+            }
             return self._send(200, json.dumps(ev).encode())
         if self.path.endswith("/export.csv"):
             return self._send(200, b"vendor,Pizzeria\nitem,qty\nMargherita,3\n", "text/csv")

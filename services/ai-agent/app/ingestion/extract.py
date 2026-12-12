@@ -16,9 +16,13 @@ class ExtractionError(Exception):
     code = "extraction_failed"
 
 
-KINDS = {".txt": "text/plain", ".md": "text/markdown", ".markdown": "text/markdown",
-         ".pdf": "application/pdf",
-         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+KINDS = {
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".markdown": "text/markdown",
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
 MAX_DOCX_UNCOMPRESSED = 30 * 1024 * 1024
 MAX_DOCX_ENTRIES = 2000
 
@@ -41,7 +45,9 @@ def validate(filename: str, data: bytes) -> Validated:
     if not data:
         raise RejectedFile("The file is empty")
     if len(data) > s.max_upload_bytes:
-        raise RejectedFile(f"The file exceeds {s.max_upload_bytes} bytes", )
+        raise RejectedFile(
+            f"The file exceeds {s.max_upload_bytes} bytes",
+        )
     if ext == ".pdf" and not data.startswith(b"%PDF-"):
         raise RejectedFile("The content is not a PDF")
     if ext == ".docx":
@@ -50,13 +56,16 @@ def validate(filename: str, data: bytes) -> Validated:
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 infos = z.infolist()
-                if len(infos) > MAX_DOCX_ENTRIES or \
-                        sum(i.file_size for i in infos) > MAX_DOCX_UNCOMPRESSED:
+                if (
+                    len(infos) > MAX_DOCX_ENTRIES
+                    or sum(i.file_size for i in infos) > MAX_DOCX_UNCOMPRESSED
+                ):
                     raise RejectedFile("The DOCX archive is too large when unpacked")
                 if "word/document.xml" not in z.namelist():
                     raise RejectedFile("The content is not a DOCX document")
-                if any(n.lower().endswith(".bin") and "vbaproject" in n.lower()
-                       for n in z.namelist()):
+                if any(
+                    n.lower().endswith(".bin") and "vbaproject" in n.lower() for n in z.namelist()
+                ):
                     raise RejectedFile("Documents with macros are not accepted")
         except zipfile.BadZipFile:
             raise RejectedFile("The content is not a DOCX document") from None
@@ -80,8 +89,9 @@ def extract(v: Validated, data: bytes) -> str:
         text = _docx(data)
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     if not text:
-        raise ExtractionError("No extractable text (a scanned PDF needs OCR, which is not "
-                              "supported)")
+        raise ExtractionError(
+            "No extractable text (a scanned PDF needs OCR, which is not supported)"
+        )
     if len(text) > s.max_extracted_chars:
         raise ExtractionError(f"Extracted text exceeds {s.max_extracted_chars} characters")
     return text

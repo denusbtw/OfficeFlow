@@ -56,8 +56,12 @@ class Role(StrEnum):
 # Roles that are meaningful only with a department scope.
 DEPARTMENT_SCOPED_ROLES = {Role.DEPARTMENT_MANAGER}
 
-_EMPLOYEE = {Perm.EVENTS_CREATE, Perm.BOOKINGS_CREATE, Perm.FINANCE_CREATE_REQUEST,
-             Perm.AI_USE_TOOLS}
+_EMPLOYEE = {
+    Perm.EVENTS_CREATE,
+    Perm.BOOKINGS_CREATE,
+    Perm.FINANCE_CREATE_REQUEST,
+    Perm.AI_USE_TOOLS,
+}
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Perm]] = {
     Role.ORG_ADMIN: frozenset(Perm),
@@ -87,12 +91,16 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Perm]] = {
     ),
     Role.OFFICE_MANAGER: frozenset(
         _EMPLOYEE
-        | {Perm.BOOKINGS_MANAGE_RESOURCES, Perm.FOOD_CREATE_SESSION, Perm.FOOD_MANAGE_SESSION,
-           Perm.FOOD_MANAGE_VENDORS, Perm.KNOWLEDGE_UPLOAD}
+        | {
+            Perm.BOOKINGS_MANAGE_RESOURCES,
+            Perm.FOOD_CREATE_SESSION,
+            Perm.FOOD_MANAGE_SESSION,
+            Perm.FOOD_MANAGE_VENDORS,
+            Perm.KNOWLEDGE_UPLOAD,
+        }
     ),
     Role.FINANCE_APPROVER: frozenset(
-        _EMPLOYEE
-        | {Perm.FINANCE_APPROVE, Perm.FINANCE_VIEW_REPORTS, Perm.FINANCE_MANAGE_POLICIES}
+        _EMPLOYEE | {Perm.FINANCE_APPROVE, Perm.FINANCE_VIEW_REPORTS, Perm.FINANCE_MANAGE_POLICIES}
     ),
     Role.EMPLOYEE: frozenset(_EMPLOYEE),
 }

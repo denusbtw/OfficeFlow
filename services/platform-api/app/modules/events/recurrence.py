@@ -83,8 +83,14 @@ def _local_candidates(rule: Rule, dtstart: datetime) -> Iterator[datetime]:
         raise ValueError(f"unsupported FREQ {rule.freq}")
 
 
-def expand(rule: Rule, dtstart_local: datetime, tz: str, *, until: datetime | None = None,
-           limit: int = HARD_LIMIT) -> list[Occurrence]:
+def expand(
+    rule: Rule,
+    dtstart_local: datetime,
+    tz: str,
+    *,
+    until: datetime | None = None,
+    limit: int = HARD_LIMIT,
+) -> list[Occurrence]:
     """All occurrences from dtstart up to the rule's end, `until` (aware, an
     expansion horizon) and `limit`, in order."""
     out: list[Occurrence] = []
@@ -98,6 +104,7 @@ def expand(rule: Rule, dtstart_local: datetime, tz: str, *, until: datetime | No
             break
         if until is not None and start > until:
             break
-        out.append(Occurrence(index=i, key=local.date().isoformat(),
-                              local_start=local, start=start))
+        out.append(
+            Occurrence(index=i, key=local.date().isoformat(), local_start=local, start=start)
+        )
     return out

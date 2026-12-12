@@ -56,8 +56,13 @@ def run_idempotent(
     body = jsonable_encoder(action())
     db.add(
         IdempotencyRecord(
-            organization_id=ctx.org_id, user_id=ctx.user_id, scope=scope, key=key,
-            request_hash=request_hash, status_code=status_code, response_body=body,
+            organization_id=ctx.org_id,
+            user_id=ctx.user_id,
+            scope=scope,
+            key=key,
+            request_hash=request_hash,
+            status_code=status_code,
+            response_body=body,
         )
     )
     db.commit()

@@ -90,11 +90,15 @@ class Settings(BaseSettings):
         elif self.environment not in ("development", "test"):
             raise ValueError("OFFICEFLOW_SECRETS_KEYS is required outside development")
         if self.environment not in ("development", "test") and (
-                self.webhook_allow_http or self.webhook_allow_private_networks):
+            self.webhook_allow_http or self.webhook_allow_private_networks
+        ):
             raise ValueError("webhook_allow_* switches are for development only")
         if self.telegram_mode != "off":
-            if not (self.telegram_bot_token and self.telegram_webhook_secret
-                    and self.telegram_bot_username):
+            if not (
+                self.telegram_bot_token
+                and self.telegram_webhook_secret
+                and self.telegram_bot_username
+            ):
                 raise ValueError("telegram_mode needs bot token, webhook secret and bot username")
             if len(self.telegram_webhook_secret.get_secret_value()) < 32:
                 raise ValueError("telegram_webhook_secret must be at least 32 characters")
@@ -110,7 +114,6 @@ class Settings(BaseSettings):
         if self.telegram_mini_app_url and not self.telegram_mini_app_url.startswith("https://"):
             raise ValueError("telegram_mini_app_url must be https (Telegram requirement)")
         return self
-
 
     def internal_webhook_targets(self) -> set[str]:
         return {t.strip().lower() for t in self.webhook_internal_targets.split(",") if t.strip()}

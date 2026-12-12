@@ -36,33 +36,53 @@ def _config(run: Run) -> dict:
 
 
 def _ctx(db: Session, caller: Caller, run: Run) -> planner.Ctx:
-    return planner.Ctx(tools=ToolContext(access=caller.access, platform=caller.platform,
-                                         run_id=run.id, sessions=get_sessionmaker(), db=db))
+    return planner.Ctx(
+        tools=ToolContext(
+            access=caller.access,
+            platform=caller.platform,
+            run_id=run.id,
+            sessions=get_sessionmaker(),
+            db=db,
+        )
+    )
 
 
 def own_conversation(db: Session, caller: Caller, conversation_id: uuid.UUID) -> Conversation:
     c = db.get(Conversation, conversation_id)
-    if c is None or c.organization_id != caller.access.organization_id or \
-            c.user_id != caller.access.user_id:
+    if (
+        c is None
+        or c.organization_id != caller.access.organization_id
+        or c.user_id != caller.access.user_id
+    ):
         raise NotFound("Conversation not found")
     return c
 
 
 def own_run(db: Session, caller: Caller, run_id: uuid.UUID) -> Run:
     r = db.get(Run, run_id)
-    if r is None or r.organization_id != caller.access.organization_id or \
-            r.user_id != caller.access.user_id:
+    if (
+        r is None
+        or r.organization_id != caller.access.organization_id
+        or r.user_id != caller.access.user_id
+    ):
         raise NotFound("Run not found")
     return r
 
 
 def expire_due(db: Session) -> int:
     now = _now()
-    ids = db.scalars(update(Action).where(Action.status == "PENDING", Action.expires_at <= now)
-                     .values(status="EXPIRED", decided_at=now).returning(Action.run_id)).all()
+    ids = db.scalars(
+        update(Action)
+        .where(Action.status == "PENDING", Action.expires_at <= now)
+        .values(status="EXPIRED", decided_at=now)
+        .returning(Action.run_id)
+    ).all()
     if ids:
-        db.execute(update(Run).where(Run.id.in_(ids), Run.status == "AWAITING_CONFIRMATION")
-                   .values(status="EXPIRED", updated_at=now, finished_at=now))
+        db.execute(
+            update(Run)
+            .where(Run.id.in_(ids), Run.status == "AWAITING_CONFIRMATION")
+            .values(status="EXPIRED", updated_at=now, finished_at=now)
+        )
     db.commit()
     return len(ids)
 
@@ -83,8 +103,14 @@ def _apply(db: Session, run: Run, values: dict) -> Message:
     data: dict = {"run_id": str(run.id), "status": run.status}
     if run.status == "ANSWERED" and "data" in values:
         data["answer"] = values["data"]
-    msg = Message(conversation_id=run.conversation_id, organization_id=run.organization_id,
-                  role="assistant", content=values.get("reply") or "", data=data, run_id=run.id)
+    msg = Message(
+        conversation_id=run.conversation_id,
+        organization_id=run.organization_id,
+        role="assistant",
+        content=values.get("reply") or "",
+        data=data,
+        run_id=run.id,
+    )
     db.add(msg)
     return msg
 
@@ -95,20 +121,39 @@ def post_message(db: Session, caller: Caller, conv: Conversation, content: str) 
     if not content:
         raise Unprocessable("Message is empty")
     a = caller.access
-    prior = db.scalars(select(Run).where(Run.conversation_id == conv.id)
-                       .order_by(Run.created_at.desc()).limit(1)).first()
+    prior = db.scalars(
+        select(Run).where(Run.conversation_id == conv.id).order_by(Run.created_at.desc()).limit(1)
+    ).first()
     prior_intent = prior.intent if prior is not None and prior.status == "NEEDS_INPUT" else None
     if prior is not None and prior.status in ("NEEDS_INPUT", "AWAITING_CONFIRMATION"):
         # A new message supersedes an open question or an unconfirmed proposal.
         prior.status, prior.finished_at, prior.updated_at = "CANCELLED", _now(), _now()
-        db.execute(update(Action).where(Action.run_id == prior.id, Action.status == "PENDING")
-                   .values(status="CANCELLED", decided_at=_now()))
+        db.execute(
+            update(Action)
+            .where(Action.run_id == prior.id, Action.status == "PENDING")
+            .values(status="CANCELLED", decided_at=_now())
+        )
     info = model_info()
-    run = Run(organization_id=a.organization_id, user_id=a.user_id, conversation_id=conv.id,
-              request_id=caller.request_id, kind="AGENT", status="RUNNING",
-              llm_provider=info["provider"], llm_model=info["model"])
-    db.add(Message(conversation_id=conv.id, organization_id=a.organization_id, role="user",
-                   content=content[: s.max_message_chars], data={}, run_id=run.id))
+    run = Run(
+        organization_id=a.organization_id,
+        user_id=a.user_id,
+        conversation_id=conv.id,
+        request_id=caller.request_id,
+        kind="AGENT",
+        status="RUNNING",
+        llm_provider=info["provider"],
+        llm_model=info["model"],
+    )
+    db.add(
+        Message(
+            conversation_id=conv.id,
+            organization_id=a.organization_id,
+            role="user",
+            content=content[: s.max_message_chars],
+            data={},
+            run_id=run.id,
+        )
+    )
     if not conv.title:
         conv.title = content[:80]
     conv.updated_at = _now()
@@ -118,30 +163,49 @@ def post_message(db: Session, caller: Caller, conv: Conversation, content: str) 
     graph = planner.compiled()
     started = time.monotonic()
     try:
-        graph.invoke({"message": content[: s.max_message_chars], "now": planner.now_iso(),
-                      "prior_intent": prior_intent}, _config(run),
-                     context=_ctx(db, caller, run))
+        graph.invoke(
+            {
+                "message": content[: s.max_message_chars],
+                "now": planner.now_iso(),
+                "prior_intent": prior_intent,
+            },
+            _config(run),
+            context=_ctx(db, caller, run),
+        )
         values = graph.get_state(_config(run)).values
     except Exception as exc:  # never leave a run RUNNING forever
         db.rollback()
-        values = {"status": "FAILED", "error_code": "internal_error",
-                  "error": type(exc).__name__,
-                  "reply": "Something went wrong while handling this request."}
+        values = {
+            "status": "FAILED",
+            "error_code": "internal_error",
+            "error": type(exc).__name__,
+            "reply": "Something went wrong while handling this request.",
+        }
     _apply(db, run, values)
     RUNS.labels(kind=run.kind.lower(), status=run.status.lower()).inc()
     RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
     if run.status == "AWAITING_CONFIRMATION":
-        db.add(Action(run_id=run.id, organization_id=a.organization_id, user_id=a.user_id,
-                      proposal=values["proposal"], proposal_hash=values["proposal_hash"],
-                      expires_at=_now() + timedelta(minutes=s.proposal_ttl_minutes)))
+        db.add(
+            Action(
+                run_id=run.id,
+                organization_id=a.organization_id,
+                user_id=a.user_id,
+                proposal=values["proposal"],
+                proposal_hash=values["proposal_hash"],
+                expires_at=_now() + timedelta(minutes=s.proposal_ttl_minutes),
+            )
+        )
     db.commit()
     return run
 
 
 def _action(db: Session, caller: Caller, action_id: uuid.UUID) -> Action:
     act = db.get(Action, action_id)
-    if act is None or act.organization_id != caller.access.organization_id or \
-            act.user_id != caller.access.user_id:
+    if (
+        act is None
+        or act.organization_id != caller.access.organization_id
+        or act.user_id != caller.access.user_id
+    ):
         # Only the initiating user can decide; others see nothing.
         raise NotFound("Action not found")
     return act
@@ -152,30 +216,48 @@ def confirm(db: Session, caller: Caller, action_id: uuid.UUID, proposal_hash: st
     act = _action(db, caller, action_id)
     run = db.get(Run, act.run_id)
     graph = planner.compiled()
-    if act.status == "CONFIRMED" and run.status == "EXECUTING" and \
-            run.updated_at < _now() - STALE_EXECUTION and act.proposal_hash == proposal_hash:
+    if (
+        act.status == "CONFIRMED"
+        and run.status == "EXECUTING"
+        and run.updated_at < _now() - STALE_EXECUTION
+        and act.proposal_hash == proposal_hash
+    ):
         return _resume_after_crash(db, caller, act, run)
     if act.proposal_hash != proposal_hash:
-        raise Conflict("The proposal changed; review the current proposal and confirm it",
-                       code="proposal_mismatch")
+        raise Conflict(
+            "The proposal changed; review the current proposal and confirm it",
+            code="proposal_mismatch",
+        )
     now = _now()
-    won = db.scalar(update(Action).where(
-        Action.id == act.id, Action.status == "PENDING", Action.expires_at > now,
-        Action.user_id == caller.access.user_id, Action.proposal_hash == proposal_hash)
-        .values(status="CONFIRMED", decided_at=now).returning(Action.id))
+    won = db.scalar(
+        update(Action)
+        .where(
+            Action.id == act.id,
+            Action.status == "PENDING",
+            Action.expires_at > now,
+            Action.user_id == caller.access.user_id,
+            Action.proposal_hash == proposal_hash,
+        )
+        .values(status="CONFIRMED", decided_at=now)
+        .returning(Action.id)
+    )
     if won is None:
         db.rollback()
         db.refresh(act)
         if act.status == "EXPIRED" or act.expires_at <= now:
-            raise Conflict("The proposal expired; ask again for a fresh plan",
-                           code="proposal_expired")
-        raise Conflict(f"The proposal is already {act.status.lower()}",
-                       code="action_not_pending")
+            raise Conflict(
+                "The proposal expired; ask again for a fresh plan", code="proposal_expired"
+            )
+        raise Conflict(f"The proposal is already {act.status.lower()}", code="action_not_pending")
     run.status, run.updated_at = "EXECUTING", now
     db.commit()
-    graph.invoke(Command(resume={"approved": True, "proposal_hash": proposal_hash,
-                                 "action_id": str(act.id)}),
-                 _config(run), context=_ctx(db, caller, run))
+    graph.invoke(
+        Command(
+            resume={"approved": True, "proposal_hash": proposal_hash, "action_id": str(act.id)}
+        ),
+        _config(run),
+        context=_ctx(db, caller, run),
+    )
     return _finish(db, act, run)
 
 
@@ -185,9 +267,17 @@ def _resume_after_crash(db: Session, caller: Caller, act: Action, run: Run) -> R
     run.updated_at = _now()
     db.commit()
     if "confirm" in snap.next:
-        graph.invoke(Command(resume={"approved": True, "proposal_hash": act.proposal_hash,
-                                     "action_id": str(act.id)}),
-                     _config(run), context=_ctx(db, caller, run))
+        graph.invoke(
+            Command(
+                resume={
+                    "approved": True,
+                    "proposal_hash": act.proposal_hash,
+                    "action_id": str(act.id),
+                }
+            ),
+            _config(run),
+            context=_ctx(db, caller, run),
+        )
     elif "execute" in snap.next:
         graph.invoke(None, _config(run), context=_ctx(db, caller, run))
     return _finish(db, act, run)
@@ -206,16 +296,20 @@ def reject(db: Session, caller: Caller, action_id: uuid.UUID) -> Run:
     expire_due(db)
     act = _action(db, caller, action_id)
     now = _now()
-    won = db.scalar(update(Action).where(Action.id == act.id, Action.status == "PENDING")
-                    .values(status="REJECTED", decided_at=now).returning(Action.id))
+    won = db.scalar(
+        update(Action)
+        .where(Action.id == act.id, Action.status == "PENDING")
+        .values(status="REJECTED", decided_at=now)
+        .returning(Action.id)
+    )
     if won is None:
         db.rollback()
-        raise Conflict(f"The proposal is already {act.status.lower()}",
-                       code="action_not_pending")
+        raise Conflict(f"The proposal is already {act.status.lower()}", code="action_not_pending")
     run = db.get(Run, act.run_id)
     db.commit()
-    planner.compiled().invoke(Command(resume={"approved": False}), _config(run),
-                              context=_ctx(db, caller, run))
+    planner.compiled().invoke(
+        Command(resume={"approved": False}), _config(run), context=_ctx(db, caller, run)
+    )
     values = planner.compiled().get_state(_config(run)).values
     _apply(db, run, values)
     db.commit()
@@ -225,12 +319,14 @@ def reject(db: Session, caller: Caller, action_id: uuid.UUID) -> Run:
 def cancel(db: Session, caller: Caller, run_id: uuid.UUID) -> Run:
     run = own_run(db, caller, run_id)
     if run.status not in ("NEEDS_INPUT", "AWAITING_CONFIRMATION"):
-        raise Conflict(f"A run in status {run.status} cannot be cancelled",
-                       code="invalid_state")
+        raise Conflict(f"A run in status {run.status} cannot be cancelled", code="invalid_state")
     now = _now()
     run.status, run.finished_at, run.updated_at = "CANCELLED", now, now
-    db.execute(update(Action).where(Action.run_id == run.id, Action.status == "PENDING")
-               .values(status="CANCELLED", decided_at=now))
+    db.execute(
+        update(Action)
+        .where(Action.run_id == run.id, Action.status == "PENDING")
+        .values(status="CANCELLED", decided_at=now)
+    )
     db.commit()
     return run
 
@@ -238,22 +334,48 @@ def cancel(db: Session, caller: Caller, run_id: uuid.UUID) -> Run:
 def run_view(db: Session, run: Run, *, with_trace: bool = True) -> dict:
     act = db.scalars(select(Action).where(Action.run_id == run.id)).first()
     view = {
-        "id": run.id, "conversation_id": run.conversation_id, "kind": run.kind,
-        "status": run.status, "intent": run.intent, "result": run.result,
-        "error_code": run.error_code, "error": run.error, "request_id": run.request_id,
-        "model": {"provider": run.llm_provider, "model": run.llm_model,
-                  "test_implementation": run.llm_provider == "fake"},
-        "created_at": run.created_at, "finished_at": run.finished_at,
-        "action": None if act is None else {
-            "id": act.id, "status": act.status, "proposal": act.proposal,
-            "proposal_hash": act.proposal_hash, "expires_at": act.expires_at,
-            "decided_at": act.decided_at, "results": act.results},
+        "id": run.id,
+        "conversation_id": run.conversation_id,
+        "kind": run.kind,
+        "status": run.status,
+        "intent": run.intent,
+        "result": run.result,
+        "error_code": run.error_code,
+        "error": run.error,
+        "request_id": run.request_id,
+        "model": {
+            "provider": run.llm_provider,
+            "model": run.llm_model,
+            "test_implementation": run.llm_provider == "fake",
+        },
+        "created_at": run.created_at,
+        "finished_at": run.finished_at,
+        "action": None
+        if act is None
+        else {
+            "id": act.id,
+            "status": act.status,
+            "proposal": act.proposal,
+            "proposal_hash": act.proposal_hash,
+            "expires_at": act.expires_at,
+            "decided_at": act.decided_at,
+            "results": act.results,
+        },
     }
     if with_trace:
         view["tool_calls"] = [
-            {"tool": t.tool, "side_effect": t.side_effect, "status": t.status, "args": t.args,
-             "result_summary": t.result_summary, "error": t.error,
-             "duration_ms": t.duration_ms, "at": t.created_at}
-            for t in db.scalars(select(ToolCall).where(ToolCall.run_id == run.id)
-                                .order_by(ToolCall.created_at))]
+            {
+                "tool": t.tool,
+                "side_effect": t.side_effect,
+                "status": t.status,
+                "args": t.args,
+                "result_summary": t.result_summary,
+                "error": t.error,
+                "duration_ms": t.duration_ms,
+                "at": t.created_at,
+            }
+            for t in db.scalars(
+                select(ToolCall).where(ToolCall.run_id == run.id).order_by(ToolCall.created_at)
+            )
+        ]
     return view

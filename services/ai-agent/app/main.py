@@ -41,18 +41,29 @@ class BodyLimitMiddleware(BaseHTTPMiddleware):
         limit = get_settings().max_upload_bytes + 64 * 1024
         length = request.headers.get("content-length")
         if length and length.isdigit() and int(length) > limit:
-            return JSONResponse({"error": {"code": "payload_too_large",
-                                           "message": "Request body too large", "details": None,
-                                           "correlation_id": None}}, status_code=413)
+            return JSONResponse(
+                {
+                    "error": {
+                        "code": "payload_too_large",
+                        "message": "Request body too large",
+                        "details": None,
+                        "correlation_id": None,
+                    }
+                },
+                status_code=413,
+            )
         return await call_next(request)
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_format, settings.log_level)
-    app = FastAPI(title="OfficeFlow AI service", version="0.1.0",
-                  description="Knowledge assistant (RAG) and workplace agent with human "
-                              "confirmation. Acts only with the signed-in person's session.")
+    app = FastAPI(
+        title="OfficeFlow AI service",
+        version="0.1.0",
+        description="Knowledge assistant (RAG) and workplace agent with human "
+        "confirmation. Acts only with the signed-in person's session.",
+    )
     app.add_middleware(MetricsMiddleware)  # innermost: sees the matched route
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(CorrelationIdMiddleware)

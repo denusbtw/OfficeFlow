@@ -76,9 +76,17 @@ class DeliveryOut(BaseModel):
 
 
 def _out(s: WebhookSubscription, cls=SubscriptionOut, **extra):
-    return cls(id=s.id, url=s.url, description=s.description, event_types=s.event_types,
-               active=s.active, secret_hint=webhooks.plain_secret(s)[-4:], created_at=s.created_at,
-               updated_at=s.updated_at, **extra)
+    return cls(
+        id=s.id,
+        url=s.url,
+        description=s.description,
+        event_types=s.event_types,
+        active=s.active,
+        secret_hint=webhooks.plain_secret(s)[-4:],
+        created_at=s.created_at,
+        updated_at=s.updated_at,
+        **extra,
+    )
 
 
 def _dout(d: WebhookDelivery) -> DeliveryOut:
@@ -86,8 +94,9 @@ def _dout(d: WebhookDelivery) -> DeliveryOut:
 
 
 def _get(db, ctx, sub_id, *, lock=False) -> WebhookSubscription:
-    stmt = select(WebhookSubscription).where(WebhookSubscription.organization_id == ctx.org_id,
-                                             WebhookSubscription.id == sub_id)
+    stmt = select(WebhookSubscription).where(
+        WebhookSubscription.organization_id == ctx.org_id, WebhookSubscription.id == sub_id
+    )
     s = db.scalar(stmt.with_for_update() if lock else stmt)
     if s is None:
         raise NotFound("Webhook not found")
@@ -95,9 +104,16 @@ def _get(db, ctx, sub_id, *, lock=False) -> WebhookSubscription:
 
 
 def _audit(db, ctx, action, entity_id, data=None):
-    audit.record(db, action=action, entity_type="webhook_subscription", entity_id=entity_id,
-                 organization_id=ctx.org_id, actor_user_id=ctx.user_id,
-                 correlation_id=ctx.correlation_id, data=data)
+    audit.record(
+        db,
+        action=action,
+        entity_type="webhook_subscription",
+        entity_id=entity_id,
+        organization_id=ctx.org_id,
+        actor_user_id=ctx.user_id,
+        correlation_id=ctx.correlation_id,
+        data=data,
+    )
 
 
 @router.get("/event-types", response_model=list[str])
@@ -109,8 +125,11 @@ def event_types(ctx: Tenant):
 @router.get("", response_model=list[SubscriptionOut])
 def list_subscriptions(ctx: Tenant, db: DbSession):
     ctx.require(Perm.WEBHOOKS_MANAGE)
-    rows = db.scalars(select(WebhookSubscription).where(
-        WebhookSubscription.organization_id == ctx.org_id).order_by(WebhookSubscription.created_at))
+    rows = db.scalars(
+        select(WebhookSubscription)
+        .where(WebhookSubscription.organization_id == ctx.org_id)
+        .order_by(WebhookSubscription.created_at)
+    )
     return [_out(s) for s in rows]
 
 
@@ -119,17 +138,30 @@ def create_subscription(body: SubscriptionCreate, ctx: Tenant, db: DbSession):
     ctx.require(Perm.WEBHOOKS_MANAGE)
     webhooks.check_url(body.url)
     # Serialize creates per organization so the limit cannot be raced past.
-    db.execute(select(func.pg_advisory_xact_lock(
-        func.hashtextextended(f"webhooks:{ctx.org_id}", 0))))
-    count = db.scalar(select(func.count()).select_from(WebhookSubscription).where(
-        WebhookSubscription.organization_id == ctx.org_id))
+    db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"webhooks:{ctx.org_id}", 0)))
+    )
+    count = db.scalar(
+        select(func.count())
+        .select_from(WebhookSubscription)
+        .where(WebhookSubscription.organization_id == ctx.org_id)
+    )
     if count >= webhooks.MAX_SUBSCRIPTIONS_PER_ORG:
-        raise Conflict("Webhook limit reached", code="webhook_limit",
-                       details={"limit": webhooks.MAX_SUBSCRIPTIONS_PER_ORG})
-    s = WebhookSubscription(id=uuid.uuid4(), organization_id=ctx.org_id, url=body.url,
-                            description=body.description, event_types=body.event_types,
-                            active=True, created_by_user_id=ctx.user_id,
-                            updated_at=datetime.now(UTC))
+        raise Conflict(
+            "Webhook limit reached",
+            code="webhook_limit",
+            details={"limit": webhooks.MAX_SUBSCRIPTIONS_PER_ORG},
+        )
+    s = WebhookSubscription(
+        id=uuid.uuid4(),
+        organization_id=ctx.org_id,
+        url=body.url,
+        description=body.description,
+        event_types=body.event_types,
+        active=True,
+        created_by_user_id=ctx.user_id,
+        updated_at=datetime.now(UTC),
+    )
     plain = webhooks.new_secret()
     webhooks.set_secret(s, plain)
     db.add(s)
@@ -146,8 +178,7 @@ def get_subscription(sub_id: uuid.UUID, ctx: Tenant, db: DbSession):
 
 
 @router.patch("/{sub_id}", response_model=SubscriptionOut)
-def update_subscription(sub_id: uuid.UUID, body: SubscriptionUpdate, ctx: Tenant,
-                        db: DbSession):
+def update_subscription(sub_id: uuid.UUID, body: SubscriptionUpdate, ctx: Tenant, db: DbSession):
     ctx.require(Perm.WEBHOOKS_MANAGE)
     s = _get(db, ctx, sub_id, lock=True)
     changes = body.model_dump(exclude_unset=True)
@@ -205,21 +236,28 @@ def ping(sub_id: uuid.UUID, ctx: Tenant, db: DbSession):
 
 @router.get("/{sub_id}/deliveries", response_model=Page[DeliveryOut])
 def list_deliveries(
-    sub_id: uuid.UUID, ctx: Tenant, db: DbSession,
+    sub_id: uuid.UUID,
+    ctx: Tenant,
+    db: DbSession,
     paging: Annotated[PageParams, Depends(page_params)],
     status: Annotated[str | None, Query(pattern="^(PENDING|DELIVERED|DEAD)$")] = None,
 ):
     ctx.require(Perm.WEBHOOKS_MANAGE)
     _get(db, ctx, sub_id)
-    stmt = select(WebhookDelivery).where(WebhookDelivery.organization_id == ctx.org_id,
-                                         WebhookDelivery.subscription_id == sub_id)
+    stmt = select(WebhookDelivery).where(
+        WebhookDelivery.organization_id == ctx.org_id, WebhookDelivery.subscription_id == sub_id
+    )
     if status:
         stmt = stmt.where(WebhookDelivery.status == status)
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    rows = db.scalars(stmt.order_by(WebhookDelivery.created_at.desc(), WebhookDelivery.id)
-                      .limit(paging.limit).offset(paging.offset))
-    return Page(items=[_dout(d) for d in rows], total=total, limit=paging.limit,
-                offset=paging.offset)
+    rows = db.scalars(
+        stmt.order_by(WebhookDelivery.created_at.desc(), WebhookDelivery.id)
+        .limit(paging.limit)
+        .offset(paging.offset)
+    )
+    return Page(
+        items=[_dout(d) for d in rows], total=total, limit=paging.limit, offset=paging.offset
+    )
 
 
 @router.post("/{sub_id}/deliveries/{delivery_id}/redeliver", response_model=DeliveryOut)
@@ -229,9 +267,15 @@ def redeliver(sub_id: uuid.UUID, delivery_id: uuid.UUID, ctx: Tenant, db: DbSess
     s = _get(db, ctx, sub_id)
     if not s.active:
         raise Conflict("Webhook is inactive", code="webhook_inactive")
-    d = db.scalar(select(WebhookDelivery).where(
-        WebhookDelivery.organization_id == ctx.org_id, WebhookDelivery.subscription_id == sub_id,
-        WebhookDelivery.id == delivery_id).with_for_update())
+    d = db.scalar(
+        select(WebhookDelivery)
+        .where(
+            WebhookDelivery.organization_id == ctx.org_id,
+            WebhookDelivery.subscription_id == sub_id,
+            WebhookDelivery.id == delivery_id,
+        )
+        .with_for_update()
+    )
     if d is None:
         raise NotFound("Delivery not found")
     if d.status == "PENDING":

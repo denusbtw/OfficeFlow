@@ -18,9 +18,13 @@ from app.config import get_settings
 
 @lru_cache
 def get_pool() -> ConnectionPool:
-    return ConnectionPool(get_settings().psycopg_conninfo, min_size=1, max_size=5, open=True,
-                          kwargs={"autocommit": True, "prepare_threshold": 0,
-                                  "row_factory": dict_row})
+    return ConnectionPool(
+        get_settings().psycopg_conninfo,
+        min_size=1,
+        max_size=5,
+        open=True,
+        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+    )
 
 
 @lru_cache

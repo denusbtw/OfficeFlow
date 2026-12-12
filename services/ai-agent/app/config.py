@@ -18,7 +18,8 @@ class Settings(BaseSettings):
     metrics_token: SecretStr | None = Field(None, validation_alias="AI_METRICS_TOKEN")
     database_url: str = Field(
         "postgresql+psycopg://postgres@localhost:5433/officeflow_ai",
-        validation_alias="AI_DATABASE_URL")
+        validation_alias="AI_DATABASE_URL",
+    )
     # Platform API base, reached server-to-server. Never chosen by a model.
     platform_api_url: str = "http://localhost:8000/api/v1"
     platform_timeout: float = 15.0

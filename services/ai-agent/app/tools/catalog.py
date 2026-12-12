@@ -48,58 +48,152 @@ def _search_policies(ctx: ToolContext, query: str):
     from app.retrieval.search import search
 
     hits = search(ctx.db, ctx.access, query, top_k=3)
-    return [{"document_id": str(h.document_id), "title": h.title, "section": h.section,
-             "version_no": h.version_no, "snippet": h.text[:300]} for h in hits]
+    return [
+        {
+            "document_id": str(h.document_id),
+            "title": h.title,
+            "section": h.section,
+            "version_no": h.version_no,
+            "snippet": h.text[:300],
+        }
+        for h in hits
+    ]
 
 
-TOOLS: dict[str, Tool] = {t.name: t for t in [
-    # ------------------------------------------------------------ read-only
-    Tool("get_current_user_permissions", "Effective permissions of the signed-in user", "read",
-         None, lambda ctx: sorted(ctx.access.organization_permissions)),
-    Tool("search_company_policies", "Authorized search in company documents", "read", None,
-         _search_policies),
-    Tool("list_event_templates", "Event templates of the organization", "read", None,
-         lambda ctx: ctx.platform.get("/event-templates")),
-    Tool("find_available_rooms", "Rooms and whether they are free in a period", "read", None,
-         lambda ctx, starts_at, ends_at, min_capacity=None: ctx.platform.get(
-             "/resources/availability", **{"from": starts_at, "to": ends_at,
-                                           "resource_type": "ROOM",
-                                           "min_capacity": min_capacity})),
-    Tool("get_food_vendors", "Food vendors", "read", None,
-         lambda ctx: ctx.platform.get("/food/vendors")),
-    Tool("get_vendor_menu", "Menu of one vendor", "read", None,
-         lambda ctx, vendor_id: ctx.platform.get(f"/food/vendors/{_id(vendor_id)}/menu")),
-    Tool("list_finance_categories", "Expense categories", "read", None,
-         lambda ctx: ctx.platform.get("/finance/categories")),
-    Tool("list_my_events", "Events organised by the user in a period", "read", None,
-         lambda ctx, starts_from, starts_to: ctx.platform.get(
-             "/events", mine="true", **{"from": starts_from, "to": starts_to}, limit=100)),
-    Tool("get_event_details", "One event", "read", None,
-         lambda ctx, event_id: ctx.platform.get(f"/events/{_id(event_id)}")),
-    Tool("get_expense_request", "One expense request", "read", None,
-         lambda ctx, request_id: ctx.platform.get(f"/finance/requests/{_id(request_id)}")),
-    # ------------------------------------------------------------ drafts
-    Tool("create_event_draft", "Create an event in DRAFT", "write", "events.create",
-         lambda ctx, body, key: ctx.platform.post("/events", body, idempotency_key=key)),
-    Tool("prepare_booking_request", "Reserve a room for the event", "write",
-         "bookings.create",
-         lambda ctx, body, key: ctx.platform.post("/bookings", body, idempotency_key=key)),
-    Tool("prepare_food_session", "Open a food-order session for the event", "write",
-         "food.create_session",
-         lambda ctx, body, key: ctx.platform.post("/food/sessions", body, idempotency_key=key)),
-    Tool("prepare_expense_request", "Create an expense request in DRAFT", "write",
-         "finance.create_request",
-         lambda ctx, body, key: ctx.platform.post("/finance/requests", body,
-                                                  idempotency_key=key)),
-    # ------------------------------------------------------------ controlled actions
-    Tool("submit_event_for_approval", "Send the event to its approvers", "write",
-         "events.create",
-         lambda ctx, event_id: ctx.platform.post(f"/events/{_id(event_id)}/submit", {})),
-    Tool("submit_expense_request", "Send the expense request to Finance approval", "write",
-         "finance.create_request",
-         lambda ctx, request_id: ctx.platform.post(
-             f"/finance/requests/{_id(request_id)}/submit")),
-]}
+TOOLS: dict[str, Tool] = {
+    t.name: t
+    for t in [
+        # ------------------------------------------------------------ read-only
+        Tool(
+            "get_current_user_permissions",
+            "Effective permissions of the signed-in user",
+            "read",
+            None,
+            lambda ctx: sorted(ctx.access.organization_permissions),
+        ),
+        Tool(
+            "search_company_policies",
+            "Authorized search in company documents",
+            "read",
+            None,
+            _search_policies,
+        ),
+        Tool(
+            "list_event_templates",
+            "Event templates of the organization",
+            "read",
+            None,
+            lambda ctx: ctx.platform.get("/event-templates"),
+        ),
+        Tool(
+            "find_available_rooms",
+            "Rooms and whether they are free in a period",
+            "read",
+            None,
+            lambda ctx, starts_at, ends_at, min_capacity=None: ctx.platform.get(
+                "/resources/availability",
+                **{
+                    "from": starts_at,
+                    "to": ends_at,
+                    "resource_type": "ROOM",
+                    "min_capacity": min_capacity,
+                },
+            ),
+        ),
+        Tool(
+            "get_food_vendors",
+            "Food vendors",
+            "read",
+            None,
+            lambda ctx: ctx.platform.get("/food/vendors"),
+        ),
+        Tool(
+            "get_vendor_menu",
+            "Menu of one vendor",
+            "read",
+            None,
+            lambda ctx, vendor_id: ctx.platform.get(f"/food/vendors/{_id(vendor_id)}/menu"),
+        ),
+        Tool(
+            "list_finance_categories",
+            "Expense categories",
+            "read",
+            None,
+            lambda ctx: ctx.platform.get("/finance/categories"),
+        ),
+        Tool(
+            "list_my_events",
+            "Events organised by the user in a period",
+            "read",
+            None,
+            lambda ctx, starts_from, starts_to: ctx.platform.get(
+                "/events", mine="true", **{"from": starts_from, "to": starts_to}, limit=100
+            ),
+        ),
+        Tool(
+            "get_event_details",
+            "One event",
+            "read",
+            None,
+            lambda ctx, event_id: ctx.platform.get(f"/events/{_id(event_id)}"),
+        ),
+        Tool(
+            "get_expense_request",
+            "One expense request",
+            "read",
+            None,
+            lambda ctx, request_id: ctx.platform.get(f"/finance/requests/{_id(request_id)}"),
+        ),
+        # ------------------------------------------------------------ drafts
+        Tool(
+            "create_event_draft",
+            "Create an event in DRAFT",
+            "write",
+            "events.create",
+            lambda ctx, body, key: ctx.platform.post("/events", body, idempotency_key=key),
+        ),
+        Tool(
+            "prepare_booking_request",
+            "Reserve a room for the event",
+            "write",
+            "bookings.create",
+            lambda ctx, body, key: ctx.platform.post("/bookings", body, idempotency_key=key),
+        ),
+        Tool(
+            "prepare_food_session",
+            "Open a food-order session for the event",
+            "write",
+            "food.create_session",
+            lambda ctx, body, key: ctx.platform.post("/food/sessions", body, idempotency_key=key),
+        ),
+        Tool(
+            "prepare_expense_request",
+            "Create an expense request in DRAFT",
+            "write",
+            "finance.create_request",
+            lambda ctx, body, key: ctx.platform.post(
+                "/finance/requests", body, idempotency_key=key
+            ),
+        ),
+        # ------------------------------------------------------------ controlled actions
+        Tool(
+            "submit_event_for_approval",
+            "Send the event to its approvers",
+            "write",
+            "events.create",
+            lambda ctx, event_id: ctx.platform.post(f"/events/{_id(event_id)}/submit", {}),
+        ),
+        Tool(
+            "submit_expense_request",
+            "Send the expense request to Finance approval",
+            "write",
+            "finance.create_request",
+            lambda ctx, request_id: ctx.platform.post(
+                f"/finance/requests/{_id(request_id)}/submit"
+            ),
+        ),
+    ]
+}
 
 _SUMMARY_KEYS = ("id", "status", "name", "title")
 
@@ -131,8 +225,7 @@ def call(ctx: ToolContext, name: str, **kwargs):
     try:
         result = tool.fn(ctx, **kwargs)
     except PlatformError as exc:
-        _trace(ctx, tool, kwargs, "ERROR", None, f"{exc.status} {exc.code}: {exc.message}",
-               started)
+        _trace(ctx, tool, kwargs, "ERROR", None, f"{exc.status} {exc.code}: {exc.message}", started)
         raise
     except Exception as exc:
         _trace(ctx, tool, kwargs, "ERROR", None, type(exc).__name__, started)
@@ -141,14 +234,30 @@ def call(ctx: ToolContext, name: str, **kwargs):
     return result
 
 
-def _trace(ctx: ToolContext, tool: Tool, kwargs: dict, status: str, summary: str | None,
-           error: str | None, started: float) -> None:
+def _trace(
+    ctx: ToolContext,
+    tool: Tool,
+    kwargs: dict,
+    status: str,
+    summary: str | None,
+    error: str | None,
+    started: float,
+) -> None:
     duration = int((time.monotonic() - started) * 1000) if started else 0
     TOOL_CALLS.labels(tool=tool.name, result=status.lower()).inc()
     with ctx.sessions() as db:  # own transaction: traces survive a failed run
-        db.add(ToolCall(run_id=ctx.run_id, organization_id=ctx.access.organization_id,
-                        user_id=ctx.access.user_id, tool=tool.name,
-                        side_effect=tool.side_effect, status=status,
-                        args=_summarize_args(kwargs), result_summary=summary,
-                        error=(error or "")[:500] or None, duration_ms=max(duration, 0)))
+        db.add(
+            ToolCall(
+                run_id=ctx.run_id,
+                organization_id=ctx.access.organization_id,
+                user_id=ctx.access.user_id,
+                tool=tool.name,
+                side_effect=tool.side_effect,
+                status=status,
+                args=_summarize_args(kwargs),
+                result_summary=summary,
+                error=(error or "")[:500] or None,
+                duration_ms=max(duration, 0),
+            )
+        )
         db.commit()

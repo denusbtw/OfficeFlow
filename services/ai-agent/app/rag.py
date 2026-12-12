@@ -28,8 +28,10 @@ Reply with one JSON object:
 {"answer": str, "citations": [str], "conflict": bool, "conflict_note": str|null,
  "insufficient": bool}"""
 
-ABSTAIN = ("I could not find this in the company documents available to you. "
-           "Ask the document owner or HR, or rephrase the question.")
+ABSTAIN = (
+    "I could not find this in the company documents available to you. "
+    "Ask the document owner or HR, or rephrase the question."
+)
 
 
 class AnswerOut(BaseModel):
@@ -41,39 +43,73 @@ class AnswerOut(BaseModel):
 
 
 def _source(i: int, h: Hit) -> dict:
-    return {"ref": f"S{i + 1}", "document_id": str(h.document_id), "title": h.title,
-            "kind": h.kind, "approved": h.approved, "version": h.version_no,
-            "section": h.section, "text": h.text}
+    return {
+        "ref": f"S{i + 1}",
+        "document_id": str(h.document_id),
+        "title": h.title,
+        "kind": h.kind,
+        "approved": h.approved,
+        "version": h.version_no,
+        "section": h.section,
+        "text": h.text,
+    }
 
 
 def _citation(src: dict, h: Hit) -> dict:
-    return {"ref": src["ref"], "document_id": src["document_id"], "title": h.title,
-            "version_no": h.version_no, "section": h.section, "chunk_ordinal": h.ordinal,
-            "kind": h.kind, "approved": h.approved, "snippet": h.text[:400],
-            "retrieval": {"score": round(h.score, 5), "similarity": h.similarity,
-                          "lexical_coverage": h.lexical_coverage}}
+    return {
+        "ref": src["ref"],
+        "document_id": src["document_id"],
+        "title": h.title,
+        "version_no": h.version_no,
+        "section": h.section,
+        "chunk_ordinal": h.ordinal,
+        "kind": h.kind,
+        "approved": h.approved,
+        "snippet": h.text[:400],
+        "retrieval": {
+            "score": round(h.score, 5),
+            "similarity": h.similarity,
+            "lexical_coverage": h.lexical_coverage,
+        },
+    }
 
 
 def answer(db: Session, access: Access, question: str) -> dict:
     hits = search(db, access, question)
     if not hits:
-        return {"answer": ABSTAIN, "grounded": False, "abstained": True, "citations": [],
-                "conflict": False, "conflict_note": None, "retrieved": 0}
+        return {
+            "answer": ABSTAIN,
+            "grounded": False,
+            "abstained": True,
+            "citations": [],
+            "conflict": False,
+            "conflict_note": None,
+            "retrieved": 0,
+        }
     sources = [_source(i, h) for i, h in enumerate(hits)]
     out = complete_json(SYSTEM, {"question": question, "sources": sources}, AnswerOut)
     by_ref = {s["ref"]: (s, h) for s, h in zip(sources, hits, strict=True)}
     valid = [r for r in dict.fromkeys(out.citations) if r in by_ref]
     if out.insufficient or not out.answer.strip() or not valid:
-        return {"answer": ABSTAIN, "grounded": False, "abstained": True, "citations": [],
-                "conflict": False, "conflict_note": None, "retrieved": len(hits),
-                "dropped_citations": [r for r in out.citations if r not in by_ref]}
+        return {
+            "answer": ABSTAIN,
+            "grounded": False,
+            "abstained": True,
+            "citations": [],
+            "conflict": False,
+            "conflict_note": None,
+            "retrieved": len(hits),
+            "dropped_citations": [r for r in out.citations if r not in by_ref],
+        }
     return {
         "answer": out.answer.strip(),
         # The answer is the model's synthesis (inference); "citations" carry the
         # verbatim evidence it is grounded on.
-        "grounded": True, "abstained": False,
+        "grounded": True,
+        "abstained": False,
         "citations": [_citation(*by_ref[r]) for r in valid],
-        "conflict": out.conflict, "conflict_note": out.conflict_note,
+        "conflict": out.conflict,
+        "conflict_note": out.conflict_note,
         "retrieved": len(hits),
         "dropped_citations": [r for r in out.citations if r not in by_ref],
     }

@@ -19,75 +19,150 @@ DEADLINE = iso(datetime.now(UTC) + timedelta(hours=3))
 @pytest.fixture
 def food(admin):
     om = add_member(admin, roles=[{"role": "office_manager"}], name="Office Manager")
-    pizza = om.post("food/vendors", {"name": "Pizzeria", "kind": "RESTAURANT",
-                                     "currency": "UAH", "delivery_fee_minor": 50_00,
-                                     "integration": "SIMULATED"}).json()
-    sushi = om.post("food/vendors", {"name": "Sushi", "kind": "RESTAURANT", "currency": "UAH",
-                                     "min_order_minor": 0, "integration": "MANUAL"}).json()
+    pizza = om.post(
+        "food/vendors",
+        {
+            "name": "Pizzeria",
+            "kind": "RESTAURANT",
+            "currency": "UAH",
+            "delivery_fee_minor": 50_00,
+            "integration": "SIMULATED",
+        },
+    ).json()
+    sushi = om.post(
+        "food/vendors",
+        {
+            "name": "Sushi",
+            "kind": "RESTAURANT",
+            "currency": "UAH",
+            "min_order_minor": 0,
+            "integration": "MANUAL",
+        },
+    ).json()
     items = {}
-    for v, name, price in ((pizza, "Margherita", 300_00), (pizza, "Cola", 40_00),
-                           (sushi, "Set", 450_00)):
+    for v, name, price in (
+        (pizza, "Margherita", 300_00),
+        (pizza, "Cola", 40_00),
+        (sushi, "Set", 450_00),
+    ):
         r = om.post(f"food/vendors/{v['id']}/menu", {"name": name, "price_minor": price})
         assert r.status_code == 201, r.text
         items[name] = r.json()["id"]
     users = [add_member(admin, name=f"U{i}") for i in range(3)]
-    return {"admin": admin, "om": om, "pizza": pizza, "sushi": sushi, "items": items,
-            "users": users}
+    return {
+        "admin": admin,
+        "om": om,
+        "pizza": pizza,
+        "sushi": sushi,
+        "items": items,
+        "users": users,
+    }
 
 
 def _session(api, f, **extra):
-    body = {"title": "Friday lunch", "vendor_ids": [f["pizza"]["id"], f["sushi"]["id"]],
-            "vendor_policy": "MULTIPLE", "funding": "COMPANY", "deadline_at": DEADLINE, **extra}
+    body = {
+        "title": "Friday lunch",
+        "vendor_ids": [f["pizza"]["id"], f["sushi"]["id"]],
+        "vendor_policy": "MULTIPLE",
+        "funding": "COMPANY",
+        "deadline_at": DEADLINE,
+        **extra,
+    }
     r = api.post("food/sessions", body)
     assert r.status_code == 201, r.text
     return r.json()
 
 
 def _order(api, sid, *lines):
-    r = api.put(f"food/sessions/{sid}/my-order",
-                {"lines": [{"menu_item_id": i, "quantity": q} for i, q in lines]})
+    r = api.put(
+        f"food/sessions/{sid}/my-order",
+        {"lines": [{"menu_item_id": i, "quantity": q} for i, q in lines]},
+    )
     assert r.status_code == 200, r.text
     return r.json()
 
 
 def _share(api, sid, item, users, weights=None):
-    r = api.post(f"food/sessions/{sid}/shared-items", {
-        "menu_item_id": item,
-        "shares": [{"user_id": u.user_id, "weight": (weights or {}).get(u.user_id, 1)}
-                   for u in users]})
+    r = api.post(
+        f"food/sessions/{sid}/shared-items",
+        {
+            "menu_item_id": item,
+            "shares": [
+                {"user_id": u.user_id, "weight": (weights or {}).get(u.user_id, 1)} for u in users
+            ],
+        },
+    )
     assert r.status_code == 201, r.text
     return r.json()
 
 
 def test_vendor_management_permissions(food):
     emp = food["users"][0]
-    assert emp.post("food/vendors", {"name": "X", "kind": "OTHER",
-                                     "currency": "UAH"}).status_code == 403
+    assert (
+        emp.post("food/vendors", {"name": "X", "kind": "OTHER", "currency": "UAH"}).status_code
+        == 403
+    )
     assert [v["name"] for v in emp.get("food/vendors").json()] == ["Pizzeria", "Sushi"]
     assert len(emp.get(f"food/vendors/{food['pizza']['id']}/menu").json()) == 2
     r = food["om"].post("food/vendors", {"name": "Euro", "kind": "OTHER", "currency": "EUR"})
     eur = r.json()["id"]
-    r = food["om"].post("food/sessions", {"title": "x", "vendor_ids": [eur],
-                                          "vendor_policy": "SINGLE", "funding": "COMPANY",
-                                          "deadline_at": DEADLINE})
+    r = food["om"].post(
+        "food/sessions",
+        {
+            "title": "x",
+            "vendor_ids": [eur],
+            "vendor_policy": "SINGLE",
+            "funding": "COMPANY",
+            "deadline_at": DEADLINE,
+        },
+    )
     assert r.status_code == 422 and r.json()["error"]["code"] == "currency_mismatch"
-    assert emp.post("food/sessions", {"title": "x", "vendor_ids": [food["pizza"]["id"]],
-                                      "vendor_policy": "SINGLE", "funding": "COMPANY",
-                                      "deadline_at": DEADLINE}).status_code == 403
+    assert (
+        emp.post(
+            "food/sessions",
+            {
+                "title": "x",
+                "vendor_ids": [food["pizza"]["id"]],
+                "vendor_policy": "SINGLE",
+                "funding": "COMPANY",
+                "deadline_at": DEADLINE,
+            },
+        ).status_code
+        == 403
+    )
 
 
 def test_session_validation(food):
     om = food["om"]
     base = {"title": "x", "funding": "COMPANY", "deadline_at": DEADLINE}
-    r = om.post("food/sessions", {**base, "vendor_policy": "SINGLE",
-                                  "vendor_ids": [food["pizza"]["id"], food["sushi"]["id"]]})
+    r = om.post(
+        "food/sessions",
+        {
+            **base,
+            "vendor_policy": "SINGLE",
+            "vendor_ids": [food["pizza"]["id"], food["sushi"]["id"]],
+        },
+    )
     assert r.status_code == 422
-    r = om.post("food/sessions", {**base, "vendor_policy": "SINGLE", "funding": "MIXED",
-                                  "vendor_ids": [food["pizza"]["id"]]})
+    r = om.post(
+        "food/sessions",
+        {
+            **base,
+            "vendor_policy": "SINGLE",
+            "funding": "MIXED",
+            "vendor_ids": [food["pizza"]["id"]],
+        },
+    )
     assert r.status_code == 422
-    r = om.post("food/sessions", {**base, "vendor_policy": "SINGLE",
-                                  "vendor_ids": [food["pizza"]["id"]],
-                                  "deadline_at": iso(datetime.now(UTC) - timedelta(minutes=1))})
+    r = om.post(
+        "food/sessions",
+        {
+            **base,
+            "vendor_policy": "SINGLE",
+            "vendor_ids": [food["pizza"]["id"]],
+            "deadline_at": iso(datetime.now(UTC) - timedelta(minutes=1)),
+        },
+    )
     assert r.status_code == 422
 
 
@@ -163,13 +238,21 @@ def test_unavailable_and_foreign_items_rejected(food, app):
 def test_shared_item_rules(food, admin):
     om, (u1, u2, _), it = food["om"], food["users"], food["items"]
     sid = _session(om, food)["id"]
-    r = u1.post(f"food/sessions/{sid}/shared-items", {
-        "menu_item_id": it["Margherita"],
-        "shares": [{"user_id": u2.user_id}, {"user_id": om.user_id}]})
+    r = u1.post(
+        f"food/sessions/{sid}/shared-items",
+        {
+            "menu_item_id": it["Margherita"],
+            "shares": [{"user_id": u2.user_id}, {"user_id": om.user_id}],
+        },
+    )
     assert r.status_code == 422 and r.json()["error"]["code"] == "creator_not_sharing"
-    r = u1.post(f"food/sessions/{sid}/shared-items", {
-        "menu_item_id": it["Margherita"],
-        "shares": [{"user_id": u1.user_id}, {"user_id": u1.user_id}]})
+    r = u1.post(
+        f"food/sessions/{sid}/shared-items",
+        {
+            "menu_item_id": it["Margherita"],
+            "shares": [{"user_id": u1.user_id}, {"user_id": u1.user_id}],
+        },
+    )
     assert r.status_code == 422
     # Weighted: 2:1 split of 30000 -> 20000 / 10000
     _share(u1, sid, it["Margherita"], [u1, u2], {u1.user_id: 2})
@@ -211,8 +294,9 @@ def test_keep_ineligible_group_and_min_order(food):
     om.post(f"food/sessions/{sid}/close")
     g = om.get(f"food/sessions/{sid}/summary").json()["groups"][0]
     assert g["ineligible_reasons"] == ["MIN_ORDER_NOT_MET"]
-    assert om.post(f"food/groups/{g['id']}/keep", {"note": "paying the difference"}
-                   ).status_code == 204
+    assert (
+        om.post(f"food/groups/{g['id']}/keep", {"note": "paying the difference"}).status_code == 204
+    )
     assert om.post(f"food/sessions/{sid}/finalize").status_code == 200
 
 
@@ -245,20 +329,45 @@ def test_employee_funded_session_skips_finance(food):
 
 def test_event_link_and_cancellation(food):
     a, om = food["admin"], food["om"]
-    ev = a.post("events", {"title": "Team lunch", "template_id": template_id(a, "team_lunch"),
-                           "visibility": "ORGANIZATION", "starts_at": iso(future(48))}).json()
-    r = om.post("food/sessions", {"title": "x", "vendor_ids": [food["pizza"]["id"]],
-                                  "vendor_policy": "SINGLE", "funding": "COMPANY",
-                                  "deadline_at": DEADLINE, "event_id": ev["id"]})
+    ev = a.post(
+        "events",
+        {
+            "title": "Team lunch",
+            "template_id": template_id(a, "team_lunch"),
+            "visibility": "ORGANIZATION",
+            "starts_at": iso(future(48)),
+        },
+    ).json()
+    r = om.post(
+        "food/sessions",
+        {
+            "title": "x",
+            "vendor_ids": [food["pizza"]["id"]],
+            "vendor_policy": "SINGLE",
+            "funding": "COMPANY",
+            "deadline_at": DEADLINE,
+            "event_id": ev["id"],
+        },
+    )
     assert r.status_code == 404  # office manager cannot see the admin's draft event
     sid = _session(a, food, event_id=ev["id"])["id"]
     a.post(f"events/{ev['id']}/cancel")
     assert a.get(f"food/sessions/{sid}").json()["status"] == "CANCELLED"
-    train = a.post("events", {"title": "T", "template_id": template_id(a, "training"),
-                              "starts_at": iso(future(48))}).json()
-    r = a.post("food/sessions", {"title": "x", "vendor_ids": [food["pizza"]["id"]],
-                                 "vendor_policy": "SINGLE", "funding": "COMPANY",
-                                 "deadline_at": DEADLINE, "event_id": train["id"]})
+    train = a.post(
+        "events",
+        {"title": "T", "template_id": template_id(a, "training"), "starts_at": iso(future(48))},
+    ).json()
+    r = a.post(
+        "food/sessions",
+        {
+            "title": "x",
+            "vendor_ids": [food["pizza"]["id"]],
+            "vendor_policy": "SINGLE",
+            "funding": "COMPANY",
+            "deadline_at": DEADLINE,
+            "event_id": train["id"],
+        },
+    )
     assert r.status_code == 409 and r.json()["error"]["code"] == "food_capability_missing"
 
 
@@ -270,9 +379,13 @@ def test_department_audience(food, admin):
     _order(e, sid, (it["Cola"], 1))
     outsider = food["users"][0]
     assert outsider.get(f"food/sessions/{sid}").status_code == 404
-    r = e.post(f"food/sessions/{sid}/shared-items", {
-        "menu_item_id": it["Margherita"],
-        "shares": [{"user_id": e.user_id}, {"user_id": outsider.user_id}]})
+    r = e.post(
+        f"food/sessions/{sid}/shared-items",
+        {
+            "menu_item_id": it["Margherita"],
+            "shares": [{"user_id": e.user_id}, {"user_id": outsider.user_id}],
+        },
+    )
     assert r.status_code == 422 and r.json()["error"]["code"] == "unknown_users"
 
 
@@ -300,11 +413,17 @@ def test_cross_tenant(food, app):
     assert b.get(f"food/vendors/{food['pizza']['id']}/menu").status_code == 404
     assert b.get("food/vendors").json() == []
     bv = b.post("food/vendors", {"name": "B", "kind": "OTHER", "currency": "UAH"}).json()
-    bs = b.post("food/sessions", {"title": "b", "vendor_ids": [bv["id"]],
-                                  "vendor_policy": "SINGLE", "funding": "COMPANY",
-                                  "deadline_at": DEADLINE}).json()
-    r = b.put(f"food/sessions/{bs['id']}/my-order",
-              {"lines": [{"menu_item_id": it["Cola"]}]})
+    bs = b.post(
+        "food/sessions",
+        {
+            "title": "b",
+            "vendor_ids": [bv["id"]],
+            "vendor_policy": "SINGLE",
+            "funding": "COMPANY",
+            "deadline_at": DEADLINE,
+        },
+    ).json()
+    r = b.put(f"food/sessions/{bs['id']}/my-order", {"lines": [{"menu_item_id": it["Cola"]}]})
     assert r.status_code == 422
 
 
@@ -313,8 +432,13 @@ def test_session_create_idempotent(admin):
 
     r = admin.post("food/vendors", {"name": "Idem Pizza", "kind": "RESTAURANT", "currency": "UAH"})
     assert r.status_code == 201, r.text
-    body = {"title": "Lunch", "vendor_ids": [r.json()["id"]], "vendor_policy": "SINGLE",
-            "funding": "EMPLOYEE", "deadline_at": iso(future(hours=30))}
+    body = {
+        "title": "Lunch",
+        "vendor_ids": [r.json()["id"]],
+        "vendor_policy": "SINGLE",
+        "funding": "EMPLOYEE",
+        "deadline_at": iso(future(hours=30)),
+    }
     h = {"Idempotency-Key": "food-1"}
     a = admin.post("food/sessions", body, headers=h)
     b = admin.post("food/sessions", body, headers=h)

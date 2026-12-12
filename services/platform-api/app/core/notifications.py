@@ -38,15 +38,17 @@ class Notification(Base):
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"), nullable=False)
     kind: Mapped[str] = mapped_column(String(100), nullable=False)
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False, default="")
     data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     source_delivery_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("integration.outbox_deliveries.id", ondelete="SET NULL"))
+        ForeignKey("integration.outbox_deliveries.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = created_at_col()
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -70,16 +72,35 @@ def _consume(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDeli
     messages = builder(db, event)
     if not messages:
         return
-    allowed = set(db.scalars(select(Membership.user_id).where(
-        Membership.organization_id == event.organization_id, Membership.status == "ACTIVE",
-        Membership.user_id.in_({m.user_id for m in messages}))))
-    rows = [{"id": uuid.uuid4(), "organization_id": event.organization_id,
-             "user_id": m.user_id, "kind": event.event_type, "title": m.title[:300],
-             "body": m.body, "data": m.data or {}, "source_delivery_id": delivery.id}
-            for m in messages if m.user_id in allowed]
+    allowed = set(
+        db.scalars(
+            select(Membership.user_id).where(
+                Membership.organization_id == event.organization_id,
+                Membership.status == "ACTIVE",
+                Membership.user_id.in_({m.user_id for m in messages}),
+            )
+        )
+    )
+    rows = [
+        {
+            "id": uuid.uuid4(),
+            "organization_id": event.organization_id,
+            "user_id": m.user_id,
+            "kind": event.event_type,
+            "title": m.title[:300],
+            "body": m.body,
+            "data": m.data or {},
+            "source_delivery_id": delivery.id,
+        }
+        for m in messages
+        if m.user_id in allowed
+    ]
     if rows:
-        db.execute(insert(Notification).values(rows).on_conflict_do_nothing(
-            index_elements=["source_delivery_id", "user_id"]))
+        db.execute(
+            insert(Notification)
+            .values(rows)
+            .on_conflict_do_nothing(index_elements=["source_delivery_id", "user_id"])
+        )
 
 
 outbox.register_consumer(outbox.Consumer(name=CONSUMER, handler=_consume))
@@ -114,24 +135,35 @@ router = APIRouter(tags=["notifications"])
 
 
 @router.get("/notifications", response_model=Page[NotificationOut])
-def list_notifications(ctx: Tenant, db: DbSession,
-                       paging: Annotated[PageParams, Depends(page_params)],
-                       unread_only: bool = False):
-    stmt = select(Notification).where(Notification.organization_id == ctx.org_id,
-                                      Notification.user_id == ctx.user_id)
+def list_notifications(
+    ctx: Tenant,
+    db: DbSession,
+    paging: Annotated[PageParams, Depends(page_params)],
+    unread_only: bool = False,
+):
+    stmt = select(Notification).where(
+        Notification.organization_id == ctx.org_id, Notification.user_id == ctx.user_id
+    )
     if unread_only:
         stmt = stmt.where(Notification.read_at.is_(None))
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    items = db.scalars(stmt.order_by(Notification.created_at.desc(), Notification.id)
-                       .limit(paging.limit).offset(paging.offset)).all()
+    items = db.scalars(
+        stmt.order_by(Notification.created_at.desc(), Notification.id)
+        .limit(paging.limit)
+        .offset(paging.offset)
+    ).all()
     return Page(items=items, total=total, limit=paging.limit, offset=paging.offset)
 
 
 @router.post("/notifications/{notification_id}/read", response_model=NotificationOut)
 def mark_read(notification_id: uuid.UUID, ctx: Tenant, db: DbSession):
-    n = db.scalar(select(Notification).where(Notification.id == notification_id,
-                                             Notification.organization_id == ctx.org_id,
-                                             Notification.user_id == ctx.user_id))
+    n = db.scalar(
+        select(Notification).where(
+            Notification.id == notification_id,
+            Notification.organization_id == ctx.org_id,
+            Notification.user_id == ctx.user_id,
+        )
+    )
     if n is None:
         raise NotFound("Notification not found")
     if n.read_at is None:
@@ -142,7 +174,13 @@ def mark_read(notification_id: uuid.UUID, ctx: Tenant, db: DbSession):
 
 @router.post("/notifications/read-all", status_code=204)
 def mark_all_read(ctx: Tenant, db: DbSession):
-    db.execute(update(Notification).where(
-        Notification.organization_id == ctx.org_id, Notification.user_id == ctx.user_id,
-        Notification.read_at.is_(None)).values(read_at=datetime.now(UTC)))
+    db.execute(
+        update(Notification)
+        .where(
+            Notification.organization_id == ctx.org_id,
+            Notification.user_id == ctx.user_id,
+            Notification.read_at.is_(None),
+        )
+        .values(read_at=datetime.now(UTC))
+    )
     db.commit()

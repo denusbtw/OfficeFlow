@@ -43,10 +43,19 @@ VISIBILITIES = ("ORGANIZATION", "ROLES", "DEPARTMENTS")
 VERSION_STATUSES = ("PROCESSING", "READY", "FAILED")
 
 RUN_KINDS = ("ASSISTANT", "AGENT")
-RUN_STATUSES = ("RUNNING", "ANSWERED", "NEEDS_INPUT", "AWAITING_CONFIRMATION", "EXECUTING",
-                "DONE", "FAILED", "REJECTED", "CANCELLED", "EXPIRED")
-ACTION_STATUSES = ("PENDING", "CONFIRMED", "REJECTED", "CANCELLED", "EXPIRED", "EXECUTED",
-                   "FAILED")
+RUN_STATUSES = (
+    "RUNNING",
+    "ANSWERED",
+    "NEEDS_INPUT",
+    "AWAITING_CONFIRMATION",
+    "EXECUTING",
+    "DONE",
+    "FAILED",
+    "REJECTED",
+    "CANCELLED",
+    "EXPIRED",
+)
+ACTION_STATUSES = ("PENDING", "CONFIRMED", "REJECTED", "CANCELLED", "EXPIRED", "EXECUTED", "FAILED")
 
 
 # ------------------------------------------------------------------ knowledge
@@ -69,10 +78,12 @@ class Document(Base):
     approved: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="ACTIVE")
     visibility: Mapped[str] = mapped_column(String(20), nullable=False, default="ORGANIZATION")
-    allowed_roles: Mapped[list[str]] = mapped_column(ARRAY(String(40)), nullable=False,
-                                                     default=list)
-    department_ids: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(Uuid), nullable=False,
-                                                            default=list)
+    allowed_roles: Mapped[list[str]] = mapped_column(
+        ARRAY(String(40)), nullable=False, default=list
+    )
+    department_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(Uuid), nullable=False, default=list
+    )
     active_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     created_at: Mapped[datetime] = mapped_column(TS, nullable=False, default=_now)
@@ -88,7 +99,8 @@ class DocumentVersion(Base):
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     document_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("knowledge.documents.id", ondelete="CASCADE"), nullable=False)
+        ForeignKey("knowledge.documents.id", ondelete="CASCADE"), nullable=False
+    )
     organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     version_no: Mapped[int] = mapped_column(Integer, nullable=False)
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -120,16 +132,19 @@ class Chunk(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     document_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("knowledge.documents.id", ondelete="CASCADE"), nullable=False)
+        ForeignKey("knowledge.documents.id", ondelete="CASCADE"), nullable=False
+    )
     version_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("knowledge.document_versions.id", ondelete="CASCADE"), nullable=False)
+        ForeignKey("knowledge.document_versions.id", ondelete="CASCADE"), nullable=False
+    )
     ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
     section: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     text: Mapped[str] = mapped_column(Text, nullable=False)
     # 'simple' config: documents are mixed Ukrainian/English and PostgreSQL ships
     # no Ukrainian stemmer; vectors carry the semantic side.
     tsv: Mapped[str] = mapped_column(
-        TSVECTOR, Computed("to_tsvector('simple', section || ' ' || text)", persisted=True))
+        TSVECTOR, Computed("to_tsvector('simple', section || ' ' || text)", persisted=True)
+    )
     # Untyped vector: the dimension is stored per row and every query filters on
     # (embedding_model, embedding_dimension), so vectors of different models never mix.
     embedding: Mapped[list[float]] = mapped_column(Vector(), nullable=False)
@@ -160,7 +175,8 @@ class Message(Base):
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     conversation_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("ai.conversations.id", ondelete="CASCADE"), nullable=False)
+        ForeignKey("ai.conversations.id", ondelete="CASCADE"), nullable=False
+    )
     organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     role: Mapped[str] = mapped_column(String(10), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
@@ -181,7 +197,8 @@ class Run(Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     conversation_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("ai.conversations.id", ondelete="CASCADE"), nullable=False)
+        ForeignKey("ai.conversations.id", ondelete="CASCADE"), nullable=False
+    )
     request_id: Mapped[str | None] = mapped_column(String(64))
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="RUNNING")
@@ -208,7 +225,8 @@ class Action(Base):
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     run_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("ai.runs.id", ondelete="CASCADE"), nullable=False, unique=True)
+        ForeignKey("ai.runs.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
     organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     proposal: Mapped[dict] = mapped_column(JSONB, nullable=False)
@@ -228,7 +246,8 @@ class ToolCall(Base):
     __table_args__ = (Index(None, "run_id", "created_at"), {"schema": "ai"})
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     run_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("ai.runs.id", ondelete="CASCADE"), nullable=False)
+        ForeignKey("ai.runs.id", ondelete="CASCADE"), nullable=False
+    )
     organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     tool: Mapped[str] = mapped_column(String(80), nullable=False)

@@ -41,8 +41,12 @@ def build_router() -> APIRouter:
     r = APIRouter(tags=["booking"])
 
     @r.get("/resources", response_model=list[ResourceOut])
-    def list_resources(ctx: Ctx, db: DbSession, resource_type: ResourceType | None = None,
-                       include_inactive: bool = False):
+    def list_resources(
+        ctx: Ctx,
+        db: DbSession,
+        resource_type: ResourceType | None = None,
+        include_inactive: bool = False,
+    ):
         return service.list_resources(db, ctx, resource_type, include_inactive)
 
     @r.post("/resources", status_code=201, response_model=ResourceOut)
@@ -54,15 +58,19 @@ def build_router() -> APIRouter:
     # Declared before /resources/{resource_id} so "availability" is not parsed as an id.
     @r.get("/resources/availability", response_model=list[AvailabilityOut])
     def availability(
-        ctx: Ctx, db: DbSession,
+        ctx: Ctx,
+        db: DbSession,
         starts_at: Annotated[AwareDatetime, Query(alias="from")],
         ends_at: Annotated[AwareDatetime, Query(alias="to")],
         resource_type: ResourceType | None = None,
         min_capacity: Annotated[int | None, Query(ge=1)] = None,
     ):
-        return [AvailabilityOut(resource=ResourceOut.model_validate(res), available=ok)
-                for res, ok in service.availability(db, ctx, starts_at, ends_at,
-                                                    resource_type, min_capacity)]
+        return [
+            AvailabilityOut(resource=ResourceOut.model_validate(res), available=ok)
+            for res, ok in service.availability(
+                db, ctx, starts_at, ends_at, resource_type, min_capacity
+            )
+        ]
 
     @r.get("/resources/{resource_id}", response_model=ResourceOut)
     def get_resource(resource_id: uuid.UUID, ctx: Ctx, db: DbSession):
@@ -76,29 +84,53 @@ def build_router() -> APIRouter:
 
     @r.get("/bookings", response_model=Page[BookingOut])
     def list_bookings(
-        ctx: Ctx, db: DbSession, paging: Paging,
-        resource_id: uuid.UUID | None = None, event_id: uuid.UUID | None = None,
+        ctx: Ctx,
+        db: DbSession,
+        paging: Paging,
+        resource_id: uuid.UUID | None = None,
+        event_id: uuid.UUID | None = None,
         mine: bool = False,
-        status: Annotated[str | None, Query(
-            pattern="^(PENDING_EXTERNAL|CONFIRMED|REJECTED|SYNC_ERROR|CANCELLED)$")] = None,
+        status: Annotated[
+            str | None,
+            Query(pattern="^(PENDING_EXTERNAL|CONFIRMED|REJECTED|SYNC_ERROR|CANCELLED)$"),
+        ] = None,
         starts_from: Annotated[AwareDatetime | None, Query(alias="from")] = None,
         starts_to: Annotated[AwareDatetime | None, Query(alias="to")] = None,
         sync_failed: bool = False,
     ):
         items, total = service.list_bookings(
-            db, ctx, resource_id=resource_id, event_id=event_id, mine=mine, status=status,
-            starts_from=starts_from, starts_to=starts_to, limit=paging.limit,
-            offset=paging.offset, sync_failed=sync_failed)
+            db,
+            ctx,
+            resource_id=resource_id,
+            event_id=event_id,
+            mine=mine,
+            status=status,
+            starts_from=starts_from,
+            starts_to=starts_to,
+            limit=paging.limit,
+            offset=paging.offset,
+            sync_failed=sync_failed,
+        )
         return Page(items=items, total=total, limit=paging.limit, offset=paging.offset)
 
     @r.post("/bookings", status_code=201, response_model=BookingOut)
-    def create_booking(body: BookingCreate, ctx: Ctx, db: DbSession,
-                       idempotency_key: Annotated[str | None, Header()] = None):
+    def create_booking(
+        body: BookingCreate,
+        ctx: Ctx,
+        db: DbSession,
+        idempotency_key: Annotated[str | None, Header()] = None,
+    ):
         code, payload, replayed = run_idempotent(
-            db, ctx, "bookings.create", idempotency_key, body.model_dump(mode="json"),
-            lambda: BookingOut.model_validate(service.create_booking(db, ctx, body)))
-        return JSONResponse(payload, status_code=code,
-                            headers={"Idempotent-Replayed": "true"} if replayed else None)
+            db,
+            ctx,
+            "bookings.create",
+            idempotency_key,
+            body.model_dump(mode="json"),
+            lambda: BookingOut.model_validate(service.create_booking(db, ctx, body)),
+        )
+        return JSONResponse(
+            payload, status_code=code, headers={"Idempotent-Replayed": "true"} if replayed else None
+        )
 
     @r.post("/bookings/blocks", status_code=201, response_model=BookingOut)
     def create_block(body: BlockCreate, ctx: Ctx, db: DbSession):
@@ -128,25 +160,42 @@ def build_router() -> APIRouter:
         db.commit()
         return b
 
-    @r.get("/bookings/{booking_id}/ics", response_class=Response,
-           responses={200: {"content": {"text/calendar": {}}}})
+    @r.get(
+        "/bookings/{booking_id}/ics",
+        response_class=Response,
+        responses={200: {"content": {"text/calendar": {}}}},
+    )
     def booking_ics(booking_id: uuid.UUID, ctx: Ctx, db: DbSession):
         b = service.get_booking(db, ctx, booking_id)
         res = service.get_resource(db, ctx, b.resource_id)
-        return Response(cal.ics(res, [b]), media_type="text/calendar; charset=utf-8",
-                        headers={"Content-Disposition": f'attachment; filename="{b.id}.ics"'})
+        return Response(
+            cal.ics(res, [b]),
+            media_type="text/calendar; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{b.id}.ics"'},
+        )
 
-    @r.get("/resources/{resource_id}/ics", response_class=Response,
-           responses={200: {"content": {"text/calendar": {}}}})
+    @r.get(
+        "/resources/{resource_id}/ics",
+        response_class=Response,
+        responses={200: {"content": {"text/calendar": {}}}},
+    )
     def resource_ics(
-        resource_id: uuid.UUID, ctx: Ctx, db: DbSession,
+        resource_id: uuid.UUID,
+        ctx: Ctx,
+        db: DbSession,
         starts_from: Annotated[AwareDatetime, Query(alias="from")],
         starts_to: Annotated[AwareDatetime, Query(alias="to")],
     ):
         res = service.get_resource(db, ctx, resource_id)
-        items, _ = service.list_bookings(db, ctx, resource_id=resource_id,
-                                         starts_from=starts_from, starts_to=starts_to,
-                                         limit=1000, offset=0)
+        items, _ = service.list_bookings(
+            db,
+            ctx,
+            resource_id=resource_id,
+            starts_from=starts_from,
+            starts_to=starts_to,
+            limit=1000,
+            offset=0,
+        )
         items = [b for b in items if b.status in ("CONFIRMED", "PENDING_EXTERNAL")]
         return Response(cal.ics(res, items), media_type="text/calendar; charset=utf-8")
 
@@ -179,22 +228,26 @@ def build_router() -> APIRouter:
         return cal.get_connection(db, ctx, connection_id)
 
     @r.post("/calendar-connections/{connection_id}/test", response_model=CalendarConnectionOut)
-    def test_connection(connection_id: uuid.UUID, ctx: Ctx, db: DbSession,
-                        body: ConnectionTestIn | None = None):
+    def test_connection(
+        connection_id: uuid.UUID, ctx: Ctx, db: DbSession, body: ConnectionTestIn | None = None
+    ):
         c = cal.test_connection(db, ctx, connection_id, body.calendar_id if body else None)
         db.commit()
         return c
 
-    @r.post("/calendar-connections/{connection_id}/revoke",
-            response_model=CalendarConnectionOut)
+    @r.post("/calendar-connections/{connection_id}/revoke", response_model=CalendarConnectionOut)
     def revoke_connection(connection_id: uuid.UUID, ctx: Ctx, db: DbSession):
         c = cal.revoke_connection(db, ctx, connection_id)
         db.commit()
         return c
 
     @r.get("/calendar-sync-issues", response_model=Page[SyncIssueOut])
-    def list_issues(ctx: Ctx, db: DbSession, paging: Paging,
-                    status: Annotated[str | None, Query(pattern="^(OPEN|RESOLVED)$")] = None):
+    def list_issues(
+        ctx: Ctx,
+        db: DbSession,
+        paging: Paging,
+        status: Annotated[str | None, Query(pattern="^(OPEN|RESOLVED)$")] = None,
+    ):
         items, total = cal.list_issues(db, ctx, status, paging.limit, paging.offset)
         return Page(items=items, total=total, limit=paging.limit, offset=paging.offset)
 
@@ -205,8 +258,7 @@ def build_router() -> APIRouter:
         return i
 
     # Mock provider controls: simulate changes made directly in the calendar.
-    @r.get("/calendar-connections/{connection_id}/mock/events",
-           response_model=list[MockEventOut])
+    @r.get("/calendar-connections/{connection_id}/mock/events", response_model=list[MockEventOut])
     def mock_events(connection_id: uuid.UUID, calendar_id: str, ctx: Ctx, db: DbSession):
         return cal.mock_list(db, ctx, connection_id, calendar_id)
 

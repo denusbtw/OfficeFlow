@@ -21,8 +21,10 @@ def _approvers(db: Session, ev: OutboxEvent) -> list[Message]:
     if r is None or step is None or step.status != "PENDING":
         return []  # state moved on since the event was written
     data = {"request_id": str(r.id)}
-    return [Message(u, f"Approval needed: {r.title}", f"{_money(r)}, step {step.position}",
-                    data) for u in service.eligible_users(db, ev.organization_id, r, step)]
+    return [
+        Message(u, f"Approval needed: {r.title}", f"{_money(r)}, step {step.position}", data)
+        for u in service.eligible_users(db, ev.organization_id, r, step)
+    ]
 
 
 def _requester(title: str):
@@ -30,8 +32,14 @@ def _requester(title: str):
         r = db.get(ExpenseRequest, uuid.UUID(ev.payload["request_id"]))
         if r is None:
             return []
-        return [Message(r.requester_user_id, f"{title}: {r.title}",
-                        ev.payload.get("comment") or "", {"request_id": str(r.id)})]
+        return [
+            Message(
+                r.requester_user_id,
+                f"{title}: {r.title}",
+                ev.payload.get("comment") or "",
+                {"request_id": str(r.id)},
+            )
+        ]
 
     return build
 

@@ -57,13 +57,16 @@ class Intent(BaseModel):
         return v
 
 
-SLOTS = ("title", "date", "start_time", "duration_minutes", "attendees", "budget", "vendor",
-         "room")
+SLOTS = ("title", "date", "start_time", "duration_minutes", "attendees", "budget", "vendor", "room")
 
 
 def extract(message: str, *, now: datetime, timezone: str, prior: dict | None) -> Intent:
-    payload = {"today": now.date().isoformat(), "weekday": now.strftime("%A"),
-               "timezone": timezone, "message": message}
+    payload = {
+        "today": now.date().isoformat(),
+        "weekday": now.strftime("%A"),
+        "timezone": timezone,
+        "message": message,
+    }
     if prior:
         payload["prior"] = prior
     new = complete_json(SYSTEM, payload, Intent)

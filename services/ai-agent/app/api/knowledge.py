@@ -21,8 +21,14 @@ router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 Db = Annotated[Session, Depends(get_db)]
 Who = Annotated[Caller, Depends(get_caller)]
 
-ROLES = {"org_admin", "department_manager", "event_organizer", "office_manager",
-         "finance_approver", "employee"}
+ROLES = {
+    "org_admin",
+    "department_manager",
+    "event_organizer",
+    "office_manager",
+    "finance_approver",
+    "employee",
+}
 
 
 class VersionOut(BaseModel):
@@ -84,18 +90,25 @@ def _acl(visibility: str, roles: list[str], depts: list[uuid.UUID]) -> None:
 def _out(db: Session, doc: Document, *, versions: bool = False) -> DocumentOut:
     out = DocumentOut.model_validate(doc)
     if doc.active_version_id:
-        out.active_version = VersionOut.model_validate(db.get(DocumentVersion,
-                                                              doc.active_version_id))
+        out.active_version = VersionOut.model_validate(
+            db.get(DocumentVersion, doc.active_version_id)
+        )
     if versions:
-        out.versions = [VersionOut.model_validate(v) for v in db.scalars(
-            select(DocumentVersion).where(DocumentVersion.document_id == doc.id)
-            .order_by(DocumentVersion.version_no))]
+        out.versions = [
+            VersionOut.model_validate(v)
+            for v in db.scalars(
+                select(DocumentVersion)
+                .where(DocumentVersion.document_id == doc.id)
+                .order_by(DocumentVersion.version_no)
+            )
+        ]
     return out
 
 
 def _visible(db: Session, caller: Caller, document_id: uuid.UUID) -> Document:
-    doc = db.scalars(visible_documents(select(Document).where(Document.id == document_id),
-                                       caller.access)).first()
+    doc = db.scalars(
+        visible_documents(select(Document).where(Document.id == document_id), caller.access)
+    ).first()
     if doc is None:
         raise NotFound("Document not found")
     return doc
@@ -123,14 +136,17 @@ def _rejected(exc: RejectedFile) -> ApiError:
 
 
 @router.post("/documents", status_code=201, response_model=DocumentOut)
-async def upload(caller: Who, db: Db, file: Annotated[UploadFile, File()],
-                 title: Annotated[str, Form(min_length=1, max_length=300)],
-                 kind: Annotated[Literal["POLICY", "GUIDE", "FAQ", "OTHER"], Form()] = "OTHER",
-                 visibility: Annotated[Literal["ORGANIZATION", "ROLES", "DEPARTMENTS"],
-                                       Form()] = "ORGANIZATION",
-                 allowed_roles: Annotated[str, Form(max_length=300)] = "",
-                 department_ids: Annotated[str, Form(max_length=2000)] = "",
-                 approved: Annotated[bool, Form()] = False):
+async def upload(
+    caller: Who,
+    db: Db,
+    file: Annotated[UploadFile, File()],
+    title: Annotated[str, Form(min_length=1, max_length=300)],
+    kind: Annotated[Literal["POLICY", "GUIDE", "FAQ", "OTHER"], Form()] = "OTHER",
+    visibility: Annotated[Literal["ORGANIZATION", "ROLES", "DEPARTMENTS"], Form()] = "ORGANIZATION",
+    allowed_roles: Annotated[str, Form(max_length=300)] = "",
+    department_ids: Annotated[str, Form(max_length=2000)] = "",
+    approved: Annotated[bool, Form()] = False,
+):
     require(caller, "knowledge.upload")
     a = caller.access
     if approved and not a.has_org_wide("knowledge.manage_acl"):
@@ -142,9 +158,16 @@ async def upload(caller: Who, db: Db, file: Annotated[UploadFile, File()],
         raise Unprocessable("department_ids must be UUIDs") from None
     _acl(visibility, roles, depts)
     data = await _read(file)
-    doc = Document(organization_id=a.organization_id, title=title.strip(), kind=kind,
-                   approved=approved, visibility=visibility, allowed_roles=roles,
-                   department_ids=depts, created_by=a.user_id)
+    doc = Document(
+        organization_id=a.organization_id,
+        title=title.strip(),
+        kind=kind,
+        approved=approved,
+        visibility=visibility,
+        allowed_roles=roles,
+        department_ids=depts,
+        created_by=a.user_id,
+    )
     db.add(doc)
     db.flush()
     try:
@@ -173,8 +196,9 @@ def get_document(document_id: uuid.UUID, caller: Who, db: Db):
 
 
 @router.post("/documents/{document_id}/versions", status_code=201, response_model=DocumentOut)
-async def new_version(document_id: uuid.UUID, caller: Who, db: Db,
-                      file: Annotated[UploadFile, File()]):
+async def new_version(
+    document_id: uuid.UUID, caller: Who, db: Db, file: Annotated[UploadFile, File()]
+):
     doc = _visible(db, caller, document_id)
     _can_edit(caller, doc)
     data = await _read(file)
@@ -187,8 +211,11 @@ async def new_version(document_id: uuid.UUID, caller: Who, db: Db,
     db.commit()
     out = _out(db, doc, versions=True)
     if version.status == "FAILED":
-        raise Unprocessable(version.error or "Processing failed", code="extraction_failed",
-                            details={"version_id": str(version.id)})
+        raise Unprocessable(
+            version.error or "Processing failed",
+            code="extraction_failed",
+            details={"version_id": str(version.id)},
+        )
     return out
 
 
@@ -244,12 +271,16 @@ def reindex_stale(caller: Who, db: Db):
         raise Forbidden("Missing permission knowledge.manage_acl")
     s = get_settings()
     model = embedding_model_id()
-    docs = db.scalars(select(Document).join(
-        DocumentVersion, DocumentVersion.id == Document.active_version_id).where(
-        Document.organization_id == caller.access.organization_id,
-        (DocumentVersion.embedding_model != model)
-        | (DocumentVersion.embedding_dimension != s.embedding_dimension)
-        | (DocumentVersion.chunking_version != s.chunking_version))).all()
+    docs = db.scalars(
+        select(Document)
+        .join(DocumentVersion, DocumentVersion.id == Document.active_version_id)
+        .where(
+            Document.organization_id == caller.access.organization_id,
+            (DocumentVersion.embedding_model != model)
+            | (DocumentVersion.embedding_dimension != s.embedding_dimension)
+            | (DocumentVersion.chunking_version != s.chunking_version),
+        )
+    ).all()
     done = failed = 0
     for doc in docs:
         _, ok = pipeline.reindex(db, doc)
@@ -258,5 +289,10 @@ def reindex_stale(caller: Who, db: Db):
             done += 1
         else:
             failed += 1
-    return {"reindexed": done, "failed": failed, "embedding_model": model,
-            "embedding_dimension": s.embedding_dimension, "chunking_version": s.chunking_version}
+    return {
+        "reindexed": done,
+        "failed": failed,
+        "embedding_model": model,
+        "embedding_dimension": s.embedding_dimension,
+        "chunking_version": s.chunking_version,
+    }

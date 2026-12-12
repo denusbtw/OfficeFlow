@@ -10,8 +10,16 @@ def _room(api, name="Room A", capacity=8):
 
 
 def _book(api, rid, start, end, **extra):
-    return api.post("bookings", {"resource_id": rid, "starts_at": iso(start),
-                                 "ends_at": iso(end), "purpose": "sync", **extra})
+    return api.post(
+        "bookings",
+        {
+            "resource_id": rid,
+            "starts_at": iso(start),
+            "ends_at": iso(end),
+            "purpose": "sync",
+            **extra,
+        },
+    )
 
 
 def test_only_office_manager_creates_resources(admin):
@@ -64,11 +72,14 @@ def test_reschedule(admin):
     rid = _room(admin)
     b1 = _book(admin, rid, future(9), future(10)).json()["id"]
     _book(admin, rid, future(11), future(12))
-    r = admin.post(f"bookings/{b1}/reschedule", {"starts_at": iso(future(10, 30)),
-                                                 "ends_at": iso(future(11, 30))})
+    r = admin.post(
+        f"bookings/{b1}/reschedule",
+        {"starts_at": iso(future(10, 30)), "ends_at": iso(future(11, 30))},
+    )
     assert r.status_code == 409
-    r = admin.post(f"bookings/{b1}/reschedule", {"starts_at": iso(future(10)),
-                                                 "ends_at": iso(future(11))})
+    r = admin.post(
+        f"bookings/{b1}/reschedule", {"starts_at": iso(future(10)), "ends_at": iso(future(11))}
+    )
     assert r.status_code == 200 and r.json()["version"] == 2
 
 
@@ -91,29 +102,54 @@ def test_admin_block_conflicts_and_blocks(admin):
     rid = _room(admin)
     emp = add_member(admin)
     _book(emp, rid, future(9), future(10))
-    r = admin.post("bookings/blocks", {"resource_id": rid, "starts_at": iso(future(8)),
-                                       "ends_at": iso(future(12)), "purpose": "Maintenance"})
+    r = admin.post(
+        "bookings/blocks",
+        {
+            "resource_id": rid,
+            "starts_at": iso(future(8)),
+            "ends_at": iso(future(12)),
+            "purpose": "Maintenance",
+        },
+    )
     assert r.status_code == 409
-    r = admin.post("bookings/blocks", {"resource_id": rid, "starts_at": iso(future(12)),
-                                       "ends_at": iso(future(14)), "purpose": "Maintenance"})
+    r = admin.post(
+        "bookings/blocks",
+        {
+            "resource_id": rid,
+            "starts_at": iso(future(12)),
+            "ends_at": iso(future(14)),
+            "purpose": "Maintenance",
+        },
+    )
     assert r.status_code == 201
     assert _book(emp, rid, future(13), future(14)).status_code == 409
-    assert emp.post("bookings/blocks", {"resource_id": rid, "starts_at": iso(future(20)),
-                                        "ends_at": iso(future(21)),
-                                        "purpose": "x"}).status_code == 403
+    assert (
+        emp.post(
+            "bookings/blocks",
+            {
+                "resource_id": rid,
+                "starts_at": iso(future(20)),
+                "ends_at": iso(future(21)),
+                "purpose": "x",
+            },
+        ).status_code
+        == 403
+    )
 
 
 def test_availability(admin):
     big = _room(admin, "Big", 20)
     small = _room(admin, "Small", 4)
     _book(admin, big, future(9), future(10))
-    r = admin.get("resources/availability", params={"from": iso(future(9, 30)),
-                                                    "to": iso(future(10, 30))})
+    r = admin.get(
+        "resources/availability", params={"from": iso(future(9, 30)), "to": iso(future(10, 30))}
+    )
     got = {x["resource"]["id"]: x["available"] for x in r.json()}
     assert got == {big: False, small: True}
-    r = admin.get("resources/availability", params={"from": iso(future(9, 30)),
-                                                    "to": iso(future(10, 30)),
-                                                    "min_capacity": 10})
+    r = admin.get(
+        "resources/availability",
+        params={"from": iso(future(9, 30)), "to": iso(future(10, 30)), "min_capacity": 10},
+    )
     assert [x["resource"]["id"] for x in r.json()] == [big]
 
 
@@ -128,8 +164,14 @@ def test_idempotent_booking(admin):
 
 def test_event_link_and_cancellation_cascade(admin):
     rid = _room(admin)
-    party = admin.post("events", {"title": "Party", "template_id": template_id(admin, "training"),
-                                  "starts_at": iso(future(48))}).json()
+    party = admin.post(
+        "events",
+        {
+            "title": "Party",
+            "template_id": template_id(admin, "training"),
+            "starts_at": iso(future(48)),
+        },
+    ).json()
     bid = _book(admin, rid, future(48), future(49), event_id=party["id"]).json()["id"]
     other = add_member(admin)
     # Not the organizer -> cannot attach bookings to the event (and draft is invisible).
@@ -144,9 +186,16 @@ def test_event_link_and_cancellation_cascade(admin):
 
 def test_event_without_booking_capability(admin):
     rid = _room(admin)
-    ev = admin.post("events", {"title": "Webinar", "template_id": template_id(admin, "webinar"),
-                               "starts_at": iso(future(48)), "location_mode": "ONLINE",
-                               "online_url": "https://meet.example.com/x"}).json()
+    ev = admin.post(
+        "events",
+        {
+            "title": "Webinar",
+            "template_id": template_id(admin, "webinar"),
+            "starts_at": iso(future(48)),
+            "location_mode": "ONLINE",
+            "online_url": "https://meet.example.com/x",
+        },
+    ).json()
     r = _book(admin, rid, future(48), future(49), event_id=ev["id"])
     assert r.status_code == 409 and r.json()["error"]["code"] == "booking_capability_missing"
 

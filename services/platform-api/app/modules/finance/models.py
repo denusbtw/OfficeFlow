@@ -23,8 +23,15 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, created_at_col, uuid_pk
 
-REQUEST_STATUSES = ("DRAFT", "PENDING_APPROVAL", "PARTIALLY_APPROVED", "APPROVED", "REJECTED",
-                    "CANCELLED", "COMPLETED")
+REQUEST_STATUSES = (
+    "DRAFT",
+    "PENDING_APPROVAL",
+    "PARTIALLY_APPROVED",
+    "APPROVED",
+    "REJECTED",
+    "CANCELLED",
+    "COMPLETED",
+)
 CURRENCY_CHECK = "currency ~ '^[A-Z]{3}$'"
 
 
@@ -33,15 +40,19 @@ def _in(col, values):
 
 
 def _dept_fk(table):
-    return ForeignKeyConstraint(["organization_id", "department_id"],
-                                ["core.departments.organization_id", "core.departments.id"],
-                                name=f"fk_{table}_department")
+    return ForeignKeyConstraint(
+        ["organization_id", "department_id"],
+        ["core.departments.organization_id", "core.departments.id"],
+        name=f"fk_{table}_department",
+    )
 
 
 def _cat_fk(table):
-    return ForeignKeyConstraint(["organization_id", "category_id"],
-                                ["finance.categories.organization_id", "finance.categories.id"],
-                                name=f"fk_{table}_category")
+    return ForeignKeyConstraint(
+        ["organization_id", "category_id"],
+        ["finance.categories.organization_id", "finance.categories.id"],
+        name=f"fk_{table}_category",
+    )
 
 
 class Category(Base):
@@ -53,8 +64,9 @@ class Category(Base):
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = created_at_col()
@@ -72,14 +84,16 @@ class ApprovalPolicy(Base):
         _cat_fk("approval_policies"),
         CheckConstraint(CURRENCY_CHECK, name="currency"),
         CheckConstraint("min_amount_minor >= 0", name="min_amount"),
-        CheckConstraint("max_amount_minor IS NULL OR max_amount_minor > min_amount_minor",
-                        name="amount_band"),
+        CheckConstraint(
+            "max_amount_minor IS NULL OR max_amount_minor > min_amount_minor", name="amount_band"
+        ),
         {"schema": "finance"},
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     priority: Mapped[int] = mapped_column(Integer, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
@@ -102,7 +116,8 @@ class ApprovalPolicyStep(Base):
 
     id: Mapped[uuid.UUID] = uuid_pk()
     policy_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("finance.approval_policies.id", ondelete="CASCADE"), nullable=False)
+        ForeignKey("finance.approval_policies.id", ondelete="CASCADE"), nullable=False
+    )
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     role: Mapped[str] = mapped_column(String(40), nullable=False)
     scope: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -116,14 +131,23 @@ class Budget(Base):
         CheckConstraint(CURRENCY_CHECK, name="currency"),
         CheckConstraint("limit_minor > 0", name="limit"),
         CheckConstraint("period_end > period_start", name="period"),
-        Index("uq_budgets_scope", "organization_id", "department_id", "category_id", "currency",
-              "period_start", unique=True, postgresql_nulls_not_distinct=True),
+        Index(
+            "uq_budgets_scope",
+            "organization_id",
+            "department_id",
+            "category_id",
+            "currency",
+            "period_start",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
         {"schema": "finance"},
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     department_id: Mapped[uuid.UUID | None] = mapped_column()  # NULL = any department
     category_id: Mapped[uuid.UUID | None] = mapped_column()  # NULL = any category
@@ -140,13 +164,16 @@ class ExpenseRequest(Base):
         UniqueConstraint("organization_id", "id", name="uq_expense_requests_org_id"),
         _dept_fk("expense_requests"),
         _cat_fk("expense_requests"),
-        ForeignKeyConstraint(["organization_id", "event_id"],
-                             ["events.events.organization_id", "events.events.id"],
-                             name="fk_expense_requests_event"),
+        ForeignKeyConstraint(
+            ["organization_id", "event_id"],
+            ["events.events.organization_id", "events.events.id"],
+            name="fk_expense_requests_event",
+        ),
         CheckConstraint(CURRENCY_CHECK, name="currency"),
         CheckConstraint("estimated_amount_minor > 0", name="estimated"),
-        CheckConstraint("approved_amount_minor IS NULL OR approved_amount_minor > 0",
-                        name="approved"),
+        CheckConstraint(
+            "approved_amount_minor IS NULL OR approved_amount_minor > 0", name="approved"
+        ),
         CheckConstraint(_in("status", REQUEST_STATUSES), name="status"),
         CheckConstraint("kind IN ('PURCHASE','REIMBURSEMENT')", name="kind"),
         Index("ix_expense_requests_org_status", "organization_id", "status"),
@@ -155,10 +182,12 @@ class ExpenseRequest(Base):
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
-    requester_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
-                                                         nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
+    requester_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id"), nullable=False
+    )
     department_id: Mapped[uuid.UUID | None] = mapped_column()
     category_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
     event_id: Mapped[uuid.UUID | None] = mapped_column()
@@ -171,8 +200,7 @@ class ExpenseRequest(Base):
     expected_on: Mapped[date] = mapped_column(Date, nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="DRAFT")
     status_reason: Mapped[str | None] = mapped_column(String(500))
-    policy_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("finance.approval_policies.id"))
+    policy_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("finance.approval_policies.id"))
     approval_round: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -188,13 +216,16 @@ class ApprovalStep(Base):
 
     __tablename__ = "approval_steps"
     __table_args__ = (
-        ForeignKeyConstraint(["organization_id", "request_id"],
-                             ["finance.expense_requests.organization_id",
-                              "finance.expense_requests.id"],
-                             ondelete="CASCADE", name="fk_approval_steps_request"),
+        ForeignKeyConstraint(
+            ["organization_id", "request_id"],
+            ["finance.expense_requests.organization_id", "finance.expense_requests.id"],
+            ondelete="CASCADE",
+            name="fk_approval_steps_request",
+        ),
         UniqueConstraint("request_id", "round", "position", name="uq_approval_steps_position"),
-        CheckConstraint("status IN ('WAITING','PENDING','APPROVED','REJECTED','SKIPPED')",
-                        name="status"),
+        CheckConstraint(
+            "status IN ('WAITING','PENDING','APPROVED','REJECTED','SKIPPED')", name="status"
+        ),
         CheckConstraint("scope IN ('ORGANIZATION','REQUEST_DEPARTMENT')", name="scope"),
         {"schema": "finance"},
     )
@@ -207,10 +238,8 @@ class ApprovalStep(Base):
     role: Mapped[str] = mapped_column(String(40), nullable=False)
     scope: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
-    decided_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("identity.users.id"))
-    on_behalf_of_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("identity.users.id"))
+    decided_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("identity.users.id"))
+    on_behalf_of_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("identity.users.id"))
     comment: Mapped[str | None] = mapped_column(String(500))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -227,12 +256,15 @@ class Delegation(Base):
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
-    delegator_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
-                                                         nullable=False)
-    delegate_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
-                                                        nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
+    delegator_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id"), nullable=False
+    )
+    delegate_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id"), nullable=False
+    )
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -245,14 +277,20 @@ class ExpenseRecord(Base):
 
     __tablename__ = "expense_records"
     __table_args__ = (
-        ForeignKeyConstraint(["organization_id", "request_id"],
-                             ["finance.expense_requests.organization_id",
-                              "finance.expense_requests.id"],
-                             name="fk_expense_records_request"),
+        ForeignKeyConstraint(
+            ["organization_id", "request_id"],
+            ["finance.expense_requests.organization_id", "finance.expense_requests.id"],
+            name="fk_expense_records_request",
+        ),
         CheckConstraint("amount_minor > 0", name="amount"),
         CheckConstraint(CURRENCY_CHECK, name="currency"),
-        Index("uq_expense_records_external_ref", "organization_id", "external_ref", unique=True,
-              postgresql_where=text("external_ref IS NOT NULL")),
+        Index(
+            "uq_expense_records_external_ref",
+            "organization_id",
+            "external_ref",
+            unique=True,
+            postgresql_where=text("external_ref IS NOT NULL"),
+        ),
         {"schema": "finance"},
     )
 
@@ -266,6 +304,7 @@ class ExpenseRecord(Base):
     # Invoice/receipt number: unique per organization, so a re-sent integration
     # message cannot record the same expense twice.
     external_ref: Mapped[str | None] = mapped_column(String(120))
-    recorded_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
-                                                           nullable=False)
+    recorded_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id"), nullable=False
+    )
     created_at: Mapped[datetime] = created_at_col()

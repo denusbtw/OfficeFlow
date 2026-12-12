@@ -41,13 +41,18 @@ def _update(api, message=None, **extra):
     body = {"update_id": next(_uid), **extra}
     if message is not None:
         body["message"] = message
-    return api.client.post("/api/v1/telegram/webhook", json=body,
-                           headers={"X-Telegram-Bot-Api-Secret-Token": SECRET})
+    return api.client.post(
+        "/api/v1/telegram/webhook", json=body, headers={"X-Telegram-Bot-Api-Secret-Token": SECRET}
+    )
 
 
 def _private(tg_id, txt, username="alice_tg"):
-    return {"message_id": 1, "text": txt, "chat": {"id": tg_id, "type": "private"},
-            "from": {"id": tg_id, "is_bot": False, "first_name": "Al", "username": username}}
+    return {
+        "message_id": 1,
+        "text": txt,
+        "chat": {"id": tg_id, "type": "private"},
+        "from": {"id": tg_id, "is_bot": False, "first_name": "Al", "username": username},
+    }
 
 
 def _sql(q, **p):
@@ -61,8 +66,13 @@ def _sql(q, **p):
 
 
 def _messages(chat_id):
-    return [r[0] for r in _sql("select text from integration.telegram_messages "
-                               "where chat_id = :c order by created_at", c=chat_id)]
+    return [
+        r[0]
+        for r in _sql(
+            "select text from integration.telegram_messages where chat_id = :c order by created_at",
+            c=chat_id,
+        )
+    ]
 
 
 def link(api, tg_id, username="alice_tg"):
@@ -74,8 +84,11 @@ def link(api, tg_id, username="alice_tg"):
 
 
 def init_data(tg_id, *, age=0, token=TOKEN, **override):
-    fields = {"auth_date": str(int(time.time()) - age), "query_id": "AAE",
-              "user": json.dumps({"id": tg_id, "first_name": "Al", "username": "alice_tg"})}
+    fields = {
+        "auth_date": str(int(time.time()) - age),
+        "query_id": "AAE",
+        "user": json.dumps({"id": tg_id, "first_name": "Al", "username": "alice_tg"}),
+    }
     fields.update(override)
     check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
     secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
@@ -93,8 +106,12 @@ def test_disabled_by_default_and_settings_validated(admin):
     with pytest.raises(ValueError):
         Settings(telegram_mode="mock")
     with pytest.raises(ValueError):
-        Settings(telegram_mode="live", telegram_bot_token=TOKEN, telegram_bot_username=BOT,
-                 telegram_webhook_secret="short")
+        Settings(
+            telegram_mode="live",
+            telegram_bot_token=TOKEN,
+            telegram_bot_username=BOT,
+            telegram_webhook_secret="short",
+        )
     with pytest.raises(ValueError):
         Settings(telegram_mini_app_url="http://insecure.example.com")
 
@@ -113,11 +130,15 @@ def test_link_requires_web_confirmation(admin, tg):
     upd = _private(555, f"/start {code}", username="mallory")
     body = {"update_id": 424242, "message": upd}
     hdr = {"X-Telegram-Bot-Api-Secret-Token": SECRET}
-    assert admin.client.post("/api/v1/telegram/webhook", json=body,
-                             headers=hdr).json()["outcome"] == "claimed"
+    assert (
+        admin.client.post("/api/v1/telegram/webhook", json=body, headers=hdr).json()["outcome"]
+        == "claimed"
+    )
     # Telegram redelivers the same update: processed once.
-    assert admin.client.post("/api/v1/telegram/webhook", json=body,
-                             headers=hdr).json()["outcome"] == "duplicate"
+    assert (
+        admin.client.post("/api/v1/telegram/webhook", json=body, headers=hdr).json()["outcome"]
+        == "duplicate"
+    )
     # A second Telegram user with the same link cannot take over the claim.
     assert _update(admin, _private(556, f"/start {code}")).json()["outcome"] == "code_taken"
     st = admin.get("me/telegram", org=None).json()
@@ -133,10 +154,10 @@ def test_link_requires_web_confirmation(admin, tg):
     # The same Telegram account cannot be linked to a second OfficeFlow user.
     other = signup_login(admin.app)
     code = other.post("me/telegram/link-code", org=None).json()["deep_link"].split("=")[1]
-    assert _update(other, _private(555, f"/start {code}")).json()["outcome"] == \
-        "already_linked"
-    assert _sql("select count(*) from audit.audit_events where action = 'telegram.linked'"
-                )[0][0] == 1
+    assert _update(other, _private(555, f"/start {code}")).json()["outcome"] == "already_linked"
+    assert (
+        _sql("select count(*) from audit.audit_events where action = 'telegram.linked'")[0][0] == 1
+    )
 
 
 def test_unlink_from_bot_and_web(admin, tg):
@@ -167,8 +188,9 @@ def test_mini_app_sign_in(admin, tg):
     assert r.status_code == 401 and r.json()["error"]["code"] == "init_data_replayed"
 
 
-@pytest.mark.parametrize("bad", ["tampered", "expired", "future", "wrong_token", "no_hash",
-                                 "unlinked"])
+@pytest.mark.parametrize(
+    "bad", ["tampered", "expired", "future", "wrong_token", "no_hash", "unlinked"]
+)
 def test_mini_app_rejects(admin, tg, bad):
     link(admin, 701)
     data = {
@@ -176,8 +198,7 @@ def test_mini_app_rejects(admin, tg, bad):
         "expired": init_data(701, age=3600),
         "future": init_data(701, age=-600),
         "wrong_token": init_data(701, token="999:other"),
-        "no_hash": urlencode({"auth_date": int(time.time()),
-                              "user": json.dumps({"id": 701})}),
+        "no_hash": urlencode({"auth_date": int(time.time()), "user": json.dumps({"id": 701})}),
         "unlinked": init_data(9999),
     }[bad]
     r = admin.post("auth/telegram/mini-app", {"init_data": data}, org=None)
@@ -190,9 +211,16 @@ def test_mini_app_rejects(admin, tg, bad):
 
 
 def _published(admin, invitees, visibility="ORGANIZATION", title="Town hall"):
-    ev = admin.post("events", {"title": title, "template_id": template_id(admin, "training"),
-                               "starts_at": iso(future(48)), "visibility": visibility,
-                               "description": "Secret agenda"}).json()
+    ev = admin.post(
+        "events",
+        {
+            "title": title,
+            "template_id": template_id(admin, "training"),
+            "starts_at": iso(future(48)),
+            "visibility": visibility,
+            "description": "Secret agenda",
+        },
+    ).json()
     admin.post(f"events/{ev['id']}/invitations", {"user_ids": [u.user_id for u in invitees]})
     assert admin.post(f"events/{ev['id']}/publish").status_code == 200
     return ev
@@ -213,8 +241,9 @@ def test_direct_messages_follow_notification_recipients(admin, tg):
     assert not any("Town hall" in m for m in _messages(803))
     stats = telegram.send_due(_sf())
     assert stats["sent"] >= 1 and stats["dead"] == 0
-    assert _sql("select count(*) from integration.telegram_messages where status='PENDING'"
-                )[0][0] == 0
+    assert (
+        _sql("select count(*) from integration.telegram_messages where status='PENDING'")[0][0] == 0
+    )
 
 
 def _sf():
@@ -234,8 +263,15 @@ def test_group_destination_gets_only_public_announcements(admin, tg):
     # Other commands in a group are never answered (no data leaks to groups).
     r = _update(admin, {"message_id": 1, "chat": group, "from": sender, "text": "/start"})
     assert r.json()["outcome"] == "ignored"
-    r = _update(admin, {"message_id": 2, "chat": group, "from": sender,
-                        "text": cmd.replace(BOT, "some_other_bot")})
+    r = _update(
+        admin,
+        {
+            "message_id": 2,
+            "chat": group,
+            "from": sender,
+            "text": cmd.replace(BOT, "some_other_bot"),
+        },
+    )
     assert r.json()["outcome"] == "ignored"
     r = _update(admin, {"message_id": 3, "chat": group, "from": sender, "text": cmd})
     assert r.json()["outcome"] == "connected"
@@ -250,12 +286,15 @@ def test_group_destination_gets_only_public_announcements(admin, tg):
     assert not any("Layoffs" in t or "Secret agenda" in t for t in texts)
     log = admin.get("telegram/group-messages").json()
     assert log["total"] == 1 and log["items"][0]["text"].startswith("New event: Summer party")
-    r = admin.patch(f"telegram/destinations/{dest['id']}",
-                    {"event_types": ["finance.request_submitted"]})
+    r = admin.patch(
+        f"telegram/destinations/{dest['id']}", {"event_types": ["finance.request_submitted"]}
+    )
     assert r.status_code == 422
     # The bot is removed from the group: destination revoked.
-    r = _update(admin, my_chat_member={"chat": group, "from": sender,
-                                       "new_chat_member": {"status": "kicked"}})
+    r = _update(
+        admin,
+        my_chat_member={"chat": group, "from": sender, "new_chat_member": {"status": "kicked"}},
+    )
     assert r.json()["outcome"] == "removed"
     assert admin.get("telegram/destinations").json()[0]["status"] == "REVOKED"
 
@@ -269,11 +308,19 @@ def test_live_sender_handles_rate_limit_block_and_never_logs_token(admin, tg, mo
     monkeypatch.setenv("OFFICEFLOW_TELEGRAM_MODE", "live")
     get_settings.cache_clear()
     calls = []
-    script = iter([
-        httpx.Response(429, json={"ok": False, "description": "Too Many Requests",
-                                  "parameters": {"retry_after": 30}}),
-        httpx.Response(200, json={"ok": True, "result": {}}),
-    ])
+    script = iter(
+        [
+            httpx.Response(
+                429,
+                json={
+                    "ok": False,
+                    "description": "Too Many Requests",
+                    "parameters": {"retry_after": 30},
+                },
+            ),
+            httpx.Response(200, json={"ok": True, "result": {}}),
+        ]
+    )
 
     def handler(req):
         calls.append(json.loads(req.content))
@@ -290,13 +337,17 @@ def test_live_sender_handles_rate_limit_block_and_never_logs_token(admin, tg, mo
     s = telegram.send_due(_sf(), now=datetime.now(UTC) + timedelta(minutes=5))
     assert s["sent"] == 1 and calls[-1]["chat_id"] == 900
     # User blocked the bot.
-    telegram.TRANSPORT = httpx.MockTransport(lambda req: httpx.Response(
-        403, json={"ok": False, "description": "Forbidden: bot was blocked by the user"}))
+    telegram.TRANSPORT = httpx.MockTransport(
+        lambda req: httpx.Response(
+            403, json={"ok": False, "description": "Forbidden: bot was blocked by the user"}
+        )
+    )
     with _sf()() as db:
         telegram.queue(db, chat_id=900, kind="REPLY", text="hi")
         db.commit()
     assert telegram.send_due(_sf())["dead"] == 1
     assert admin.get("me/telegram", org=None).json()["linked"]["blocked"] is True
-    errors = [r[0] for r in _sql("select coalesce(last_error,'') from "
-                                 "integration.telegram_messages")]
+    errors = [
+        r[0] for r in _sql("select coalesce(last_error,'') from integration.telegram_messages")
+    ]
     assert errors and not any(TOKEN in e for e in errors)

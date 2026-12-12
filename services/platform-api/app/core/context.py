@@ -81,8 +81,11 @@ class TenantContext:
 
     def require(self, perm: Perm, department_id: uuid.UUID | None = None) -> None:
         if not self.has(perm, department_id):
-            raise Forbidden(f"Missing permission: {perm.value}", code="permission_denied",
-                            details={"permission": perm.value})
+            raise Forbidden(
+                f"Missing permission: {perm.value}",
+                code="permission_denied",
+                details={"permission": perm.value},
+            )
 
 
 def _now() -> datetime:
@@ -183,9 +186,13 @@ def get_tenant(
         raise Forbidden("Organization is not active", code="organization_inactive")
     if token is not None:
         return TenantContext(
-            user=principal.user, organization=org, membership=membership, assignments=[],
+            user=principal.user,
+            organization=org,
+            membership=membership,
+            assignments=[],
             correlation_id=getattr(request.state, "correlation_id", None),
-            token_scopes=frozenset(Perm(s) for s in token.scopes))
+            token_scopes=frozenset(Perm(s) for s in token.scopes),
+        )
     assignments = [
         (Role(r), d)
         for r, d in db.execute(

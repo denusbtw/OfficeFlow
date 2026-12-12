@@ -21,13 +21,24 @@ SPEC = ModuleSpec(
     version="0.1.0",
     description="Universal HR & events: templates, lifecycle with approvals, invitations, RSVP",
     router_factory=_router,
-    permissions=frozenset({
-        Perm.EVENTS_CREATE, Perm.EVENTS_UPDATE, Perm.EVENTS_PUBLISH, Perm.EVENTS_CANCEL,
-        Perm.EVENTS_APPROVE, Perm.EVENTS_VIEW_DEPARTMENT, Perm.EVENTS_VIEW_ORGANIZATION,
-        Perm.EVENTS_MANAGE_TEMPLATES,
-    }),
+    permissions=frozenset(
+        {
+            Perm.EVENTS_CREATE,
+            Perm.EVENTS_UPDATE,
+            Perm.EVENTS_PUBLISH,
+            Perm.EVENTS_CANCEL,
+            Perm.EVENTS_APPROVE,
+            Perm.EVENTS_VIEW_DEPARTMENT,
+            Perm.EVENTS_VIEW_ORGANIZATION,
+            Perm.EVENTS_MANAGE_TEMPLATES,
+        }
+    ),
     settings_model=EventsSettings,
-    business_events=("events.event_published", "events.event_cancelled",
-                     "events.event_reminder", "events.event_updated"),
+    business_events=(
+        "events.event_published",
+        "events.event_cancelled",
+        "events.event_reminder",
+        "events.event_updated",
+    ),
     on_register=_on_register,
 )

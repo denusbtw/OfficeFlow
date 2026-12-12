@@ -21,12 +21,22 @@ class FakePlatform:
         self.org_id = str(uuid.uuid4())
         self.sessions: dict[str, dict] = {}
         self.csrf: dict[str, str] = {}
-        self.templates = [{
-            "id": str(uuid.uuid4()), "organization_id": None, "key": "team_building",
-            "name": "Team building", "category": "team_building", "description": "",
-            "capabilities": ["booking", "finance", "rsvp"], "requires_approval": True,
-            "default_duration_minutes": 240, "default_visibility": "DEPARTMENT", "version": 1,
-            "archived": False}]
+        self.templates = [
+            {
+                "id": str(uuid.uuid4()),
+                "organization_id": None,
+                "key": "team_building",
+                "name": "Team building",
+                "category": "team_building",
+                "description": "",
+                "capabilities": ["booking", "finance", "rsvp"],
+                "requires_approval": True,
+                "default_duration_minutes": 240,
+                "default_visibility": "DEPARTMENT",
+                "version": 1,
+                "archived": False,
+            }
+        ]
         self.rooms = []
         self.bookings: list[dict] = []
         self.vendors: list[dict] = []
@@ -43,44 +53,78 @@ class FakePlatform:
     def user(self, perms, *, roles=None, department_id=None, org_id=None) -> tuple[str, str, str]:
         token, csrf, uid = uuid.uuid4().hex, uuid.uuid4().hex, str(uuid.uuid4())
         self.sessions[token] = {
-            "user_id": uid, "organization_id": org_id or self.org_id, "timezone": "Europe/Kyiv",
-            "currency": "UAH", "membership_kind": "MEMBER", "department_id": department_id,
+            "user_id": uid,
+            "organization_id": org_id or self.org_id,
+            "timezone": "Europe/Kyiv",
+            "currency": "UAH",
+            "membership_kind": "MEMBER",
+            "department_id": department_id,
             "roles": roles or [{"role": "employee", "department_id": None}],
-            "organization_permissions": sorted(perms), "department_permissions": [],
-            "is_token": False}
+            "organization_permissions": sorted(perms),
+            "department_permissions": [],
+            "is_token": False,
+        }
         self.csrf[token] = csrf
         return token, csrf, uid
 
     def room(self, name, capacity):
-        r = {"id": str(uuid.uuid4()), "resource_type": "ROOM", "name": name, "description": "",
-             "location": None, "capacity": capacity, "max_booking_minutes": 600,
-             "status": "ACTIVE", "calendar_mode": "INTERNAL", "calendar_connection_id": None,
-             "external_calendar_id": None, "last_pulled_at": None}
+        r = {
+            "id": str(uuid.uuid4()),
+            "resource_type": "ROOM",
+            "name": name,
+            "description": "",
+            "location": None,
+            "capacity": capacity,
+            "max_booking_minutes": 600,
+            "status": "ACTIVE",
+            "calendar_mode": "INTERNAL",
+            "calendar_connection_id": None,
+            "external_calendar_id": None,
+            "last_pulled_at": None,
+        }
         self.rooms.append(r)
         return r
 
     def vendor(self, name, prices, fee=0):
-        v = {"id": str(uuid.uuid4()), "name": name, "kind": "RESTAURANT", "currency": "UAH",
-             "min_order_minor": 0, "delivery_fee_minor": fee, "integration": "MANUAL",
-             "status": "ACTIVE"}
+        v = {
+            "id": str(uuid.uuid4()),
+            "name": name,
+            "kind": "RESTAURANT",
+            "currency": "UAH",
+            "min_order_minor": 0,
+            "delivery_fee_minor": fee,
+            "integration": "MANUAL",
+            "status": "ACTIVE",
+        }
         self.vendors.append(v)
-        self.menus[v["id"]] = [{"id": str(uuid.uuid4()), "vendor_id": v["id"], "category": "x",
-                                "name": f"dish {i}", "description": "", "price_minor": p,
-                                "dietary_labels": [], "available": True}
-                               for i, p in enumerate(prices)]
+        self.menus[v["id"]] = [
+            {
+                "id": str(uuid.uuid4()),
+                "vendor_id": v["id"],
+                "category": "x",
+                "name": f"dish {i}",
+                "description": "",
+                "price_minor": p,
+                "dietary_labels": [],
+                "available": True,
+            }
+            for i, p in enumerate(prices)
+        ]
         return v
 
     def book(self, room, starts_at, ends_at):
-        self.bookings.append({"resource_id": room["id"], "starts_at": starts_at,
-                              "ends_at": ends_at})
+        self.bookings.append(
+            {"resource_id": room["id"], "starts_at": starts_at, "ends_at": ends_at}
+        )
 
     # ------------------------------------------------------------------ transport
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
 
     def _err(self, status, code, message="error"):
-        return httpx.Response(status, json={"error": {"code": code, "message": message,
-                                                      "details": None}})
+        return httpx.Response(
+            status, json={"error": {"code": code, "message": message, "details": None}}
+        )
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         token = request.headers.get("cookie", "").partition("of_session=")[2].split(";")[0]
@@ -103,8 +147,11 @@ class FakePlatform:
         q = dict(request.url.params)
         idem = request.headers.get("idempotency-key")
         if idem and (prof["user_id"], path, idem) in self.idem:
-            return httpx.Response(201, json=self.idem[(prof["user_id"], path, idem)],
-                                  headers={"Idempotent-Replayed": "true"})
+            return httpx.Response(
+                201,
+                json=self.idem[(prof["user_id"], path, idem)],
+                headers={"Idempotent-Replayed": "true"},
+            )
         resp = self.route(request.method, path, q, body, prof)
         if idem and resp.status_code == 201:
             self.idem[(prof["user_id"], path, idem)] = resp.json()
@@ -114,8 +161,12 @@ class FakePlatform:
         return perm in prof["organization_permissions"]
 
     def route(self, method, path, q, body, prof):  # noqa: C901 - a router
-        if path == "/organizations/current/my-access" and method == "GET" or \
-                path == "/organizations/current/my-access/verify" and method == "POST":
+        if (
+            path == "/organizations/current/my-access"
+            and method == "GET"
+            or path == "/organizations/current/my-access/verify"
+            and method == "POST"
+        ):
             return httpx.Response(200, json=prof)
         if method == "GET" and path == "/event-templates":
             return httpx.Response(200, json=self.templates)
@@ -125,10 +176,12 @@ class FakePlatform:
             for r in self.rooms:
                 if q.get("min_capacity") and (r["capacity"] or 0) < int(q["min_capacity"]):
                     continue
-                busy = any(b["resource_id"] == r["id"]
-                           and datetime.fromisoformat(b["starts_at"]) < end
-                           and datetime.fromisoformat(b["ends_at"]) > start
-                           for b in self.bookings)
+                busy = any(
+                    b["resource_id"] == r["id"]
+                    and datetime.fromisoformat(b["starts_at"]) < end
+                    and datetime.fromisoformat(b["ends_at"]) > start
+                    for b in self.bookings
+                )
                 out.append({"resource": r, "available": not busy})
             return httpx.Response(200, json=out)
         if method == "GET" and path == "/food/vendors":
@@ -139,25 +192,29 @@ class FakePlatform:
             return httpx.Response(200, json=self.categories)
         if method == "GET" and path == "/events":
             items = [e for e in self.events.values() if e["organizer_user_id"] == prof["user_id"]]
-            return httpx.Response(200, json={"items": items, "total": len(items), "limit": 100,
-                                             "offset": 0})
+            return httpx.Response(
+                200, json={"items": items, "total": len(items), "limit": 100, "offset": 0}
+            )
         if m := re.fullmatch(r"/events/([0-9a-f-]+)", path):
             return httpx.Response(200, json=self.events[m[1]])
         if method == "POST" and path == "/events":
             if not self._perm(prof, "events.create"):
                 return self._err(403, "permission_denied")
-            e = dict(body, id=str(uuid.uuid4()), status="DRAFT",
-                     organizer_user_id=prof["user_id"])
+            e = dict(body, id=str(uuid.uuid4()), status="DRAFT", organizer_user_id=prof["user_id"])
             self.events[e["id"]] = e
             self.writes.append(("event", e["id"]))
             return httpx.Response(201, json=e)
         if method == "POST" and path == "/bookings":
-            start, end = (datetime.fromisoformat(body["starts_at"]),
-                          datetime.fromisoformat(body["ends_at"]))
+            start, end = (
+                datetime.fromisoformat(body["starts_at"]),
+                datetime.fromisoformat(body["ends_at"]),
+            )
             for b in self.bookings:
-                if b["resource_id"] == body["resource_id"] and \
-                        datetime.fromisoformat(b["starts_at"]) < end and \
-                        datetime.fromisoformat(b["ends_at"]) > start:
+                if (
+                    b["resource_id"] == body["resource_id"]
+                    and datetime.fromisoformat(b["starts_at"]) < end
+                    and datetime.fromisoformat(b["ends_at"]) > start
+                ):
                     return self._err(409, "booking_conflict", "Resource is already booked")
             b = dict(body, id=str(uuid.uuid4()), status="CONFIRMED")
             self.bookings.append(b)

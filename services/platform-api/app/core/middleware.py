@@ -42,8 +42,14 @@ class BodySizeLimitMiddleware(BaseHTTPMiddleware):
         if length is not None and (not length.isdigit() or int(length) > self.max_bytes):
             cid = getattr(request.state, "correlation_id", None)
             return JSONResponse(
-                {"error": {"code": "payload_too_large", "message": "Request body too large",
-                           "details": None, "correlation_id": cid}},
+                {
+                    "error": {
+                        "code": "payload_too_large",
+                        "message": "Request body too large",
+                        "details": None,
+                        "correlation_id": cid,
+                    }
+                },
                 status_code=413,
             )
         return await call_next(request)

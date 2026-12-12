@@ -16,14 +16,17 @@ def _participants(title: str, statuses=("INVITED", "ACCEPTED", "TENTATIVE")):
         event = db.get(Event, uuid.UUID(ev.payload["event_id"]))
         if event is None:
             return []
-        users = db.scalars(select(EventParticipant.user_id).where(
-            EventParticipant.event_id == event.id,
-            EventParticipant.rsvp_status.in_(statuses)))
+        users = db.scalars(
+            select(EventParticipant.user_id).where(
+                EventParticipant.event_id == event.id, EventParticipant.rsvp_status.in_(statuses)
+            )
+        )
         body = event.starts_at.isoformat()
         if ev.payload.get("reason"):
             body += f" - {ev.payload['reason']}"
-        return [Message(u, f"{title}: {event.title}", body, {"event_id": str(event.id)})
-                for u in users]
+        return [
+            Message(u, f"{title}: {event.title}", body, {"event_id": str(event.id)}) for u in users
+        ]
 
     return build
 

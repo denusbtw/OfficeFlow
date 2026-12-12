@@ -19,8 +19,16 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, created_at_col, uuid_pk
 
-EVENT_STATUSES = ("DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "SCHEDULED", "ACTIVE",
-                  "COMPLETED", "CANCELLED")
+EVENT_STATUSES = (
+    "DRAFT",
+    "PENDING_APPROVAL",
+    "APPROVED",
+    "REJECTED",
+    "SCHEDULED",
+    "ACTIVE",
+    "COMPLETED",
+    "CANCELLED",
+)
 RSVP_STATUSES = ("INVITED", "ACCEPTED", "DECLINED", "TENTATIVE", "CANCELLED")
 
 
@@ -33,8 +41,13 @@ class EventTemplate(Base):
 
     __tablename__ = "event_templates"
     __table_args__ = (
-        Index("uq_event_templates_org_key", "organization_id", "key", unique=True,
-              postgresql_nulls_not_distinct=True),
+        Index(
+            "uq_event_templates_org_key",
+            "organization_id",
+            "key",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
         CheckConstraint("default_duration_minutes BETWEEN 5 AND 10080", name="duration"),
         {"schema": "events"},
     )
@@ -58,38 +71,48 @@ class Event(Base):
     __tablename__ = "events"
     __table_args__ = (
         UniqueConstraint("organization_id", "id", name="uq_events_org_id"),
-        ForeignKeyConstraint(["organization_id", "department_id"],
-                             ["core.departments.organization_id", "core.departments.id"],
-                             name="fk_events_department"),
-        ForeignKeyConstraint(["organization_id", "organizer_membership_id"],
-                             ["core.memberships.organization_id", "core.memberships.id"],
-                             name="fk_events_organizer_membership"),
+        ForeignKeyConstraint(
+            ["organization_id", "department_id"],
+            ["core.departments.organization_id", "core.departments.id"],
+            name="fk_events_department",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "organizer_membership_id"],
+            ["core.memberships.organization_id", "core.memberships.id"],
+            name="fk_events_organizer_membership",
+        ),
         CheckConstraint("ends_at > starts_at", name="period"),
         CheckConstraint("capacity IS NULL OR capacity > 0", name="capacity"),
-        CheckConstraint("registration_deadline IS NULL OR registration_deadline <= starts_at",
-                        name="deadline"),
+        CheckConstraint(
+            "registration_deadline IS NULL OR registration_deadline <= starts_at", name="deadline"
+        ),
         CheckConstraint(_in("status", EVENT_STATUSES), name="status"),
-        CheckConstraint("visibility IN ('ORGANIZATION','DEPARTMENT','INVITE_ONLY')",
-                        name="visibility"),
-        CheckConstraint("visibility <> 'DEPARTMENT' OR department_id IS NOT NULL",
-                        name="department_visibility"),
+        CheckConstraint(
+            "visibility IN ('ORGANIZATION','DEPARTMENT','INVITE_ONLY')", name="visibility"
+        ),
+        CheckConstraint(
+            "visibility <> 'DEPARTMENT' OR department_id IS NOT NULL", name="department_visibility"
+        ),
         CheckConstraint("location_mode IN ('ONSITE','ONLINE','HYBRID')", name="location_mode"),
-        ForeignKeyConstraint(["organization_id", "series_id"],
-                             ["events.event_series.organization_id", "events.event_series.id"],
-                             name="fk_events_series"),
+        ForeignKeyConstraint(
+            ["organization_id", "series_id"],
+            ["events.event_series.organization_id", "events.event_series.id"],
+            name="fk_events_series",
+        ),
         UniqueConstraint("series_id", "occurrence_key", name="uq_events_series_occurrence"),
-        CheckConstraint("(series_id IS NULL) = (occurrence_key IS NULL)",
-                        name="series_occurrence"),
+        CheckConstraint("(series_id IS NULL) = (occurrence_key IS NULL)", name="series_occurrence"),
         Index("ix_events_org_starts", "organization_id", "starts_at"),
         Index("ix_events_org_status", "organization_id", "status"),
         {"schema": "events"},
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
-    organizer_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
-                                                         nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
+    organizer_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id"), nullable=False
+    )
     organizer_membership_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
     department_id: Mapped[uuid.UUID | None] = mapped_column()
     template_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("events.event_templates.id"))
@@ -118,14 +141,15 @@ class Event(Base):
     # series-level changes no longer touch it.
     series_id: Mapped[uuid.UUID | None] = mapped_column()
     occurrence_key: Mapped[str | None] = mapped_column(String(10))
-    is_exception: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
-                                               server_default="false")
-    approved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("identity.users.id"))
+    is_exception: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    approved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("identity.users.id"))
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = created_at_col()
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
-                                                 onupdate=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
     __mapper_args__ = {"version_id_col": version}
 
@@ -135,9 +159,12 @@ class EventParticipant(Base):
 
     __tablename__ = "event_participants"
     __table_args__ = (
-        ForeignKeyConstraint(["organization_id", "event_id"],
-                             ["events.events.organization_id", "events.events.id"],
-                             ondelete="CASCADE", name="fk_event_participants_event"),
+        ForeignKeyConstraint(
+            ["organization_id", "event_id"],
+            ["events.events.organization_id", "events.events.id"],
+            ondelete="CASCADE",
+            name="fk_event_participants_event",
+        ),
         UniqueConstraint("event_id", "user_id", name="uq_event_participants_event_user"),
         CheckConstraint(_in("rsvp_status", RSVP_STATUSES), name="rsvp_status"),
         CheckConstraint("source IN ('INVITATION','SELF_REGISTRATION')", name="source"),
@@ -161,9 +188,12 @@ class EventReminder(Base):
 
     __tablename__ = "event_reminders"
     __table_args__ = (
-        ForeignKeyConstraint(["organization_id", "event_id"],
-                             ["events.events.organization_id", "events.events.id"],
-                             name="fk_event_reminders_event", ondelete="CASCADE"),
+        ForeignKeyConstraint(
+            ["organization_id", "event_id"],
+            ["events.events.organization_id", "events.events.id"],
+            name="fk_event_reminders_event",
+            ondelete="CASCADE",
+        ),
         UniqueConstraint("event_id", "kind", name="uq_event_reminders_event_kind"),
         {"schema": "events"},
     )
@@ -191,10 +221,12 @@ class EventSeries(Base):
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
-    organizer_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
-                                                         nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
+    organizer_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id"), nullable=False
+    )
     organizer_membership_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
     # Snapshot of event fields applied to every new occurrence.
     template: Mapped[dict] = mapped_column(JSONB, nullable=False)
@@ -223,9 +255,12 @@ class EventAttendance(Base):
 
     __tablename__ = "event_attendance"
     __table_args__ = (
-        ForeignKeyConstraint(["organization_id", "event_id"],
-                             ["events.events.organization_id", "events.events.id"],
-                             ondelete="CASCADE", name="fk_event_attendance_event"),
+        ForeignKeyConstraint(
+            ["organization_id", "event_id"],
+            ["events.events.organization_id", "events.events.id"],
+            ondelete="CASCADE",
+            name="fk_event_attendance_event",
+        ),
         UniqueConstraint("event_id", "user_id", name="uq_event_attendance_event_user"),
         CheckConstraint("status IN ('PRESENT','LATE','ABSENT','EXCUSED')", name="status"),
         CheckConstraint("method IN ('SELF_CHECK_IN','ORGANIZER')", name="method"),
@@ -238,8 +273,9 @@ class EventAttendance(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"), nullable=False)
     status: Mapped[str] = mapped_column(String(10), nullable=False)
     method: Mapped[str] = mapped_column(String(20), nullable=False)
-    recorded_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
-                                                           nullable=False)
+    recorded_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id"), nullable=False
+    )
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -249,9 +285,12 @@ class EventSession(Base):
 
     __tablename__ = "event_sessions"
     __table_args__ = (
-        ForeignKeyConstraint(["organization_id", "event_id"],
-                             ["events.events.organization_id", "events.events.id"],
-                             ondelete="CASCADE", name="fk_event_sessions_event"),
+        ForeignKeyConstraint(
+            ["organization_id", "event_id"],
+            ["events.events.organization_id", "events.events.id"],
+            ondelete="CASCADE",
+            name="fk_event_sessions_event",
+        ),
         CheckConstraint("ends_at > starts_at", name="period"),
         Index("ix_event_sessions_event_start", "event_id", "starts_at"),
         {"schema": "events"},

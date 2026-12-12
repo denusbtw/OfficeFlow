@@ -16,7 +16,9 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 
-ADMIN_URL = os.environ.get("OFFICEFLOW_TEST_ADMIN_URL", "postgresql://postgres@localhost:5432/postgres")
+ADMIN_URL = os.environ.get(
+    "OFFICEFLOW_TEST_ADMIN_URL", "postgresql://postgres@localhost:5432/postgres"
+)
 TEST_DB = "officeflow_test"
 _base = ADMIN_URL.rsplit("/", 1)[0]
 TEST_URL = f"{_base}/{TEST_DB}".replace("postgresql://", "postgresql+psycopg://", 1)
@@ -24,34 +26,65 @@ TEST_URL = f"{_base}/{TEST_DB}".replace("postgresql://", "postgresql+psycopg://"
 os.environ["OFFICEFLOW_DATABASE_URL"] = TEST_URL
 os.environ["OFFICEFLOW_COOKIE_SECURE"] = "false"
 # Stored secrets are encrypted in tests too (ADR-0012); random key per run.
-os.environ.setdefault("OFFICEFLOW_SECRETS_KEYS",
-                      "t1:" + __import__("base64").b64encode(os.urandom(32)).decode())
+os.environ.setdefault(
+    "OFFICEFLOW_SECRETS_KEYS", "t1:" + __import__("base64").b64encode(os.urandom(32)).decode()
+)
 
 from app.core.config import get_settings  # noqa: E402
 from app.core.db import reset_engine  # noqa: E402
 
 TABLES = [
-    "food.fulfillment_groups", "food.shared_item_shares", "food.shared_items",
-    "food.order_lines", "food.session_vendors", "food.sessions", "food.menu_items",
+    "food.fulfillment_groups",
+    "food.shared_item_shares",
+    "food.shared_items",
+    "food.order_lines",
+    "food.session_vendors",
+    "food.sessions",
+    "food.menu_items",
     "food.vendors",
-    "finance.expense_records", "finance.approval_steps", "finance.expense_requests",
-    "finance.approval_policy_steps", "finance.approval_policies", "finance.budgets",
-    "finance.delegations", "finance.categories", "core.notifications",
-    "integration.webhook_deliveries", "integration.webhook_subscriptions",
-    "integration.outbox_deliveries", "integration.outbox_events", "integration.scheduled_jobs",
+    "finance.expense_records",
+    "finance.approval_steps",
+    "finance.expense_requests",
+    "finance.approval_policy_steps",
+    "finance.approval_policies",
+    "finance.budgets",
+    "finance.delegations",
+    "finance.categories",
+    "core.notifications",
+    "integration.webhook_deliveries",
+    "integration.webhook_subscriptions",
+    "integration.outbox_deliveries",
+    "integration.outbox_events",
+    "integration.scheduled_jobs",
     "events.event_reminders",
-    "booking.calendar_sync_issues", "booking.mock_calendar_events", "booking.mock_calendars",
-    "booking.bookings", "booking.resources", "booking.calendar_connections",
-    "events.event_participants", "events.events",
+    "booking.calendar_sync_issues",
+    "booking.mock_calendar_events",
+    "booking.mock_calendars",
+    "booking.bookings",
+    "booking.resources",
+    "booking.calendar_connections",
+    "events.event_participants",
+    "events.events",
     "events.event_series",
-    "events.event_attendance", "events.event_sessions",
-    "audit.audit_events", "core.idempotency_keys", "core.module_configurations",
-    "core.invitations", "core.role_assignments", "core.memberships", "core.departments",
+    "events.event_attendance",
+    "events.event_sessions",
+    "audit.audit_events",
+    "core.idempotency_keys",
+    "core.module_configurations",
+    "core.invitations",
+    "core.role_assignments",
+    "core.memberships",
+    "core.departments",
     "integration.email_messages",
-    "integration.telegram_messages", "integration.telegram_destinations",
-    "integration.telegram_updates", "identity.telegram_auth_replays",
-    "identity.telegram_link_codes", "identity.telegram_accounts",
-    "identity.api_token_usage", "identity.api_tokens", "identity.sessions",
+    "integration.telegram_messages",
+    "integration.telegram_destinations",
+    "integration.telegram_updates",
+    "identity.telegram_auth_replays",
+    "identity.telegram_link_codes",
+    "identity.telegram_accounts",
+    "identity.api_token_usage",
+    "identity.api_tokens",
+    "identity.sessions",
 ]
 
 
@@ -63,8 +96,9 @@ def database():
     get_settings.cache_clear()
     reset_engine()
     cfg = Config(os.path.join(os.path.dirname(__file__), "..", "alembic.ini"))
-    cfg.set_main_option("script_location",
-                        os.path.join(os.path.dirname(__file__), "..", "migrations"))
+    cfg.set_main_option(
+        "script_location", os.path.join(os.path.dirname(__file__), "..", "migrations")
+    )
     cfg.attributes["database_url"] = TEST_URL
     command.upgrade(cfg, "head")
     yield
@@ -106,8 +140,16 @@ class Api:
         other.csrf, other.org, other.user_id = self.csrf, self.org, self.user_id
         return other
 
-    def request(self, method: str, path: str, *, org: str | None = "default", headers=None,
-                csrf: bool = True, **kw):
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        org: str | None = "default",
+        headers=None,
+        csrf: bool = True,
+        **kw,
+    ):
         h = dict(headers or {})
         if csrf and self.csrf:
             h.setdefault("X-CSRF-Token", self.csrf)
@@ -136,8 +178,7 @@ PASSWORD = "correct horse battery staple"
 def signup_login(app, email: str | None = None, name: str = "Test User") -> Api:
     email = email or f"user-{uuid.uuid4().hex[:8]}@example.com"
     api = Api(app, email)
-    r = api.post("auth/signup", {"email": email, "password": PASSWORD, "full_name": name},
-                 org=None)
+    r = api.post("auth/signup", {"email": email, "password": PASSWORD, "full_name": name}, org=None)
     assert r.status_code == 201, r.text
     api.user_id = r.json()["id"]
     r = api.post("auth/login", {"email": email, "password": PASSWORD}, org=None)
@@ -148,8 +189,11 @@ def signup_login(app, email: str | None = None, name: str = "Test User") -> Api:
 
 def create_org(api: Api, slug: str | None = None) -> str:
     slug = slug or f"org-{uuid.uuid4().hex[:8]}"
-    r = api.post("organizations", {"name": slug.title(), "slug": slug,
-                                   "timezone": "Europe/Kyiv", "currency": "UAH"}, org=None)
+    r = api.post(
+        "organizations",
+        {"name": slug.title(), "slug": slug, "timezone": "Europe/Kyiv", "currency": "UAH"},
+        org=None,
+    )
     assert r.status_code == 201, r.text
     api.org = r.json()["id"]
     return api.org

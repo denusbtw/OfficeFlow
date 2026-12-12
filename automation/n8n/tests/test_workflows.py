@@ -24,12 +24,21 @@ HARNESS = pathlib.Path(__file__).with_name("harness.js")
 # The real OfficeFlow signer is used to produce test signatures.
 sys.path.insert(0, str(ROOT.parents[1] / "services" / "platform-api"))
 KNOWN_TYPES = {
-    "n8n-nodes-base.webhook", "n8n-nodes-base.code", "n8n-nodes-base.if",
-    "n8n-nodes-base.httpRequest", "n8n-nodes-base.respondToWebhook",
-    "n8n-nodes-base.scheduleTrigger", "n8n-nodes-base.emailSend",
+    "n8n-nodes-base.webhook",
+    "n8n-nodes-base.code",
+    "n8n-nodes-base.if",
+    "n8n-nodes-base.httpRequest",
+    "n8n-nodes-base.respondToWebhook",
+    "n8n-nodes-base.scheduleTrigger",
+    "n8n-nodes-base.emailSend",
 }
-SECRET_PATTERNS = [r"oft_[A-Za-z0-9]", r"whsec_[A-Za-z0-9+/]{8}", r"Bearer [A-Za-z0-9]",
-                   r"\"password\"\s*:", r"\d{6,}:[A-Za-z0-9_-]{20,}"]
+SECRET_PATTERNS = [
+    r"oft_[A-Za-z0-9]",
+    r"whsec_[A-Za-z0-9+/]{8}",
+    r"Bearer [A-Za-z0-9]",
+    r"\"password\"\s*:",
+    r"\d{6,}:[A-Za-z0-9_-]{20,}",
+]
 
 
 def load(p):
@@ -46,8 +55,13 @@ def run_js(code, **spec):
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump({"code": code, **spec}, f)
     try:
-        out = subprocess.run(["node", str(HARNESS), f.name], capture_output=True, text=True,  # noqa: S603, S607
-                             timeout=30, check=True).stdout
+        out = subprocess.run(
+            ["node", str(HARNESS), f.name],
+            capture_output=True,
+            text=True,  # noqa: S603, S607
+            timeout=30,
+            check=True,
+        ).stdout
     finally:
         os.unlink(f.name)
     return json.loads(out)
@@ -126,8 +140,11 @@ def _signed(secret, body: bytes, ts=None, msg_id="msg_1"):
     from app.core.webhooks import sign
 
     ts = ts or int(time.time())
-    return {"webhook-id": msg_id, "webhook-timestamp": str(ts),
-            "webhook-signature": "v1,AAAA " + sign(secret, msg_id, ts, body)}
+    return {
+        "webhook-id": msg_id,
+        "webhook-timestamp": str(ts),
+        "webhook-signature": "v1,AAAA " + sign(secret, msg_id, ts, body),
+    }
 
 
 @pytest.fixture
@@ -136,20 +153,28 @@ def verify_code():
 
 
 SECRET = "whsec_" + base64.b64encode(b"k" * 32).decode()
-BODY = json.dumps({"data": {"event_id": "e1"}, "id": "msg_1", "type": "events.event_published"},
-                  separators=(",", ":"), sort_keys=True).encode()
+BODY = json.dumps(
+    {"data": {"event_id": "e1"}, "id": "msg_1", "type": "events.event_published"},
+    separators=(",", ":"),
+    sort_keys=True,
+).encode()
 
 
 def test_signature_verification_accepts_officeflow_signature(verify_code):
-    r = run_js(verify_code, input=[{"headers": _signed(SECRET, BODY)}],
-               binary=base64.b64encode(BODY).decode(), env={"OFFICEFLOW_WEBHOOK_SECRET": SECRET})
+    r = run_js(
+        verify_code,
+        input=[{"headers": _signed(SECRET, BODY)}],
+        binary=base64.b64encode(BODY).decode(),
+        env={"OFFICEFLOW_WEBHOOK_SECRET": SECRET},
+    )
     assert r["ok"], r
     assert r["out"][0]["json"]["type"] == "events.event_published"
     assert r["out"][0]["json"]["duplicate"] is False
 
 
-@pytest.mark.parametrize("case", ["tampered", "wrong_secret", "stale", "no_secret_env",
-                                  "missing_headers"])
+@pytest.mark.parametrize(
+    "case", ["tampered", "wrong_secret", "stale", "no_secret_env", "missing_headers"]
+)
 def test_signature_verification_rejects(verify_code, case):
     headers = _signed(SECRET, BODY)
     body, env = BODY, {"OFFICEFLOW_WEBHOOK_SECRET": SECRET}
@@ -163,8 +188,9 @@ def test_signature_verification_rejects(verify_code, case):
         env = {}
     else:
         headers = {}
-    r = run_js(verify_code, input=[{"headers": headers}], binary=base64.b64encode(body).decode(),
-               env=env)
+    r = run_js(
+        verify_code, input=[{"headers": headers}], binary=base64.b64encode(body).decode(), env=env
+    )
     assert not r["ok"]
 
 
@@ -175,8 +201,13 @@ def test_duplicate_detection(verify_code):
     r = run_js(remember, nodes={"Verify signature": {"webhook_id": "msg_1"}}, static=store)
     store = r["static"]
     assert store["seenWebhookIds"] == ["msg_1"]
-    r = run_js(verify_code, input=[{"headers": _signed(SECRET, BODY)}], static=store,
-               binary=base64.b64encode(BODY).decode(), env={"OFFICEFLOW_WEBHOOK_SECRET": SECRET})
+    r = run_js(
+        verify_code,
+        input=[{"headers": _signed(SECRET, BODY)}],
+        static=store,
+        binary=base64.b64encode(BODY).decode(),
+        env={"OFFICEFLOW_WEBHOOK_SECRET": SECRET},
+    )
     assert r["out"][0]["json"]["duplicate"] is True
 
 
@@ -187,9 +218,11 @@ def test_food_reminder_selects_each_session_once():
     def iso(s):
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + s))
 
-    sessions = [{"id": "a", "title": "Lunch", "status": "OPEN", "deadline_at": iso(1800)},
-                {"id": "b", "title": "Later", "status": "OPEN", "deadline_at": iso(7200)},
-                {"id": "c", "title": "Closed", "status": "LOCKED", "deadline_at": iso(600)}]
+    sessions = [
+        {"id": "a", "title": "Lunch", "status": "OPEN", "deadline_at": iso(1800)},
+        {"id": "b", "title": "Later", "status": "OPEN", "deadline_at": iso(7200)},
+        {"id": "c", "title": "Closed", "status": "LOCKED", "deadline_at": iso(600)},
+    ]
     r = run_js(code, input=sessions)
     assert [o["json"]["id"] for o in r["out"]] == ["a"]
     r = run_js(code, input=sessions, static=r["static"])
@@ -207,9 +240,15 @@ def test_approval_reminder_counts_without_amounts():
 
 def test_failure_digest_summarizes_counts_only():
     code = code_of(load(ROOT / "workflows" / "integration-failure-digest.json"), "Summarize")
-    r = run_js(code, nodes={
-        "Dead outbox deliveries": {"total": 2, "items": [
-            {"event_type": "a.b", "payload": {"secret": "x"}}, {"event_type": "a.b"}]},
-        "Open calendar issues": {"total": 1, "items": []}})
+    r = run_js(
+        code,
+        nodes={
+            "Dead outbox deliveries": {
+                "total": 2,
+                "items": [{"event_type": "a.b", "payload": {"secret": "x"}}, {"event_type": "a.b"}],
+            },
+            "Open calendar issues": {"total": 1, "items": []},
+        },
+    )
     out = r["out"][0]["json"]
     assert out["total"] == 3 and "a.b: 2" in out["text"] and "secret" not in out["text"]

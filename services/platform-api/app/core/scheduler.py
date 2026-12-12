@@ -68,8 +68,9 @@ def registered_jobs() -> list[Job]:
     return list(_jobs.values())
 
 
-def run_due(session_factory: sessionmaker, now: datetime | None = None,
-            only: set[str] | None = None) -> dict[str, Any]:
+def run_due(
+    session_factory: sessionmaker, now: datetime | None = None, only: set[str] | None = None
+) -> dict[str, Any]:
     """Run every due job once. Returns {job_name: result | "skipped" | "error: ..."}."""
     out: dict[str, Any] = {}
     for job in list(_jobs.values()):
@@ -77,8 +78,9 @@ def run_due(session_factory: sessionmaker, now: datetime | None = None,
             continue
         current = now or datetime.now(UTC)
         with session_factory() as db:
-            got = db.scalar(select(func.pg_try_advisory_xact_lock(
-                func.hashtextextended(f"job:{job.name}", 0))))
+            got = db.scalar(
+                select(func.pg_try_advisory_xact_lock(func.hashtextextended(f"job:{job.name}", 0)))
+            )
             if not got:
                 out[job.name] = "skipped"
                 continue

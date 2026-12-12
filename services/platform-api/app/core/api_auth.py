@@ -39,24 +39,45 @@ def signup(body: SignupIn, db: DbSession, request: Request):
     if db.scalar(select(User.id).where(User.email == body.email)) is not None:
         # Account enumeration via signup is accepted for now; see docs/security.
         raise Conflict("Email is already registered", code="email_taken")
-    user = User(email=body.email, full_name=body.full_name,
-                password_hash=hash_password(body.password))
+    user = User(
+        email=body.email, full_name=body.full_name, password_hash=hash_password(body.password)
+    )
     db.add(user)
     db.flush()
-    audit.record(db, action="user.signup", entity_type="user", entity_id=user.id,
-                 organization_id=None, actor_user_id=user.id,
-                 correlation_id=request.state.correlation_id)
+    audit.record(
+        db,
+        action="user.signup",
+        entity_type="user",
+        entity_id=user.id,
+        organization_id=None,
+        actor_user_id=user.id,
+        correlation_id=request.state.correlation_id,
+    )
     db.commit()
     return user
 
 
 def _set_cookies(response: Response, token: str, csrf: str, max_age: int) -> None:
     s = get_settings()
-    response.set_cookie(s.session_cookie_name, token, max_age=max_age, httponly=True,
-                        secure=s.cookie_secure, samesite="lax", path="/")
+    response.set_cookie(
+        s.session_cookie_name,
+        token,
+        max_age=max_age,
+        httponly=True,
+        secure=s.cookie_secure,
+        samesite="lax",
+        path="/",
+    )
     # Readable by the SPA so it can echo it in X-CSRF-Token.
-    response.set_cookie(s.csrf_cookie_name, csrf, max_age=max_age, httponly=False,
-                        secure=s.cookie_secure, samesite="lax", path="/")
+    response.set_cookie(
+        s.csrf_cookie_name,
+        csrf,
+        max_age=max_age,
+        httponly=False,
+        secure=s.cookie_secure,
+        samesite="lax",
+        path="/",
+    )
 
 
 @router.post("/login", response_model=LoginOut)
@@ -83,22 +104,31 @@ def login(body: LoginIn, db: DbSession, request: Request, response: Response):
     return start_session(db, user, request, response, method="password")
 
 
-def start_session(db, user: User, request: Request, response: Response, *,
-                  method: str) -> LoginOut:
+def start_session(db, user: User, request: Request, response: Response, *, method: str) -> LoginOut:
     """Create a cookie session (+ CSRF token), commit, set cookies."""
     s = get_settings()
     now = datetime.now(UTC)
     token, csrf = new_token(), new_token()
     ttl = timedelta(hours=s.session_absolute_timeout_hours)
     sess = UserSession(
-        user_id=user.id, token_hash=token_digest(token), csrf_hash=token_digest(csrf),
-        last_seen_at=now, expires_at=now + ttl,
+        user_id=user.id,
+        token_hash=token_digest(token),
+        csrf_hash=token_digest(csrf),
+        last_seen_at=now,
+        expires_at=now + ttl,
         user_agent=(request.headers.get("user-agent") or "")[:300],
     )
     db.add(sess)
-    audit.record(db, action="user.login", entity_type="user", entity_id=user.id,
-                 organization_id=None, actor_user_id=user.id,
-                 correlation_id=request.state.correlation_id, data={"method": method})
+    audit.record(
+        db,
+        action="user.login",
+        entity_type="user",
+        entity_id=user.id,
+        organization_id=None,
+        actor_user_id=user.id,
+        correlation_id=request.state.correlation_id,
+        data={"method": method},
+    )
     db.commit()
     _set_cookies(response, token, csrf, int(ttl.total_seconds()))
     return LoginOut(user=UserOut.model_validate(user), csrf_token=csrf, expires_at=sess.expires_at)
@@ -163,6 +193,13 @@ def me(principal: CurrentPrincipal, db: DbSession):
             RoleAssignmentOut(role=r.role, department_id=r.department_id)
             for r in db.scalars(select(RoleAssignment).where(RoleAssignment.membership_id == m.id))
         ]
-        out.append(MembershipSummary(organization_id=o.id, organization_name=o.name,
-                                     organization_slug=o.slug, membership_id=m.id, roles=roles))
+        out.append(
+            MembershipSummary(
+                organization_id=o.id,
+                organization_name=o.name,
+                organization_slug=o.slug,
+                membership_id=m.id,
+                roles=roles,
+            )
+        )
     return MeOut(user=UserOut.model_validate(principal.user), memberships=out)

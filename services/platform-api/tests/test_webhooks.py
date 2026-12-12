@@ -47,16 +47,23 @@ def _create(api, url=URL, types=("events.event_published",)):
 
 
 def _publish(api):
-    ev = api.post("events", {"title": "Town hall", "template_id": template_id(api, "training"),
-                             "starts_at": iso(future(48))}).json()
+    ev = api.post(
+        "events",
+        {
+            "title": "Town hall",
+            "template_id": template_id(api, "training"),
+            "starts_at": iso(future(48)),
+        },
+    ).json()
     assert api.post(f"events/{ev['id']}/publish").status_code == 200
     return ev["id"]
 
 
 def _verify(secret: str, req: httpx.Request) -> list[bool]:
     key = base64.b64decode(secret.removeprefix("whsec_"))
-    content = f"{req.headers['webhook-id']}.{req.headers['webhook-timestamp']}.".encode() + \
-        req.content
+    content = (
+        f"{req.headers['webhook-id']}.{req.headers['webhook-timestamp']}.".encode() + req.content
+    )
     expected = base64.b64encode(hmac.new(key, content, hashlib.sha256).digest()).decode()
     return [s.split(",", 1)[1] == expected for s in req.headers["webhook-signature"].split()]
 
@@ -85,15 +92,18 @@ def test_crud_secret_shown_once_and_permissions(admin):
     assert admin.get(f"webhooks/{sid}").status_code == 404
 
 
-@pytest.mark.parametrize("url,ip,code", [
-    ("http://hooks.example.com/x", PUBLIC_IP, "webhook_url_scheme"),
-    ("https://user:pw@hooks.example.com/x", PUBLIC_IP, "webhook_url_invalid"),
-    (URL, "127.0.0.1", "webhook_url_forbidden"),
-    (URL, "10.1.2.3", "webhook_url_forbidden"),
-    (URL, "169.254.169.254", "webhook_url_forbidden"),  # cloud metadata
-    (URL, "::1", "webhook_url_forbidden"),
-    (URL, "fd00::1", "webhook_url_forbidden"),
-])
+@pytest.mark.parametrize(
+    "url,ip,code",
+    [
+        ("http://hooks.example.com/x", PUBLIC_IP, "webhook_url_scheme"),
+        ("https://user:pw@hooks.example.com/x", PUBLIC_IP, "webhook_url_invalid"),
+        (URL, "127.0.0.1", "webhook_url_forbidden"),
+        (URL, "10.1.2.3", "webhook_url_forbidden"),
+        (URL, "169.254.169.254", "webhook_url_forbidden"),  # cloud metadata
+        (URL, "::1", "webhook_url_forbidden"),
+        (URL, "fd00::1", "webhook_url_forbidden"),
+    ],
+)
 def test_ssrf_guard(admin, net, url, ip, code):
     net["ip"] = ip
     r = _create(admin, url=url)
@@ -122,8 +132,10 @@ def test_end_to_end_signed_delivery_and_tenant_scope(admin, net):
     create_org(other)
     _publish(other)  # another tenant's event: must not reach admin's endpoint
     eid = _publish(admin)
-    ev2 = admin.post("events", {"title": "x", "template_id": template_id(admin, "training"),
-                                "starts_at": iso(future(50))}).json()
+    ev2 = admin.post(
+        "events",
+        {"title": "x", "template_id": template_id(admin, "training"), "starts_at": iso(future(50))},
+    ).json()
     admin.post(f"events/{ev2['id']}/publish")
     admin.post(f"events/{ev2['id']}/cancel")  # not subscribed to cancellations
     drain()
@@ -140,8 +152,9 @@ def test_end_to_end_signed_delivery_and_tenant_scope(admin, net):
         assert _verify(secret, r) == [True]
     # Replaying the outbox fan-out does not duplicate webhook deliveries.
     with _sf()() as db:
-        for d in db.scalars(select(OutboxDelivery).where(
-                OutboxDelivery.consumer == webhooks.FANOUT_CONSUMER)):
+        for d in db.scalars(
+            select(OutboxDelivery).where(OutboxDelivery.consumer == webhooks.FANOUT_CONSUMER)
+        ):
             d.status = "PENDING"
         db.commit()
     drain()
@@ -209,17 +222,37 @@ def test_cleanup_job(admin):
     now = datetime.now(UTC)
     with _sf()() as db:
         uid = uuid.UUID(admin.user_id)
-        old = UserSession(user_id=uid, token_hash=uuid.uuid4().hex, csrf_hash="x",
-                          last_seen_at=now - timedelta(days=30),
-                          expires_at=now - timedelta(days=20))
+        old = UserSession(
+            user_id=uid,
+            token_hash=uuid.uuid4().hex,
+            csrf_hash="x",
+            last_seen_at=now - timedelta(days=30),
+            expires_at=now - timedelta(days=20),
+        )
         db.add(old)
-        db.add(IdempotencyRecord(organization_id=uuid.UUID(admin.org), user_id=uid,
-                                 scope="events.create", key="old", request_hash="h",
-                                 status_code=201, response_body={},
-                                 created_at=now - timedelta(hours=30)))
-        db.add(IdempotencyRecord(organization_id=uuid.UUID(admin.org), user_id=uid,
-                                 scope="events.create", key="fresh", request_hash="h",
-                                 status_code=201, response_body={}))
+        db.add(
+            IdempotencyRecord(
+                organization_id=uuid.UUID(admin.org),
+                user_id=uid,
+                scope="events.create",
+                key="old",
+                request_hash="h",
+                status_code=201,
+                response_body={},
+                created_at=now - timedelta(hours=30),
+            )
+        )
+        db.add(
+            IdempotencyRecord(
+                organization_id=uuid.UUID(admin.org),
+                user_id=uid,
+                scope="events.create",
+                key="fresh",
+                request_hash="h",
+                status_code=201,
+                response_body={},
+            )
+        )
         db.commit()
     r = run_due(_sf(), now=now, only={"core.cleanup"})
     assert r["core.cleanup"]["sessions"] == 1
@@ -291,8 +324,9 @@ def test_production_requires_keyring(monkeypatch):
     with pytest.raises(ValidationError):
         Settings(environment="production", secrets_keys=None)
     with pytest.raises(ValidationError):
-        Settings(environment="production", secrets_keys="k1:" + "A" * 43 + "=",
-                 webhook_allow_http=True)
+        Settings(
+            environment="production", secrets_keys="k1:" + "A" * 43 + "=", webhook_allow_http=True
+        )
 
 
 def test_operator_internal_target(admin, net, monkeypatch):
@@ -305,8 +339,12 @@ def test_operator_internal_target(admin, net, monkeypatch):
     get_settings.cache_clear()
     try:
         assert _create(admin, url="http://n8n:5678/webhook/x").status_code == 201
-        for other in ("http://n8n:5679/webhook/x", "http://n8n/webhook/x",
-                      "http://u:p@n8n:5678/x", "http://n8n.evil.com:5678/x"):
+        for other in (
+            "http://n8n:5679/webhook/x",
+            "http://n8n/webhook/x",
+            "http://u:p@n8n:5678/x",
+            "http://n8n.evil.com:5678/x",
+        ):
             assert _create(admin, url=other).status_code == 422, other
     finally:
         monkeypatch.undo()

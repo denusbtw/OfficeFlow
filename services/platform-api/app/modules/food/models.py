@@ -18,10 +18,24 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, created_at_col, uuid_pk
 
-SESSION_STATUSES = ("OPEN", "LOCKED", "PENDING_APPROVAL", "READY_FOR_SUBMISSION", "SUBMITTED",
-                    "COMPLETED", "CANCELLED")
-GROUP_STATUSES = ("PENDING", "INELIGIBLE", "DROPPED", "SUBMITTED", "CONFIRMED", "DELIVERED",
-                  "FAILED")
+SESSION_STATUSES = (
+    "OPEN",
+    "LOCKED",
+    "PENDING_APPROVAL",
+    "READY_FOR_SUBMISSION",
+    "SUBMITTED",
+    "COMPLETED",
+    "CANCELLED",
+)
+GROUP_STATUSES = (
+    "PENDING",
+    "INELIGIBLE",
+    "DROPPED",
+    "SUBMITTED",
+    "CONFIRMED",
+    "DELIVERED",
+    "FAILED",
+)
 
 
 def _in(col, values):
@@ -29,8 +43,9 @@ def _in(col, values):
 
 
 def _fk(local, table, name):
-    return ForeignKeyConstraint(["organization_id", local],
-                                [f"{table}.organization_id", f"{table}.id"], name=name)
+    return ForeignKeyConstraint(
+        ["organization_id", local], [f"{table}.organization_id", f"{table}.id"], name=name
+    )
 
 
 class Vendor(Base):
@@ -38,8 +53,10 @@ class Vendor(Base):
     __table_args__ = (
         UniqueConstraint("organization_id", "id", name="uq_vendors_org_id"),
         UniqueConstraint("organization_id", "name", name="uq_vendors_org_name"),
-        CheckConstraint(_in("kind", ("RESTAURANT", "CAFETERIA", "INTERNAL_KITCHEN", "CATERING",
-                                     "OTHER")), name="kind"),
+        CheckConstraint(
+            _in("kind", ("RESTAURANT", "CAFETERIA", "INTERNAL_KITCHEN", "CATERING", "OTHER")),
+            name="kind",
+        ),
         CheckConstraint("integration IN ('MANUAL','SIMULATED')", name="integration"),
         CheckConstraint("status IN ('ACTIVE','INACTIVE')", name="status"),
         CheckConstraint("currency ~ '^[A-Z]{3}$'", name="currency"),
@@ -48,8 +65,9 @@ class Vendor(Base):
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
@@ -95,21 +113,26 @@ class FoodSession(Base):
         CheckConstraint(_in("status", SESSION_STATUSES), name="status"),
         CheckConstraint("vendor_policy IN ('SINGLE','MULTIPLE')", name="vendor_policy"),
         CheckConstraint("funding IN ('COMPANY','EMPLOYEE','MIXED')", name="funding"),
-        CheckConstraint("funding <> 'MIXED' OR company_allowance_minor IS NOT NULL",
-                        name="mixed_allowance"),
-        CheckConstraint("threshold_percent IS NULL OR threshold_percent BETWEEN 1 AND 100",
-                        name="threshold"),
+        CheckConstraint(
+            "funding <> 'MIXED' OR company_allowance_minor IS NOT NULL", name="mixed_allowance"
+        ),
+        CheckConstraint(
+            "threshold_percent IS NULL OR threshold_percent BETWEEN 1 AND 100", name="threshold"
+        ),
         CheckConstraint("audience IN ('ORGANIZATION','DEPARTMENT')", name="audience"),
-        CheckConstraint("audience <> 'DEPARTMENT' OR department_id IS NOT NULL",
-                        name="department_audience"),
+        CheckConstraint(
+            "audience <> 'DEPARTMENT' OR department_id IS NOT NULL", name="department_audience"
+        ),
         {"schema": "food"},
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
-    organizer_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
-                                                         nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
+    organizer_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id"), nullable=False
+    )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     event_id: Mapped[uuid.UUID | None] = mapped_column()
     audience: Mapped[str] = mapped_column(String(20), nullable=False, default="ORGANIZATION")
@@ -123,7 +146,8 @@ class FoodSession(Base):
     threshold_percent: Mapped[int | None] = mapped_column(Integer)
     finance_category_id: Mapped[uuid.UUID | None] = mapped_column()
     finance_request_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("finance.expense_requests.id"))
+        ForeignKey("finance.expense_requests.id")
+    )
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="OPEN")
     status_reason: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = created_at_col()
@@ -179,8 +203,9 @@ class SharedItem(Base):
     id: Mapped[uuid.UUID] = uuid_pk()
     organization_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
     session_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
-    created_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
-                                                          nullable=False)
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id"), nullable=False
+    )
     menu_item_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
     vendor_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -192,17 +217,19 @@ class SharedItem(Base):
 class SharedItemShare(Base):
     __tablename__ = "shared_item_shares"
     __table_args__ = (
-        ForeignKeyConstraint(["organization_id", "shared_item_id"],
-                             ["food.shared_items.organization_id", "food.shared_items.id"],
-                             ondelete="CASCADE", name="fk_shares_item"),
+        ForeignKeyConstraint(
+            ["organization_id", "shared_item_id"],
+            ["food.shared_items.organization_id", "food.shared_items.id"],
+            ondelete="CASCADE",
+            name="fk_shares_item",
+        ),
         CheckConstraint("weight BETWEEN 1 AND 100", name="weight"),
         {"schema": "food"},
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
     shared_item_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
-                                               primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"), primary_key=True)
     weight: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
 

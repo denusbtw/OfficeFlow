@@ -4,12 +4,17 @@ import os
 #   docker run -d -p 127.0.0.1:5433:5432 -e POSTGRES_HOST_AUTH_METHOD=trust pgvector/pgvector:pg16
 ADMIN_DSN = os.environ.get("AI_TEST_ADMIN_URL", "postgresql://postgres@localhost:5433/postgres")
 _HOST = ADMIN_DSN.rsplit("/", 1)[0].replace("postgresql://", "postgresql+psycopg://", 1)
-os.environ.update({
-    "AI_DATABASE_URL": f"{_HOST}/officeflow_ai_test",
-    "LLM_PROVIDER": "fake", "EMBEDDING_PROVIDER": "fake", "EMBEDDING_DIMENSION": "256",
-    "EMBEDDING_MODEL": "hash-256", "PLATFORM_API_URL": "http://platform/api/v1",
-    "ENVIRONMENT": "test",
-})
+os.environ.update(
+    {
+        "AI_DATABASE_URL": f"{_HOST}/officeflow_ai_test",
+        "LLM_PROVIDER": "fake",
+        "EMBEDDING_PROVIDER": "fake",
+        "EMBEDDING_DIMENSION": "256",
+        "EMBEDDING_MODEL": "hash-256",
+        "PLATFORM_API_URL": "http://platform/api/v1",
+        "ENVIRONMENT": "test",
+    }
+)
 
 import psycopg  # noqa: E402
 import pytest  # noqa: E402
@@ -19,9 +24,19 @@ from app.evaluations.sandbox_platform import ALL_EMPLOYEE, FakePlatform  # noqa:
 from app.platform import client as platform_client  # noqa: E402
 from app.providers import llm  # noqa: E402
 
-TABLES = ["knowledge.chunks", "knowledge.document_versions", "knowledge.documents",
-          "ai.tool_calls", "ai.actions", "ai.messages", "ai.runs", "ai.conversations",
-          "checkpoint_writes", "checkpoint_blobs", "checkpoints"]
+TABLES = [
+    "knowledge.chunks",
+    "knowledge.document_versions",
+    "knowledge.documents",
+    "ai.tool_calls",
+    "ai.actions",
+    "ai.messages",
+    "ai.runs",
+    "ai.conversations",
+    "checkpoint_writes",
+    "checkpoint_blobs",
+    "checkpoints",
+]
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -101,11 +116,15 @@ class Api:
         return r.json()["id"]
 
     def upload(self, title, text, *, filename="doc.md", **form):
-        data = {"title": title, **{k: str(v).lower() if isinstance(v, bool) else v
-                                   for k, v in form.items()}}
-        return self.post("knowledge/documents", files={"file": (filename, text.encode()
-                                                                if isinstance(text, str)
-                                                                else text)}, data=data)
+        data = {
+            "title": title,
+            **{k: str(v).lower() if isinstance(v, bool) else v for k, v in form.items()},
+        }
+        return self.post(
+            "knowledge/documents",
+            files={"file": (filename, text.encode() if isinstance(text, str) else text)},
+            data=data,
+        )
 
 
 ORGANIZER = ALL_EMPLOYEE + ["food.create_session", "knowledge.upload"]
@@ -114,8 +133,7 @@ ADMIN = ORGANIZER + ["knowledge.manage_acl"]
 
 @pytest.fixture
 def organizer(app, platform):
-    return Api(app, platform, ORGANIZER, roles=[{"role": "event_organizer",
-                                                 "department_id": None}])
+    return Api(app, platform, ORGANIZER, roles=[{"role": "event_organizer", "department_id": None}])
 
 
 @pytest.fixture

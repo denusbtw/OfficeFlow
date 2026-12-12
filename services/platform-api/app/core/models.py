@@ -47,8 +47,9 @@ class User(Base):
     failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Notification e-mails (ADR-0016). Invitations are always sent.
-    email_notifications: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True,
-                                                      server_default="true")
+    email_notifications: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
     created_at: Mapped[datetime] = created_at_col()
 
 
@@ -142,8 +143,9 @@ class Membership(Base):
     # SERVICE = API-token service account (ADR-0011): never a person, excluded
     # from member lists, audiences and invitations; permissions come from the
     # token's scopes, never from role assignments.
-    kind: Mapped[str] = mapped_column(String(10), nullable=False, default="MEMBER",
-                                      server_default="MEMBER")
+    kind: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="MEMBER", server_default="MEMBER"
+    )
     created_at: Mapped[datetime] = created_at_col()
 
 
@@ -164,8 +166,11 @@ class RoleAssignment(Base):
         # NULLS NOT DISTINCT: one org-wide assignment of a role per membership.
         Index(
             "uq_role_assignments_scope",
-            "membership_id", "role", "department_id",
-            unique=True, postgresql_nulls_not_distinct=True,
+            "membership_id",
+            "role",
+            "department_id",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
         ),
         {"schema": "core"},
     )
@@ -190,8 +195,11 @@ class Invitation(Base):
         ),
         CheckConstraint("status IN ('PENDING','ACCEPTED','REVOKED')", name="status"),
         Index(
-            "uq_invitations_pending_email", "organization_id", "email",
-            unique=True, postgresql_where=text("status = 'PENDING'"),
+            "uq_invitations_pending_email",
+            "organization_id",
+            "email",
+            unique=True,
+            postgresql_where=text("status = 'PENDING'"),
         ),
         {"schema": "core"},
     )
@@ -238,9 +246,7 @@ class AuditEvent(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    organization_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("core.organizations.id")
-    )
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("core.organizations.id"))
     actor_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("identity.users.id"))
     action: Mapped[str] = mapped_column(String(100), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(50), nullable=False)

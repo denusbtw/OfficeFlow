@@ -37,12 +37,23 @@ class PlatformClient:
 
     def _client(self) -> httpx.Client:
         s = get_settings()
-        return httpx.Client(base_url=s.platform_api_url, timeout=s.platform_timeout,
-                            follow_redirects=False, transport=TRANSPORT,
-                            cookies={s.session_cookie_name: self.session_token})
+        return httpx.Client(
+            base_url=s.platform_api_url,
+            timeout=s.platform_timeout,
+            follow_redirects=False,
+            transport=TRANSPORT,
+            cookies={s.session_cookie_name: self.session_token},
+        )
 
-    def request(self, method: str, path: str, *, params: dict | None = None,
-                json: Any = None, idempotency_key: str | None = None) -> Any:
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict | None = None,
+        json: Any = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
         if not _PATH.match(path) or ".." in path or "//" in path:
             raise ValueError(f"refusing platform path {path!r}")
         headers = {"X-Organization-Id": self.organization_id}
@@ -58,14 +69,19 @@ class PlatformClient:
         except httpx.TimeoutException as exc:
             raise PlatformError(504, "platform_timeout", "Platform API timed out") from exc
         except httpx.HTTPError as exc:
-            raise PlatformError(502, "platform_unreachable",
-                                f"Platform API unreachable: {type(exc).__name__}") from exc
+            raise PlatformError(
+                502, "platform_unreachable", f"Platform API unreachable: {type(exc).__name__}"
+            ) from exc
         self.calls.append({"method": method, "path": path, "status": r.status_code})
         if r.status_code >= 400:
             try:
                 err = r.json()["error"]
-                raise PlatformError(r.status_code, err.get("code") or "error",
-                                    err.get("message") or "", err.get("details"))
+                raise PlatformError(
+                    r.status_code,
+                    err.get("code") or "error",
+                    err.get("message") or "",
+                    err.get("details"),
+                )
             except (ValueError, KeyError, TypeError):
                 raise PlatformError(r.status_code, "error", r.text[:200]) from None
         if r.status_code == 204 or not r.content:
@@ -73,8 +89,9 @@ class PlatformClient:
         return r.json()
 
     def get(self, path: str, **params) -> Any:
-        return self.request("GET", path, params={k: v for k, v in params.items()
-                                                 if v is not None} or None)
+        return self.request(
+            "GET", path, params={k: v for k, v in params.items() if v is not None} or None
+        )
 
     def post(self, path: str, json: Any = None, *, idempotency_key: str | None = None) -> Any:
         return self.request("POST", path, json=json, idempotency_key=idempotency_key)

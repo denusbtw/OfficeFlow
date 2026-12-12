@@ -22,10 +22,16 @@ def _locked(db: Session, ev: OutboxEvent) -> list[Message]:
     from app.modules.food.service import _fees, compute, participant_costs
 
     costs = participant_costs(s, compute(db, s, fees=_fees(db, s)))
-    return [Message(c["user_id"], f"Food order locked: {s.title}",
-                    f"Your share: {c['employee_pays_minor'] / 100:.2f} {s.currency} "
-                    f"(company pays {c['company_pays_minor'] / 100:.2f})",
-                    {"session_id": str(s.id)}) for c in costs]
+    return [
+        Message(
+            c["user_id"],
+            f"Food order locked: {s.title}",
+            f"Your share: {c['employee_pays_minor'] / 100:.2f} {s.currency} "
+            f"(company pays {c['company_pays_minor'] / 100:.2f})",
+            {"session_id": str(s.id)},
+        )
+        for c in costs
+    ]
 
 
 def _dropped(db: Session, ev: OutboxEvent) -> list[Message]:
@@ -34,14 +40,29 @@ def _dropped(db: Session, ev: OutboxEvent) -> list[Message]:
         return []
     s = db.get(FoodSession, g.session_id)
     v = db.get(Vendor, g.vendor_id)
-    users = set(db.scalars(select(OrderLine.user_id).where(
-        OrderLine.session_id == g.session_id, OrderLine.vendor_id == g.vendor_id)))
-    users |= set(db.scalars(select(SharedItemShare.user_id).join(
-        SharedItem, SharedItem.id == SharedItemShare.shared_item_id).where(
-        SharedItem.session_id == g.session_id, SharedItem.vendor_id == g.vendor_id)))
-    return [Message(u, f"Your order from {v.name} was dropped: {s.title}",
-                    ev.payload.get("note") or ", ".join(g.ineligible_reasons),
-                    {"session_id": str(s.id)}) for u in users]
+    users = set(
+        db.scalars(
+            select(OrderLine.user_id).where(
+                OrderLine.session_id == g.session_id, OrderLine.vendor_id == g.vendor_id
+            )
+        )
+    )
+    users |= set(
+        db.scalars(
+            select(SharedItemShare.user_id)
+            .join(SharedItem, SharedItem.id == SharedItemShare.shared_item_id)
+            .where(SharedItem.session_id == g.session_id, SharedItem.vendor_id == g.vendor_id)
+        )
+    )
+    return [
+        Message(
+            u,
+            f"Your order from {v.name} was dropped: {s.title}",
+            ev.payload.get("note") or ", ".join(g.ineligible_reasons),
+            {"session_id": str(s.id)},
+        )
+        for u in users
+    ]
 
 
 def register() -> None:
@@ -51,6 +72,10 @@ def register() -> None:
 
     register_builder(service.EV_LOCKED, _locked)
     register_builder(service.EV_GROUP_DROPPED, _dropped)
-    outbox.register_consumer(outbox.Consumer(
-        "food.simulated_vendor", service.simulated_vendor,
-        frozenset({service.EV_GROUP_SUBMITTED})))
+    outbox.register_consumer(
+        outbox.Consumer(
+            "food.simulated_vendor",
+            service.simulated_vendor,
+            frozenset({service.EV_GROUP_SUBMITTED}),
+        )
+    )

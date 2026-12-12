@@ -4,8 +4,12 @@ from tests.conftest import add_member, create_department, future, iso, template_
 
 
 def _create(api, key="training", **over):
-    body = {"title": "Python training", "template_id": template_id(api, key),
-            "starts_at": iso(future(48)), **over}
+    body = {
+        "title": "Python training",
+        "template_id": template_id(api, key),
+        "starts_at": iso(future(48)),
+        **over,
+    }
     r = api.post("events", body)
     assert r.status_code == 201, r.text
     return r.json()
@@ -21,14 +25,24 @@ def test_create_from_template_snapshots_config(admin):
 
 
 def test_template_change_does_not_mutate_existing_event(admin):
-    r = admin.post("event-templates", {"key": "offsite", "name": "Offsite", "category": "offsite",
-                                       "capabilities": ["rsvp"], "requires_approval": False})
+    r = admin.post(
+        "event-templates",
+        {
+            "key": "offsite",
+            "name": "Offsite",
+            "category": "offsite",
+            "capabilities": ["rsvp"],
+            "requires_approval": False,
+        },
+    )
     assert r.status_code == 201
     tid = r.json()["id"]
-    ev = admin.post("events", {"title": "Q3 offsite", "template_id": tid,
-                               "starts_at": iso(future(72))}).json()
-    r = admin.patch(f"event-templates/{tid}", {"requires_approval": True,
-                                               "capabilities": ["rsvp", "finance"]})
+    ev = admin.post(
+        "events", {"title": "Q3 offsite", "template_id": tid, "starts_at": iso(future(72))}
+    ).json()
+    r = admin.patch(
+        f"event-templates/{tid}", {"requires_approval": True, "capabilities": ["rsvp", "finance"]}
+    )
     assert r.json()["version"] == 2
     ev2 = admin.get(f"events/{ev['id']}").json()
     assert ev2["requires_approval"] is False and ev2["capabilities"] == ["rsvp"]
@@ -43,21 +57,36 @@ def test_system_templates_are_read_only(admin):
 def test_custom_event_requires_category(admin):
     r = admin.post("events", {"title": "Thing", "starts_at": iso(future(48))})
     assert r.status_code == 422
-    r = admin.post("events", {"title": "Thing", "category": "book_club",
-                              "capabilities": ["rsvp"], "starts_at": iso(future(48))})
+    r = admin.post(
+        "events",
+        {
+            "title": "Thing",
+            "category": "book_club",
+            "capabilities": ["rsvp"],
+            "starts_at": iso(future(48)),
+        },
+    )
     assert r.status_code == 201
 
 
 def test_validation(admin):
     tid = template_id(admin, "training")
-    r = admin.post("events", {"title": "X", "template_id": tid, "starts_at": iso(future(48)),
-                              "ends_at": iso(future(47))})
+    r = admin.post(
+        "events",
+        {
+            "title": "X",
+            "template_id": tid,
+            "starts_at": iso(future(48)),
+            "ends_at": iso(future(47)),
+        },
+    )
     assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_period"
-    r = admin.post("events", {"title": "X", "template_id": tid,
-                              "starts_at": "2030-01-01T10:00:00"})
+    r = admin.post("events", {"title": "X", "template_id": tid, "starts_at": "2030-01-01T10:00:00"})
     assert r.status_code == 422, "naive datetimes are rejected"
-    r = admin.post("events", {"title": "X", "template_id": tid, "starts_at": iso(future(48)),
-                              "location_mode": "ONLINE"})
+    r = admin.post(
+        "events",
+        {"title": "X", "template_id": tid, "starts_at": iso(future(48)), "location_mode": "ONLINE"},
+    )
     assert r.status_code == 422 and r.json()["error"]["code"] == "online_url_required"
 
 
@@ -77,10 +106,17 @@ def test_approval_lifecycle_and_segregation_of_duties(admin):
     assert organizer.post(f"events/{eid}/complete").json()["status"] == "COMPLETED"
     r = organizer.post(f"events/{eid}/cancel")
     assert r.status_code == 409 and r.json()["error"]["code"] == "invalid_state_transition"
-    actions = [a["action"] for a in admin.get("audit-events", params={"entity_id": eid})
-               .json()["items"]]
-    assert actions == ["event.complete", "event.start", "event.publish", "event.approve",
-                       "event.submit", "event.created"]
+    actions = [
+        a["action"] for a in admin.get("audit-events", params={"entity_id": eid}).json()["items"]
+    ]
+    assert actions == [
+        "event.complete",
+        "event.start",
+        "event.publish",
+        "event.approve",
+        "event.submit",
+        "event.created",
+    ]
 
 
 def test_reject_and_revise(admin):
@@ -112,8 +148,12 @@ def test_org_policy_overrides_template(admin):
 def test_department_manager_scope(admin):
     eng = create_department(admin, "Engineering")
     sales = create_department(admin, "Sales")
-    mgr = add_member(admin, roles=[{"role": "department_manager", "department_id": eng}],
-                     department_id=eng, name="Manager")
+    mgr = add_member(
+        admin,
+        roles=[{"role": "department_manager", "department_id": eng}],
+        department_id=eng,
+        name="Manager",
+    )
     eng_emp = add_member(admin, department_id=eng)
     sales_emp = add_member(admin, department_id=sales)
     e1 = _create(eng_emp, "team_building", department_id=eng)
@@ -124,8 +164,15 @@ def test_department_manager_scope(admin):
     # Out-of-scope pending event is not even visible to the manager.
     assert mgr.post(f"events/{e2['id']}/approve").status_code == 404
     # Employees cannot attach events to another department.
-    r = eng_emp.post("events", {"title": "x", "template_id": template_id(admin, "training"),
-                                "starts_at": iso(future(48)), "department_id": sales})
+    r = eng_emp.post(
+        "events",
+        {
+            "title": "x",
+            "template_id": template_id(admin, "training"),
+            "starts_at": iso(future(48)),
+            "department_id": sales,
+        },
+    )
     assert r.status_code == 403
 
 
@@ -205,8 +252,7 @@ def test_registration_deadline(admin):
     ev2 = _create(admin, starts_at=iso(future(48)))
     etag = admin.get(f"events/{ev2['id']}").headers["ETag"]
     past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
-    admin.patch(f"events/{ev2['id']}", {"registration_deadline": past},
-                headers={"If-Match": etag})
+    admin.patch(f"events/{ev2['id']}", {"registration_deadline": past}, headers={"If-Match": etag})
     # publishing is allowed, RSVPs are not
     admin.post(f"events/{ev2['id']}/publish")
     r = emp.post(f"events/{ev2['id']}/rsvp", {"status": "ACCEPTED"})

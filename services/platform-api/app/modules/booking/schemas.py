@@ -138,10 +138,19 @@ class CalendarConnectionOut(Out):
     @classmethod
     def _flag(cls, v):
         if not isinstance(v, dict):
-            v = {k: getattr(v, k) for k in ("id", "name", "provider", "status",
-                                             "last_checked_at", "last_error", "revoked_at",
-                                             "created_at")} | {
-                "has_credentials": bool(getattr(v, "credentials", None))}
+            v = {
+                k: getattr(v, k)
+                for k in (
+                    "id",
+                    "name",
+                    "provider",
+                    "status",
+                    "last_checked_at",
+                    "last_error",
+                    "revoked_at",
+                    "created_at",
+                )
+            } | {"has_credentials": bool(getattr(v, "credentials", None))}
         return v
 
 
@@ -156,8 +165,9 @@ class ResourceCalendarIn(Strict):
 
     @model_validator(mode="after")
     def _external_needs_mapping(self):
-        if self.mode == "EXTERNAL" and (self.connection_id is None
-                                        or self.external_calendar_id is None):
+        if self.mode == "EXTERNAL" and (
+            self.connection_id is None or self.external_calendar_id is None
+        ):
             raise ValueError("EXTERNAL mode needs connection_id and external_calendar_id")
         return self
 

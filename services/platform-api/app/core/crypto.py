@@ -81,7 +81,7 @@ def encrypt(plain: str, aad: str) -> str:
 def decrypt(value: str, aad: str) -> str:
     if not value.startswith(PREFIX):
         return value  # legacy plaintext
-    kid, _, b64 = value[len(PREFIX):].partition(":")
+    kid, _, b64 = value[len(PREFIX) :].partition(":")
     key = dict(keyring()).get(kid)
     if key is None:
         raise KeyringError(f"no key {kid!r} in OFFICEFLOW_SECRETS_KEYS")

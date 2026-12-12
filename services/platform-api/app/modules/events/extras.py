@@ -45,12 +45,28 @@ class AttendanceReport(BaseModel):
 
 
 def _record(db, ev: Event, user_id, status, method, actor, now) -> None:
-    db.execute(insert(EventAttendance).values(
-        id=uuid.uuid4(), organization_id=ev.organization_id, event_id=ev.id, user_id=user_id,
-        status=status, method=method, recorded_by_user_id=actor, recorded_at=now)
-        .on_conflict_do_update(constraint="uq_event_attendance_event_user",
-                               set_={"status": status, "method": method,
-                                     "recorded_by_user_id": actor, "recorded_at": now}))
+    db.execute(
+        insert(EventAttendance)
+        .values(
+            id=uuid.uuid4(),
+            organization_id=ev.organization_id,
+            event_id=ev.id,
+            user_id=user_id,
+            status=status,
+            method=method,
+            recorded_by_user_id=actor,
+            recorded_at=now,
+        )
+        .on_conflict_do_update(
+            constraint="uq_event_attendance_event_user",
+            set_={
+                "status": status,
+                "method": method,
+                "recorded_by_user_id": actor,
+                "recorded_at": now,
+            },
+        )
+    )
 
 
 def check_in(db, ctx, event_id) -> str:
@@ -59,16 +75,23 @@ def check_in(db, ctx, event_id) -> str:
     ev = service.get_visible(db, ctx, event_id, lock=True)
     now = datetime.now(UTC)
     if S(ev.status) not in (S.SCHEDULED, S.ACTIVE) or not (
-            ev.starts_at - CHECK_IN_OPENS <= now < ev.ends_at):
+        ev.starts_at - CHECK_IN_OPENS <= now < ev.ends_at
+    ):
         raise InvalidState("Check-in is not open for this event", code="check_in_closed")
-    p = db.scalar(select(EventParticipant).where(EventParticipant.event_id == ev.id,
-                                                 EventParticipant.user_id == ctx.user_id))
+    p = db.scalar(
+        select(EventParticipant).where(
+            EventParticipant.event_id == ev.id, EventParticipant.user_id == ctx.user_id
+        )
+    )
     if p is not None and p.rsvp_status in ("DECLINED", "CANCELLED"):
         raise Forbidden("You declined or were removed from this event", code="not_attending")
     if p is None and ev.visibility == "INVITE_ONLY":
         raise Forbidden("This event is invitation-only", code="not_invited")
-    existing = db.scalar(select(EventAttendance).where(EventAttendance.event_id == ev.id,
-                                                       EventAttendance.user_id == ctx.user_id))
+    existing = db.scalar(
+        select(EventAttendance).where(
+            EventAttendance.event_id == ev.id, EventAttendance.user_id == ctx.user_id
+        )
+    )
     if existing is not None:
         return existing.status
     status = "LATE" if now > ev.starts_at + LATE_AFTER else "PRESENT"
@@ -84,14 +107,22 @@ def record_attendance(db, ctx, event_id, body: AttendanceIn) -> int:
     if S(ev.status) not in (S.ACTIVE, S.COMPLETED):
         raise InvalidState("Attendance is recorded for active or completed events")
     ids = {e.user_id for e in body.entries}
-    members = set(db.scalars(select(Membership.user_id).where(
-        Membership.organization_id == ctx.org_id, Membership.kind == "MEMBER",
-        Membership.user_id.in_(ids))))
+    members = set(
+        db.scalars(
+            select(Membership.user_id).where(
+                Membership.organization_id == ctx.org_id,
+                Membership.kind == "MEMBER",
+                Membership.user_id.in_(ids),
+            )
+        )
+    )
     unknown = ids - members
     if unknown:
-        raise UnprocessableEntity("Some users are not members of this organization",
-                                  code="unknown_users",
-                                  details={"user_ids": sorted(map(str, unknown))})
+        raise UnprocessableEntity(
+            "Some users are not members of this organization",
+            code="unknown_users",
+            details={"user_ids": sorted(map(str, unknown))},
+        )
     now = datetime.now(UTC)
     for e in body.entries:
         _record(db, ev, e.user_id, e.status, "ORGANIZER", ctx.user_id, now)
@@ -103,24 +134,48 @@ def report(db, ctx, event_id) -> AttendanceReport:
     ev = service.get_visible(db, ctx, event_id)
     if not service._can_manage(ctx, ev):
         raise Forbidden("Only the organizer can see attendance", code="permission_denied")
-    rows = db.execute(select(EventAttendance, User.full_name).join(
-        User, User.id == EventAttendance.user_id).where(EventAttendance.event_id == ev.id)
-        .order_by(User.full_name)).all()
+    rows = db.execute(
+        select(EventAttendance, User.full_name)
+        .join(User, User.id == EventAttendance.user_id)
+        .where(EventAttendance.event_id == ev.id)
+        .order_by(User.full_name)
+    ).all()
     summary = {k: 0 for k in ("PRESENT", "LATE", "ABSENT", "EXCUSED")}
     for a, _ in rows:
         summary[a.status] += 1
-    rsvp = dict(db.execute(select(EventParticipant.rsvp_status, func.count()).where(
-        EventParticipant.event_id == ev.id).group_by(EventParticipant.rsvp_status)).all())
+    rsvp = dict(
+        db.execute(
+            select(EventParticipant.rsvp_status, func.count())
+            .where(EventParticipant.event_id == ev.id)
+            .group_by(EventParticipant.rsvp_status)
+        ).all()
+    )
     summary.update({f"rsvp_{k.lower()}": v for k, v in rsvp.items()})
     if ev.status == S.COMPLETED:
         # Said yes, no attendance record at all: the number organizers care about.
         present = select(EventAttendance.user_id).where(EventAttendance.event_id == ev.id)
-        summary["no_show"] = db.scalar(select(func.count()).select_from(EventParticipant).where(
-            EventParticipant.event_id == ev.id, EventParticipant.rsvp_status == "ACCEPTED",
-            EventParticipant.user_id.not_in(present)))
-    return AttendanceReport(items=[AttendanceOut(user_id=a.user_id, full_name=n, status=a.status,
-                                                 method=a.method, recorded_at=a.recorded_at)
-                                   for a, n in rows], summary=summary)
+        summary["no_show"] = db.scalar(
+            select(func.count())
+            .select_from(EventParticipant)
+            .where(
+                EventParticipant.event_id == ev.id,
+                EventParticipant.rsvp_status == "ACCEPTED",
+                EventParticipant.user_id.not_in(present),
+            )
+        )
+    return AttendanceReport(
+        items=[
+            AttendanceOut(
+                user_id=a.user_id,
+                full_name=n,
+                status=a.status,
+                method=a.method,
+                recorded_at=a.recorded_at,
+            )
+            for a, n in rows
+        ],
+        summary=summary,
+    )
 
 
 # ------------------------------------------------------------------ agenda sessions
@@ -162,14 +217,20 @@ def _editable_event(db, ctx, event_id) -> Event:
 
 def _within(ev: Event, body: SessionIn) -> None:
     if body.starts_at < ev.starts_at or body.ends_at > ev.ends_at:
-        raise UnprocessableEntity("Session must lie within the event period",
-                                  code="session_outside_event")
+        raise UnprocessableEntity(
+            "Session must lie within the event period", code="session_outside_event"
+        )
 
 
 def list_sessions(db, ctx, event_id) -> list[EventSession]:
     ev = service.get_visible(db, ctx, event_id)
-    return list(db.scalars(select(EventSession).where(EventSession.event_id == ev.id)
-                           .order_by(EventSession.starts_at, EventSession.id)))
+    return list(
+        db.scalars(
+            select(EventSession)
+            .where(EventSession.event_id == ev.id)
+            .order_by(EventSession.starts_at, EventSession.id)
+        )
+    )
 
 
 def add_session(db, ctx, event_id, body: SessionIn) -> EventSession:
@@ -184,8 +245,9 @@ def add_session(db, ctx, event_id, body: SessionIn) -> EventSession:
 
 def _session(db, ctx, event_id, session_id) -> tuple[Event, EventSession]:
     ev = _editable_event(db, ctx, event_id)
-    s = db.scalar(select(EventSession).where(EventSession.event_id == ev.id,
-                                             EventSession.id == session_id))
+    s = db.scalar(
+        select(EventSession).where(EventSession.event_id == ev.id, EventSession.id == session_id)
+    )
     if s is None:
         raise NotFound("Session not found")
     return ev, s

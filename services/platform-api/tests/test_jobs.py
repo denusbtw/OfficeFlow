@@ -22,9 +22,15 @@ def _sf():
 
 
 def _event(api, starts, minutes=60, key="training"):
-    r = api.post("events", {"title": "Training", "template_id": template_id(api, key),
-                            "starts_at": iso(starts),
-                            "ends_at": iso(starts + timedelta(minutes=minutes))})
+    r = api.post(
+        "events",
+        {
+            "title": "Training",
+            "template_id": template_id(api, key),
+            "starts_at": iso(starts),
+            "ends_at": iso(starts + timedelta(minutes=minutes)),
+        },
+    )
     assert r.status_code == 201, r.text
     return r.json()["id"]
 
@@ -46,8 +52,7 @@ def test_lifecycle_start_complete_and_opt_out(admin):
     assert _status(admin, eid) == "COMPLETED"
 
     # Organization that opted out keeps manual control.
-    assert admin.patch("modules/events", {"settings": {"auto_lifecycle": False}}).status_code \
-        == 200
+    assert admin.patch("modules/events", {"settings": {"auto_lifecycle": False}}).status_code == 200
     eid2 = _event(admin, start)
     admin.post(f"events/{eid2}/publish")
     r = run_due(_sf(), now=start + timedelta(minutes=63), only={"events.lifecycle"})
@@ -72,8 +77,9 @@ def test_reminders_once_and_only_to_attendees(admin):
     start = future(48)
     eid = _event(admin, start)
     going, maybe, no, silent = (add_member(admin, name=n) for n in ("Go", "Maybe", "No", "Sil"))
-    admin.post(f"events/{eid}/invitations",
-               {"user_ids": [u.user_id for u in (going, maybe, no, silent)]})
+    admin.post(
+        f"events/{eid}/invitations", {"user_ids": [u.user_id for u in (going, maybe, no, silent)]}
+    )
     admin.post(f"events/{eid}/publish")
     for u, s in ((going, "ACCEPTED"), (maybe, "TENTATIVE"), (no, "DECLINED")):
         assert u.post(f"events/{eid}/rsvp", {"status": s}).status_code == 200
@@ -123,16 +129,24 @@ def test_outbox_retention_keeps_pending_and_dead(admin):
     sf = _sf()
     with sf() as db:
         ids = {}
-        for name, status, created in (("done_old", "DELIVERED", old), ("pending", "PENDING", old),
-                                      ("dead", "DEAD", old), ("done_new", "DELIVERED", now),
-                                      ("no_consumer", None, old)):
+        for name, status, created in (
+            ("done_old", "DELIVERED", old),
+            ("pending", "PENDING", old),
+            ("dead", "DEAD", old),
+            ("done_new", "DELIVERED", now),
+            ("no_consumer", None, old),
+        ):
             et = "events.event_published" if status else "test.nobody_listens"
-            ev = outbox.emit(db, organization_id=org, event_type=et,
-                             payload={"event_id": str(uuid.uuid4())})
+            ev = outbox.emit(
+                db, organization_id=org, event_type=et, payload={"event_id": str(uuid.uuid4())}
+            )
             ev.created_at = created
             if status:
-                db.execute(update(OutboxDelivery).where(OutboxDelivery.event_id == ev.id)
-                           .values(status=status))
+                db.execute(
+                    update(OutboxDelivery)
+                    .where(OutboxDelivery.event_id == ev.id)
+                    .values(status=status)
+                )
             ids[name] = ev.id
         db.commit()
     r = run_due(sf, now=now, only={"outbox.retention"})
@@ -184,14 +198,18 @@ def test_platform_jobs_endpoint(admin):
     assert admin.get("platform/jobs").status_code == 403
     run_due(_sf(), only={"outbox.retention"})
     with _sf()() as db:
-        db.execute(update(User).where(User.id == uuid.UUID(admin.user_id))
-                   .values(is_platform_operator=True))
+        db.execute(
+            update(User)
+            .where(User.id == uuid.UUID(admin.user_id))
+            .values(is_platform_operator=True)
+        )
         db.commit()
     r = admin.get("platform/jobs", org=None)
     assert r.status_code == 200, r.text
     jobs = {j["name"]: j for j in r.json()}
-    assert {"events.lifecycle", "events.reminders", "food.autoclose",
-            "outbox.retention"} <= set(jobs)
+    assert {"events.lifecycle", "events.reminders", "food.autoclose", "outbox.retention"} <= set(
+        jobs
+    )
     assert jobs["outbox.retention"]["last_status"] == "OK"
     assert jobs["outbox.retention"]["run_count"] == 1
     assert jobs["food.autoclose"]["run_count"] == 0

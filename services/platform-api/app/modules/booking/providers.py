@@ -76,16 +76,16 @@ class CalendarProvider:
     def test(self, calendar_id: str | None = None) -> None:
         raise NotImplementedError
 
-    def upsert(self, calendar_id: str, event_id: str, starts_at: datetime, ends_at: datetime,
-               summary: str) -> ExternalEvent:
+    def upsert(
+        self, calendar_id: str, event_id: str, starts_at: datetime, ends_at: datetime, summary: str
+    ) -> ExternalEvent:
         raise NotImplementedError
 
     def delete(self, calendar_id: str, event_id: str) -> None:
         """Idempotent: an already deleted event is success."""
         raise NotImplementedError
 
-    def changes(self, calendar_id: str, sync_token: str | None
-                ) -> tuple[list[ExternalEvent], str]:
+    def changes(self, calendar_id: str, sync_token: str | None) -> tuple[list[ExternalEvent], str]:
         """Events changed since sync_token (all events when None), and the next token."""
         raise NotImplementedError
 
@@ -101,8 +101,7 @@ class MockCalendarProvider(CalendarProvider):
     def _calendar(self, calendar_id: str, *, create: bool = True) -> MockCalendar:
         cal = self.db.get(MockCalendar, (self.conn.id, calendar_id))
         if cal is None and create:
-            cal = MockCalendar(connection_id=self.conn.id, calendar_id=calendar_id,
-                               token_floor=0)
+            cal = MockCalendar(connection_id=self.conn.id, calendar_id=calendar_id, token_floor=0)
             self.db.add(cal)
             self.db.flush()
         return cal
@@ -117,8 +116,9 @@ class MockCalendarProvider(CalendarProvider):
 
     @staticmethod
     def _out(e: MockCalendarEvent) -> ExternalEvent:
-        return ExternalEvent(e.event_id, e.starts_at, e.ends_at, e.summary,
-                             e.status == "cancelled", str(e.etag))
+        return ExternalEvent(
+            e.event_id, e.starts_at, e.ends_at, e.summary, e.status == "cancelled", str(e.etag)
+        )
 
     def test(self, calendar_id: str | None = None) -> None:
         if calendar_id:
@@ -128,34 +128,50 @@ class MockCalendarProvider(CalendarProvider):
         self._check_outage(calendar_id)
         self._calendar(calendar_id)
         # Lock the calendar row: two concurrent upserts see each other's events.
-        self.db.execute(select(MockCalendar).where(
-            MockCalendar.connection_id == self.conn.id,
-            MockCalendar.calendar_id == calendar_id).with_for_update())
-        clash = self.db.scalar(select(func.count()).select_from(MockCalendarEvent).where(
-            MockCalendarEvent.connection_id == self.conn.id,
-            MockCalendarEvent.calendar_id == calendar_id,
-            MockCalendarEvent.event_id != event_id, MockCalendarEvent.status == "confirmed",
-            MockCalendarEvent.starts_at < ends_at, MockCalendarEvent.ends_at > starts_at))
+        self.db.execute(
+            select(MockCalendar)
+            .where(
+                MockCalendar.connection_id == self.conn.id, MockCalendar.calendar_id == calendar_id
+            )
+            .with_for_update()
+        )
+        clash = self.db.scalar(
+            select(func.count())
+            .select_from(MockCalendarEvent)
+            .where(
+                MockCalendarEvent.connection_id == self.conn.id,
+                MockCalendarEvent.calendar_id == calendar_id,
+                MockCalendarEvent.event_id != event_id,
+                MockCalendarEvent.status == "confirmed",
+                MockCalendarEvent.starts_at < ends_at,
+                MockCalendarEvent.ends_at > starts_at,
+            )
+        )
         if clash:
             raise SlotTaken("declined: the calendar already has an event in this period")
         return self.put_event(calendar_id, event_id, starts_at, ends_at, summary)
 
-    def put_event(self, calendar_id, event_id, starts_at, ends_at, summary,
-                  cancelled: bool = False) -> ExternalEvent:
+    def put_event(
+        self, calendar_id, event_id, starts_at, ends_at, summary, cancelled: bool = False
+    ) -> ExternalEvent:
         """Write without the overlap check: used for changes made 'outside'
         OfficeFlow (a person editing the calendar directly)."""
         self._calendar(calendar_id)
         e = self.db.get(MockCalendarEvent, (self.conn.id, calendar_id, event_id))
         status = "cancelled" if cancelled else "confirmed"
         if e is None:
-            e = MockCalendarEvent(connection_id=self.conn.id, calendar_id=calendar_id,
-                                  event_id=event_id, etag=1, seq=self._next_seq())
+            e = MockCalendarEvent(
+                connection_id=self.conn.id,
+                calendar_id=calendar_id,
+                event_id=event_id,
+                etag=1,
+                seq=self._next_seq(),
+            )
             e.starts_at, e.ends_at, e.summary, e.status = starts_at, ends_at, summary, status
             self.db.add(e)
             self.db.flush()
             return self._out(e)
-        elif (e.starts_at, e.ends_at, e.summary, e.status) == (starts_at, ends_at, summary,
-                                                               status):
+        elif (e.starts_at, e.ends_at, e.summary, e.status) == (starts_at, ends_at, summary, status):
             return self._out(e)  # no-op write keeps the etag, like a real provider
         else:
             e.etag += 1
@@ -185,13 +201,21 @@ class MockCalendarProvider(CalendarProvider):
                 raise SyncTokenExpired("sync token expired")
         stmt = select(MockCalendarEvent).where(
             MockCalendarEvent.connection_id == self.conn.id,
-            MockCalendarEvent.calendar_id == calendar_id, MockCalendarEvent.seq > since)
+            MockCalendarEvent.calendar_id == calendar_id,
+            MockCalendarEvent.seq > since,
+        )
         if sync_token is None:  # full sync lists live events only, like Google
             stmt = stmt.where(MockCalendarEvent.status == "confirmed")
         rows = self.db.scalars(stmt.order_by(MockCalendarEvent.seq)).all()
-        top = self.db.scalar(select(func.max(MockCalendarEvent.seq)).where(
-            MockCalendarEvent.connection_id == self.conn.id,
-            MockCalendarEvent.calendar_id == calendar_id)) or 0
+        top = (
+            self.db.scalar(
+                select(func.max(MockCalendarEvent.seq)).where(
+                    MockCalendarEvent.connection_id == self.conn.id,
+                    MockCalendarEvent.calendar_id == calendar_id,
+                )
+            )
+            or 0
+        )
         return [self._out(e) for e in rows], str(max(top, since))
 
     def expire_tokens(self, calendar_id: str) -> None:
@@ -215,15 +239,23 @@ def _b64url(data: bytes) -> str:
 def service_account_assertion(creds: dict, now: int | None = None) -> str:
     """RS256-signed JWT for the OAuth 2.0 JWT bearer grant (RFC 7523)."""
     now = int(now if now is not None else time.time())
-    claims = {"iss": creds["client_email"], "scope": GOOGLE_SCOPE, "aud": GOOGLE_TOKEN_URI,
-              "iat": now, "exp": now + 3600}
+    claims = {
+        "iss": creds["client_email"],
+        "scope": GOOGLE_SCOPE,
+        "aud": GOOGLE_TOKEN_URI,
+        "iat": now,
+        "exp": now + 3600,
+    }
     if creds.get("subject"):
         claims["sub"] = creds["subject"]  # domain-wide delegation
     header = {"alg": "RS256", "typ": "JWT"}
     if creds.get("private_key_id"):
         header["kid"] = creds["private_key_id"]
-    signing_input = (_b64url(json.dumps(header, separators=(",", ":")).encode()) + "."
-                     + _b64url(json.dumps(claims, separators=(",", ":")).encode()))
+    signing_input = (
+        _b64url(json.dumps(header, separators=(",", ":")).encode())
+        + "."
+        + _b64url(json.dumps(claims, separators=(",", ":")).encode())
+    )
     key = serialization.load_pem_private_key(creds["private_key"].encode(), password=None)
     sig = key.sign(signing_input.encode(), padding.PKCS1v15(), hashes.SHA256())  # type: ignore[call-arg,union-attr]
     return signing_input + "." + _b64url(sig)
@@ -245,9 +277,13 @@ class GoogleCalendarProvider(CalendarProvider):
         if self._token and self._token[1] > time.time() + 60:
             return self._token[0]
         try:
-            r = self.http.post(GOOGLE_TOKEN_URI, data={
-                "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
-                "assertion": service_account_assertion(self.creds)})
+            r = self.http.post(
+                GOOGLE_TOKEN_URI,
+                data={
+                    "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                    "assertion": service_account_assertion(self.creds),
+                },
+            )
         except httpx.HTTPError as e:
             raise ProviderError(f"token endpoint unreachable: {type(e).__name__}") from None
         if r.status_code in (400, 401, 403):
@@ -260,8 +296,12 @@ class GoogleCalendarProvider(CalendarProvider):
 
     def _call(self, method: str, path: str, **kw) -> httpx.Response:
         try:
-            r = self.http.request(method, GOOGLE_API + path, headers={
-                "Authorization": f"Bearer {self._access_token()}"}, **kw)
+            r = self.http.request(
+                method,
+                GOOGLE_API + path,
+                headers={"Authorization": f"Bearer {self._access_token()}"},
+                **kw,
+            )
         except httpx.HTTPError as e:
             raise ProviderError(f"Google Calendar unreachable: {type(e).__name__}") from None
         if r.status_code == 403 and "ateLimitExceeded" in r.text:
@@ -283,8 +323,9 @@ class GoogleCalendarProvider(CalendarProvider):
         cancelled = e.get("status") == "cancelled"
         start = _parse_dt(e["start"]) if "start" in e else datetime.min.replace(tzinfo=UTC)
         end = _parse_dt(e["end"]) if "end" in e else start
-        return ExternalEvent(e["id"], start, end, e.get("summary", ""), cancelled,
-                             e.get("etag", ""))
+        return ExternalEvent(
+            e["id"], start, end, e.get("summary", ""), cancelled, e.get("etag", "")
+        )
 
     def test(self, calendar_id: str | None = None) -> None:
         if calendar_id:
@@ -300,18 +341,32 @@ class GoogleCalendarProvider(CalendarProvider):
         cal = self._cal(calendar_id)
         # Conflict check: Calendar API has no atomic "insert if free"; resource
         # calendars with auto-decline close the remaining race (ADR-0014).
-        r = self._call("GET", cal + "/events", params={
-            "timeMin": starts_at.isoformat(), "timeMax": ends_at.isoformat(),
-            "singleEvents": "true", "maxResults": "50"})
+        r = self._call(
+            "GET",
+            cal + "/events",
+            params={
+                "timeMin": starts_at.isoformat(),
+                "timeMax": ends_at.isoformat(),
+                "singleEvents": "true",
+                "maxResults": "50",
+            },
+        )
         if r.status_code != 200:
             raise ProviderError(f"events.list returned {r.status_code}")
         for e in r.json().get("items", []):
-            if e.get("id") != event_id and e.get("status") != "cancelled" and \
-                    e.get("transparency") != "transparent":
+            if (
+                e.get("id") != event_id
+                and e.get("status") != "cancelled"
+                and e.get("transparency") != "transparent"
+            ):
                 raise SlotTaken("the calendar already has an event in this period")
-        body = {"id": event_id, "summary": summary,
-                "start": {"dateTime": starts_at.isoformat()},
-                "end": {"dateTime": ends_at.isoformat()}, "status": "confirmed"}
+        body = {
+            "id": event_id,
+            "summary": summary,
+            "start": {"dateTime": starts_at.isoformat()},
+            "end": {"dateTime": ends_at.isoformat()},
+            "status": "confirmed",
+        }
         r = self._call("POST", cal + "/events", json=body)
         if r.status_code == 409:  # already exists (our earlier attempt): update it
             r = self._call("PUT", f"{cal}/events/{event_id}", json=body)
@@ -352,8 +407,10 @@ def validate_google_credentials(creds: dict) -> dict:
     required = ("client_email", "private_key")
     missing = [k for k in required if not isinstance(creds.get(k), str) or not creds[k]]
     if creds.get("type") != "service_account" or missing:
-        raise ValueError("expected a Google service-account key (type=service_account, "
-                         "client_email, private_key)")
+        raise ValueError(
+            "expected a Google service-account key (type=service_account, "
+            "client_email, private_key)"
+        )
     if creds.get("token_uri", GOOGLE_TOKEN_URI) != GOOGLE_TOKEN_URI:
         raise ValueError(f"token_uri must be {GOOGLE_TOKEN_URI}")
     try:

@@ -8,8 +8,14 @@ from tests.conftest import add_member, create_org, drain, future, iso, signup_lo
 
 
 def _published_event(admin, invitees):
-    ev = admin.post("events", {"title": "Town hall", "template_id": template_id(admin, "training"),
-                               "starts_at": iso(future(48))}).json()
+    ev = admin.post(
+        "events",
+        {
+            "title": "Town hall",
+            "template_id": template_id(admin, "training"),
+            "starts_at": iso(future(48)),
+        },
+    ).json()
     admin.post(f"events/{ev['id']}/invitations", {"user_ids": [u.user_id for u in invitees]})
     assert admin.post(f"events/{ev['id']}/publish").status_code == 200
     return ev
@@ -28,9 +34,14 @@ def test_business_change_and_outbox_commit_together(admin):
 
 
 def test_failed_business_operation_emits_nothing(admin):
-    ev = admin.post("events", {"title": "Party", "template_id": template_id(admin,
-                                                                           "corporate_party"),
-                               "starts_at": iso(future(48))}).json()
+    ev = admin.post(
+        "events",
+        {
+            "title": "Party",
+            "template_id": template_id(admin, "corporate_party"),
+            "starts_at": iso(future(48)),
+        },
+    ).json()
     assert admin.post(f"events/{ev['id']}/publish").status_code == 409
     assert admin.get("outbox/deliveries").json()["total"] == 0
 
@@ -55,9 +66,11 @@ def flaky():
         if state["fail"]:
             raise RuntimeError("downstream unavailable")
 
-    outbox.register_consumer(outbox.Consumer("test.flaky", handler,
-                                             frozenset({"events.event_published"}),
-                                             max_attempts=3))
+    outbox.register_consumer(
+        outbox.Consumer(
+            "test.flaky", handler, frozenset({"events.event_published"}), max_attempts=3
+        )
+    )
     yield state
     outbox.unregister_consumer("test.flaky")
 
@@ -88,8 +101,14 @@ def test_retry_backoff_dead_letter_and_replay(admin, flaky):
 def test_parallel_dispatchers_do_not_double_process(admin):
     users = [add_member(admin, name=f"U{i}") for i in range(3)]
     for i in range(12):
-        ev = admin.post("events", {"title": f"E{i}", "template_id": template_id(admin, "training"),
-                                   "starts_at": iso(future(48 + i))}).json()
+        ev = admin.post(
+            "events",
+            {
+                "title": f"E{i}",
+                "template_id": template_id(admin, "training"),
+                "starts_at": iso(future(48 + i)),
+            },
+        ).json()
         admin.post(f"events/{ev['id']}/invitations", {"user_ids": [u.user_id for u in users]})
         admin.post(f"events/{ev['id']}/publish")
     results = []

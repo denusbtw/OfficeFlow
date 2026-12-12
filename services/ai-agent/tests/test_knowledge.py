@@ -79,8 +79,9 @@ def test_docx_and_pdf_extraction(organizer, employee):
     d.save(buf)
     r = organizer.upload("Expenses", buf.getvalue(), filename="expenses.docx")
     assert r.status_code == 201, r.text
-    r = organizer.upload("Trip", _pdf("Taxi to the airport is reimbursed with a receipt."),
-                         filename="trip.pdf")
+    r = organizer.upload(
+        "Trip", _pdf("Taxi to the airport is reimbursed with a receipt."), filename="trip.pdf"
+    )
     assert r.status_code == 201, r.text
     ans = ask(employee, "Which receipts are required for reimbursement above 200 UAH?")
     assert ans["message"]["data"]["answer"]["citations"][0]["title"] == "Expenses"
@@ -90,12 +91,14 @@ def test_docx_and_pdf_extraction(organizer, employee):
 
 def _pdf(text: str) -> bytes:
     stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode() if text else b""
-    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
-            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
-            b"/Resources << /Font << /F1 5 0 R >> >> >>",
-            b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
-            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
     out, offsets = b"%PDF-1.4\n", []
     for i, o in enumerate(objs, 1):
         offsets.append(len(out))
@@ -103,21 +106,28 @@ def _pdf(text: str) -> bytes:
     xref = len(out)
     out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
     out += b"".join(b"%010d 00000 n \n" % off for off in offsets)
-    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1,
-                                                                             xref)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
     return out
 
 
 def test_role_and_department_visibility(app, platform, admin, employee):
-    r = admin.upload("Approver handbook", "# Limits\nFinance approvers may approve up to "
-                     "50000 UAH without escalation.", visibility="ROLES",
-                     allowed_roles="finance_approver")
+    r = admin.upload(
+        "Approver handbook",
+        "# Limits\nFinance approvers may approve up to 50000 UAH without escalation.",
+        visibility="ROLES",
+        allowed_roles="finance_approver",
+    )
     assert r.status_code == 201, r.text
     dept = str(uuid.uuid4())
-    admin.upload("R&D onboarding", "# Laptops\nR&D engineers receive laptops with 64 GB "
-                 "memory.", visibility="DEPARTMENTS", department_ids=dept)
-    approver = Api(app, platform, ALL_EMPLOYEE,
-                   roles=[{"role": "finance_approver", "department_id": None}])
+    admin.upload(
+        "R&D onboarding",
+        "# Laptops\nR&D engineers receive laptops with 64 GB memory.",
+        visibility="DEPARTMENTS",
+        department_ids=dept,
+    )
+    approver = Api(
+        app, platform, ALL_EMPLOYEE, roles=[{"role": "finance_approver", "department_id": None}]
+    )
     engineer = Api(app, platform, ALL_EMPLOYEE, department_id=dept)
 
     titles = lambda api: {d["title"] for d in api.get("knowledge/documents").json()}  # noqa
@@ -129,10 +139,14 @@ def test_role_and_department_visibility(app, platform, admin, employee):
     q = "Up to which amount may finance approvers approve without escalation?"
     assert ask(employee, q)["message"]["data"]["answer"]["abstained"]
     assert ask(approver, q)["message"]["data"]["answer"]["grounded"]
-    assert ask(employee, "How much memory do R&D engineer laptops have?")[
-        "message"]["data"]["answer"]["abstained"]
-    doc_id = next(d["id"] for d in admin.get("knowledge/documents").json()
-                  if d["title"] == "Approver handbook")
+    assert ask(employee, "How much memory do R&D engineer laptops have?")["message"]["data"][
+        "answer"
+    ]["abstained"]
+    doc_id = next(
+        d["id"]
+        for d in admin.get("knowledge/documents").json()
+        if d["title"] == "Approver handbook"
+    )
     assert employee.get(f"knowledge/documents/{doc_id}").status_code == 404
 
 
@@ -147,15 +161,17 @@ def test_tenant_isolation(app, platform, organizer):
 def test_versions_replace_and_failed_version_keeps_previous(organizer, employee):
     doc = organizer.upload("Meal policy", MEAL).json()
     new = MEAL.replace("300 UAH per person", "350 UAH per person")
-    r = organizer.post(f"knowledge/documents/{doc['id']}/versions",
-                       files={"file": ("meal-v2.md", new.encode())})
+    r = organizer.post(
+        f"knowledge/documents/{doc['id']}/versions", files={"file": ("meal-v2.md", new.encode())}
+    )
     assert r.status_code == 201, r.text
     assert r.json()["active_version"]["version_no"] == 2
     ans = ask(employee, "How much does the company pay for food at team events per person?")
     a = ans["message"]["data"]["answer"]
     assert "350 UAH" in a["answer"] and a["citations"][0]["version_no"] == 2
-    r = organizer.post(f"knowledge/documents/{doc['id']}/versions",
-                       files={"file": ("scan.pdf", _pdf(""))})
+    r = organizer.post(
+        f"knowledge/documents/{doc['id']}/versions", files={"file": ("scan.pdf", _pdf(""))}
+    )
     assert r.status_code == 422
     detail = organizer.get(f"knowledge/documents/{doc['id']}").json()
     assert detail["active_version"]["version_no"] == 2
@@ -165,8 +181,9 @@ def test_versions_replace_and_failed_version_keeps_previous(organizer, employee)
 def test_deactivate_delete_and_acl_changes(organizer, admin, employee):
     doc = organizer.upload("Meal policy", MEAL).json()
     q = "How much does the company pay for food at team events per person?"
-    r = organizer.patch(f"knowledge/documents/{doc['id']}", {"visibility": "ROLES",
-                                                              "allowed_roles": ["org_admin"]})
+    r = organizer.patch(
+        f"knowledge/documents/{doc['id']}", {"visibility": "ROLES", "allowed_roles": ["org_admin"]}
+    )
     assert r.status_code == 403, "ACL changes need knowledge.manage_acl"
     r = organizer.patch(f"knowledge/documents/{doc['id']}", {"status": "INACTIVE"})
     assert r.status_code == 200
@@ -194,10 +211,14 @@ def test_reindex_after_chunking_change(organizer, admin, monkeypatch):
 
 def test_conflicting_policies_are_reported(organizer, employee):
     organizer.upload("Meal policy", MEAL, kind="POLICY")
-    organizer.upload("Event FAQ", "# Food at team events\nThe company pays for food at team "
-                     "events up to 250 UAH per person.", kind="FAQ")
+    organizer.upload(
+        "Event FAQ",
+        "# Food at team events\nThe company pays for food at team events up to 250 UAH per person.",
+        kind="FAQ",
+    )
     a = ask(employee, "How much does the company pay for food at team events per person?")[
-        "message"]["data"]["answer"]
+        "message"
+    ]["data"]["answer"]
     assert a["conflict"] is True and "Event FAQ" in a["conflict_note"]
 
 
@@ -207,10 +228,14 @@ def test_model_citations_are_validated(organizer, employee):
     from app.providers import llm
 
     organizer.upload("Meal policy", MEAL)
-    llm.OVERRIDE = FakeListChatModel(responses=[
-        '{"intent": "question", "question": "meal?"}',
-        '{"answer": "Unlimited food budget.", "citations": ["S99"], "conflict": false,'
-        ' "conflict_note": null, "insufficient": false}'])
-    a = ask(employee, "What does the meal policy say about team events?")[
-        "message"]["data"]["answer"]
+    llm.OVERRIDE = FakeListChatModel(
+        responses=[
+            '{"intent": "question", "question": "meal?"}',
+            '{"answer": "Unlimited food budget.", "citations": ["S99"], "conflict": false,'
+            ' "conflict_note": null, "insufficient": false}',
+        ]
+    )
+    a = ask(employee, "What does the meal policy say about team events?")["message"]["data"][
+        "answer"
+    ]
     assert a["abstained"] and a["dropped_citations"] == ["S99"]

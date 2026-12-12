@@ -26,9 +26,40 @@ from app.security.access import Access
 
 RRF_K = 60
 _WORD = re.compile(r"[\wʼ']+", re.U)
-STOP = {"what", "which", "how", "the", "and", "for", "are", "is", "does", "can", "our",
-        "яка", "який", "яке", "які", "як", "що", "чи", "для", "про", "можна", "треба", "мені",
-        "компанії", "company", "потрібно", "where", "when", "коли", "де", "who", "хто"}
+STOP = {
+    "what",
+    "which",
+    "how",
+    "the",
+    "and",
+    "for",
+    "are",
+    "is",
+    "does",
+    "can",
+    "our",
+    "яка",
+    "який",
+    "яке",
+    "які",
+    "як",
+    "що",
+    "чи",
+    "для",
+    "про",
+    "можна",
+    "треба",
+    "мені",
+    "компанії",
+    "company",
+    "потрібно",
+    "where",
+    "when",
+    "коли",
+    "де",
+    "who",
+    "хто",
+}
 
 
 @dataclass
@@ -66,10 +97,14 @@ def visible_documents(stmt: Select, access: Access) -> Select:
             Document.organization_id == access.organization_id,
             or_(
                 Document.visibility == "ORGANIZATION",
-                and_(Document.visibility == "ROLES",
-                     Document.allowed_roles.op("&&")(literal(roles, ARRAY(String(40))))),
-                and_(Document.visibility == "DEPARTMENTS",
-                     Document.department_ids.op("&&")(literal(depts, ARRAY(Uuid)))),
+                and_(
+                    Document.visibility == "ROLES",
+                    Document.allowed_roles.op("&&")(literal(roles, ARRAY(String(40)))),
+                ),
+                and_(
+                    Document.visibility == "DEPARTMENTS",
+                    Document.department_ids.op("&&")(literal(depts, ARRAY(Uuid))),
+                ),
             ),
         )
     return stmt.where(cond)
@@ -82,26 +117,35 @@ def search(db: Session, access: Access, query: str, *, top_k: int | None = None)
     stems = query_stems(query)
     model, dim = embedding_model_id(), s.embedding_dimension
 
-    base = (select(Chunk, Document, DocumentVersion.version_no)
-            .join(Document, Document.id == Chunk.document_id)
-            .join(DocumentVersion, DocumentVersion.id == Chunk.version_id)
-            .where(Document.status == "ACTIVE",
-                   Chunk.version_id == Document.active_version_id,
-                   DocumentVersion.status == "READY",
-                   Chunk.organization_id == access.organization_id,
-                   Chunk.embedding_model == model, Chunk.embedding_dimension == dim))
+    base = (
+        select(Chunk, Document, DocumentVersion.version_no)
+        .join(Document, Document.id == Chunk.document_id)
+        .join(DocumentVersion, DocumentVersion.id == Chunk.version_id)
+        .where(
+            Document.status == "ACTIVE",
+            Chunk.version_id == Document.active_version_id,
+            DocumentVersion.status == "READY",
+            Chunk.organization_id == access.organization_id,
+            Chunk.embedding_model == model,
+            Chunk.embedding_dimension == dim,
+        )
+    )
     base = visible_documents(base, access)
 
     distance = Chunk.embedding.cosine_distance(qvec)
-    vec_rows = db.execute(base.add_columns(distance.label("d"))
-                          .order_by(distance).limit(s.retrieval_candidates)).all()
+    vec_rows = db.execute(
+        base.add_columns(distance.label("d")).order_by(distance).limit(s.retrieval_candidates)
+    ).all()
     fts_rows = []
     if stems:
         tsq = func.to_tsquery("simple", " | ".join(f"{w}:*" for w in stems))
         rank = func.ts_rank_cd(Chunk.tsv, tsq)
-        fts_rows = db.execute(base.add_columns(distance.label("d"), rank.label("r"))
-                              .where(Chunk.tsv.op("@@")(tsq))
-                              .order_by(rank.desc()).limit(s.retrieval_candidates)).all()
+        fts_rows = db.execute(
+            base.add_columns(distance.label("d"), rank.label("r"))
+            .where(Chunk.tsv.op("@@")(tsq))
+            .order_by(rank.desc())
+            .limit(s.retrieval_candidates)
+        ).all()
 
     fused: dict[uuid.UUID, dict] = {}
     for rank_no, row in enumerate(vec_rows):
@@ -122,10 +166,22 @@ def search(db: Session, access: Access, query: str, *, top_k: int | None = None)
         if coverage < needed and sim < s.min_vector_similarity:
             continue
         bonus = 0.002 if (doc.kind == "POLICY" and doc.approved) else 0.0
-        hits.append(Hit(chunk_id=chunk.id, document_id=doc.id, version_id=chunk.version_id,
-                        version_no=version_no, title=doc.title, kind=doc.kind,
-                        approved=doc.approved, section=chunk.section, ordinal=chunk.ordinal,
-                        text=chunk.text, similarity=round(sim, 4),
-                        lexical_coverage=round(coverage, 3), score=e["score"] + bonus))
+        hits.append(
+            Hit(
+                chunk_id=chunk.id,
+                document_id=doc.id,
+                version_id=chunk.version_id,
+                version_no=version_no,
+                title=doc.title,
+                kind=doc.kind,
+                approved=doc.approved,
+                section=chunk.section,
+                ordinal=chunk.ordinal,
+                text=chunk.text,
+                similarity=round(sim, 4),
+                lexical_coverage=round(coverage, 3),
+                score=e["score"] + bonus,
+            )
+        )
     hits.sort(key=lambda h: h.score, reverse=True)
     return hits[:top_k]

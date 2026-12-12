@@ -30,19 +30,24 @@ class Access:
             return uuid.UUID(v) if v else None
 
         return cls(
-            user_id=uuid.UUID(body["user_id"]), organization_id=uuid.UUID(body["organization_id"]),
-            timezone=body["timezone"], currency=body["currency"],
+            user_id=uuid.UUID(body["user_id"]),
+            organization_id=uuid.UUID(body["organization_id"]),
+            timezone=body["timezone"],
+            currency=body["currency"],
             department_id=u(body.get("department_id")),
             roles=tuple((r["role"], u(r.get("department_id"))) for r in body["roles"]),
             organization_permissions=frozenset(body["organization_permissions"]),
-            department_permissions={uuid.UUID(d["department_id"]): frozenset(d["permissions"])
-                                    for d in body["department_permissions"]},
+            department_permissions={
+                uuid.UUID(d["department_id"]): frozenset(d["permissions"])
+                for d in body["department_permissions"]
+            },
         )
 
     def has(self, perm: str) -> bool:
         """Org-wide, or in at least one department scope."""
         return perm in self.organization_permissions or any(
-            perm in ps for ps in self.department_permissions.values())
+            perm in ps for ps in self.department_permissions.values()
+        )
 
     def has_org_wide(self, perm: str) -> bool:
         return perm in self.organization_permissions
@@ -68,17 +73,22 @@ class Caller:
 
 def get_caller(request: Request) -> Caller:
     if request.headers.get("authorization"):
-        raise Unauthorized("The AI service acts only for signed-in people; API tokens are "
-                           "not accepted", code="tokens_not_accepted")
+        raise Unauthorized(
+            "The AI service acts only for signed-in people; API tokens are not accepted",
+            code="tokens_not_accepted",
+        )
     token = request.cookies.get(get_settings().session_cookie_name)
     if not token:
         raise Unauthorized("Not signed in")
     org = request.headers.get("x-organization-id")
     if not org:
         raise ApiError("X-Organization-Id header is required", code="organization_required")
-    client = PlatformClient(session_token=token, organization_id=org,
-                            csrf_token=request.headers.get("x-csrf-token"),
-                            request_id=getattr(request.state, "correlation_id", None))
+    client = PlatformClient(
+        session_token=token,
+        organization_id=org,
+        csrf_token=request.headers.get("x-csrf-token"),
+        request_id=getattr(request.state, "correlation_id", None),
+    )
     try:
         if request.method in SAFE_METHODS:
             body = client.get("/organizations/current/my-access")
@@ -87,12 +97,12 @@ def get_caller(request: Request) -> Caller:
     except PlatformError as exc:
         if exc.status in (400, 401, 403, 404):
             raise ApiError(exc.message, code=exc.code, status=exc.status) from None
-        raise ApiError("Platform API unavailable", code="platform_unavailable",
-                       status=503) from None
+        raise ApiError(
+            "Platform API unavailable", code="platform_unavailable", status=503
+        ) from None
     if body.get("is_token"):
         raise Forbidden("API tokens are not accepted", code="tokens_not_accepted")
-    return Caller(access=Access.from_platform(body), platform=client,
-                  request_id=client.request_id)
+    return Caller(access=Access.from_platform(body), platform=client, request_id=client.request_id)
 
 
 def require(caller: Caller, perm: str) -> None:

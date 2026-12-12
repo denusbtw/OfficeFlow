@@ -13,11 +13,17 @@ def test_creator_becomes_admin(admin):
 
 def test_org_validation(app):
     api = signup_login(app)
-    r = api.post("organizations", {"name": "X", "slug": "x-org", "timezone": "Mars/Base",
-                                   "currency": "UAH"}, org=None)
+    r = api.post(
+        "organizations",
+        {"name": "X", "slug": "x-org", "timezone": "Mars/Base", "currency": "UAH"},
+        org=None,
+    )
     assert r.status_code == 422
-    r = api.post("organizations", {"name": "X", "slug": "x-org", "timezone": "UTC",
-                                   "currency": "UAH", "status": "SUSPENDED"}, org=None)
+    r = api.post(
+        "organizations",
+        {"name": "X", "slug": "x-org", "timezone": "UTC", "currency": "UAH", "status": "SUSPENDED"},
+        org=None,
+    )
     assert r.status_code == 422, "unknown fields must be rejected (mass assignment)"
 
 
@@ -64,23 +70,27 @@ def test_employee_cannot_invite_or_assign(admin):
     emp = add_member(admin)
     r = emp.post("organizations/current/invitations", {"email": "x@example.com"})
     assert r.status_code == 403 and r.json()["error"]["code"] == "permission_denied"
-    r = emp.put(f"organizations/current/members/{emp.org}/roles",
-                {"assignments": [{"role": "org_admin"}]})
+    r = emp.put(
+        f"organizations/current/members/{emp.org}/roles", {"assignments": [{"role": "org_admin"}]}
+    )
     assert r.status_code == 403
 
 
 def test_department_manager_requires_scope(admin):
     emp = add_member(admin)
     mid = _membership_id(admin, emp)
-    r = admin.put(f"organizations/current/members/{mid}/roles",
-                  {"assignments": [{"role": "department_manager"}]})
+    r = admin.put(
+        f"organizations/current/members/{mid}/roles",
+        {"assignments": [{"role": "department_manager"}]},
+    )
     assert r.status_code == 422 and r.json()["error"]["code"] == "role_requires_scope"
 
 
 def test_cannot_remove_last_admin(admin):
     mid = _membership_id(admin, admin)
-    r = admin.put(f"organizations/current/members/{mid}/roles",
-                  {"assignments": [{"role": "employee"}]})
+    r = admin.put(
+        f"organizations/current/members/{mid}/roles", {"assignments": [{"role": "employee"}]}
+    )
     assert r.status_code == 409 and r.json()["error"]["code"] == "last_admin"
     r = admin.patch(f"organizations/current/members/{mid}", {"status": "DEACTIVATED"})
     assert r.status_code == 409
@@ -89,8 +99,10 @@ def test_cannot_remove_last_admin(admin):
 def test_deactivated_member_loses_access(admin):
     emp = add_member(admin)
     mid = _membership_id(admin, emp)
-    assert admin.patch(f"organizations/current/members/{mid}",
-                       {"status": "DEACTIVATED"}).status_code == 200
+    assert (
+        admin.patch(f"organizations/current/members/{mid}", {"status": "DEACTIVATED"}).status_code
+        == 200
+    )
     assert emp.get("organizations/current").status_code == 404
 
 
@@ -121,8 +133,9 @@ def test_my_access(admin):
     assert "knowledge.manage_acl" in body["organization_permissions"]
     assert body["is_token"] is False and body["membership_kind"] == "MEMBER"
     dept = create_department(admin, "R&D")
-    mgr = add_member(admin, roles=[{"role": "department_manager", "department_id": dept}],
-                     department_id=dept)
+    mgr = add_member(
+        admin, roles=[{"role": "department_manager", "department_id": dept}], department_id=dept
+    )
     body = mgr.get("organizations/current/my-access").json()
     assert body["department_id"] == dept
     assert body["organization_permissions"] == []

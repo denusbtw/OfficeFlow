@@ -12,8 +12,9 @@ def test_csrf_enforced_by_platform_on_unsafe_methods(organizer):
 
 
 def test_wrong_organization_is_not_found(organizer):
-    r = organizer.get("ai/conversations", headers={"X-Organization-Id":
-                                                   "00000000-0000-0000-0000-000000000000"})
+    r = organizer.get(
+        "ai/conversations", headers={"X-Organization-Id": "00000000-0000-0000-0000-000000000000"}
+    )
     assert r.status_code == 404
 
 
@@ -47,5 +48,8 @@ def test_platform_paths_are_allowlisted():
 
 def test_status_reports_test_implementation(organizer):
     body = organizer.get("ai/status").json()
-    assert body["model"] == {"provider": "fake", "model": "deterministic-test",
-                             "test_implementation": True}
+    assert body["model"] == {
+        "provider": "fake",
+        "model": "deterministic-test",
+        "test_implementation": True,
+    }

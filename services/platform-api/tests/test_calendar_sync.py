@@ -26,27 +26,48 @@ def _setup(admin, name="Room A"):
     conn = admin.post("calendar-connections", {"name": "Mock", "provider": "MOCK"})
     assert conn.status_code == 201, conn.text
     rid = admin.post("resources", {"resource_type": "ROOM", "name": name}).json()["id"]
-    r = admin.put(f"resources/{rid}/calendar", {"mode": "EXTERNAL",
-                                                "connection_id": conn.json()["id"],
-                                                "external_calendar_id": CAL})
+    r = admin.put(
+        f"resources/{rid}/calendar",
+        {"mode": "EXTERNAL", "connection_id": conn.json()["id"], "external_calendar_id": CAL},
+    )
     assert r.status_code == 200 and r.json()["calendar_mode"] == "EXTERNAL", r.text
     return conn.json()["id"], rid
 
 
 def _book(api, rid, start, end, **extra):
-    return api.post("bookings", {"resource_id": rid, "starts_at": iso(start),
-                                 "ends_at": iso(end), "purpose": "Standup", **extra})
+    return api.post(
+        "bookings",
+        {
+            "resource_id": rid,
+            "starts_at": iso(start),
+            "ends_at": iso(end),
+            "purpose": "Standup",
+            **extra,
+        },
+    )
 
 
 def _mock_events(admin, cid):
-    return {e["event_id"]: e for e in admin.get(f"calendar-connections/{cid}/mock/events",
-                                                params={"calendar_id": CAL}).json()}
+    return {
+        e["event_id"]: e
+        for e in admin.get(
+            f"calendar-connections/{cid}/mock/events", params={"calendar_id": CAL}
+        ).json()
+    }
 
 
 def _put_external(admin, cid, event_id, start, end, **kw):
-    r = admin.put(f"calendar-connections/{cid}/mock/events",
-                  {"calendar_id": CAL, "event_id": event_id, "starts_at": iso(start),
-                   "ends_at": iso(end), "summary": "Board meeting", **kw})
+    r = admin.put(
+        f"calendar-connections/{cid}/mock/events",
+        {
+            "calendar_id": CAL,
+            "event_id": event_id,
+            "starts_at": iso(start),
+            "ends_at": iso(end),
+            "summary": "Board meeting",
+            **kw,
+        },
+    )
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -108,8 +129,10 @@ def test_calendar_declines_overlap_and_slot_is_released(admin):
 
 def test_provider_outage_ends_in_sync_error_then_retry(admin):
     cid, rid = _setup(admin)
-    admin.post(f"calendar-connections/{cid}/mock/outage",
-               {"calendar_id": CAL, "until": iso(datetime.now(UTC) + timedelta(days=30))})
+    admin.post(
+        f"calendar-connections/{cid}/mock/outage",
+        {"calendar_id": CAL, "until": iso(datetime.now(UTC) + timedelta(days=30))},
+    )
     b = _book(admin, rid, future(10), future(11)).json()
     stats = drain()
     assert stats["retried"] == 1
@@ -150,8 +173,9 @@ def test_cancel_and_reschedule_propagate_and_duplicates_are_harmless(admin):
     cid, rid = _setup(admin)
     b = _book(admin, rid, future(10), future(11)).json()
     drain()
-    r = admin.post(f"bookings/{b['id']}/reschedule",
-                   {"starts_at": iso(future(14)), "ends_at": iso(future(15))})
+    r = admin.post(
+        f"bookings/{b['id']}/reschedule", {"starts_at": iso(future(14)), "ends_at": iso(future(15))}
+    )
     assert r.status_code == 200 and r.json()["status"] == "PENDING_EXTERNAL"
     drain()
     eid = "of" + b["id"].replace("-", "")
@@ -163,11 +187,18 @@ def test_cancel_and_reschedule_propagate_and_duplicates_are_harmless(admin):
     from app.core import outbox
 
     with _sf()() as db:
-        org = db.execute(__import__("sqlalchemy").text(
-            "select organization_id from booking.bookings where id = :i"), {"i": b["id"]}
+        org = db.execute(
+            __import__("sqlalchemy").text(
+                "select organization_id from booking.bookings where id = :i"
+            ),
+            {"i": b["id"]},
         ).scalar()
-        outbox.emit(db, organization_id=org, event_type="booking.calendar_sync",
-                    payload={"booking_id": b["id"]})
+        outbox.emit(
+            db,
+            organization_id=org,
+            event_type="booking.calendar_sync",
+            payload={"booking_id": b["id"]},
+        )
         db.commit()
     drain()
     ev = _mock_events(admin, cid)[eid]
@@ -178,8 +209,14 @@ def test_cancel_and_reschedule_propagate_and_duplicates_are_harmless(admin):
 
 def test_event_cancellation_removes_external_event(admin):
     cid, rid = _setup(admin)
-    party = admin.post("events", {"title": "Party", "template_id": template_id(admin, "training"),
-                                  "starts_at": iso(future(48))}).json()
+    party = admin.post(
+        "events",
+        {
+            "title": "Party",
+            "template_id": template_id(admin, "training"),
+            "starts_at": iso(future(48)),
+        },
+    ).json()
     b = _book(admin, rid, future(48), future(49), event_id=party["id"]).json()
     drain()
     assert admin.post(f"events/{party['id']}/cancel", {"reason": "postponed"}).status_code == 200
@@ -228,8 +265,11 @@ def test_external_move_onto_local_booking_is_a_conflict(admin):
     _pull(admin, rid)
     _put_external(admin, cid, "of" + a["id"].replace("-", ""), future(12), future(13))
     assert _pull(admin, rid) == {"conflict": 1}
-    assert admin.get(f"bookings/{a['id']}").json()["starts_at"].startswith(
-        future(10).strftime("%Y-%m-%dT%H"))  # local state kept, admin decides
+    assert (
+        admin.get(f"bookings/{a['id']}")
+        .json()["starts_at"]
+        .startswith(future(10).strftime("%Y-%m-%dT%H"))
+    )  # local state kept, admin decides
     issue = _issues(admin, "CONFLICT")[0]
     assert issue["booking_id"] == a["id"]
     r = admin.post(f"calendar-sync-issues/{issue['id']}/resolve")
@@ -243,8 +283,9 @@ def test_expired_sync_token_triggers_full_resync(admin):
     drain()
     _pull(admin, rid)
     # While the token is stale, the event is deleted directly in the calendar.
-    _put_external(admin, cid, "of" + a["id"].replace("-", ""), future(10), future(11),
-                  cancelled=True)
+    _put_external(
+        admin, cid, "of" + a["id"].replace("-", ""), future(10), future(11), cancelled=True
+    )
     _put_external(admin, cid, "lunch1", future(20), future(21))
     admin.post(f"calendar-connections/{cid}/mock/expire-sync-tokens", {"calendar_id": CAL})
     stats = _pull(admin, rid)
@@ -276,8 +317,10 @@ def test_permissions_and_mapping_rules(admin):
     assert admin.put(f"resources/{rid}/calendar", {"mode": "INTERNAL"}).status_code == 200
     room2 = admin.post("resources", {"resource_type": "ROOM", "name": "B"}).json()["id"]
     _book(admin, room2, future(10), future(11))
-    r = admin.put(f"resources/{room2}/calendar", {"mode": "EXTERNAL", "connection_id": cid,
-                                                  "external_calendar_id": "b@x"})
+    r = admin.put(
+        f"resources/{room2}/calendar",
+        {"mode": "EXTERNAL", "connection_id": cid, "external_calendar_id": "b@x"},
+    )
     assert r.status_code == 409 and r.json()["error"]["code"] == "resource_has_upcoming_bookings"
     assert admin.put(f"resources/{room2}/calendar", {"mode": "EXTERNAL"}).status_code == 422
 
@@ -286,8 +329,9 @@ def test_permissions_and_mapping_rules(admin):
 
 
 def test_ics_export(admin):
-    rid = admin.post("resources", {"resource_type": "ROOM", "name": "Room, A; 1",
-                                   "location": "Floor 2"}).json()["id"]
+    rid = admin.post(
+        "resources", {"resource_type": "ROOM", "name": "Room, A; 1", "location": "Floor 2"}
+    ).json()["id"]
     long = "Retro " + "x" * 120
     b = _book(admin, rid, future(10), future(11), purpose=long).json()
     r = admin.get(f"bookings/{b['id']}/ics")
@@ -299,8 +343,9 @@ def test_ics_export(admin):
     assert all(len(line.encode()) <= 75 for line in text.split("\r\n"))
     unfolded = text.replace("\r\n ", "")
     assert f"SUMMARY:{long}" in unfolded
-    feed = admin.get(f"resources/{rid}/ics", params={"from": iso(future(0)),
-                                                     "to": iso(future(100))})
+    feed = admin.get(
+        f"resources/{rid}/ics", params={"from": iso(future(0)), "to": iso(future(100))}
+    )
     assert feed.text.count("BEGIN:VEVENT") == 1
 
 
@@ -310,11 +355,16 @@ def test_ics_export(admin):
 @pytest.fixture
 def sa_key():
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                            serialization.NoEncryption()).decode()
-    return key, {"type": "service_account", "client_email": "of@proj.iam.gserviceaccount.com",
-                 "private_key": pem, "private_key_id": "k1",
-                 "token_uri": "https://oauth2.googleapis.com/token"}
+    pem = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    ).decode()
+    return key, {
+        "type": "service_account",
+        "client_email": "of@proj.iam.gserviceaccount.com",
+        "private_key": pem,
+        "private_key_id": "k1",
+        "token_uri": "https://oauth2.googleapis.com/token",
+    }
 
 
 def _b64d(s):
@@ -335,21 +385,25 @@ class FakeGoogle:
         if req.url.host == "oauth2.googleapis.com":
             form = dict(x.split("=", 1) for x in req.content.decode().split("&"))
             head, claims, sig = form["assertion"].split(".")
-            self.key.public_key().verify(_b64d(sig), f"{head}.{claims}".encode(),
-                                         padding.PKCS1v15(), hashes.SHA256())
+            self.key.public_key().verify(
+                _b64d(sig), f"{head}.{claims}".encode(), padding.PKCS1v15(), hashes.SHA256()
+            )
             assert json.loads(_b64d(claims))["aud"] == "https://oauth2.googleapis.com/token"
-            return httpx.Response(self.token_status, json={"access_token": "at",
-                                                           "expires_in": 3600})
+            return httpx.Response(
+                self.token_status, json={"access_token": "at", "expires_in": 3600}
+            )
         assert req.headers["authorization"] == "Bearer at"
         path = req.url.path.split("/events")
         if self.rate_limited:
-            return httpx.Response(403, json={"error": {"errors": [
-                {"reason": "rateLimitExceeded"}]}})
+            return httpx.Response(
+                403, json={"error": {"errors": [{"reason": "rateLimitExceeded"}]}}
+            )
         if req.method == "GET" and req.url.path.endswith("/events"):
             if self.gone and "syncToken" in req.url.params:
                 return httpx.Response(410, json={})
-            return httpx.Response(200, json={"items": list(self.events.values()),
-                                             "nextSyncToken": "tok2"})
+            return httpx.Response(
+                200, json={"items": list(self.events.values()), "nextSyncToken": "tok2"}
+            )
         if req.method == "POST":
             body = json.loads(req.content)
             if body["id"] in self.events:
@@ -371,21 +425,29 @@ def test_google_adapter_over_mock_transport(sa_key):
 
     key, creds = sa_key
     fake = FakeGoogle(key)
-    g = providers.GoogleCalendarProvider(providers.validate_google_credentials(creds),
-                                         transport=httpx.MockTransport(fake))
+    g = providers.GoogleCalendarProvider(
+        providers.validate_google_credentials(creds), transport=httpx.MockTransport(fake)
+    )
     s, e = future(10), future(11)
     ev = g.upsert(CAL, "ofabc12", s, e, "Standup")
     assert ev.id == "ofabc12" and ev.etag == '"1"'
     assert ("POST", "/calendar/v3/calendars/room-a@resource.example.com/events") in fake.calls
     # A retried create after a lost response updates instead of duplicating.
     fake.events.clear()
-    fake.events["ofabc12"] = {"id": "ofabc12", "start": {"dateTime": s.isoformat()},
-                              "end": {"dateTime": e.isoformat()}, "etag": '"1"'}
+    fake.events["ofabc12"] = {
+        "id": "ofabc12",
+        "start": {"dateTime": s.isoformat()},
+        "end": {"dateTime": e.isoformat()},
+        "etag": '"1"',
+    }
     fake.calls.clear()
     assert g.upsert(CAL, "ofabc12", s, e, "Standup").etag == '"2"'
     assert [m for m, _ in fake.calls] == ["GET", "POST", "PUT"]
-    fake.events["other"] = {"id": "other", "start": {"dateTime": s.isoformat()},
-                            "end": {"dateTime": e.isoformat()}}
+    fake.events["other"] = {
+        "id": "other",
+        "start": {"dateTime": s.isoformat()},
+        "end": {"dateTime": e.isoformat()},
+    }
     with pytest.raises(providers.SlotTaken):
         g.upsert(CAL, "ofdef34", s, e, "Clash")
     items, token = g.changes(CAL, None)
@@ -409,18 +471,21 @@ def test_google_adapter_over_mock_transport(sa_key):
 def test_google_credentials_validated_encrypted_and_never_returned(admin, sa_key):
     _, creds = sa_key
     bad = {**creds, "token_uri": "https://evil.example.com/token"}
-    r = admin.post("calendar-connections", {"name": "G", "provider": "GOOGLE",
-                                            "credentials": bad})
+    r = admin.post("calendar-connections", {"name": "G", "provider": "GOOGLE", "credentials": bad})
     assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_credentials"
-    r = admin.post("calendar-connections", {"name": "G", "provider": "GOOGLE",
-                                            "credentials": {"password": "hunter2"}})
+    r = admin.post(
+        "calendar-connections",
+        {"name": "G", "provider": "GOOGLE", "credentials": {"password": "hunter2"}},
+    )
     assert r.status_code == 422
-    r = admin.post("calendar-connections", {"name": "G", "provider": "GOOGLE",
-                                            "credentials": creds})
+    r = admin.post(
+        "calendar-connections", {"name": "G", "provider": "GOOGLE", "credentials": creds}
+    )
     assert r.status_code == 201, r.text
     assert r.json()["has_credentials"] is True and "credentials" not in r.json()
     assert "PRIVATE KEY" not in admin.get(f"calendar-connections/{r.json()['id']}").text
     with _sf()() as db:
-        stored = db.execute(__import__("sqlalchemy").text(
-            "select credentials from booking.calendar_connections")).scalar()
+        stored = db.execute(
+            __import__("sqlalchemy").text("select credentials from booking.calendar_connections")
+        ).scalar()
     assert stored.startswith("enc:v1:") and "PRIVATE" not in stored

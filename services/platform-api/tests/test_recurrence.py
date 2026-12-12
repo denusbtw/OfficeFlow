@@ -9,8 +9,13 @@ TZ = "Europe/Kyiv"
 
 def test_weekly_by_weekday_and_count():
     occ = expand(Rule("WEEKLY", by_weekday=(0, 2), count=5), datetime(2027, 1, 4, 9, 0), TZ)
-    assert [o.key for o in occ] == ["2027-01-04", "2027-01-06", "2027-01-11", "2027-01-13",
-                                   "2027-01-18"]
+    assert [o.key for o in occ] == [
+        "2027-01-04",
+        "2027-01-06",
+        "2027-01-11",
+        "2027-01-13",
+        "2027-01-18",
+    ]
     assert occ[0].start == datetime(2027, 1, 4, 7, 0, tzinfo=UTC)  # UTC+2 in winter
 
 

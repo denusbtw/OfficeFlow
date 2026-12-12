@@ -56,9 +56,11 @@ class EmailMessageRow(Base):
 
     id: Mapped[uuid.UUID] = uuid_pk()
     organization_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("core.organizations.id", ondelete="CASCADE"))
+        ForeignKey("core.organizations.id", ondelete="CASCADE")
+    )
     user_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("identity.users.id", ondelete="CASCADE"))
+        ForeignKey("identity.users.id", ondelete="CASCADE")
+    )
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     to_address: Mapped[str] = mapped_column(String(320), nullable=False)
     subject: Mapped[str] = mapped_column(String(300), nullable=False)
@@ -69,7 +71,8 @@ class EmailMessageRow(Base):
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_error: Mapped[str | None] = mapped_column(Text)
     source_delivery_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("integration.outbox_deliveries.id", ondelete="SET NULL"))
+        ForeignKey("integration.outbox_deliveries.id", ondelete="SET NULL")
+    )
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = created_at_col()
 
@@ -84,15 +87,34 @@ def _clean_header(v: str) -> str:
     return " ".join(v.replace("\r", " ").replace("\n", " ").split())[:250]
 
 
-def queue(db: Session, *, to: str, subject: str, body: str, kind: str, organization_id=None,
-          user_id=None, source_delivery_id=None, sensitive: bool = False) -> None:
+def queue(
+    db: Session,
+    *,
+    to: str,
+    subject: str,
+    body: str,
+    kind: str,
+    organization_id=None,
+    user_id=None,
+    source_delivery_id=None,
+    sensitive: bool = False,
+) -> None:
     mid = uuid.uuid4()
     stored = crypto.encrypt(body, f"email_messages:{mid}:body") if sensitive else body
     stmt = insert(EmailMessageRow).values(
-        id=mid, organization_id=organization_id, user_id=user_id, kind=kind, to_address=to,
-        subject=_clean_header(subject), body=stored, body_encrypted=sensitive,
-        status="PENDING", attempts=0, next_attempt_at=datetime.now(UTC),
-        source_delivery_id=source_delivery_id)
+        id=mid,
+        organization_id=organization_id,
+        user_id=user_id,
+        kind=kind,
+        to_address=to,
+        subject=_clean_header(subject),
+        body=stored,
+        body_encrypted=sensitive,
+        status="PENDING",
+        attempts=0,
+        next_attempt_at=datetime.now(UTC),
+        source_delivery_id=source_delivery_id,
+    )
     if source_delivery_id is not None:
         stmt = stmt.on_conflict_do_nothing(constraint="uq_email_messages_source")
     db.execute(stmt)
@@ -117,21 +139,36 @@ def _consume(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDeli
     messages = builder(db, event)
     if not messages:
         return
-    rows = db.execute(select(User.id, User.email).where(
-        User.id.in_({m.user_id for m in messages}), User.status == "ACTIVE",
-        User.email_notifications.is_(True), User.id == Membership.user_id,
-        Membership.organization_id == event.organization_id, Membership.status == "ACTIVE",
-        Membership.kind == "MEMBER")).all()
+    rows = db.execute(
+        select(User.id, User.email).where(
+            User.id.in_({m.user_id for m in messages}),
+            User.status == "ACTIVE",
+            User.email_notifications.is_(True),
+            User.id == Membership.user_id,
+            Membership.organization_id == event.organization_id,
+            Membership.status == "ACTIVE",
+            Membership.kind == "MEMBER",
+        )
+    ).all()
     address = dict(rows)
     base = get_settings().public_web_url.rstrip("/")
     for m in messages:
         if m.user_id in address:
-            body = (m.body + "\n\n" if m.body else "") + \
-                f"Open OfficeFlow: {base}/\n\nYou receive this because of your OfficeFlow " \
+            body = (
+                (m.body + "\n\n" if m.body else "")
+                + f"Open OfficeFlow: {base}/\n\nYou receive this because of your OfficeFlow "
                 "notification settings."
-            queue(db, to=address[m.user_id], subject=m.title, body=body, kind="NOTIFICATION",
-                  organization_id=event.organization_id, user_id=m.user_id,
-                  source_delivery_id=delivery.id)
+            )
+            queue(
+                db,
+                to=address[m.user_id],
+                subject=m.title,
+                body=body,
+                kind="NOTIFICATION",
+                organization_id=event.organization_id,
+                user_id=m.user_id,
+                source_delivery_id=delivery.id,
+            )
 
 
 def subscribe(event_type: str) -> None:
@@ -141,17 +178,34 @@ def subscribe(event_type: str) -> None:
 outbox.register_consumer(outbox.Consumer(CONSUMER, _consume, accepts=_accepts))
 
 
-def queue_invitation(db: Session, *, organization_id, organization_name: str, to: str,
-                     inviter_name: str, token: str, expires_at: datetime) -> bool:
+def queue_invitation(
+    db: Session,
+    *,
+    organization_id,
+    organization_name: str,
+    to: str,
+    inviter_name: str,
+    token: str,
+    expires_at: datetime,
+) -> bool:
     if not enabled():
         return False
     link = f"{get_settings().public_web_url.rstrip('/')}/invitations/accept?token={token}"
-    body = (f"{inviter_name} invited you to {organization_name} on OfficeFlow.\n\n"
-            f"Accept the invitation: {link}\n\n"
-            f"The link expires at {expires_at:%Y-%m-%d %H:%M} UTC. If you did not expect "
-            "this e-mail, ignore it.")
-    queue(db, to=to, subject=f"Invitation to {organization_name} on OfficeFlow", body=body,
-          kind="INVITATION", organization_id=organization_id, sensitive=True)
+    body = (
+        f"{inviter_name} invited you to {organization_name} on OfficeFlow.\n\n"
+        f"Accept the invitation: {link}\n\n"
+        f"The link expires at {expires_at:%Y-%m-%d %H:%M} UTC. If you did not expect "
+        "this e-mail, ignore it."
+    )
+    queue(
+        db,
+        to=to,
+        subject=f"Invitation to {organization_name} on OfficeFlow",
+        body=body,
+        kind="INVITATION",
+        organization_id=organization_id,
+        sensitive=True,
+    )
     return True
 
 
@@ -167,8 +221,9 @@ def _connect():
         return SMTP_FACTORY(s.smtp_host, s.smtp_port, s.smtp_timeout_seconds, s.smtp_security)
     ctx = ssl.create_default_context()
     if s.smtp_security == "ssl":
-        conn = smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, timeout=s.smtp_timeout_seconds,
-                                context=ctx)
+        conn = smtplib.SMTP_SSL(
+            s.smtp_host, s.smtp_port, timeout=s.smtp_timeout_seconds, context=ctx
+        )
     else:
         conn = smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=s.smtp_timeout_seconds)
         if s.smtp_security == "starttls":
@@ -204,8 +259,9 @@ def _classify(exc: Exception) -> str:
     return "retry"  # 4xx, disconnects, timeouts, DNS: transient
 
 
-def send_due(session_factory: sessionmaker, *, limit: int = 20,
-             now: datetime | None = None) -> dict[str, int]:
+def send_due(
+    session_factory: sessionmaker, *, limit: int = 20, now: datetime | None = None
+) -> dict[str, int]:
     stats = {"sent": 0, "retried": 0, "dead": 0}
     if not enabled():
         return stats
@@ -215,11 +271,16 @@ def send_due(session_factory: sessionmaker, *, limit: int = 20,
         for _ in range(limit):
             with session_factory() as db:
                 current = now or datetime.now(UTC)
-                m = db.scalar(select(EmailMessageRow).where(
-                    EmailMessageRow.status == "PENDING",
-                    EmailMessageRow.next_attempt_at <= current)
-                    .order_by(EmailMessageRow.next_attempt_at).limit(1)
-                    .with_for_update(skip_locked=True))
+                m = db.scalar(
+                    select(EmailMessageRow)
+                    .where(
+                        EmailMessageRow.status == "PENDING",
+                        EmailMessageRow.next_attempt_at <= current,
+                    )
+                    .order_by(EmailMessageRow.next_attempt_at)
+                    .limit(1)
+                    .with_for_update(skip_locked=True)
+                )
                 if m is None:
                     break
                 m.attempts += 1
@@ -227,8 +288,7 @@ def send_due(session_factory: sessionmaker, *, limit: int = 20,
                 try:
                     msg = _build(m)
                     if mode == "console":
-                        log.info("email (console mode) to=%s subject=%r", m.to_address,
-                                 m.subject)
+                        log.info("email (console mode) to=%s subject=%r", m.to_address, m.subject)
                     else:
                         if conn is None:
                             conn = _connect()
@@ -268,10 +328,15 @@ def send_due(session_factory: sessionmaker, *, limit: int = 20,
 
 def cleanup(db: Session, now: datetime) -> dict:
     s = get_settings()
-    ids = select(EmailMessageRow.id).where(
-        EmailMessageRow.status != "PENDING",
-        EmailMessageRow.created_at < now - timedelta(days=s.outbox_retention_days)
-    ).limit(s.job_batch_size)
-    n = db.execute(delete(EmailMessageRow).where(EmailMessageRow.id.in_(ids.scalar_subquery()))
-                   ).rowcount
+    ids = (
+        select(EmailMessageRow.id)
+        .where(
+            EmailMessageRow.status != "PENDING",
+            EmailMessageRow.created_at < now - timedelta(days=s.outbox_retention_days),
+        )
+        .limit(s.job_batch_size)
+    )
+    n = db.execute(
+        delete(EmailMessageRow).where(EmailMessageRow.id.in_(ids.scalar_subquery()))
+    ).rowcount
     return {"email_messages": n}

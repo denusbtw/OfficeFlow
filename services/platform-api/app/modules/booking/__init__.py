@@ -26,8 +26,9 @@ SPEC = ModuleSpec(
     version="0.2.0",
     description="Workplace booking: rooms and equipment with collision-safe reservations",
     router_factory=_router,
-    permissions=frozenset({Perm.BOOKINGS_CREATE, Perm.BOOKINGS_MANAGE_RESOURCES,
-                           Perm.CALENDARS_MANAGE}),
+    permissions=frozenset(
+        {Perm.BOOKINGS_CREATE, Perm.BOOKINGS_MANAGE_RESOURCES, Perm.CALENDARS_MANAGE}
+    ),
     settings_model=BookingSettings,
     on_register=_subscribe,
 )

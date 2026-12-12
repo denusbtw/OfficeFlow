@@ -46,8 +46,12 @@ def create_app() -> FastAPI:
     install_backlog_metrics(get_engine)
     _register_builtin_modules()
     webhooks.register()  # after modules: subscribes to their business events
-    app = FastAPI(title="OfficeFlow Platform API", version="0.1.0",
-                  openapi_url=f"{API_PREFIX}/openapi.json", docs_url=f"{API_PREFIX}/docs")
+    app = FastAPI(
+        title="OfficeFlow Platform API",
+        version="0.1.0",
+        openapi_url=f"{API_PREFIX}/openapi.json",
+        docs_url=f"{API_PREFIX}/docs",
+    )
     # Order: the last added middleware runs first; correlation id must exist
     # before the body-size check emits an error.
     # Metrics innermost: it must see the matched route, which BaseHTTPMiddleware hides.

@@ -11,8 +11,14 @@ class ApiError(Exception):
     status = 400
     code = "bad_request"
 
-    def __init__(self, message: str, *, code: str | None = None, details: Any = None,
-                 status: int | None = None):
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        details: Any = None,
+        status: int | None = None,
+    ):
         super().__init__(message)
         self.message = message
         self.code = code or self.code
@@ -46,19 +52,28 @@ class Upstream(ApiError):
 
 
 def _body(request: Request, code: str, message: str, details: Any = None) -> dict:
-    return {"error": {"code": code, "message": message, "details": details,
-                      "correlation_id": getattr(request.state, "correlation_id", None)}}
+    return {
+        "error": {
+            "code": code,
+            "message": message,
+            "details": details,
+            "correlation_id": getattr(request.state, "correlation_id", None),
+        }
+    }
 
 
 def install(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     async def _api(request: Request, exc: ApiError):
-        return JSONResponse(_body(request, exc.code, exc.message, exc.details),
-                            status_code=exc.status)
+        return JSONResponse(
+            _body(request, exc.code, exc.message, exc.details), status_code=exc.status
+        )
 
     @app.exception_handler(RequestValidationError)
     async def _validation(request: Request, exc: RequestValidationError):
-        details = [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]}
-                   for e in exc.errors()]
-        return JSONResponse(_body(request, "validation_error", "Invalid request", details),
-                            status_code=422)
+        details = [
+            {"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]} for e in exc.errors()
+        ]
+        return JSONResponse(
+            _body(request, "validation_error", "Invalid request", details), status_code=422
+        )

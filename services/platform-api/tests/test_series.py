@@ -19,10 +19,15 @@ def _sf():
 
 
 def _series(api, key="training", **rec):
-    body = {"title": "Standup", "template_id": template_id(api, key), "start_local": START,
-            "timezone": "Europe/Kyiv", "duration_minutes": 30,
-            "visibility": "ORGANIZATION",
-            "recurrence": {"freq": "WEEKLY", "by_weekday": [0, 2], "count": 6, **rec}}
+    body = {
+        "title": "Standup",
+        "template_id": template_id(api, key),
+        "start_local": START,
+        "timezone": "Europe/Kyiv",
+        "duration_minutes": 30,
+        "visibility": "ORGANIZATION",
+        "recurrence": {"freq": "WEEKLY", "by_weekday": [0, 2], "count": 6, **rec},
+    }
     r = api.post("event-series", body)
     assert r.status_code == 201, r.text
     return r.json()
@@ -36,15 +41,20 @@ def test_create_publish_and_invite(admin):
     emp = add_member(admin, name="Emp")
     s = _series(admin)
     occ = s["occurrences"]
-    assert [o["occurrence_key"] for o in occ] == ["2027-01-04", "2027-01-06", "2027-01-11",
-                                                  "2027-01-13", "2027-01-18", "2027-01-20"]
+    assert [o["occurrence_key"] for o in occ] == [
+        "2027-01-04",
+        "2027-01-06",
+        "2027-01-11",
+        "2027-01-13",
+        "2027-01-18",
+        "2027-01-20",
+    ]
     assert occ[0]["starts_at"].startswith("2027-01-04T07:00")
     assert {o["status"] for o in occ} == {"DRAFT"}
     r = admin.post(f"event-series/{s['id']}/invitations", {"user_ids": [emp.user_id]})
     assert r.status_code == 200 and r.json()["invited"] == 6
     r = admin.post(f"event-series/{s['id']}/publish")
-    assert r.status_code == 200 and {o["status"] for o in r.json()["occurrences"]} == {
-        "SCHEDULED"}
+    assert r.status_code == 200 and {o["status"] for o in r.json()["occurrences"]} == {"SCHEDULED"}
     drain()
     titles = [n["title"] for n in emp.get("notifications").json()["items"]]
     assert titles.count("Event published: Standup") == 6
@@ -61,12 +71,14 @@ def test_series_edit_skips_exceptions_and_running_occurrences(admin):
     assert r.status_code == 200 and r.json()["is_exception"] is True
     # occurrence 2 is running: never touched by series edits
     with _sf()() as db:
-        db.execute(update(Event).where(Event.id == uuid.UUID(occ[2]["id"]))
-                   .values(status="ACTIVE"))
+        db.execute(update(Event).where(Event.id == uuid.UUID(occ[2]["id"])).values(status="ACTIVE"))
         db.commit()
     path = f"event-series/{s['id']}"
-    r = admin.patch(path, {"title": "Daily sync", "start_time": "10:30"},
-                    headers={"If-Match": _etag(admin, path)})
+    r = admin.patch(
+        path,
+        {"title": "Daily sync", "start_time": "10:30"},
+        headers={"If-Match": _etag(admin, path)},
+    )
     assert r.status_code == 200, r.text
     by_id = {e["id"]: admin.get(f"events/{e['id']}").json() for e in occ}
     assert by_id[occ[0]["id"]]["title"] == "Daily sync"
@@ -85,8 +97,9 @@ def test_shorten_cancel_single_and_end(admin):
     path = f"event-series/{s['id']}"
     r = admin.patch(path, {"count": 4}, headers={"If-Match": _etag(admin, path)})
     assert r.status_code == 200
-    status = {o["occurrence_key"]: (o["status"], o["is_exception"])
-              for o in r.json()["occurrences"]}
+    status = {
+        o["occurrence_key"]: (o["status"], o["is_exception"]) for o in r.json()["occurrences"]
+    }
     assert status["2027-01-04"] == ("CANCELLED", True)
     assert status["2027-01-18"][0] == "CANCELLED" and status["2027-01-20"][0] == "CANCELLED"
     assert status["2027-01-13"][0] == "DRAFT"
@@ -119,8 +132,12 @@ def test_series_is_private_to_its_managers(admin):
 
 
 def test_rejects_past_start_and_bad_rule(admin):
-    body = {"title": "x", "template_id": template_id(admin, "training"),
-            "start_local": "2020-01-01T09:00:00", "recurrence": {"freq": "DAILY", "count": 2}}
+    body = {
+        "title": "x",
+        "template_id": template_id(admin, "training"),
+        "start_local": "2020-01-01T09:00:00",
+        "recurrence": {"freq": "DAILY", "count": 2},
+    }
     assert admin.post("event-series", body).status_code == 422
     body["start_local"] = START
     body["recurrence"] = {"freq": "DAILY", "count": 2, "until": "2027-02-01T00:00:00Z"}
@@ -137,12 +154,18 @@ def test_rejects_past_start_and_bad_rule(admin):
 
 def _soon_event(admin, invitees=()):
     start = datetime.now(UTC) + timedelta(minutes=10)
-    ev = admin.post("events", {"title": "Workshop", "template_id": template_id(admin, "training"),
-                               "starts_at": iso(start), "ends_at": iso(start + timedelta(hours=1)),
-                               "visibility": "INVITE_ONLY"}).json()
+    ev = admin.post(
+        "events",
+        {
+            "title": "Workshop",
+            "template_id": template_id(admin, "training"),
+            "starts_at": iso(start),
+            "ends_at": iso(start + timedelta(hours=1)),
+            "visibility": "INVITE_ONLY",
+        },
+    ).json()
     if invitees:
-        admin.post(f"events/{ev['id']}/invitations",
-                   {"user_ids": [u.user_id for u in invitees]})
+        admin.post(f"events/{ev['id']}/invitations", {"user_ids": [u.user_id for u in invitees]})
     assert admin.post(f"events/{ev['id']}/publish").status_code == 200
     return ev["id"]
 
@@ -160,12 +183,14 @@ def test_check_in_and_attendance_report(admin):
     assert outsider.post(f"events/{eid}/check-in").status_code == 404  # invisible
     assert a.get(f"events/{eid}/attendance").status_code == 403  # organizer only
     # organizer records attendance only once the event runs
-    r = admin.put(f"events/{eid}/attendance", {"entries": [{"user_id": c.user_id,
-                                                             "status": "EXCUSED"}]})
+    r = admin.put(
+        f"events/{eid}/attendance", {"entries": [{"user_id": c.user_id, "status": "EXCUSED"}]}
+    )
     assert r.status_code == 409
     assert admin.post(f"events/{eid}/start").status_code == 200
-    r = admin.put(f"events/{eid}/attendance", {"entries": [{"user_id": c.user_id,
-                                                             "status": "EXCUSED"}]})
+    r = admin.put(
+        f"events/{eid}/attendance", {"entries": [{"user_id": c.user_id, "status": "EXCUSED"}]}
+    )
     assert r.status_code == 200
     assert admin.post(f"events/{eid}/complete").status_code == 200
     rep = admin.get(f"events/{eid}/attendance").json()
@@ -176,8 +201,10 @@ def test_check_in_and_attendance_report(admin):
 
 def test_check_in_window(admin):
     start = datetime.now(UTC) + timedelta(hours=3)
-    ev = admin.post("events", {"title": "Later", "template_id": template_id(admin, "training"),
-                               "starts_at": iso(start)}).json()
+    ev = admin.post(
+        "events",
+        {"title": "Later", "template_id": template_id(admin, "training"), "starts_at": iso(start)},
+    ).json()
     admin.post(f"events/{ev['id']}/publish")
     r = admin.post(f"events/{ev['id']}/check-in")
     assert r.status_code == 409 and r.json()["error"]["code"] == "check_in_closed"
@@ -189,12 +216,22 @@ def test_check_in_window(admin):
 def test_agenda_sessions(admin):
     emp = add_member(admin)
     start = datetime.now(UTC).replace(microsecond=0) + timedelta(days=3)
-    ev = admin.post("events", {"title": "Conference", "template_id": template_id(admin, "training"),
-                               "starts_at": iso(start),
-                               "ends_at": iso(start + timedelta(hours=6))}).json()
+    ev = admin.post(
+        "events",
+        {
+            "title": "Conference",
+            "template_id": template_id(admin, "training"),
+            "starts_at": iso(start),
+            "ends_at": iso(start + timedelta(hours=6)),
+        },
+    ).json()
     eid = ev["id"]
-    body = {"title": "Keynote", "speaker": "CEO", "starts_at": iso(start),
-            "ends_at": iso(start + timedelta(hours=1))}
+    body = {
+        "title": "Keynote",
+        "speaker": "CEO",
+        "starts_at": iso(start),
+        "ends_at": iso(start + timedelta(hours=1)),
+    }
     r = admin.post(f"events/{eid}/sessions", body)
     assert r.status_code == 201, r.text
     sid = r.json()["id"]

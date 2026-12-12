@@ -75,30 +75,50 @@ def _settings(db, ctx) -> FinanceSettings:
 
 
 def _audit(db, ctx, action, entity_type, entity_id, data=None):
-    audit.record(db, action=action, entity_type=entity_type, entity_id=entity_id,
-                 organization_id=ctx.org_id, actor_user_id=ctx.user_id,
-                 correlation_id=ctx.correlation_id, data=data)
+    audit.record(
+        db,
+        action=action,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        organization_id=ctx.org_id,
+        actor_user_id=ctx.user_id,
+        correlation_id=ctx.correlation_id,
+        data=data,
+    )
 
 
 def _emit(db, ctx, event_type, payload):
-    outbox.emit(db, organization_id=ctx.org_id, event_type=event_type, payload=payload,
-                correlation_id=ctx.correlation_id)
+    outbox.emit(
+        db,
+        organization_id=ctx.org_id,
+        event_type=event_type,
+        payload=payload,
+        correlation_id=ctx.correlation_id,
+    )
 
 
 # ------------------------------------------------------------------ configuration
 
 
 def _category(db, ctx, category_id, *, allow_archived=False) -> Category:
-    c = db.scalar(select(Category).where(Category.organization_id == ctx.org_id,
-                                         Category.id == category_id))
+    c = db.scalar(
+        select(Category).where(Category.organization_id == ctx.org_id, Category.id == category_id)
+    )
     if c is None or (c.archived and not allow_archived):
         raise UnprocessableEntity("Unknown category", code="unknown_category")
     return c
 
 
 def _department(db, ctx, department_id) -> None:
-    if department_id is not None and db.scalar(select(Department.id).where(
-            Department.organization_id == ctx.org_id, Department.id == department_id)) is None:
+    if (
+        department_id is not None
+        and db.scalar(
+            select(Department.id).where(
+                Department.organization_id == ctx.org_id, Department.id == department_id
+            )
+        )
+        is None
+    ):
         raise UnprocessableEntity("Unknown department", code="unknown_department")
 
 
@@ -139,13 +159,19 @@ def update_category(db, ctx, category_id, body: CategoryUpdate) -> Category:
 
 
 def policy_steps(db, policy_id) -> list[ApprovalPolicyStep]:
-    return db.scalars(select(ApprovalPolicyStep).where(ApprovalPolicyStep.policy_id == policy_id)
-                      .order_by(ApprovalPolicyStep.position)).all()
+    return db.scalars(
+        select(ApprovalPolicyStep)
+        .where(ApprovalPolicyStep.policy_id == policy_id)
+        .order_by(ApprovalPolicyStep.position)
+    ).all()
 
 
 def list_policies(db, ctx):
-    return db.scalars(select(ApprovalPolicy).where(ApprovalPolicy.organization_id == ctx.org_id)
-                      .order_by(ApprovalPolicy.priority.desc())).all()
+    return db.scalars(
+        select(ApprovalPolicy)
+        .where(ApprovalPolicy.organization_id == ctx.org_id)
+        .order_by(ApprovalPolicy.priority.desc())
+    ).all()
 
 
 def create_policy(db, ctx, body: PolicyCreate) -> ApprovalPolicy:
@@ -155,10 +181,12 @@ def create_policy(db, ctx, body: PolicyCreate) -> ApprovalPolicy:
     _department(db, ctx, body.department_id)
     for s in body.steps:
         if Perm.FINANCE_APPROVE not in ROLE_PERMISSIONS[s.role]:
-            raise UnprocessableEntity(f"Role {s.role} cannot approve finance requests",
-                                      code="role_cannot_approve")
-    p = ApprovalPolicy(organization_id=ctx.org_id,
-                       **body.model_dump(exclude={"steps"}, mode="json"))
+            raise UnprocessableEntity(
+                f"Role {s.role} cannot approve finance requests", code="role_cannot_approve"
+            )
+    p = ApprovalPolicy(
+        organization_id=ctx.org_id, **body.model_dump(exclude={"steps"}, mode="json")
+    )
     db.add(p)
     try:
         db.flush()
@@ -168,8 +196,7 @@ def create_policy(db, ctx, body: PolicyCreate) -> ApprovalPolicy:
     for i, s in enumerate(body.steps, start=1):
         db.add(ApprovalPolicyStep(policy_id=p.id, position=i, role=s.role, scope=s.scope))
     db.flush()
-    _audit(db, ctx, "finance.policy_created", "finance_policy", p.id,
-           body.model_dump(mode="json"))
+    _audit(db, ctx, "finance.policy_created", "finance_policy", p.id, body.model_dump(mode="json"))
     return p
 
 
@@ -177,8 +204,11 @@ def update_policy(db, ctx, policy_id, body: PolicyUpdate) -> ApprovalPolicy:
     """Only name and active flag are mutable; thresholds and steps are replaced by
     creating a new policy, which keeps the decision history interpretable."""
     ctx.require(Perm.FINANCE_MANAGE_POLICIES)
-    p = db.scalar(select(ApprovalPolicy).where(ApprovalPolicy.organization_id == ctx.org_id,
-                                               ApprovalPolicy.id == policy_id))
+    p = db.scalar(
+        select(ApprovalPolicy).where(
+            ApprovalPolicy.organization_id == ctx.org_id, ApprovalPolicy.id == policy_id
+        )
+    )
     if p is None:
         raise NotFound("Policy not found")
     for k, v in body.model_dump(exclude_unset=True).items():
@@ -187,8 +217,14 @@ def update_policy(db, ctx, policy_id, body: PolicyUpdate) -> ApprovalPolicy:
         setattr(p, k, v)
     p.version += 1
     db.flush()
-    _audit(db, ctx, "finance.policy_updated", "finance_policy", p.id,
-           body.model_dump(exclude_unset=True))
+    _audit(
+        db,
+        ctx,
+        "finance.policy_updated",
+        "finance_policy",
+        p.id,
+        body.model_dump(exclude_unset=True),
+    )
     return p
 
 
@@ -203,10 +239,10 @@ def create_budget(db, ctx, body: BudgetCreate) -> Budget:
         db.flush()
     except IntegrityError:
         db.rollback()
-        raise Conflict("A budget with this scope and start already exists",
-                       code="budget_exists") from None
-    _audit(db, ctx, "finance.budget_created", "finance_budget", b.id,
-           body.model_dump(mode="json"))
+        raise Conflict(
+            "A budget with this scope and start already exists", code="budget_exists"
+        ) from None
+    _audit(db, ctx, "finance.budget_created", "finance_budget", b.id, body.model_dump(mode="json"))
     return b
 
 
@@ -225,13 +261,22 @@ def authorities(db, ctx: TenantContext, now: datetime | None = None) -> list[Aut
     own = [Authority(r.value, d, None) for r, d in ctx.assignments]
     rows = db.execute(
         select(Delegation.delegator_user_id, RoleAssignment.role, RoleAssignment.department_id)
-        .join(Membership, and_(Membership.organization_id == Delegation.organization_id,
-                               Membership.user_id == Delegation.delegator_user_id))
+        .join(
+            Membership,
+            and_(
+                Membership.organization_id == Delegation.organization_id,
+                Membership.user_id == Delegation.delegator_user_id,
+            ),
+        )
         .join(RoleAssignment, RoleAssignment.membership_id == Membership.id)
-        .where(Delegation.organization_id == ctx.org_id,
-               Delegation.delegate_user_id == ctx.user_id, Delegation.revoked_at.is_(None),
-               Delegation.starts_at <= now, Delegation.ends_at > now,
-               Membership.status == "ACTIVE")
+        .where(
+            Delegation.organization_id == ctx.org_id,
+            Delegation.delegate_user_id == ctx.user_id,
+            Delegation.revoked_at.is_(None),
+            Delegation.starts_at <= now,
+            Delegation.ends_at > now,
+            Membership.status == "ACTIVE",
+        )
     ).all()
     return own + [Authority(r, d, u) for u, r, d in rows]
 
@@ -246,93 +291,141 @@ def _covers(a: Authority, step: ApprovalStep, req: ExpenseRequest) -> bool:
 
 def _round_deciders(db, req: ExpenseRequest) -> set[uuid.UUID]:
     out: set[uuid.UUID] = set()
-    for by, of in db.execute(select(ApprovalStep.decided_by_user_id,
-                                    ApprovalStep.on_behalf_of_user_id)
-                             .where(ApprovalStep.request_id == req.id,
-                                    ApprovalStep.round == req.approval_round,
-                                    ApprovalStep.status == "APPROVED")):
+    for by, of in db.execute(
+        select(ApprovalStep.decided_by_user_id, ApprovalStep.on_behalf_of_user_id).where(
+            ApprovalStep.request_id == req.id,
+            ApprovalStep.round == req.approval_round,
+            ApprovalStep.status == "APPROVED",
+        )
+    ):
         out |= {x for x in (by, of) if x}
     return out
 
 
-def pick_authority(db, ctx, req: ExpenseRequest, step: ApprovalStep,
-                   settings: FinanceSettings) -> tuple[Authority | None, str | None]:
+def pick_authority(
+    db, ctx, req: ExpenseRequest, step: ApprovalStep, settings: FinanceSettings
+) -> tuple[Authority | None, str | None]:
     """Returns (authority, None) or (None, reason_code)."""
     candidates = [a for a in authorities(db, ctx) if _covers(a, step, req)]
     if not candidates:
         return None, "not_an_approver"
     if not settings.allow_self_approval:
-        candidates = [a for a in candidates
-                      if ctx.user_id != req.requester_user_id
-                      and a.on_behalf_of != req.requester_user_id]
+        candidates = [
+            a
+            for a in candidates
+            if ctx.user_id != req.requester_user_id and a.on_behalf_of != req.requester_user_id
+        ]
         if not candidates:
             return None, "self_approval_forbidden"
     if settings.distinct_approvers:
         used = _round_deciders(db, req)
-        candidates = [a for a in candidates
-                      if ctx.user_id not in used and a.on_behalf_of not in used]
+        candidates = [
+            a for a in candidates if ctx.user_id not in used and a.on_behalf_of not in used
+        ]
         if not candidates:
             return None, "approver_already_decided"
     candidates.sort(key=lambda a: a.on_behalf_of is not None)  # own authority first
     return candidates[0], None
 
 
-def eligible_users(db: Session, org_id: uuid.UUID, req: ExpenseRequest,
-                   step: ApprovalStep) -> set[uuid.UUID]:
+def eligible_users(
+    db: Session, org_id: uuid.UUID, req: ExpenseRequest, step: ApprovalStep
+) -> set[uuid.UUID]:
     """Users who could act on `step` right now (holders and their active delegates),
     excluding the requester. Used for notifications and for the submit sanity check."""
     scope_ok = RoleAssignment.department_id.is_(None)
     if step.scope == "REQUEST_DEPARTMENT" and req.department_id is not None:
         scope_ok = or_(scope_ok, RoleAssignment.department_id == req.department_id)
-    holders = set(db.scalars(
-        select(Membership.user_id).join(RoleAssignment,
-                                        RoleAssignment.membership_id == Membership.id)
-        .where(Membership.organization_id == org_id, Membership.status == "ACTIVE",
-               RoleAssignment.role == step.role, scope_ok)))
+    holders = set(
+        db.scalars(
+            select(Membership.user_id)
+            .join(RoleAssignment, RoleAssignment.membership_id == Membership.id)
+            .where(
+                Membership.organization_id == org_id,
+                Membership.status == "ACTIVE",
+                RoleAssignment.role == step.role,
+                scope_ok,
+            )
+        )
+    )
     now = datetime.now(UTC)
     delegates = set()
     if holders:
-        delegates = set(db.scalars(
-            select(Delegation.delegate_user_id)
-            .join(Membership, and_(Membership.organization_id == Delegation.organization_id,
-                                   Membership.user_id == Delegation.delegate_user_id))
-            .where(Delegation.organization_id == org_id,
-                   Delegation.delegator_user_id.in_(holders - {req.requester_user_id}),
-                   Delegation.revoked_at.is_(None), Delegation.starts_at <= now,
-                   Delegation.ends_at > now, Membership.status == "ACTIVE")))
+        delegates = set(
+            db.scalars(
+                select(Delegation.delegate_user_id)
+                .join(
+                    Membership,
+                    and_(
+                        Membership.organization_id == Delegation.organization_id,
+                        Membership.user_id == Delegation.delegate_user_id,
+                    ),
+                )
+                .where(
+                    Delegation.organization_id == org_id,
+                    Delegation.delegator_user_id.in_(holders - {req.requester_user_id}),
+                    Delegation.revoked_at.is_(None),
+                    Delegation.starts_at <= now,
+                    Delegation.ends_at > now,
+                    Membership.status == "ACTIVE",
+                )
+            )
+        )
     return (holders | delegates) - {req.requester_user_id}
 
 
 def create_delegation(db, ctx, body: DelegationCreate) -> Delegation:
     if not ctx.has_any_scope(Perm.FINANCE_APPROVE):
-        raise Forbidden("Only approvers can delegate approval authority",
-                        code="permission_denied")
+        raise Forbidden("Only approvers can delegate approval authority", code="permission_denied")
     if body.delegate_user_id == ctx.user_id:
         raise UnprocessableEntity("Cannot delegate to yourself", code="self_delegation")
-    if db.scalar(select(Membership.id).where(Membership.organization_id == ctx.org_id,
-                                             Membership.user_id == body.delegate_user_id,
-                                             Membership.status == "ACTIVE")) is None:
+    if (
+        db.scalar(
+            select(Membership.id).where(
+                Membership.organization_id == ctx.org_id,
+                Membership.user_id == body.delegate_user_id,
+                Membership.status == "ACTIVE",
+            )
+        )
+        is None
+    ):
         raise UnprocessableEntity("Delegate is not a member", code="unknown_users")
-    d = Delegation(organization_id=ctx.org_id, delegator_user_id=ctx.user_id,
-                   **body.model_dump())
+    d = Delegation(organization_id=ctx.org_id, delegator_user_id=ctx.user_id, **body.model_dump())
     db.add(d)
     db.flush()
-    _audit(db, ctx, "finance.delegation_created", "finance_delegation", d.id,
-           body.model_dump(mode="json"))
+    _audit(
+        db,
+        ctx,
+        "finance.delegation_created",
+        "finance_delegation",
+        d.id,
+        body.model_dump(mode="json"),
+    )
     return d
 
 
 def list_delegations(db, ctx):
-    return db.scalars(select(Delegation).where(
-        Delegation.organization_id == ctx.org_id,
-        or_(Delegation.delegator_user_id == ctx.user_id,
-            Delegation.delegate_user_id == ctx.user_id)).order_by(Delegation.starts_at)).all()
+    return db.scalars(
+        select(Delegation)
+        .where(
+            Delegation.organization_id == ctx.org_id,
+            or_(
+                Delegation.delegator_user_id == ctx.user_id,
+                Delegation.delegate_user_id == ctx.user_id,
+            ),
+        )
+        .order_by(Delegation.starts_at)
+    ).all()
 
 
 def revoke_delegation(db, ctx, delegation_id) -> Delegation:
-    d = db.scalar(select(Delegation).where(Delegation.organization_id == ctx.org_id,
-                                           Delegation.id == delegation_id,
-                                           Delegation.delegator_user_id == ctx.user_id))
+    d = db.scalar(
+        select(Delegation).where(
+            Delegation.organization_id == ctx.org_id,
+            Delegation.id == delegation_id,
+            Delegation.delegator_user_id == ctx.user_id,
+        )
+    )
     if d is None:
         raise NotFound("Delegation not found")
     if d.revoked_at is None:
@@ -349,24 +442,42 @@ def _visibility(db, ctx: TenantContext):
     if ctx.has_org_wide(Perm.FINANCE_VIEW_REPORTS):
         return ExpenseRequest.organization_id == ctx.org_id
     scoped = ctx.scoped_departments(Perm.FINANCE_VIEW_REPORTS)
-    decided = exists().where(ApprovalStep.request_id == ExpenseRequest.id, or_(
-        ApprovalStep.decided_by_user_id == ctx.user_id,
-        ApprovalStep.on_behalf_of_user_id == ctx.user_id))
+    decided = exists().where(
+        ApprovalStep.request_id == ExpenseRequest.id,
+        or_(
+            ApprovalStep.decided_by_user_id == ctx.user_id,
+            ApprovalStep.on_behalf_of_user_id == ctx.user_id,
+        ),
+    )
     auth_preds = []
     for a in authorities(db, ctx):
         pred = ApprovalStep.role == a.role
         if a.department_id is not None:
-            pred = and_(pred, ApprovalStep.scope == "REQUEST_DEPARTMENT",
-                        ExpenseRequest.department_id == a.department_id)
+            pred = and_(
+                pred,
+                ApprovalStep.scope == "REQUEST_DEPARTMENT",
+                ExpenseRequest.department_id == a.department_id,
+            )
         auth_preds.append(pred)
-    awaiting_me = exists().where(ApprovalStep.request_id == ExpenseRequest.id,
-                                 ApprovalStep.round == ExpenseRequest.approval_round,
-                                 ApprovalStep.status == "PENDING",
-                                 or_(*auth_preds)) if auth_preds else false()
-    return and_(ExpenseRequest.organization_id == ctx.org_id, or_(
-        ExpenseRequest.requester_user_id == ctx.user_id,
-        ExpenseRequest.department_id.in_(scoped) if scoped else false(),
-        decided, awaiting_me))
+    awaiting_me = (
+        exists().where(
+            ApprovalStep.request_id == ExpenseRequest.id,
+            ApprovalStep.round == ExpenseRequest.approval_round,
+            ApprovalStep.status == "PENDING",
+            or_(*auth_preds),
+        )
+        if auth_preds
+        else false()
+    )
+    return and_(
+        ExpenseRequest.organization_id == ctx.org_id,
+        or_(
+            ExpenseRequest.requester_user_id == ctx.user_id,
+            ExpenseRequest.department_id.in_(scoped) if scoped else false(),
+            decided,
+            awaiting_me,
+        ),
+    )
 
 
 def get_visible(db, ctx, request_id, *, lock=False) -> ExpenseRequest:
@@ -380,18 +491,35 @@ def get_visible(db, ctx, request_id, *, lock=False) -> ExpenseRequest:
 
 
 def steps_of(db, req: ExpenseRequest) -> list[ApprovalStep]:
-    return db.scalars(select(ApprovalStep).where(ApprovalStep.request_id == req.id)
-                      .order_by(ApprovalStep.round, ApprovalStep.position)).all()
+    return db.scalars(
+        select(ApprovalStep)
+        .where(ApprovalStep.request_id == req.id)
+        .order_by(ApprovalStep.round, ApprovalStep.position)
+    ).all()
 
 
 def actual_amount(db, request_id) -> int:
     # SUM(bigint) is NUMERIC in PostgreSQL; money stays an exact integer.
-    return int(db.scalar(select(func.coalesce(func.sum(ExpenseRecord.amount_minor), 0))
-                     .where(ExpenseRecord.request_id == request_id)))
+    return int(
+        db.scalar(
+            select(func.coalesce(func.sum(ExpenseRecord.amount_minor), 0)).where(
+                ExpenseRecord.request_id == request_id
+            )
+        )
+    )
 
 
-def list_requests(db, ctx, *, status=None, mine=False, awaiting_my_approval=False,
-                  event_id=None, limit=50, offset=0):
+def list_requests(
+    db,
+    ctx,
+    *,
+    status=None,
+    mine=False,
+    awaiting_my_approval=False,
+    event_id=None,
+    limit=50,
+    offset=0,
+):
     stmt = select(ExpenseRequest).where(_visibility(db, ctx))
     if status:
         stmt = stmt.where(ExpenseRequest.status == status)
@@ -402,14 +530,23 @@ def list_requests(db, ctx, *, status=None, mine=False, awaiting_my_approval=Fals
     if awaiting_my_approval:
         # Exact rules (self-approval, distinct approvers) are evaluated in Python.
         settings = _settings(db, ctx)
-        rows = db.scalars(stmt.where(ExpenseRequest.status.in_(OPEN))
-                          .order_by(ExpenseRequest.submitted_at, ExpenseRequest.id)).all()
-        ready = [r for r in rows
-                 if (s := current_step(db, r)) and pick_authority(db, ctx, r, s, settings)[0]]
-        return ready[offset:offset + limit], len(ready)
+        rows = db.scalars(
+            stmt.where(ExpenseRequest.status.in_(OPEN)).order_by(
+                ExpenseRequest.submitted_at, ExpenseRequest.id
+            )
+        ).all()
+        ready = [
+            r
+            for r in rows
+            if (s := current_step(db, r)) and pick_authority(db, ctx, r, s, settings)[0]
+        ]
+        return ready[offset : offset + limit], len(ready)
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    items = db.scalars(stmt.order_by(ExpenseRequest.created_at.desc(), ExpenseRequest.id)
-                       .limit(limit).offset(offset)).all()
+    items = db.scalars(
+        stmt.order_by(ExpenseRequest.created_at.desc(), ExpenseRequest.id)
+        .limit(limit)
+        .offset(offset)
+    ).all()
     return items, total
 
 
@@ -423,13 +560,15 @@ def _check_event(db, ctx, event_id) -> None:
 
     ev = events.get_visible(db, ctx, event_id)
     if not events.can_link_resources(ctx, ev):
-        raise Forbidden("Only the event organizer can request budget for it",
-                        code="permission_denied")
+        raise Forbidden(
+            "Only the event organizer can request budget for it", code="permission_denied"
+        )
     if ev.status in ("CANCELLED", "COMPLETED", "REJECTED"):
         raise InvalidState(f"Cannot request budget for an event in status {ev.status}")
     if "finance" not in ev.capabilities:
-        raise InvalidState("Event does not have the finance capability",
-                           code="finance_capability_missing")
+        raise InvalidState(
+            "Event does not have the finance capability", code="finance_capability_missing"
+        )
 
 
 def create_request(db, ctx, body: RequestCreate) -> ExpenseRequest:
@@ -439,20 +578,34 @@ def create_request(db, ctx, body: RequestCreate) -> ExpenseRequest:
     if dept is not None and dept != ctx.membership.department_id:
         _department(db, ctx, dept)
         if not ctx.has(Perm.FINANCE_MANAGE_POLICIES, dept):
-            raise Forbidden("Cannot raise requests for another department",
-                            code="permission_denied")
+            raise Forbidden(
+                "Cannot raise requests for another department", code="permission_denied"
+            )
     if body.event_id:
         _check_event(db, ctx, body.event_id)
     r = ExpenseRequest(
-        organization_id=ctx.org_id, requester_user_id=ctx.user_id, department_id=dept,
-        category_id=body.category_id, event_id=body.event_id, kind=body.kind.value,
-        title=body.title, description=body.description,
+        organization_id=ctx.org_id,
+        requester_user_id=ctx.user_id,
+        department_id=dept,
+        category_id=body.category_id,
+        event_id=body.event_id,
+        kind=body.kind.value,
+        title=body.title,
+        description=body.description,
         currency=body.currency or ctx.organization.currency,
-        estimated_amount_minor=body.estimated_amount_minor, expected_on=body.expected_on)
+        estimated_amount_minor=body.estimated_amount_minor,
+        expected_on=body.expected_on,
+    )
     db.add(r)
     db.flush()
-    _audit(db, ctx, "finance.request_created", "finance_request", r.id,
-           {"amount_minor": r.estimated_amount_minor, "currency": r.currency})
+    _audit(
+        db,
+        ctx,
+        "finance.request_created",
+        "finance_request",
+        r.id,
+        {"amount_minor": r.estimated_amount_minor, "currency": r.currency},
+    )
     return r
 
 
@@ -461,8 +614,9 @@ def update_request(db, ctx, request_id, body: RequestUpdate, version: int) -> Ex
     if r.requester_user_id != ctx.user_id:
         raise Forbidden("Only the requester can edit the request", code="permission_denied")
     if r.version != version:
-        raise PreconditionFailed("Request was modified by someone else",
-                                 details={"current_version": r.version})
+        raise PreconditionFailed(
+            "Request was modified by someone else", details={"current_version": r.version}
+        )
     if r.status != "DRAFT":
         raise InvalidState(f"Request in status {r.status} cannot be edited")
     changes = body.model_dump(exclude_unset=True)
@@ -473,28 +627,49 @@ def update_request(db, ctx, request_id, body: RequestUpdate, version: int) -> Ex
             raise UnprocessableEntity(f"{k} cannot be null")
         setattr(r, k, v)
     db.flush()
-    _audit(db, ctx, "finance.request_updated", "finance_request", r.id,
-           {k: str(v) for k, v in changes.items()})
+    _audit(
+        db,
+        ctx,
+        "finance.request_updated",
+        "finance_request",
+        r.id,
+        {k: str(v) for k, v in changes.items()},
+    )
     return r
 
 
 def match_policy(db, ctx, r: ExpenseRequest) -> ApprovalPolicy | None:
     amt = r.estimated_amount_minor
     return db.scalar(
-        select(ApprovalPolicy).where(
-            ApprovalPolicy.organization_id == ctx.org_id, ApprovalPolicy.active.is_(True),
-            ApprovalPolicy.currency == r.currency, ApprovalPolicy.min_amount_minor <= amt,
+        select(ApprovalPolicy)
+        .where(
+            ApprovalPolicy.organization_id == ctx.org_id,
+            ApprovalPolicy.active.is_(True),
+            ApprovalPolicy.currency == r.currency,
+            ApprovalPolicy.min_amount_minor <= amt,
             or_(ApprovalPolicy.max_amount_minor.is_(None), ApprovalPolicy.max_amount_minor > amt),
             or_(ApprovalPolicy.category_id.is_(None), ApprovalPolicy.category_id == r.category_id),
-            or_(ApprovalPolicy.department_id.is_(None),
-                ApprovalPolicy.department_id == r.department_id),
-        ).order_by(ApprovalPolicy.priority.desc()).limit(1))
+            or_(
+                ApprovalPolicy.department_id.is_(None),
+                ApprovalPolicy.department_id == r.department_id,
+            ),
+        )
+        .order_by(ApprovalPolicy.priority.desc())
+        .limit(1)
+    )
 
 
 def current_step(db, r: ExpenseRequest) -> ApprovalStep | None:
-    return db.scalar(select(ApprovalStep).where(
-        ApprovalStep.request_id == r.id, ApprovalStep.round == r.approval_round,
-        ApprovalStep.status == "PENDING").order_by(ApprovalStep.position).limit(1))
+    return db.scalar(
+        select(ApprovalStep)
+        .where(
+            ApprovalStep.request_id == r.id,
+            ApprovalStep.round == r.approval_round,
+            ApprovalStep.status == "PENDING",
+        )
+        .order_by(ApprovalStep.position)
+        .limit(1)
+    )
 
 
 def _require_requester(ctx, r):
@@ -508,28 +683,48 @@ def submit(db, ctx, request_id) -> ExpenseRequest:
     if r.status != "DRAFT":
         raise InvalidState(f"Cannot submit a request in status {r.status}")
     if r.expected_on < date.today() and r.kind == "PURCHASE":
-        raise UnprocessableEntity("Purchase date is in the past; use a reimbursement",
-                                  code="expected_date_in_past")
+        raise UnprocessableEntity(
+            "Purchase date is in the past; use a reimbursement", code="expected_date_in_past"
+        )
     policy = match_policy(db, ctx, r)
-    spec = ([(s.role, s.scope) for s in policy_steps(db, policy.id)] if policy
-            else FALLBACK_STEPS)
+    spec = [(s.role, s.scope) for s in policy_steps(db, policy.id)] if policy else FALLBACK_STEPS
     r.approval_round += 1
-    steps = [ApprovalStep(organization_id=ctx.org_id, request_id=r.id, round=r.approval_round,
-                          position=i, role=role, scope=scope,
-                          status="PENDING" if i == 1 else "WAITING")
-             for i, (role, scope) in enumerate(spec, start=1)]
+    steps = [
+        ApprovalStep(
+            organization_id=ctx.org_id,
+            request_id=r.id,
+            round=r.approval_round,
+            position=i,
+            role=role,
+            scope=scope,
+            status="PENDING" if i == 1 else "WAITING",
+        )
+        for i, (role, scope) in enumerate(spec, start=1)
+    ]
     db.add_all(steps)
     db.flush()
     if not eligible_users(db, ctx.org_id, r, steps[0]):
-        raise Conflict("Nobody is able to approve this request under the current policy",
-                       code="no_eligible_approver", details={"role": steps[0].role})
+        raise Conflict(
+            "Nobody is able to approve this request under the current policy",
+            code="no_eligible_approver",
+            details={"role": steps[0].role},
+        )
     r.policy_id = policy.id if policy else None
     r.status, r.status_reason = "PENDING_APPROVAL", None
     r.submitted_at, r.decided_at = datetime.now(UTC), None
     db.flush()
-    _audit(db, ctx, "finance.request_submitted", "finance_request", r.id,
-           {"policy_id": str(r.policy_id) if r.policy_id else "fallback",
-            "steps": [s.role for s in steps], "round": r.approval_round})
+    _audit(
+        db,
+        ctx,
+        "finance.request_submitted",
+        "finance_request",
+        r.id,
+        {
+            "policy_id": str(r.policy_id) if r.policy_id else "fallback",
+            "steps": [s.role for s in steps],
+            "round": r.approval_round,
+        },
+    )
     _emit(db, ctx, EV_SUBMITTED, {"request_id": str(r.id), "step_id": str(steps[0].id)})
     return r
 
@@ -543,8 +738,11 @@ def _decide(db, ctx, request_id, comment) -> tuple[ExpenseRequest, ApprovalStep,
         raise InvalidState("No pending approval step")
     auth, reason = pick_authority(db, ctx, r, step, _settings(db, ctx))
     if auth is None:
-        raise Forbidden("You cannot decide this approval step", code=reason,
-                        details={"step_role": step.role, "step_scope": step.scope})
+        raise Forbidden(
+            "You cannot decide this approval step",
+            code=reason,
+            details={"step_role": step.role, "step_scope": step.scope},
+        )
     step.decided_by_user_id = ctx.user_id
     step.on_behalf_of_user_id = auth.on_behalf_of
     step.comment = comment
@@ -554,29 +752,46 @@ def _decide(db, ctx, request_id, comment) -> tuple[ExpenseRequest, ApprovalStep,
 
 def _budget_check(db, ctx, r: ExpenseRequest) -> None:
     budgets = db.scalars(
-        select(Budget).where(
-            Budget.organization_id == ctx.org_id, Budget.currency == r.currency,
-            Budget.period_start <= r.expected_on, Budget.period_end > r.expected_on,
+        select(Budget)
+        .where(
+            Budget.organization_id == ctx.org_id,
+            Budget.currency == r.currency,
+            Budget.period_start <= r.expected_on,
+            Budget.period_end > r.expected_on,
             or_(Budget.department_id.is_(None), Budget.department_id == r.department_id),
             or_(Budget.category_id.is_(None), Budget.category_id == r.category_id),
-        ).order_by(Budget.id).with_for_update()  # serialises concurrent final approvals
+        )
+        .order_by(Budget.id)
+        .with_for_update()  # serialises concurrent final approvals
     ).all()
     for b in budgets:
         used = budget_usage(db, b)["used_minor"]
         if used + r.estimated_amount_minor > b.limit_minor:
-            raise Conflict("Approving this request would exceed a budget",
-                           code="budget_exceeded",
-                           details={"budget_id": str(b.id), "limit_minor": b.limit_minor,
-                                    "used_minor": used,
-                                    "requested_minor": r.estimated_amount_minor})
+            raise Conflict(
+                "Approving this request would exceed a budget",
+                code="budget_exceeded",
+                details={
+                    "budget_id": str(b.id),
+                    "limit_minor": b.limit_minor,
+                    "used_minor": used,
+                    "requested_minor": r.estimated_amount_minor,
+                },
+            )
 
 
 def approve(db, ctx, request_id, comment=None) -> ExpenseRequest:
     r, step, auth = _decide(db, ctx, request_id, comment)
     step.status = "APPROVED"
-    nxt = db.scalar(select(ApprovalStep).where(
-        ApprovalStep.request_id == r.id, ApprovalStep.round == r.approval_round,
-        ApprovalStep.status == "WAITING").order_by(ApprovalStep.position).limit(1))
+    nxt = db.scalar(
+        select(ApprovalStep)
+        .where(
+            ApprovalStep.request_id == r.id,
+            ApprovalStep.round == r.approval_round,
+            ApprovalStep.status == "WAITING",
+        )
+        .order_by(ApprovalStep.position)
+        .limit(1)
+    )
     if nxt is not None:
         nxt.status = "PENDING"
         r.status = "PARTIALLY_APPROVED"
@@ -590,29 +805,57 @@ def approve(db, ctx, request_id, comment=None) -> ExpenseRequest:
         r.decided_at = datetime.now(UTC)
         db.flush()
         _emit(db, ctx, EV_APPROVED, {"request_id": str(r.id)})
-        domain_events.publish(db, DECIDED, {"organization_id": ctx.org_id,
-                                            "request_id": r.id, "status": "APPROVED"})
-    _audit(db, ctx, "finance.step_approved", "finance_request", r.id,
-           {"step": step.position, "role": step.role, "comment": comment,
+        domain_events.publish(
+            db, DECIDED, {"organization_id": ctx.org_id, "request_id": r.id, "status": "APPROVED"}
+        )
+    _audit(
+        db,
+        ctx,
+        "finance.step_approved",
+        "finance_request",
+        r.id,
+        {
+            "step": step.position,
+            "role": step.role,
+            "comment": comment,
             "on_behalf_of": str(auth.on_behalf_of) if auth.on_behalf_of else None,
-            "status": r.status})
+            "status": r.status,
+        },
+    )
     return r
 
 
 def reject(db, ctx, request_id, comment: str) -> ExpenseRequest:
     r, step, auth = _decide(db, ctx, request_id, comment)
     step.status = "REJECTED"
-    db.execute(update(ApprovalStep).where(
-        ApprovalStep.request_id == r.id, ApprovalStep.round == r.approval_round,
-        ApprovalStep.status == "WAITING").values(status="SKIPPED"))
+    db.execute(
+        update(ApprovalStep)
+        .where(
+            ApprovalStep.request_id == r.id,
+            ApprovalStep.round == r.approval_round,
+            ApprovalStep.status == "WAITING",
+        )
+        .values(status="SKIPPED")
+    )
     r.status, r.status_reason, r.decided_at = "REJECTED", comment, datetime.now(UTC)
     db.flush()
-    _audit(db, ctx, "finance.step_rejected", "finance_request", r.id,
-           {"step": step.position, "role": step.role, "comment": comment,
-            "on_behalf_of": str(auth.on_behalf_of) if auth.on_behalf_of else None})
+    _audit(
+        db,
+        ctx,
+        "finance.step_rejected",
+        "finance_request",
+        r.id,
+        {
+            "step": step.position,
+            "role": step.role,
+            "comment": comment,
+            "on_behalf_of": str(auth.on_behalf_of) if auth.on_behalf_of else None,
+        },
+    )
     _emit(db, ctx, EV_REJECTED, {"request_id": str(r.id), "comment": comment})
-    domain_events.publish(db, DECIDED, {"organization_id": ctx.org_id, "request_id": r.id,
-                                        "status": "REJECTED"})
+    domain_events.publish(
+        db, DECIDED, {"organization_id": ctx.org_id, "request_id": r.id, "status": "REJECTED"}
+    )
     return r
 
 
@@ -632,9 +875,11 @@ def _cancel(db, r: ExpenseRequest, reason: str) -> bool:
         return False
     if r.status == "APPROVED" and actual_amount(db, r.id) > 0:
         return False
-    db.execute(update(ApprovalStep).where(
-        ApprovalStep.request_id == r.id, ApprovalStep.status.in_(("PENDING", "WAITING")))
-        .values(status="SKIPPED"))
+    db.execute(
+        update(ApprovalStep)
+        .where(ApprovalStep.request_id == r.id, ApprovalStep.status.in_(("PENDING", "WAITING")))
+        .values(status="SKIPPED")
+    )
     r.status, r.status_reason = "CANCELLED", reason
     return True
 
@@ -644,8 +889,10 @@ def cancel(db, ctx, request_id, reason=None) -> ExpenseRequest:
     if not (r.requester_user_id == ctx.user_id or ctx.has_org_wide(Perm.FINANCE_MANAGE_POLICIES)):
         raise Forbidden("Only the requester can cancel the request", code="permission_denied")
     if not _cancel(db, r, reason or "cancelled"):
-        raise InvalidState(f"Request in status {r.status} cannot be cancelled"
-                           + (" (expenses already recorded)" if r.status == "APPROVED" else ""))
+        raise InvalidState(
+            f"Request in status {r.status} cannot be cancelled"
+            + (" (expenses already recorded)" if r.status == "APPROVED" else "")
+        )
     db.flush()
     _audit(db, ctx, "finance.request_cancelled", "finance_request", r.id, {"reason": reason})
     return r
@@ -658,155 +905,233 @@ def _can_record(ctx, r) -> bool:
 def record_expense(db, ctx, request_id, body: ExpenseRecordIn) -> ExpenseRecord:
     r = get_visible(db, ctx, request_id, lock=True)
     if not _can_record(ctx, r):
-        raise Forbidden("Only the requester or finance can record expenses",
-                        code="permission_denied")
+        raise Forbidden(
+            "Only the requester or finance can record expenses", code="permission_denied"
+        )
     if r.status != "APPROVED":
         raise InvalidState(f"Cannot record expenses for a request in status {r.status}")
     if body.currency != r.currency:
-        raise UnprocessableEntity("Expense currency must match the request currency; "
-                                  "no conversion is performed", code="currency_mismatch")
+        raise UnprocessableEntity(
+            "Expense currency must match the request currency; no conversion is performed",
+            code="currency_mismatch",
+        )
     tol = _settings(db, ctx).overspend_tolerance_percent
     ceiling = r.approved_amount_minor * (100 + tol) // 100
     total = actual_amount(db, r.id) + body.amount_minor
     if total > ceiling:
-        raise Conflict("Recorded expenses would exceed the approved amount",
-                       code="overspend", details={"approved_minor": r.approved_amount_minor,
-                                                  "ceiling_minor": ceiling,
-                                                  "total_minor": total})
-    rec = ExpenseRecord(organization_id=ctx.org_id, request_id=r.id,
-                        recorded_by_user_id=ctx.user_id, **body.model_dump())
+        raise Conflict(
+            "Recorded expenses would exceed the approved amount",
+            code="overspend",
+            details={
+                "approved_minor": r.approved_amount_minor,
+                "ceiling_minor": ceiling,
+                "total_minor": total,
+            },
+        )
+    rec = ExpenseRecord(
+        organization_id=ctx.org_id,
+        request_id=r.id,
+        recorded_by_user_id=ctx.user_id,
+        **body.model_dump(),
+    )
     db.add(rec)
     try:
         db.flush()
     except IntegrityError:
         db.rollback()
-        raise Conflict("An expense with this external reference is already recorded",
-                       code="duplicate_expense") from None
-    _audit(db, ctx, "finance.expense_recorded", "finance_request", r.id,
-           {"amount_minor": rec.amount_minor, "external_ref": rec.external_ref})
+        raise Conflict(
+            "An expense with this external reference is already recorded", code="duplicate_expense"
+        ) from None
+    _audit(
+        db,
+        ctx,
+        "finance.expense_recorded",
+        "finance_request",
+        r.id,
+        {"amount_minor": rec.amount_minor, "external_ref": rec.external_ref},
+    )
     return rec
 
 
 def complete(db, ctx, request_id) -> ExpenseRequest:
     r = get_visible(db, ctx, request_id, lock=True)
     if not _can_record(ctx, r):
-        raise Forbidden("Only the requester or finance can complete the request",
-                        code="permission_denied")
+        raise Forbidden(
+            "Only the requester or finance can complete the request", code="permission_denied"
+        )
     if r.status != "APPROVED":
         raise InvalidState(f"Cannot complete a request in status {r.status}")
     if actual_amount(db, r.id) == 0:
-        raise InvalidState("Record at least one expense before completing",
-                           code="no_expenses_recorded")
+        raise InvalidState(
+            "Record at least one expense before completing", code="no_expenses_recorded"
+        )
     r.status = "COMPLETED"
     db.flush()
-    _audit(db, ctx, "finance.request_completed", "finance_request", r.id,
-           {"actual_minor": actual_amount(db, r.id)})
+    _audit(
+        db,
+        ctx,
+        "finance.request_completed",
+        "finance_request",
+        r.id,
+        {"actual_minor": actual_amount(db, r.id)},
+    )
     return r
 
 
 def expense_records(db, r) -> list[ExpenseRecord]:
-    return db.scalars(select(ExpenseRecord).where(ExpenseRecord.request_id == r.id)
-                      .order_by(ExpenseRecord.created_at)).all()
+    return db.scalars(
+        select(ExpenseRecord)
+        .where(ExpenseRecord.request_id == r.id)
+        .order_by(ExpenseRecord.created_at)
+    ).all()
 
 
 # ------------------------------------------------------------------ reports
 
-_ACTUAL = (select(ExpenseRecord.request_id, func.sum(ExpenseRecord.amount_minor).label("amt"))
-           .group_by(ExpenseRecord.request_id).subquery())
+_ACTUAL = (
+    select(ExpenseRecord.request_id, func.sum(ExpenseRecord.amount_minor).label("amt"))
+    .group_by(ExpenseRecord.request_id)
+    .subquery()
+)
 
 
 def budget_usage(db, b: Budget) -> dict[str, int]:
     actual = func.coalesce(_ACTUAL.c.amt, 0)
     row = db.execute(
         select(
-            func.coalesce(func.sum(case((ExpenseRequest.status == "APPROVED",
-                                         ExpenseRequest.approved_amount_minor), else_=0)), 0),
-            func.coalesce(func.sum(case((ExpenseRequest.status == "COMPLETED", actual),
-                                        else_=0)), 0),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (ExpenseRequest.status == "APPROVED", ExpenseRequest.approved_amount_minor),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((ExpenseRequest.status == "COMPLETED", actual), else_=0)), 0
+            ),
             func.coalesce(func.sum(actual), 0),
         )
         .select_from(ExpenseRequest)
         .outerjoin(_ACTUAL, _ACTUAL.c.request_id == ExpenseRequest.id)
-        .where(ExpenseRequest.organization_id == b.organization_id,
-               ExpenseRequest.currency == b.currency,
-               ExpenseRequest.status.in_(("APPROVED", "COMPLETED")),
-               ExpenseRequest.expected_on >= b.period_start,
-               ExpenseRequest.expected_on < b.period_end,
-               ExpenseRequest.department_id == b.department_id
-               if b.department_id else true(),
-               ExpenseRequest.category_id == b.category_id if b.category_id else true())
+        .where(
+            ExpenseRequest.organization_id == b.organization_id,
+            ExpenseRequest.currency == b.currency,
+            ExpenseRequest.status.in_(("APPROVED", "COMPLETED")),
+            ExpenseRequest.expected_on >= b.period_start,
+            ExpenseRequest.expected_on < b.period_end,
+            ExpenseRequest.department_id == b.department_id if b.department_id else true(),
+            ExpenseRequest.category_id == b.category_id if b.category_id else true(),
+        )
     ).one()
     committed, completed_actual, actual_all = (int(x) for x in row)
     # An approved request with partial actuals still reserves its whole approved amount.
-    return {"committed_minor": committed, "actual_minor": actual_all,
-            "used_minor": committed + completed_actual}
+    return {
+        "committed_minor": committed,
+        "actual_minor": actual_all,
+        "used_minor": committed + completed_actual,
+    }
 
 
 def summary(db, ctx, *, group_by: str, starts: date | None, ends: date | None):
     if not ctx.has_any_scope(Perm.FINANCE_VIEW_REPORTS):
         raise Forbidden("Missing permission: finance.view_reports", code="permission_denied")
-    key = {"category": Category.name, "department": Department.name,
-           "status": ExpenseRequest.status,
-           "event": cast(ExpenseRequest.event_id, String)}[group_by]
+    key = {
+        "category": Category.name,
+        "department": Department.name,
+        "status": ExpenseRequest.status,
+        "event": cast(ExpenseRequest.event_id, String),
+    }[group_by]
     actual = func.coalesce(_ACTUAL.c.amt, 0)
-    stmt = (select(key.label("key"), ExpenseRequest.currency, func.count(),
-                   func.sum(ExpenseRequest.estimated_amount_minor),
-                   func.coalesce(func.sum(ExpenseRequest.approved_amount_minor), 0),
-                   func.sum(actual))
-            .select_from(ExpenseRequest)
-            .join(Category, Category.id == ExpenseRequest.category_id)
-            .outerjoin(Department, Department.id == ExpenseRequest.department_id)
-            .outerjoin(_ACTUAL, _ACTUAL.c.request_id == ExpenseRequest.id)
-            .where(ExpenseRequest.organization_id == ctx.org_id,
-                   ExpenseRequest.status != "DRAFT"))
+    stmt = (
+        select(
+            key.label("key"),
+            ExpenseRequest.currency,
+            func.count(),
+            func.sum(ExpenseRequest.estimated_amount_minor),
+            func.coalesce(func.sum(ExpenseRequest.approved_amount_minor), 0),
+            func.sum(actual),
+        )
+        .select_from(ExpenseRequest)
+        .join(Category, Category.id == ExpenseRequest.category_id)
+        .outerjoin(Department, Department.id == ExpenseRequest.department_id)
+        .outerjoin(_ACTUAL, _ACTUAL.c.request_id == ExpenseRequest.id)
+        .where(ExpenseRequest.organization_id == ctx.org_id, ExpenseRequest.status != "DRAFT")
+    )
     if not ctx.has_org_wide(Perm.FINANCE_VIEW_REPORTS):
-        stmt = stmt.where(ExpenseRequest.department_id.in_(
-            ctx.scoped_departments(Perm.FINANCE_VIEW_REPORTS)))
+        stmt = stmt.where(
+            ExpenseRequest.department_id.in_(ctx.scoped_departments(Perm.FINANCE_VIEW_REPORTS))
+        )
     if starts:
         stmt = stmt.where(ExpenseRequest.expected_on >= starts)
     if ends:
         stmt = stmt.where(ExpenseRequest.expected_on < ends)
     stmt = stmt.group_by(key, ExpenseRequest.currency).order_by(key, ExpenseRequest.currency)
-    return [{"key": k, "currency": c, "requests": n, "estimated_minor": int(e),
-             "approved_minor": int(a), "actual_minor": int(x)}
-            for k, c, n, e, a, x in db.execute(stmt)]
+    return [
+        {
+            "key": k,
+            "currency": c,
+            "requests": n,
+            "estimated_minor": int(e),
+            "approved_minor": int(a),
+            "actual_minor": int(x),
+        }
+        for k, c, n, e, a, x in db.execute(stmt)
+    ]
 
 
 def approval_stats(db, ctx, starts: date | None, ends: date | None) -> dict:
     ctx.require(Perm.FINANCE_VIEW_REPORTS)
-    stmt = select(ExpenseRequest.status, func.count(),
-                  func.avg(func.extract("epoch", ExpenseRequest.decided_at
-                                        - ExpenseRequest.submitted_at))).where(
-        ExpenseRequest.organization_id == ctx.org_id, ExpenseRequest.submitted_at.isnot(None))
+    stmt = select(
+        ExpenseRequest.status,
+        func.count(),
+        func.avg(func.extract("epoch", ExpenseRequest.decided_at - ExpenseRequest.submitted_at)),
+    ).where(ExpenseRequest.organization_id == ctx.org_id, ExpenseRequest.submitted_at.isnot(None))
     if starts:
         stmt = stmt.where(ExpenseRequest.submitted_at >= starts)
     if ends:
         stmt = stmt.where(ExpenseRequest.submitted_at < ends)
     rows = {s: (n, avg) for s, n, avg in db.execute(stmt.group_by(ExpenseRequest.status))}
-    decided = [(n, avg) for s, (n, avg) in rows.items()
-               if s in ("APPROVED", "COMPLETED", "REJECTED") and avg is not None]
+    decided = [
+        (n, avg)
+        for s, (n, avg) in rows.items()
+        if s in ("APPROVED", "COMPLETED", "REJECTED") and avg is not None
+    ]
     total = sum(n for n, _ in decided)
     avg_h = (sum(n * float(a) for n, a in decided) / total / 3600) if total else None
-    return {"pending": sum(rows.get(s, (0, None))[0] for s in OPEN),
-            "approved": sum(rows.get(s, (0, None))[0] for s in ("APPROVED", "COMPLETED")),
-            "rejected": rows.get("REJECTED", (0, None))[0],
-            "cancelled": rows.get("CANCELLED", (0, None))[0],
-            "avg_hours_to_decision": round(avg_h, 2) if avg_h is not None else None}
+    return {
+        "pending": sum(rows.get(s, (0, None))[0] for s in OPEN),
+        "approved": sum(rows.get(s, (0, None))[0] for s in ("APPROVED", "COMPLETED")),
+        "rejected": rows.get("REJECTED", (0, None))[0],
+        "cancelled": rows.get("CANCELLED", (0, None))[0],
+        "avg_hours_to_decision": round(avg_h, 2) if avg_h is not None else None,
+    }
 
 
 # ------------------------------------------------------------------ subscriptions
 
 
 def on_event_cancelled(db: Session, payload: dict) -> None:
-    rows = db.scalars(select(ExpenseRequest).where(
-        ExpenseRequest.organization_id == payload["organization_id"],
-        ExpenseRequest.event_id == payload["event_id"],
-        ExpenseRequest.status.in_(CANCELLABLE)).with_for_update()).all()
+    rows = db.scalars(
+        select(ExpenseRequest)
+        .where(
+            ExpenseRequest.organization_id == payload["organization_id"],
+            ExpenseRequest.event_id == payload["event_id"],
+            ExpenseRequest.status.in_(CANCELLABLE),
+        )
+        .with_for_update()
+    ).all()
     for r in rows:
         if _cancel(db, r, "event cancelled"):
-            audit.record(db, action="finance.request_cancelled", entity_type="finance_request",
-                         entity_id=r.id, organization_id=payload["organization_id"],
-                         actor_user_id=payload["actor_user_id"],
-                         correlation_id=payload.get("correlation_id"),
-                         data={"reason": "event cancelled"})
+            audit.record(
+                db,
+                action="finance.request_cancelled",
+                entity_type="finance_request",
+                entity_id=r.id,
+                organization_id=payload["organization_id"],
+                actor_user_id=payload["actor_user_id"],
+                correlation_id=payload.get("correlation_id"),
+                data={"reason": "event cancelled"},
+            )
     db.flush()

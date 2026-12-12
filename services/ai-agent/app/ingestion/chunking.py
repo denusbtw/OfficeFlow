@@ -60,7 +60,7 @@ def chunk(text: str, size: int, overlap: int) -> list[Piece]:
                 pieces.append(Piece(section, cur))
                 tail = cur[-overlap:] if overlap else ""
                 # Start the overlap at a word boundary.
-                tail = tail[tail.find(" ") + 1:] if " " in tail else tail
+                tail = tail[tail.find(" ") + 1 :] if " " in tail else tail
                 cur = f"{tail}\n\n{u}".strip() if tail else u
             else:
                 cur = f"{cur}\n\n{u}".strip()

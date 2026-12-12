@@ -47,8 +47,7 @@ def build_router() -> APIRouter:
         return v
 
     @r.get("/vendors/{vendor_id}/menu", response_model=list[MenuItemOut])
-    def get_menu(vendor_id: uuid.UUID, ctx: Ctx, db: DbSession,
-                 include_unavailable: bool = False):
+    def get_menu(vendor_id: uuid.UUID, ctx: Ctx, db: DbSession, include_unavailable: bool = False):
         return service.menu(db, ctx, vendor_id, include_unavailable)
 
     @r.post("/vendors/{vendor_id}/menu", status_code=201, response_model=MenuItemOut)
@@ -68,11 +67,20 @@ def build_router() -> APIRouter:
         return [service.session_out(db, s) for s in service.list_sessions(db, ctx, status)]
 
     @r.post("/sessions", status_code=201, response_model=SessionOut)
-    def create_session(body: SessionCreate, ctx: Ctx, db: DbSession,
-                       idempotency_key: Annotated[str | None, Header()] = None):
+    def create_session(
+        body: SessionCreate,
+        ctx: Ctx,
+        db: DbSession,
+        idempotency_key: Annotated[str | None, Header()] = None,
+    ):
         code, payload, replayed = run_idempotent(
-            db, ctx, "food.sessions.create", idempotency_key, body.model_dump(mode="json"),
-            lambda: service.session_out(db, service.create_session(db, ctx, body)))
+            db,
+            ctx,
+            "food.sessions.create",
+            idempotency_key,
+            body.model_dump(mode="json"),
+            lambda: service.session_out(db, service.create_session(db, ctx, body)),
+        )
         headers = {"Idempotent-Replayed": "true"} if replayed else None
         return JSONResponse(payload, status_code=code, headers=headers)
 
@@ -106,24 +114,25 @@ def build_router() -> APIRouter:
         return service.summary(db, ctx, session_id)
 
     def _session_action(name, fn):
-        def handler(session_id: uuid.UUID, ctx: Ctx, db: DbSession,
-                    body: GroupAction | None = None):
+        def handler(
+            session_id: uuid.UUID, ctx: Ctx, db: DbSession, body: GroupAction | None = None
+        ):
             note = body.note if body else None
             s = fn(db, ctx, session_id, note) if name == "cancel" else fn(db, ctx, session_id)
             db.commit()
             return service.session_out(db, s)
 
         handler.__name__ = f"{name}_session"
-        r.add_api_route(f"/sessions/{{session_id}}/{name}", handler, methods=["POST"],
-                        response_model=SessionOut)
+        r.add_api_route(
+            f"/sessions/{{session_id}}/{name}", handler, methods=["POST"], response_model=SessionOut
+        )
 
     _session_action("close", service.close)
     _session_action("finalize", service.finalize)
     _session_action("cancel", lambda db, ctx, sid, note=None: service.cancel(db, ctx, sid, note))
 
     def _group_action(name):
-        def handler(group_id: uuid.UUID, ctx: Ctx, db: DbSession,
-                    body: GroupAction | None = None):
+        def handler(group_id: uuid.UUID, ctx: Ctx, db: DbSession, body: GroupAction | None = None):
             b = body or GroupAction()
             if name == "drop":
                 service.drop_group(db, ctx, group_id, b.note)
@@ -141,15 +150,17 @@ def build_router() -> APIRouter:
             return Response(status_code=204)
 
         handler.__name__ = f"{name}_group"
-        r.add_api_route(f"/groups/{{group_id}}/{name}", handler, methods=["POST"],
-                        status_code=204)
+        r.add_api_route(f"/groups/{{group_id}}/{name}", handler, methods=["POST"], status_code=204)
 
     for a in ("drop", "keep", "submit", "confirm", "deliver", "fail"):
         _group_action(a)
 
     @r.get("/groups/{group_id}/export.csv", response_class=Response)
     def export(group_id: uuid.UUID, ctx: Ctx, db: DbSession):
-        return Response(service.export_csv(db, ctx, group_id), media_type="text/csv",
-                        headers={"Content-Disposition": f'attachment; filename="{group_id}.csv"'})
+        return Response(
+            service.export_csv(db, ctx, group_id),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{group_id}.csv"'},
+        )
 
     return r

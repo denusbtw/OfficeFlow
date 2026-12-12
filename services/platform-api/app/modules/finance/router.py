@@ -46,20 +46,36 @@ def build_router() -> APIRouter:
     r = APIRouter(prefix="/finance", tags=["finance"])
 
     def req_out(db, x: ExpenseRequest, with_steps=True) -> RequestOut:
-        data = {c: getattr(x, c) for c in RequestOut.model_fields
-                if c not in ("steps", "actual_amount_minor")}
-        return RequestOut(**data, actual_amount_minor=service.actual_amount(db, x.id),
-                          steps=[StepOut.model_validate(s) for s in service.steps_of(db, x)]
-                          if with_steps else [])
+        data = {
+            c: getattr(x, c)
+            for c in RequestOut.model_fields
+            if c not in ("steps", "actual_amount_minor")
+        }
+        return RequestOut(
+            **data,
+            actual_amount_minor=service.actual_amount(db, x.id),
+            steps=[StepOut.model_validate(s) for s in service.steps_of(db, x)]
+            if with_steps
+            else [],
+        )
 
     def policy_out(db, p) -> PolicyOut:
         return PolicyOut(
-            id=p.id, name=p.name, priority=p.priority, currency=p.currency,
-            min_amount_minor=p.min_amount_minor, max_amount_minor=p.max_amount_minor,
-            category_id=p.category_id, department_id=p.department_id, active=p.active,
+            id=p.id,
+            name=p.name,
+            priority=p.priority,
+            currency=p.currency,
+            min_amount_minor=p.min_amount_minor,
+            max_amount_minor=p.max_amount_minor,
+            category_id=p.category_id,
+            department_id=p.department_id,
+            active=p.active,
             version=p.version,
-            steps=[PolicyStepOut(position=s.position, role=s.role, scope=s.scope)
-                   for s in service.policy_steps(db, p.id)])
+            steps=[
+                PolicyStepOut(position=s.position, role=s.role, scope=s.scope)
+                for s in service.policy_steps(db, p.id)
+            ],
+        )
 
     # ---------------------------------------------------------- configuration
 
@@ -122,24 +138,48 @@ def build_router() -> APIRouter:
 
     @r.get("/requests", response_model=Page[RequestOut])
     def list_requests(
-        ctx: Ctx, db: DbSession, paging: Paging,
-        status: Annotated[str | None,
-                          Query(pattern="^(" + "|".join(REQUEST_STATUSES) + ")$")] = None,
-        mine: bool = False, awaiting_my_approval: bool = False,
+        ctx: Ctx,
+        db: DbSession,
+        paging: Paging,
+        status: Annotated[
+            str | None, Query(pattern="^(" + "|".join(REQUEST_STATUSES) + ")$")
+        ] = None,
+        mine: bool = False,
+        awaiting_my_approval: bool = False,
         event_id: uuid.UUID | None = None,
     ):
         items, total = service.list_requests(
-            db, ctx, status=status, mine=mine, awaiting_my_approval=awaiting_my_approval,
-            event_id=event_id, limit=paging.limit, offset=paging.offset)
-        return Page(items=[req_out(db, x, with_steps=False) for x in items], total=total,
-                    limit=paging.limit, offset=paging.offset)
+            db,
+            ctx,
+            status=status,
+            mine=mine,
+            awaiting_my_approval=awaiting_my_approval,
+            event_id=event_id,
+            limit=paging.limit,
+            offset=paging.offset,
+        )
+        return Page(
+            items=[req_out(db, x, with_steps=False) for x in items],
+            total=total,
+            limit=paging.limit,
+            offset=paging.offset,
+        )
 
     @r.post("/requests", status_code=201, response_model=RequestOut)
-    def create_request(body: RequestCreate, ctx: Ctx, db: DbSession,
-                       idempotency_key: Annotated[str | None, Header()] = None):
+    def create_request(
+        body: RequestCreate,
+        ctx: Ctx,
+        db: DbSession,
+        idempotency_key: Annotated[str | None, Header()] = None,
+    ):
         code, payload, replayed = run_idempotent(
-            db, ctx, "finance.requests.create", idempotency_key, body.model_dump(mode="json"),
-            lambda: req_out(db, service.create_request(db, ctx, body)))
+            db,
+            ctx,
+            "finance.requests.create",
+            idempotency_key,
+            body.model_dump(mode="json"),
+            lambda: req_out(db, service.create_request(db, ctx, body)),
+        )
         headers = {"ETag": f'"{payload["version"]}"'}
         if replayed:
             headers["Idempotent-Replayed"] = "true"
@@ -152,8 +192,14 @@ def build_router() -> APIRouter:
         return req_out(db, x)
 
     @r.patch("/requests/{request_id}", response_model=RequestOut)
-    def update_request(request_id: uuid.UUID, body: RequestUpdate, ctx: Ctx, db: DbSession,
-                       response: Response, if_match: Annotated[str | None, Header()] = None):
+    def update_request(
+        request_id: uuid.UUID,
+        body: RequestUpdate,
+        ctx: Ctx,
+        db: DbSession,
+        response: Response,
+        if_match: Annotated[str | None, Header()] = None,
+    ):
         if not if_match:
             raise PreconditionRequired("If-Match header with the request ETag is required")
         try:
@@ -205,25 +251,38 @@ def build_router() -> APIRouter:
     def list_expenses(request_id: uuid.UUID, ctx: Ctx, db: DbSession):
         return service.expense_records(db, service.get_visible(db, ctx, request_id))
 
-    @r.post("/requests/{request_id}/expenses", status_code=201,
-            response_model=ExpenseRecordOut)
-    def record_expense(request_id: uuid.UUID, body: ExpenseRecordIn, ctx: Ctx, db: DbSession,
-                       idempotency_key: Annotated[str | None, Header()] = None):
+    @r.post("/requests/{request_id}/expenses", status_code=201, response_model=ExpenseRecordOut)
+    def record_expense(
+        request_id: uuid.UUID,
+        body: ExpenseRecordIn,
+        ctx: Ctx,
+        db: DbSession,
+        idempotency_key: Annotated[str | None, Header()] = None,
+    ):
         code, payload, replayed = run_idempotent(
-            db, ctx, f"finance.expenses.{request_id}", idempotency_key,
+            db,
+            ctx,
+            f"finance.expenses.{request_id}",
+            idempotency_key,
             body.model_dump(mode="json"),
             lambda: ExpenseRecordOut.model_validate(
-                service.record_expense(db, ctx, request_id, body)))
-        return JSONResponse(payload, status_code=code,
-                            headers={"Idempotent-Replayed": "true"} if replayed else None)
+                service.record_expense(db, ctx, request_id, body)
+            ),
+        )
+        return JSONResponse(
+            payload, status_code=code, headers={"Idempotent-Replayed": "true"} if replayed else None
+        )
 
     # ---------------------------------------------------------- reports
 
     @r.get("/reports/summary", response_model=list[SummaryRow])
-    def report_summary(ctx: Ctx, db: DbSession,
-                       group_by: Literal["category", "department", "status", "event"],
-                       starts: Annotated[date | None, Query(alias="from")] = None,
-                       ends: Annotated[date | None, Query(alias="to")] = None):
+    def report_summary(
+        ctx: Ctx,
+        db: DbSession,
+        group_by: Literal["category", "department", "status", "event"],
+        starts: Annotated[date | None, Query(alias="from")] = None,
+        ends: Annotated[date | None, Query(alias="to")] = None,
+    ):
         return service.summary(db, ctx, group_by=group_by, starts=starts, ends=ends)
 
     @r.get("/reports/budgets", response_model=list[BudgetUtilizationOut])
@@ -239,16 +298,23 @@ def build_router() -> APIRouter:
         out = []
         for b in db.scalars(stmt.order_by(Budget.period_start, Budget.name)):
             u = service.budget_usage(db, b)
-            out.append(BudgetUtilizationOut(
-                **BudgetOut.model_validate(b).model_dump(), **u,
-                remaining_minor=b.limit_minor - u["used_minor"],
-                utilization_percent=round(100 * u["used_minor"] / b.limit_minor, 2)))
+            out.append(
+                BudgetUtilizationOut(
+                    **BudgetOut.model_validate(b).model_dump(),
+                    **u,
+                    remaining_minor=b.limit_minor - u["used_minor"],
+                    utilization_percent=round(100 * u["used_minor"] / b.limit_minor, 2),
+                )
+            )
         return out
 
     @r.get("/reports/approvals", response_model=ApprovalStats)
-    def report_approvals(ctx: Ctx, db: DbSession,
-                         starts: Annotated[date | None, Query(alias="from")] = None,
-                         ends: Annotated[date | None, Query(alias="to")] = None):
+    def report_approvals(
+        ctx: Ctx,
+        db: DbSession,
+        starts: Annotated[date | None, Query(alias="from")] = None,
+        ends: Annotated[date | None, Query(alias="to")] = None,
+    ):
         return service.approval_stats(db, ctx, starts, ends)
 
     return r

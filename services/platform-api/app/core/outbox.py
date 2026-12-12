@@ -51,8 +51,9 @@ class OutboxEvent(Base):
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
     event_type: Mapped[str] = mapped_column(String(100), nullable=False)
     payload_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
@@ -71,10 +72,12 @@ class OutboxDelivery(Base):
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
     event_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("integration.outbox_events.id", ondelete="CASCADE"), nullable=False)
+        ForeignKey("integration.outbox_events.id", ondelete="CASCADE"), nullable=False
+    )
     consumer: Mapped[str] = mapped_column(String(100), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -111,24 +114,42 @@ def unregister_consumer(name: str) -> None:  # tests
 
 def subscribe(consumer_name: str, event_type: str) -> None:
     c = _consumers[consumer_name]
-    _consumers[consumer_name] = Consumer(c.name, c.handler, c.event_types | {event_type},
-                                         c.max_attempts, c.accepts)
+    _consumers[consumer_name] = Consumer(
+        c.name, c.handler, c.event_types | {event_type}, c.max_attempts, c.accepts
+    )
 
 
-def emit(db: Session, *, organization_id: uuid.UUID, event_type: str,
-         payload: dict[str, Any], correlation_id: str | None = None,
-         payload_version: int = 1) -> OutboxEvent:
-    ev = OutboxEvent(organization_id=organization_id, event_type=event_type,
-                     payload_version=payload_version, payload=payload,
-                     correlation_id=correlation_id)
+def emit(
+    db: Session,
+    *,
+    organization_id: uuid.UUID,
+    event_type: str,
+    payload: dict[str, Any],
+    correlation_id: str | None = None,
+    payload_version: int = 1,
+) -> OutboxEvent:
+    ev = OutboxEvent(
+        organization_id=organization_id,
+        event_type=event_type,
+        payload_version=payload_version,
+        payload=payload,
+        correlation_id=correlation_id,
+    )
     db.add(ev)
     db.flush()
     now = datetime.now(UTC)
     for c in _consumers.values():
         if event_type in c.event_types and (
-                c.accepts is None or c.accepts(db, organization_id, event_type)):
-            db.add(OutboxDelivery(organization_id=organization_id, event_id=ev.id,
-                                  consumer=c.name, next_attempt_at=now))
+            c.accepts is None or c.accepts(db, organization_id, event_type)
+        ):
+            db.add(
+                OutboxDelivery(
+                    organization_id=organization_id,
+                    event_id=ev.id,
+                    consumer=c.name,
+                    next_attempt_at=now,
+                )
+            )
     db.flush()
     return ev
 
@@ -142,8 +163,9 @@ def backoff(attempts: int) -> timedelta:
     return raw * random.uniform(0.8, 1.2)  # noqa: S311 - jitter, not security
 
 
-def dispatch_once(session_factory: sessionmaker, *, limit: int = 50,
-                  now: datetime | None = None) -> dict[str, int]:
+def dispatch_once(
+    session_factory: sessionmaker, *, limit: int = 50, now: datetime | None = None
+) -> dict[str, int]:
     """Process up to `limit` due deliveries, one transaction each."""
     stats = {"delivered": 0, "retried": 0, "dead": 0}
     for _ in range(limit):
@@ -151,8 +173,9 @@ def dispatch_once(session_factory: sessionmaker, *, limit: int = 50,
             current = now or datetime.now(UTC)
             d = db.scalar(
                 select(OutboxDelivery)
-                .where(OutboxDelivery.status == "PENDING",
-                       OutboxDelivery.next_attempt_at <= current)
+                .where(
+                    OutboxDelivery.status == "PENDING", OutboxDelivery.next_attempt_at <= current
+                )
                 .order_by(OutboxDelivery.next_attempt_at)
                 .limit(1)
                 .with_for_update(skip_locked=True)
@@ -179,12 +202,14 @@ def dispatch_once(session_factory: sessionmaker, *, limit: int = 50,
                 if d.attempts >= limit_:
                     d.status = "DEAD"
                     stats["dead"] += 1
-                    log.error("outbox delivery %s dead after %s attempts: %s", d.id,
-                              d.attempts, error)
+                    log.error(
+                        "outbox delivery %s dead after %s attempts: %s", d.id, d.attempts, error
+                    )
                 else:
                     d.next_attempt_at = current + backoff(d.attempts)
                     stats["retried"] += 1
-                    log.warning("outbox delivery %s failed (attempt %s): %s", d.id,
-                                d.attempts, error)
+                    log.warning(
+                        "outbox delivery %s failed (attempt %s): %s", d.id, d.attempts, error
+                    )
             db.commit()
     return stats

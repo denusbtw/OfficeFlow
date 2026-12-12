@@ -30,18 +30,23 @@ class Resource(Base):
         CheckConstraint("capacity IS NULL OR capacity > 0", name="capacity"),
         CheckConstraint("max_booking_minutes BETWEEN 5 AND 10080", name="max_minutes"),
         CheckConstraint("calendar_mode IN ('INTERNAL','EXTERNAL')", name="calendar_mode"),
-        CheckConstraint("calendar_mode = 'INTERNAL' OR (calendar_connection_id IS NOT NULL "
-                        "AND external_calendar_id IS NOT NULL)", name="calendar_mapping"),
-        ForeignKeyConstraint(["organization_id", "calendar_connection_id"],
-                             ["booking.calendar_connections.organization_id",
-                              "booking.calendar_connections.id"],
-                             name="fk_resources_calendar_connection"),
+        CheckConstraint(
+            "calendar_mode = 'INTERNAL' OR (calendar_connection_id IS NOT NULL "
+            "AND external_calendar_id IS NOT NULL)",
+            name="calendar_mapping",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "calendar_connection_id"],
+            ["booking.calendar_connections.organization_id", "booking.calendar_connections.id"],
+            name="fk_resources_calendar_connection",
+        ),
         {"schema": "booking"},
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
     resource_type: Mapped[str] = mapped_column(String(20), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -51,8 +56,9 @@ class Resource(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="ACTIVE")
     # INTERNAL: OfficeFlow owns reservations. EXTERNAL: the mapped provider
     # calendar is authoritative (ADR-0014).
-    calendar_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="INTERNAL",
-                                               server_default="INTERNAL")
+    calendar_mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="INTERNAL", server_default="INTERNAL"
+    )
     calendar_connection_id: Mapped[uuid.UUID | None] = mapped_column()
     external_calendar_id: Mapped[str | None] = mapped_column(String(300))
     sync_token: Mapped[str | None] = mapped_column(Text)
@@ -74,26 +80,41 @@ class Booking(Base):
 
     __tablename__ = "bookings"
     __table_args__ = (
-        ForeignKeyConstraint(["organization_id", "resource_id"],
-                             ["booking.resources.organization_id", "booking.resources.id"],
-                             name="fk_bookings_resource"),
-        ForeignKeyConstraint(["organization_id", "event_id"],
-                             ["events.events.organization_id", "events.events.id"],
-                             name="fk_bookings_event"),
+        ForeignKeyConstraint(
+            ["organization_id", "resource_id"],
+            ["booking.resources.organization_id", "booking.resources.id"],
+            name="fk_bookings_resource",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "event_id"],
+            ["events.events.organization_id", "events.events.id"],
+            name="fk_bookings_event",
+        ),
         CheckConstraint("ends_at > starts_at", name="period"),
-        CheckConstraint("status IN ('PENDING_EXTERNAL','CONFIRMED','REJECTED','SYNC_ERROR',"
-                        "'CANCELLED')", name="status"),
+        CheckConstraint(
+            "status IN ('PENDING_EXTERNAL','CONFIRMED','REJECTED','SYNC_ERROR','CANCELLED')",
+            name="status",
+        ),
         CheckConstraint("kind IN ('RESERVATION','BLOCK','EXTERNAL')", name="kind"),
-        CheckConstraint("external_sync IS NULL OR external_sync IN ('PENDING','SYNCED','FAILED')",
-                        name="external_sync"),
+        CheckConstraint(
+            "external_sync IS NULL OR external_sync IN ('PENDING','SYNCED','FAILED')",
+            name="external_sync",
+        ),
         CheckConstraint("attendee_count IS NULL OR attendee_count > 0", name="attendees"),
         ExcludeConstraint(
-            ("resource_id", "="), ("period", "&&"),
-            using="gist", where="status IN ('CONFIRMED','PENDING_EXTERNAL','SYNC_ERROR')",
+            ("resource_id", "="),
+            ("period", "&&"),
+            using="gist",
+            where="status IN ('CONFIRMED','PENDING_EXTERNAL','SYNC_ERROR')",
             name="ex_bookings_no_overlap",
         ),
-        Index("uq_bookings_external_event", "resource_id", "external_event_id", unique=True,
-              postgresql_where="external_event_id IS NOT NULL"),
+        Index(
+            "uq_bookings_external_event",
+            "resource_id",
+            "external_event_id",
+            unique=True,
+            postgresql_where="external_event_id IS NOT NULL",
+        ),
         Index("ix_bookings_org_starts", "organization_id", "starts_at"),
         Index("ix_bookings_event", "event_id"),
         {"schema": "booking"},
@@ -109,13 +130,13 @@ class Booking(Base):
     attendee_count: Mapped[int | None] = mapped_column(Integer)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    period = mapped_column(TSTZRANGE, Computed("tstzrange(starts_at, ends_at, '[)')",
-                                               persisted=True), nullable=False)
+    period = mapped_column(
+        TSTZRANGE, Computed("tstzrange(starts_at, ends_at, '[)')", persisted=True), nullable=False
+    )
     timezone: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="CONFIRMED")
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    cancelled_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("identity.users.id"))
+    cancelled_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("identity.users.id"))
     cancel_reason: Mapped[str | None] = mapped_column(String(300))
     external_sync: Mapped[str | None] = mapped_column(String(20))
     external_event_id: Mapped[str | None] = mapped_column(String(300))
@@ -142,15 +163,17 @@ class CalendarConnection(Base):
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="ACTIVE")
     credentials: Mapped[str | None] = mapped_column(Text)
     # Owner of bookings imported from the provider calendar.
-    created_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
-                                                          nullable=False)
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id"), nullable=False
+    )
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -162,26 +185,31 @@ class CalendarSyncIssue(Base):
 
     __tablename__ = "calendar_sync_issues"
     __table_args__ = (
-        CheckConstraint("kind IN ('PUSH_FAILED','EXTERNAL_REJECTED','CONFLICT',"
-                        "'TOKEN_EXPIRED','PULL_FAILED','DELETE_FAILED')", name="kind"),
+        CheckConstraint(
+            "kind IN ('PUSH_FAILED','EXTERNAL_REJECTED','CONFLICT',"
+            "'TOKEN_EXPIRED','PULL_FAILED','DELETE_FAILED')",
+            name="kind",
+        ),
         CheckConstraint("status IN ('OPEN','RESOLVED')", name="status"),
         Index("ix_calendar_sync_issues_org_status", "organization_id", "status", "created_at"),
         {"schema": "booking"},
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
-                                                       nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
     resource_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("booking.resources.id", ondelete="CASCADE"))
+        ForeignKey("booking.resources.id", ondelete="CASCADE")
+    )
     booking_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("booking.bookings.id", ondelete="CASCADE"))
+        ForeignKey("booking.bookings.id", ondelete="CASCADE")
+    )
     kind: Mapped[str] = mapped_column(String(30), nullable=False)
     detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="OPEN")
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    resolved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("identity.users.id"))
+    resolved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("identity.users.id"))
     created_at: Mapped[datetime] = created_at_col()
 
 
@@ -193,7 +221,8 @@ class MockCalendar(Base):
     __table_args__ = {"schema": "booking"}
 
     connection_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("booking.calendar_connections.id", ondelete="CASCADE"), primary_key=True)
+        ForeignKey("booking.calendar_connections.id", ondelete="CASCADE"), primary_key=True
+    )
     calendar_id: Mapped[str] = mapped_column(String(300), primary_key=True)
     # Sync tokens below this sequence number are rejected as expired.
     token_floor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
@@ -208,7 +237,8 @@ class MockCalendarEvent(Base):
     )
 
     connection_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("booking.calendar_connections.id", ondelete="CASCADE"), primary_key=True)
+        ForeignKey("booking.calendar_connections.id", ondelete="CASCADE"), primary_key=True
+    )
     calendar_id: Mapped[str] = mapped_column(String(300), primary_key=True)
     event_id: Mapped[str] = mapped_column(String(300), primary_key=True)
     summary: Mapped[str] = mapped_column(String(500), nullable=False, default="")

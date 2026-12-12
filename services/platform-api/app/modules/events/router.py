@@ -59,7 +59,9 @@ def build_router() -> APIRouter:
 
     @r.get("/events", response_model=Page[EventOut])
     def list_events(
-        ctx: Ctx, db: DbSession, paging: Paging,
+        ctx: Ctx,
+        db: DbSession,
+        paging: Paging,
         status: Annotated[str | None, Query(pattern="^(" + "|".join(EVENT_STATUSES) + ")$")] = None,
         starts_from: Annotated[AwareDatetime | None, Query(alias="from")] = None,
         starts_to: Annotated[AwareDatetime | None, Query(alias="to")] = None,
@@ -67,18 +69,38 @@ def build_router() -> APIRouter:
         mine: bool = False,
     ):
         items, total = service.list_events(
-            db, ctx, status=status, starts_from=starts_from,
-            starts_to=starts_to, department_id=department_id, mine=mine,
-            limit=paging.limit, offset=paging.offset)
+            db,
+            ctx,
+            status=status,
+            starts_from=starts_from,
+            starts_to=starts_to,
+            department_id=department_id,
+            mine=mine,
+            limit=paging.limit,
+            offset=paging.offset,
+        )
         return Page(items=items, total=total, limit=paging.limit, offset=paging.offset)
 
-    @r.post("/events", status_code=201, response_model=EventOut,
-            responses={201: {"headers": {"ETag": {"schema": {"type": "string"}}}}})
-    def create_event(body: EventCreate, ctx: Ctx, db: DbSession,
-                     idempotency_key: Annotated[str | None, Header()] = None):
+    @r.post(
+        "/events",
+        status_code=201,
+        response_model=EventOut,
+        responses={201: {"headers": {"ETag": {"schema": {"type": "string"}}}}},
+    )
+    def create_event(
+        body: EventCreate,
+        ctx: Ctx,
+        db: DbSession,
+        idempotency_key: Annotated[str | None, Header()] = None,
+    ):
         code, payload, replayed = run_idempotent(
-            db, ctx, "events.create", idempotency_key, body.model_dump(mode="json"),
-            lambda: EventOut.model_validate(service.create_event(db, ctx, body)))
+            db,
+            ctx,
+            "events.create",
+            idempotency_key,
+            body.model_dump(mode="json"),
+            lambda: EventOut.model_validate(service.create_event(db, ctx, body)),
+        )
         headers = {"ETag": f'"{payload["version"]}"'}
         if replayed:
             headers["Idempotent-Replayed"] = "true"
@@ -91,8 +113,14 @@ def build_router() -> APIRouter:
         return ev
 
     @r.patch("/events/{event_id}", response_model=EventOut)
-    def update_event(event_id: uuid.UUID, body: EventUpdate, ctx: Ctx, db: DbSession,
-                     response: Response, if_match: Annotated[str | None, Header()] = None):
+    def update_event(
+        event_id: uuid.UUID,
+        body: EventUpdate,
+        ctx: Ctx,
+        db: DbSession,
+        response: Response,
+        if_match: Annotated[str | None, Header()] = None,
+    ):
         if not if_match:
             raise PreconditionRequired("If-Match header with the event ETag is required")
         try:
@@ -105,8 +133,13 @@ def build_router() -> APIRouter:
         return ev
 
     def _transition(action: str):
-        def handler(event_id: uuid.UUID, ctx: Ctx, db: DbSession, response: Response,
-                    body: TransitionIn | None = None):
+        def handler(
+            event_id: uuid.UUID,
+            ctx: Ctx,
+            db: DbSession,
+            response: Response,
+            body: TransitionIn | None = None,
+        ):
             ev = service.transition(db, ctx, event_id, action, body.reason if body else None)
             db.commit()
             _etag(response, ev.version)
@@ -115,10 +148,23 @@ def build_router() -> APIRouter:
         handler.__name__ = f"{action}_event"
         return handler
 
-    for action in ("submit", "approve", "reject", "revise", "publish", "start", "complete",
-                   "cancel"):
-        r.add_api_route(f"/events/{{event_id}}/{action}", _transition(action), methods=["POST"],
-                        response_model=EventOut, summary=f"{action.capitalize()} event")
+    for action in (
+        "submit",
+        "approve",
+        "reject",
+        "revise",
+        "publish",
+        "start",
+        "complete",
+        "cancel",
+    ):
+        r.add_api_route(
+            f"/events/{{event_id}}/{action}",
+            _transition(action),
+            methods=["POST"],
+            response_model=EventOut,
+            summary=f"{action.capitalize()} event",
+        )
 
     # ---------------------------------------------------------- participation
 
@@ -132,22 +178,40 @@ def build_router() -> APIRouter:
     def rsvp(event_id: uuid.UUID, body: RsvpIn, ctx: Ctx, db: DbSession):
         p = service.rsvp(db, ctx, event_id, body.status)
         db.commit()
-        return ParticipantOut(user_id=p.user_id, full_name=ctx.user.full_name,
-                              rsvp_status=p.rsvp_status, source=p.source,
-                              responded_at=p.responded_at)
+        return ParticipantOut(
+            user_id=p.user_id,
+            full_name=ctx.user.full_name,
+            rsvp_status=p.rsvp_status,
+            source=p.source,
+            responded_at=p.responded_at,
+        )
 
     @r.get("/events/{event_id}/participants", response_model=ParticipantsPage)
     def participants(
-        event_id: uuid.UUID, ctx: Ctx, db: DbSession, paging: Paging,
-        rsvp_status: Annotated[str | None,
-                               Query(pattern="^(" + "|".join(RSVP_STATUSES) + ")$")] = None,
+        event_id: uuid.UUID,
+        ctx: Ctx,
+        db: DbSession,
+        paging: Paging,
+        rsvp_status: Annotated[
+            str | None, Query(pattern="^(" + "|".join(RSVP_STATUSES) + ")$")
+        ] = None,
     ):
-        rows, total, summary = service.participants(db, ctx, event_id, rsvp_status=rsvp_status,
-                                                    limit=paging.limit, offset=paging.offset)
-        items = [ParticipantOut(user_id=p.user_id, full_name=name, rsvp_status=p.rsvp_status,
-                                source=p.source, responded_at=p.responded_at) for p, name in rows]
-        return ParticipantsPage(items=items, total=total, limit=paging.limit,
-                                offset=paging.offset, summary=summary)
+        rows, total, summary = service.participants(
+            db, ctx, event_id, rsvp_status=rsvp_status, limit=paging.limit, offset=paging.offset
+        )
+        items = [
+            ParticipantOut(
+                user_id=p.user_id,
+                full_name=name,
+                rsvp_status=p.rsvp_status,
+                source=p.source,
+                responded_at=p.responded_at,
+            )
+            for p, name in rows
+        ]
+        return ParticipantsPage(
+            items=items, total=total, limit=paging.limit, offset=paging.offset, summary=summary
+        )
 
     # ---------------------------------------------------------- recurring series
 
@@ -177,9 +241,14 @@ def build_router() -> APIRouter:
         return series.out(db, s)
 
     @r.patch("/event-series/{series_id}", response_model=series.SeriesOut)
-    def update_series(series_id: uuid.UUID, body: series.SeriesUpdate, ctx: Ctx,
-                      db: DbSession, response: Response,
-                      if_match: Annotated[str | None, Header()] = None):
+    def update_series(
+        series_id: uuid.UUID,
+        body: series.SeriesUpdate,
+        ctx: Ctx,
+        db: DbSession,
+        response: Response,
+        if_match: Annotated[str | None, Header()] = None,
+    ):
         s = series.update_series(db, ctx, series_id, body, _version(if_match))
         db.commit()
         _etag(response, s.version)
@@ -212,8 +281,7 @@ def build_router() -> APIRouter:
         return {"status": status}
 
     @r.put("/events/{event_id}/attendance", response_model=extras.AttendanceReport)
-    def record_attendance(event_id: uuid.UUID, body: extras.AttendanceIn, ctx: Ctx,
-                          db: DbSession):
+    def record_attendance(event_id: uuid.UUID, body: extras.AttendanceIn, ctx: Ctx, db: DbSession):
         extras.record_attendance(db, ctx, event_id, body)
         db.commit()
         return extras.report(db, ctx, event_id)
@@ -226,8 +294,10 @@ def build_router() -> APIRouter:
 
     @r.get("/events/{event_id}/sessions", response_model=list[extras.SessionOut])
     def list_sessions(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
-        return [extras.SessionOut.model_validate(x, from_attributes=True)
-                for x in extras.list_sessions(db, ctx, event_id)]
+        return [
+            extras.SessionOut.model_validate(x, from_attributes=True)
+            for x in extras.list_sessions(db, ctx, event_id)
+        ]
 
     @r.post("/events/{event_id}/sessions", status_code=201, response_model=extras.SessionOut)
     def add_session(event_id: uuid.UUID, body: extras.SessionIn, ctx: Ctx, db: DbSession):
@@ -236,8 +306,9 @@ def build_router() -> APIRouter:
         return extras.SessionOut.model_validate(x, from_attributes=True)
 
     @r.put("/events/{event_id}/sessions/{session_id}", response_model=extras.SessionOut)
-    def replace_session(event_id: uuid.UUID, session_id: uuid.UUID, body: extras.SessionIn,
-                        ctx: Ctx, db: DbSession):
+    def replace_session(
+        event_id: uuid.UUID, session_id: uuid.UUID, body: extras.SessionIn, ctx: Ctx, db: DbSession
+    ):
         x = extras.replace_session(db, ctx, event_id, session_id, body)
         db.commit()
         return extras.SessionOut.model_validate(x, from_attributes=True)

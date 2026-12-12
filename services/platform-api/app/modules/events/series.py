@@ -47,9 +47,21 @@ MAX_OCCURRENCES = 500
 MUTABLE = (S.DRAFT, S.REJECTED, S.SCHEDULED)
 OUTBOX_UPDATED = "events.event_updated"
 # Event fields copied from the first occurrence into every new one.
-SNAPSHOT = ("department_id", "template_id", "template_version", "category", "capabilities",
-            "requires_approval", "title", "description", "visibility", "location_mode",
-            "location_text", "online_url", "capacity")
+SNAPSHOT = (
+    "department_id",
+    "template_id",
+    "template_version",
+    "category",
+    "capabilities",
+    "requires_approval",
+    "title",
+    "description",
+    "visibility",
+    "location_mode",
+    "location_text",
+    "online_url",
+    "capacity",
+)
 
 
 # ------------------------------------------------------------------ schemas
@@ -145,31 +157,55 @@ class SeriesOut(BaseModel):
 
 
 def _rule(s: EventSeries) -> recurrence.Rule:
-    return recurrence.Rule(freq=s.freq, interval=s.interval, by_weekday=tuple(s.by_weekday),
-                           count=s.count, until=s.until)
+    return recurrence.Rule(
+        freq=s.freq,
+        interval=s.interval,
+        by_weekday=tuple(s.by_weekday),
+        count=s.count,
+        until=s.until,
+    )
 
 
 def _occurrences(db, s: EventSeries) -> list[Event]:
-    return list(db.scalars(select(Event).where(Event.series_id == s.id)
-                           .order_by(Event.starts_at)))
+    return list(db.scalars(select(Event).where(Event.series_id == s.id).order_by(Event.starts_at)))
 
 
 def out(db, s: EventSeries) -> SeriesOut:
     return SeriesOut(
-        id=s.id, title=s.template.get("title", ""), organizer_user_id=s.organizer_user_id,
-        freq=s.freq, interval=s.interval, by_weekday=s.by_weekday, count=s.count, until=s.until,
-        start_local=s.dtstart_local, timezone=s.timezone, duration_minutes=s.duration_minutes,
-        published=s.published, status=s.status, invitees=s.invitees,
-        generated_until=s.generated_until, version=s.version,
-        occurrences=[OccurrenceOut(id=e.id, occurrence_key=e.occurrence_key,
-                                   starts_at=e.starts_at, ends_at=e.ends_at, status=e.status,
-                                   is_exception=e.is_exception)
-                     for e in _occurrences(db, s)])
+        id=s.id,
+        title=s.template.get("title", ""),
+        organizer_user_id=s.organizer_user_id,
+        freq=s.freq,
+        interval=s.interval,
+        by_weekday=s.by_weekday,
+        count=s.count,
+        until=s.until,
+        start_local=s.dtstart_local,
+        timezone=s.timezone,
+        duration_minutes=s.duration_minutes,
+        published=s.published,
+        status=s.status,
+        invitees=s.invitees,
+        generated_until=s.generated_until,
+        version=s.version,
+        occurrences=[
+            OccurrenceOut(
+                id=e.id,
+                occurrence_key=e.occurrence_key,
+                starts_at=e.starts_at,
+                ends_at=e.ends_at,
+                status=e.status,
+                is_exception=e.is_exception,
+            )
+            for e in _occurrences(db, s)
+        ],
+    )
 
 
 def get_series(db, ctx: TenantContext, series_id, *, lock=False) -> EventSeries:
-    stmt = select(EventSeries).where(EventSeries.organization_id == ctx.org_id,
-                                     EventSeries.id == series_id)
+    stmt = select(EventSeries).where(
+        EventSeries.organization_id == ctx.org_id, EventSeries.id == series_id
+    )
     s = db.scalar(stmt.with_for_update() if lock else stmt)
     if s is None or not _can_manage(ctx, s):
         # Series are management objects; occurrences are visible as events.
@@ -179,14 +215,22 @@ def get_series(db, ctx: TenantContext, series_id, *, lock=False) -> EventSeries:
 
 def _can_manage(ctx, s: EventSeries) -> bool:
     return s.organizer_user_id == ctx.user_id or ctx.has(
-        Perm.EVENTS_UPDATE, s.template.get("department_id") and uuid.UUID(
-            s.template["department_id"]))
+        Perm.EVENTS_UPDATE,
+        s.template.get("department_id") and uuid.UUID(s.template["department_id"]),
+    )
 
 
 def _audit(db, s, action, actor, corr, data=None):
-    audit.record(db, action=action, entity_type="event_series", entity_id=s.id,
-                 organization_id=s.organization_id, actor_user_id=actor,
-                 correlation_id=corr, data=data)
+    audit.record(
+        db,
+        action=action,
+        entity_type="event_series",
+        entity_id=s.id,
+        organization_id=s.organization_id,
+        actor_user_id=actor,
+        correlation_id=corr,
+        data=data,
+    )
 
 
 def _snapshot(ev: Event) -> dict:
@@ -207,66 +251,108 @@ def _invite_users(db, s: EventSeries, ev: Event) -> int:
     if dept_ids:
         d = Membership.department_id.in_(dept_ids)
         cond = d if cond is None else (cond | d)
-    users = set(db.scalars(select(Membership.user_id).where(
-        Membership.organization_id == s.organization_id, Membership.status == "ACTIVE",
-        Membership.kind == "MEMBER", cond)))
+    users = set(
+        db.scalars(
+            select(Membership.user_id).where(
+                Membership.organization_id == s.organization_id,
+                Membership.status == "ACTIVE",
+                Membership.kind == "MEMBER",
+                cond,
+            )
+        )
+    )
     if not users:
         return 0
-    res = db.execute(insert(EventParticipant).values([
-        {"id": uuid.uuid4(), "organization_id": s.organization_id, "event_id": ev.id,
-         "user_id": u, "rsvp_status": "INVITED", "source": "INVITATION"} for u in users])
-        .on_conflict_do_nothing(constraint="uq_event_participants_event_user"))
+    res = db.execute(
+        insert(EventParticipant)
+        .values(
+            [
+                {
+                    "id": uuid.uuid4(),
+                    "organization_id": s.organization_id,
+                    "event_id": ev.id,
+                    "user_id": u,
+                    "rsvp_status": "INVITED",
+                    "source": "INVITATION",
+                }
+                for u in users
+            ]
+        )
+        .on_conflict_do_nothing(constraint="uq_event_participants_event_user")
+    )
     return res.rowcount
 
 
-def materialize(db: Session, s: EventSeries, *, now: datetime, actor_user_id, correlation_id
-                ) -> list[Event]:
+def materialize(
+    db: Session, s: EventSeries, *, now: datetime, actor_user_id, correlation_id
+) -> list[Event]:
     """Create missing future occurrences up to now + HORIZON. Used by the API and
     by the horizon job (actor None)."""
     if s.status != "ACTIVE":
         return []
     horizon = now + HORIZON
-    occs = recurrence.expand(_rule(s), s.dtstart_local, s.timezone, until=horizon,
-                             limit=MAX_OCCURRENCES)
+    occs = recurrence.expand(
+        _rule(s), s.dtstart_local, s.timezone, until=horizon, limit=MAX_OCCURRENCES
+    )
     existing = set(db.scalars(select(Event.occurrence_key).where(Event.series_id == s.id)))
     settings = EventsSettings.model_validate(
-        modules.module_settings(db, s.organization_id, "events").model_dump())
+        modules.module_settings(db, s.organization_id, "events").model_dump()
+    )
     t = s.template
     created: list[Event] = []
     for o in occs:
         if o.key in existing or o.start <= now:
             continue
         ev = Event(
-            organization_id=s.organization_id, organizer_user_id=s.organizer_user_id,
+            organization_id=s.organization_id,
+            organizer_user_id=s.organizer_user_id,
             organizer_membership_id=s.organizer_membership_id,
             department_id=uuid.UUID(t["department_id"]) if t.get("department_id") else None,
             template_id=uuid.UUID(t["template_id"]) if t.get("template_id") else None,
-            template_version=t.get("template_version"), category=t["category"],
-            capabilities=t["capabilities"], requires_approval=t["requires_approval"],
-            title=t["title"], description=t.get("description") or "",
-            visibility=t["visibility"], location_mode=t["location_mode"],
-            location_text=t.get("location_text"), online_url=t.get("online_url"),
-            capacity=t.get("capacity"), starts_at=o.start,
-            ends_at=o.start + timedelta(minutes=s.duration_minutes), timezone=s.timezone,
-            status=S.DRAFT, series_id=s.id, occurrence_key=o.key)
+            template_version=t.get("template_version"),
+            category=t["category"],
+            capabilities=t["capabilities"],
+            requires_approval=t["requires_approval"],
+            title=t["title"],
+            description=t.get("description") or "",
+            visibility=t["visibility"],
+            location_mode=t["location_mode"],
+            location_text=t.get("location_text"),
+            online_url=t.get("online_url"),
+            capacity=t.get("capacity"),
+            starts_at=o.start,
+            ends_at=o.start + timedelta(minutes=s.duration_minutes),
+            timezone=s.timezone,
+            status=S.DRAFT,
+            series_id=s.id,
+            occurrence_key=o.key,
+        )
         db.add(ev)
         created.append(ev)
     db.flush()
-    auto_publish = s.published and not (
-        t["requires_approval"] or settings.require_approval_for_all)
+    auto_publish = s.published and not (t["requires_approval"] or settings.require_approval_for_all)
     for ev in created:
         _invite_users(db, s, ev)
         if auto_publish:
             ev.status = S.SCHEDULED
-            outbox.emit(db, organization_id=s.organization_id,
-                        event_type=service.OUTBOX_PUBLISHED,
-                        payload={"event_id": str(ev.id), "reason": None},
-                        correlation_id=correlation_id)
+            outbox.emit(
+                db,
+                organization_id=s.organization_id,
+                event_type=service.OUTBOX_PUBLISHED,
+                payload={"event_id": str(ev.id), "reason": None},
+                correlation_id=correlation_id,
+            )
     s.generated_until = horizon
     if created:
         db.flush()
-        _audit(db, s, "event_series.materialized", actor_user_id, correlation_id,
-               {"created": len(created), "published": auto_publish})
+        _audit(
+            db,
+            s,
+            "event_series.materialized",
+            actor_user_id,
+            correlation_id,
+            {"created": len(created), "published": auto_publish},
+        )
     return created
 
 
@@ -276,45 +362,80 @@ def materialize(db: Session, s: EventSeries, *, now: datetime, actor_user_id, co
 def create_series(db, ctx: TenantContext, body: SeriesCreate) -> EventSeries:
     ctx.require(Perm.EVENTS_CREATE)
     tz = body.timezone or ctx.organization.timezone
-    rule = recurrence.Rule(freq=body.recurrence.freq, interval=body.recurrence.interval,
-                           by_weekday=tuple(body.recurrence.by_weekday),
-                           count=body.recurrence.count, until=body.recurrence.until)
+    rule = recurrence.Rule(
+        freq=body.recurrence.freq,
+        interval=body.recurrence.interval,
+        by_weekday=tuple(body.recurrence.by_weekday),
+        count=body.recurrence.count,
+        until=body.recurrence.until,
+    )
     first = recurrence.expand(rule, body.start_local, tz, limit=1)
     if not first:
         raise UnprocessableEntity("The rule produces no occurrences", code="empty_series")
     now = datetime.now(UTC)
     if first[0].start <= now:
         raise UnprocessableEntity("The first occurrence is in the past", code="event_in_past")
-    s = EventSeries(id=uuid.uuid4(), organization_id=ctx.org_id, organizer_user_id=ctx.user_id,
-                    organizer_membership_id=ctx.membership.id, template={},
-                    freq=rule.freq, interval=rule.interval, by_weekday=list(rule.by_weekday),
-                    count=rule.count, until=rule.until, dtstart_local=body.start_local,
-                    timezone=tz, duration_minutes=body.duration_minutes or 60,
-                    invitees={}, status="ACTIVE", published=False)
+    s = EventSeries(
+        id=uuid.uuid4(),
+        organization_id=ctx.org_id,
+        organizer_user_id=ctx.user_id,
+        organizer_membership_id=ctx.membership.id,
+        template={},
+        freq=rule.freq,
+        interval=rule.interval,
+        by_weekday=list(rule.by_weekday),
+        count=rule.count,
+        until=rule.until,
+        dtstart_local=body.start_local,
+        timezone=tz,
+        duration_minutes=body.duration_minutes or 60,
+        invitees={},
+        status="ACTIVE",
+        published=False,
+    )
     db.add(s)
     db.flush()
     # The first occurrence goes through the normal create path (template rules,
     # validation, audit); its resolved fields become the series snapshot.
-    ec = EventCreate(**body.model_dump(exclude={"start_local", "timezone", "duration_minutes",
-                                                "recurrence"}, exclude_unset=True),
-                     starts_at=first[0].start, timezone=tz,
-                     ends_at=(first[0].start + timedelta(minutes=body.duration_minutes))
-                     if body.duration_minutes else None)
+    ec = EventCreate(
+        **body.model_dump(
+            exclude={"start_local", "timezone", "duration_minutes", "recurrence"},
+            exclude_unset=True,
+        ),
+        starts_at=first[0].start,
+        timezone=tz,
+        ends_at=(first[0].start + timedelta(minutes=body.duration_minutes))
+        if body.duration_minutes
+        else None,
+    )
     ev0 = service.create_event(db, ctx, ec)
     ev0.series_id, ev0.occurrence_key = s.id, first[0].key
     s.duration_minutes = int((ev0.ends_at - ev0.starts_at).total_seconds() // 60)
     s.template = _snapshot(ev0)
     db.flush()
     materialize(db, s, now=now, actor_user_id=ctx.user_id, correlation_id=ctx.correlation_id)
-    _audit(db, s, "event_series.created", ctx.user_id, ctx.correlation_id,
-           {"freq": s.freq, "interval": s.interval, "count": s.count,
-            "until": s.until.isoformat() if s.until else None})
+    _audit(
+        db,
+        s,
+        "event_series.created",
+        ctx.user_id,
+        ctx.correlation_id,
+        {
+            "freq": s.freq,
+            "interval": s.interval,
+            "count": s.count,
+            "until": s.until.isoformat() if s.until else None,
+        },
+    )
     return s
 
 
 def _future_mutable(db, s, now) -> list[Event]:
-    return [e for e in _occurrences(db, s)
-            if e.starts_at > now and not e.is_exception and S(e.status) in MUTABLE]
+    return [
+        e
+        for e in _occurrences(db, s)
+        if e.starts_at > now and not e.is_exception and S(e.status) in MUTABLE
+    ]
 
 
 def publish_series(db, ctx, series_id) -> EventSeries:
@@ -334,16 +455,16 @@ def publish_series(db, ctx, series_id) -> EventSeries:
 def invite_series(db, ctx, series_id, body: InviteIn) -> int:
     s = get_series(db, ctx, series_id, lock=True)
     now = datetime.now(UTC)
-    targets = [e for e in _occurrences(db, s)
-               if e.starts_at > now and S(e.status) in INVITABLE]
+    targets = [e for e in _occurrences(db, s) if e.starts_at > now and S(e.status) in INVITABLE]
     invited = 0
     for ev in targets:  # validates users/departments like single-event invitations
         n, _ = service.invite(db, ctx, ev.id, body)
         invited += n
     inv = dict(s.invitees or {})
     inv["user_ids"] = sorted(set(inv.get("user_ids", [])) | {str(u) for u in body.user_ids})
-    inv["department_ids"] = sorted(set(inv.get("department_ids", []))
-                                   | {str(d) for d in body.department_ids})
+    inv["department_ids"] = sorted(
+        set(inv.get("department_ids", [])) | {str(d) for d in body.department_ids}
+    )
     s.invitees = inv
     db.flush()
     return invited
@@ -352,8 +473,9 @@ def invite_series(db, ctx, series_id, body: InviteIn) -> int:
 def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int) -> EventSeries:
     s = get_series(db, ctx, series_id, lock=True)
     if s.version != if_match_version:
-        raise PreconditionFailed("Series was modified by someone else",
-                                 details={"current_version": s.version})
+        raise PreconditionFailed(
+            "Series was modified by someone else", details={"current_version": s.version}
+        )
     if s.status != "ACTIVE":
         raise InvalidState("Series has ended")
     changes = body.model_dump(exclude_unset=True, mode="json")
@@ -363,9 +485,18 @@ def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int)
         raise UnprocessableEntity("count and until are mutually exclusive")
     now = datetime.now(UTC)
     t = dict(s.template)
-    content = {k: changes[k] for k in ("title", "description", "location_mode",
-                                        "location_text", "online_url", "capacity")
-               if k in changes}
+    content = {
+        k: changes[k]
+        for k in (
+            "title",
+            "description",
+            "location_mode",
+            "location_text",
+            "online_url",
+            "capacity",
+        )
+        if k in changes
+    }
     t.update(content)
     s.template = t
     if body.start_time is not None:
@@ -376,8 +507,12 @@ def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int)
         s.count, s.until = body.count, None if body.count else s.until
     if "until" in changes:
         s.until, s.count = body.until, None if body.until else s.count
-    keep = {o.key: o for o in recurrence.expand(_rule(s), s.dtstart_local, s.timezone,
-                                                until=now + HORIZON, limit=MAX_OCCURRENCES)}
+    keep = {
+        o.key: o
+        for o in recurrence.expand(
+            _rule(s), s.dtstart_local, s.timezone, until=now + HORIZON, limit=MAX_OCCURRENCES
+        )
+    }
     settings = service._settings(db, ctx)
     updated = cancelled = 0
     for ev in _occurrences(db, s):
@@ -393,28 +528,44 @@ def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int)
         for k, v in content.items():
             setattr(ev, k, v)
         o = keep[ev.occurrence_key]
-        new_start = recurrence.to_utc(datetime.combine(date.fromisoformat(o.key),
-                                                       s.dtstart_local.time()), s.timezone)
+        new_start = recurrence.to_utc(
+            datetime.combine(date.fromisoformat(o.key), s.dtstart_local.time()), s.timezone
+        )
         ev.starts_at, ev.ends_at = new_start, new_start + timedelta(minutes=s.duration_minutes)
         if ev.starts_at <= now:
-            raise UnprocessableEntity("The change would move an occurrence into the past",
-                                      code="event_in_past")
+            raise UnprocessableEntity(
+                "The change would move an occurrence into the past", code="event_in_past"
+            )
         service._validate(ev, settings)
         if ev.capacity is not None and ev.capacity < service._accepted_count(db, ev.id):
-            raise Conflict("capacity is below accepted participants of an occurrence",
-                           code="capacity_below_accepted", details={"event_id": str(ev.id)})
+            raise Conflict(
+                "capacity is below accepted participants of an occurrence",
+                code="capacity_below_accepted",
+                details={"event_id": str(ev.id)},
+            )
         if (ev.starts_at, ev.ends_at, ev.title, ev.location_text) != before:
             updated += 1
             if ev.status == S.SCHEDULED:
-                outbox.emit(db, organization_id=s.organization_id, event_type=OUTBOX_UPDATED,
-                            payload={"event_id": str(ev.id)}, correlation_id=ctx.correlation_id)
+                outbox.emit(
+                    db,
+                    organization_id=s.organization_id,
+                    event_type=OUTBOX_UPDATED,
+                    payload={"event_id": str(ev.id)},
+                    correlation_id=ctx.correlation_id,
+                )
     try:
         db.flush()
     except StaleDataError:
         raise PreconditionFailed("Series was modified by someone else") from None
     materialize(db, s, now=now, actor_user_id=ctx.user_id, correlation_id=ctx.correlation_id)
-    _audit(db, s, "event_series.updated", ctx.user_id, ctx.correlation_id,
-           {**changes, "occurrences_updated": updated, "occurrences_cancelled": cancelled})
+    _audit(
+        db,
+        s,
+        "event_series.updated",
+        ctx.user_id,
+        ctx.correlation_id,
+        {**changes, "occurrences_updated": updated, "occurrences_cancelled": cancelled},
+    )
     return s
 
 
@@ -436,8 +587,12 @@ def end_series(db, ctx, series_id) -> EventSeries:
 
 
 def list_series(db, ctx) -> list[EventSeries]:
-    rows = db.scalars(select(EventSeries).where(EventSeries.organization_id == ctx.org_id)
-                      .order_by(EventSeries.created_at.desc()).limit(200))
+    rows = db.scalars(
+        select(EventSeries)
+        .where(EventSeries.organization_id == ctx.org_id)
+        .order_by(EventSeries.created_at.desc())
+        .limit(200)
+    )
     return [s for s in rows if _can_manage(ctx, s)]
 
 

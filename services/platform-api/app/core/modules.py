@@ -92,23 +92,32 @@ def configure(
     cfg = _config(db, ctx.org_id, module_id)
     if cfg is None:
         cfg = ModuleConfiguration(
-            organization_id=ctx.org_id, module_id=module_id,
-            enabled=spec.enabled_by_default, settings={},
+            organization_id=ctx.org_id,
+            module_id=module_id,
+            enabled=spec.enabled_by_default,
+            settings={},
         )
         db.add(cfg)
     if enabled is True:
         missing = [d for d in spec.depends_on if not is_enabled(db, ctx.org_id, d)]
         if missing:
-            raise Conflict("Required modules are disabled", code="module_dependency_disabled",
-                           details={"missing": missing})
+            raise Conflict(
+                "Required modules are disabled",
+                code="module_dependency_disabled",
+                details={"missing": missing},
+            )
     if enabled is False:
         dependents = [
-            s.id for s in _REGISTRY.values()
+            s.id
+            for s in _REGISTRY.values()
             if module_id in s.depends_on and is_enabled(db, ctx.org_id, s.id)
         ]
         if dependents:
-            raise Conflict("Other enabled modules depend on this module",
-                           code="module_has_dependents", details={"dependents": dependents})
+            raise Conflict(
+                "Other enabled modules depend on this module",
+                code="module_has_dependents",
+                details={"dependents": dependents},
+            )
     if enabled is not None:
         cfg.enabled = enabled
     if settings is not None:
@@ -120,8 +129,11 @@ def configure(
 def require_enabled(module_id: str):
     def _dep(ctx: Tenant, db: DbSession) -> TenantContext:
         if not is_enabled(db, ctx.org_id, module_id):
-            raise Forbidden(f"Module '{module_id}' is disabled for this organization",
-                            code="module_disabled", details={"module": module_id})
+            raise Forbidden(
+                f"Module '{module_id}' is disabled for this organization",
+                code="module_disabled",
+                details={"module": module_id},
+            )
         return ctx
 
     return _dep

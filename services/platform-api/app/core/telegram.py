@@ -66,7 +66,8 @@ class TelegramAccount(Base):
 
     id: Mapped[uuid.UUID] = uuid_pk()
     user_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("identity.users.id", ondelete="CASCADE"), unique=True, nullable=False)
+        ForeignKey("identity.users.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
     telegram_user_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False)
     username: Mapped[str | None] = mapped_column(String(64))  # display only
     first_name: Mapped[str | None] = mapped_column(String(200))
@@ -90,9 +91,11 @@ class TelegramLinkCode(Base):
     code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     purpose: Mapped[str] = mapped_column(String(10), nullable=False)
     user_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("identity.users.id", ondelete="CASCADE"), nullable=False)
+        ForeignKey("identity.users.id", ondelete="CASCADE"), nullable=False
+    )
     organization_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("core.organizations.id", ondelete="CASCADE"))
+        ForeignKey("core.organizations.id", ondelete="CASCADE")
+    )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     claimed_telegram_user_id: Mapped[int | None] = mapped_column(BigInteger)
     claimed_username: Mapped[str | None] = mapped_column(String(64))
@@ -126,22 +129,28 @@ class TelegramDestination(Base):
     __tablename__ = "telegram_destinations"
     __table_args__ = (
         CheckConstraint("status IN ('ACTIVE','REVOKED')", name="status"),
-        Index("uq_telegram_destinations_active_chat", "chat_id", unique=True,
-              postgresql_where="status = 'ACTIVE'"),
+        Index(
+            "uq_telegram_destinations_active_chat",
+            "chat_id",
+            unique=True,
+            postgresql_where="status = 'ACTIVE'",
+        ),
         Index("ix_telegram_destinations_org", "organization_id"),
         {"schema": "integration"},
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     organization_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("core.organizations.id", ondelete="CASCADE"), nullable=False)
+        ForeignKey("core.organizations.id", ondelete="CASCADE"), nullable=False
+    )
     chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     title: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     chat_type: Mapped[str] = mapped_column(String(20), nullable=False)
     event_types: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="ACTIVE")
-    created_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
-                                                          nullable=False)
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id"), nullable=False
+    )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = created_at_col()
 
@@ -152,20 +161,22 @@ class TelegramMessage(Base):
         CheckConstraint("kind IN ('DIRECT','GROUP','REPLY')", name="kind"),
         CheckConstraint("status IN ('PENDING','SENT','DEAD')", name="status"),
         UniqueConstraint("source_delivery_id", "chat_id", name="uq_telegram_messages_source"),
-        Index("ix_telegram_messages_due", "next_attempt_at",
-              postgresql_where="status = 'PENDING'"),
+        Index("ix_telegram_messages_due", "next_attempt_at", postgresql_where="status = 'PENDING'"),
         {"schema": "integration"},
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     organization_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("core.organizations.id", ondelete="CASCADE"))
+        ForeignKey("core.organizations.id", ondelete="CASCADE")
+    )
     kind: Mapped[str] = mapped_column(String(10), nullable=False)
     chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("identity.users.id", ondelete="CASCADE"))
+        ForeignKey("identity.users.id", ondelete="CASCADE")
+    )
     destination_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("integration.telegram_destinations.id", ondelete="CASCADE"))
+        ForeignKey("integration.telegram_destinations.id", ondelete="CASCADE")
+    )
     text: Mapped[str] = mapped_column(Text, nullable=False)
     reply_markup: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     status: Mapped[str] = mapped_column(String(10), nullable=False, default="PENDING")
@@ -173,7 +184,8 @@ class TelegramMessage(Base):
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_error: Mapped[str | None] = mapped_column(Text)
     source_delivery_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("integration.outbox_deliveries.id", ondelete="SET NULL"))
+        ForeignKey("integration.outbox_deliveries.id", ondelete="SET NULL")
+    )
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = created_at_col()
 
@@ -199,7 +211,8 @@ def _bot_token() -> str:
 def verify_webhook_secret(header: str | None) -> bool:
     secret = get_settings().telegram_webhook_secret
     return bool(secret and header) and hmac.compare_digest(
-        header.encode(), secret.get_secret_value().encode())
+        header.encode(), secret.get_secret_value().encode()
+    )
 
 
 def mini_app_markup(label: str = "Open OfficeFlow") -> dict | None:
@@ -209,14 +222,32 @@ def mini_app_markup(label: str = "Open OfficeFlow") -> dict | None:
     return {"inline_keyboard": [[{"text": label, "web_app": {"url": url}}]]}
 
 
-def queue(db: Session, *, chat_id: int, text: str, kind: str, organization_id=None,
-          user_id=None, destination_id=None, reply_markup=None,
-          source_delivery_id=None) -> None:
+def queue(
+    db: Session,
+    *,
+    chat_id: int,
+    text: str,
+    kind: str,
+    organization_id=None,
+    user_id=None,
+    destination_id=None,
+    reply_markup=None,
+    source_delivery_id=None,
+) -> None:
     stmt = insert(TelegramMessage).values(
-        id=uuid.uuid4(), organization_id=organization_id, kind=kind, chat_id=chat_id,
-        user_id=user_id, destination_id=destination_id, text=text[:4096],
-        reply_markup=reply_markup, status="PENDING", attempts=0,
-        next_attempt_at=datetime.now(UTC), source_delivery_id=source_delivery_id)
+        id=uuid.uuid4(),
+        organization_id=organization_id,
+        kind=kind,
+        chat_id=chat_id,
+        user_id=user_id,
+        destination_id=destination_id,
+        text=text[:4096],
+        reply_markup=reply_markup,
+        status="PENDING",
+        attempts=0,
+        next_attempt_at=datetime.now(UTC),
+        source_delivery_id=source_delivery_id,
+    )
     if source_delivery_id is not None:
         stmt = stmt.on_conflict_do_nothing(constraint="uq_telegram_messages_source")
     db.execute(stmt)
@@ -259,50 +290,79 @@ def validate_init_data(raw: str, now: datetime | None = None) -> dict:
         raise InitDataError("auth_date in the future")
     if now - auth_date > timedelta(seconds=s.telegram_init_data_max_age_seconds):
         raise InitDataError("init data expired")
-    return {"telegram_user_id": tg_id, "auth_date": auth_date, "hash": received,
-            "username": user.get("username"), "first_name": user.get("first_name")}
+    return {
+        "telegram_user_id": tg_id,
+        "auth_date": auth_date,
+        "hash": received,
+        "username": user.get("username"),
+        "first_name": user.get("first_name"),
+    }
 
 
 def consume_init_data(db: Session, data: dict) -> bool:
     """False if this initData was already exchanged (replay)."""
     ttl = timedelta(seconds=get_settings().telegram_init_data_max_age_seconds + 120)
-    row = db.execute(insert(TelegramAuthReplay).values(
-        digest=_digest(data["hash"]), expires_at=data["auth_date"] + ttl)
-        .on_conflict_do_nothing().returning(TelegramAuthReplay.digest)).scalar()
+    row = db.execute(
+        insert(TelegramAuthReplay)
+        .values(digest=_digest(data["hash"]), expires_at=data["auth_date"] + ttl)
+        .on_conflict_do_nothing()
+        .returning(TelegramAuthReplay.digest)
+    ).scalar()
     return row is not None
 
 
 # ------------------------------------------------------------------ link codes
 
 
-def new_link_code(db: Session, user_id: uuid.UUID, purpose: str,
-                  organization_id: uuid.UUID | None = None) -> tuple[str, datetime]:
+def new_link_code(
+    db: Session, user_id: uuid.UUID, purpose: str, organization_id: uuid.UUID | None = None
+) -> tuple[str, datetime]:
     # Invalidate older open codes of the same kind: one live code per user/purpose.
-    db.execute(delete(TelegramLinkCode).where(
-        TelegramLinkCode.user_id == user_id, TelegramLinkCode.purpose == purpose,
-        TelegramLinkCode.used_at.is_(None)))
+    db.execute(
+        delete(TelegramLinkCode).where(
+            TelegramLinkCode.user_id == user_id,
+            TelegramLinkCode.purpose == purpose,
+            TelegramLinkCode.used_at.is_(None),
+        )
+    )
     code = secrets.token_urlsafe(24)  # 32 chars, within /start payload limit (64)
     expires = datetime.now(UTC) + timedelta(minutes=get_settings().telegram_link_code_ttl_minutes)
-    db.add(TelegramLinkCode(code_hash=_digest(code), purpose=purpose, user_id=user_id,
-                            organization_id=organization_id, expires_at=expires))
+    db.add(
+        TelegramLinkCode(
+            code_hash=_digest(code),
+            purpose=purpose,
+            user_id=user_id,
+            organization_id=organization_id,
+            expires_at=expires,
+        )
+    )
     db.flush()
     return code, expires
 
 
 def _open_code(db: Session, code: str, purpose: str) -> TelegramLinkCode | None:
-    c = db.scalar(select(TelegramLinkCode).where(
-        TelegramLinkCode.code_hash == _digest(code), TelegramLinkCode.purpose == purpose)
-        .with_for_update())
+    c = db.scalar(
+        select(TelegramLinkCode)
+        .where(TelegramLinkCode.code_hash == _digest(code), TelegramLinkCode.purpose == purpose)
+        .with_for_update()
+    )
     if c is None or c.used_at is not None or c.expires_at <= datetime.now(UTC):
         return None
     return c
 
 
 def pending_claim(db: Session, user_id: uuid.UUID) -> TelegramLinkCode | None:
-    return db.scalar(select(TelegramLinkCode).where(
-        TelegramLinkCode.user_id == user_id, TelegramLinkCode.purpose == "USER",
-        TelegramLinkCode.used_at.is_(None), TelegramLinkCode.claimed_at.is_not(None),
-        TelegramLinkCode.expires_at > datetime.now(UTC)).with_for_update())
+    return db.scalar(
+        select(TelegramLinkCode)
+        .where(
+            TelegramLinkCode.user_id == user_id,
+            TelegramLinkCode.purpose == "USER",
+            TelegramLinkCode.used_at.is_(None),
+            TelegramLinkCode.claimed_at.is_not(None),
+            TelegramLinkCode.expires_at > datetime.now(UTC),
+        )
+        .with_for_update()
+    )
 
 
 def confirm_link(db: Session, user: User, correlation_id: str | None) -> TelegramAccount:
@@ -310,42 +370,75 @@ def confirm_link(db: Session, user: User, correlation_id: str | None) -> Telegra
 
     c = pending_claim(db, user.id)
     if c is None:
-        raise InvalidState("No Telegram account is waiting for confirmation",
-                           code="no_pending_link")
+        raise InvalidState(
+            "No Telegram account is waiting for confirmation", code="no_pending_link"
+        )
     if db.scalar(select(TelegramAccount.id).where(TelegramAccount.user_id == user.id)):
         raise Conflict("Unlink the current Telegram account first", code="telegram_linked")
-    if db.scalar(select(TelegramAccount.id).where(
-            TelegramAccount.telegram_user_id == c.claimed_telegram_user_id)):
-        raise Conflict("This Telegram account is linked to another user",
-                       code="telegram_taken")
-    acc = TelegramAccount(user_id=user.id, telegram_user_id=c.claimed_telegram_user_id,
-                          username=c.claimed_username, first_name=c.claimed_first_name)
+    if db.scalar(
+        select(TelegramAccount.id).where(
+            TelegramAccount.telegram_user_id == c.claimed_telegram_user_id
+        )
+    ):
+        raise Conflict("This Telegram account is linked to another user", code="telegram_taken")
+    acc = TelegramAccount(
+        user_id=user.id,
+        telegram_user_id=c.claimed_telegram_user_id,
+        username=c.claimed_username,
+        first_name=c.claimed_first_name,
+    )
     db.add(acc)
     c.used_at = datetime.now(UTC)
     db.flush()
-    audit.record(db, action="telegram.linked", entity_type="user", entity_id=user.id,
-                 organization_id=None, actor_user_id=user.id, correlation_id=correlation_id,
-                 data={"telegram_user_id": acc.telegram_user_id})
-    queue(db, chat_id=acc.telegram_user_id, kind="REPLY", user_id=user.id,
-          text=f"Linked to OfficeFlow account {user.full_name}. "
-               "Send /unlink to disconnect.", reply_markup=mini_app_markup())
+    audit.record(
+        db,
+        action="telegram.linked",
+        entity_type="user",
+        entity_id=user.id,
+        organization_id=None,
+        actor_user_id=user.id,
+        correlation_id=correlation_id,
+        data={"telegram_user_id": acc.telegram_user_id},
+    )
+    queue(
+        db,
+        chat_id=acc.telegram_user_id,
+        kind="REPLY",
+        user_id=user.id,
+        text=f"Linked to OfficeFlow account {user.full_name}. Send /unlink to disconnect.",
+        reply_markup=mini_app_markup(),
+    )
     return acc
 
 
-def unlink(db: Session, user_id: uuid.UUID, actor_user_id: uuid.UUID | None,
-           correlation_id: str | None = None) -> bool:
-    acc = db.scalar(select(TelegramAccount).where(TelegramAccount.user_id == user_id)
-                    .with_for_update())
+def unlink(
+    db: Session,
+    user_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+    correlation_id: str | None = None,
+) -> bool:
+    acc = db.scalar(
+        select(TelegramAccount).where(TelegramAccount.user_id == user_id).with_for_update()
+    )
     if acc is None:
         return False
     db.delete(acc)
-    db.execute(delete(TelegramMessage).where(TelegramMessage.chat_id == acc.telegram_user_id,
-                                             TelegramMessage.status == "PENDING"))
+    db.execute(
+        delete(TelegramMessage).where(
+            TelegramMessage.chat_id == acc.telegram_user_id, TelegramMessage.status == "PENDING"
+        )
+    )
     db.flush()
-    audit.record(db, action="telegram.unlinked", entity_type="user", entity_id=user_id,
-                 organization_id=None, actor_user_id=actor_user_id,
-                 correlation_id=correlation_id,
-                 data={"telegram_user_id": acc.telegram_user_id})
+    audit.record(
+        db,
+        action="telegram.unlinked",
+        entity_type="user",
+        entity_id=user_id,
+        organization_id=None,
+        actor_user_id=actor_user_id,
+        correlation_id=correlation_id,
+        data={"telegram_user_id": acc.telegram_user_id},
+    )
     return True
 
 
@@ -363,8 +456,12 @@ def handle_update(db: Session, update: dict) -> str:
     uid = update.get("update_id")
     if not isinstance(uid, int):
         return "ignored"
-    fresh = db.execute(insert(TelegramUpdate).values(update_id=uid).on_conflict_do_nothing()
-                       .returning(TelegramUpdate.update_id)).scalar()
+    fresh = db.execute(
+        insert(TelegramUpdate)
+        .values(update_id=uid)
+        .on_conflict_do_nothing()
+        .returning(TelegramUpdate.update_id)
+    ).scalar()
     if fresh is None:
         return "duplicate"
     if "my_chat_member" in update:
@@ -398,19 +495,27 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
             return "already_linked"
         c = _open_code(db, arg, "USER")
         if c is None:
-            _reply(db, chat_id, "This link is invalid or expired. Create a new one in "
-                                "OfficeFlow: Profile, Telegram.")
+            _reply(
+                db,
+                chat_id,
+                "This link is invalid or expired. Create a new one in "
+                "OfficeFlow: Profile, Telegram.",
+            )
             return "invalid_code"
         if c.claimed_at is not None and c.claimed_telegram_user_id != tg_id:
             # Somebody else already used this link: never let a later claim win.
             _reply(db, chat_id, "This link was already used. Create a new one in OfficeFlow.")
             return "code_taken"
         c.claimed_telegram_user_id, c.claimed_at = tg_id, datetime.now(UTC)
-        c.claimed_username = (sender.get("username") or None)
-        c.claimed_first_name = (sender.get("first_name") or None)
+        c.claimed_username = sender.get("username") or None
+        c.claimed_first_name = sender.get("first_name") or None
         db.flush()
-        _reply(db, chat_id, "Almost done: confirm the link in the OfficeFlow web app "
-                            "(Profile, Telegram). Nothing is shared until you confirm.")
+        _reply(
+            db,
+            chat_id,
+            "Almost done: confirm the link in the OfficeFlow web app "
+            "(Profile, Telegram). Nothing is shared until you confirm.",
+        )
         return "claimed"
     if command == "unlink":
         if acc is None:
@@ -424,11 +529,20 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
         _reply(db, chat_id, "Notifications " + ("on." if acc.notifications_enabled else "off."))
         return command
     if acc is None:
-        _reply(db, chat_id, "To use OfficeFlow here, link your account: OfficeFlow web app, "
-                            "Profile, Telegram, then open the link it gives you.")
+        _reply(
+            db,
+            chat_id,
+            "To use OfficeFlow here, link your account: OfficeFlow web app, "
+            "Profile, Telegram, then open the link it gives you.",
+        )
         return "help_unlinked"
-    _reply(db, chat_id, "OfficeFlow. Commands: /notifications_on, /notifications_off, /unlink.",
-           mini_app_markup(), user_id=acc.user_id)
+    _reply(
+        db,
+        chat_id,
+        "OfficeFlow. Commands: /notifications_on, /notifications_off, /unlink.",
+        mini_app_markup(),
+        user_id=acc.user_id,
+    )
     return "help"
 
 
@@ -437,45 +551,67 @@ def _connect_group(db: Session, chat: dict, sender: dict, code: str) -> str:
     if c is None:
         _reply(db, chat["id"], "This connection code is invalid or expired.")
         return "invalid_code"
-    active = db.scalar(select(TelegramDestination).where(
-        TelegramDestination.chat_id == chat["id"], TelegramDestination.status == "ACTIVE"))
+    active = db.scalar(
+        select(TelegramDestination).where(
+            TelegramDestination.chat_id == chat["id"], TelegramDestination.status == "ACTIVE"
+        )
+    )
     if active is not None:
         _reply(db, chat["id"], "This chat is already connected to an organization.")
         return "already_connected"
     org = db.get(Organization, c.organization_id)
-    d = TelegramDestination(organization_id=c.organization_id, chat_id=chat["id"],
-                            title=(chat.get("title") or "")[:300], chat_type=chat["type"],
-                            event_types=list(DEFAULT_GROUP_EVENTS & set(_group_renderers)),
-                            created_by_user_id=c.user_id)
+    d = TelegramDestination(
+        organization_id=c.organization_id,
+        chat_id=chat["id"],
+        title=(chat.get("title") or "")[:300],
+        chat_type=chat["type"],
+        event_types=list(DEFAULT_GROUP_EVENTS & set(_group_renderers)),
+        created_by_user_id=c.user_id,
+    )
     db.add(d)
     c.used_at = datetime.now(UTC)
     db.flush()
-    audit.record(db, action="telegram.destination_connected", entity_type="telegram_destination",
-                 entity_id=d.id, organization_id=c.organization_id, actor_user_id=c.user_id,
-                 data={"chat_id": chat["id"], "by_telegram_user_id": sender["id"]})
-    _reply(db, chat["id"], f"Connected to {org.name if org else 'OfficeFlow'}. This chat will "
-                           "receive public announcements only.")
+    audit.record(
+        db,
+        action="telegram.destination_connected",
+        entity_type="telegram_destination",
+        entity_id=d.id,
+        organization_id=c.organization_id,
+        actor_user_id=c.user_id,
+        data={"chat_id": chat["id"], "by_telegram_user_id": sender["id"]},
+    )
+    _reply(
+        db,
+        chat["id"],
+        f"Connected to {org.name if org else 'OfficeFlow'}. This chat will "
+        "receive public announcements only.",
+    )
     return "connected"
 
 
 def _on_membership(db: Session, upd: dict) -> str:
     chat = upd.get("chat") or {}
-    status = ((upd.get("new_chat_member") or {}).get("status"))
+    status = (upd.get("new_chat_member") or {}).get("status")
     if status in ("left", "kicked"):
         if chat.get("type") == "private":
-            acc = db.scalar(select(TelegramAccount).where(
-                TelegramAccount.telegram_user_id == chat.get("id")))
+            acc = db.scalar(
+                select(TelegramAccount).where(TelegramAccount.telegram_user_id == chat.get("id"))
+            )
             if acc is not None:
                 acc.blocked_at = datetime.now(UTC)  # user blocked the bot
             return "blocked"
-        for d in db.scalars(select(TelegramDestination).where(
+        for d in db.scalars(
+            select(TelegramDestination).where(
                 TelegramDestination.chat_id == chat.get("id"),
-                TelegramDestination.status == "ACTIVE")):
+                TelegramDestination.status == "ACTIVE",
+            )
+        ):
             d.status, d.revoked_at = "REVOKED", datetime.now(UTC)
         return "removed"
     if status == "member" and chat.get("type") == "private":
-        acc = db.scalar(select(TelegramAccount).where(
-            TelegramAccount.telegram_user_id == chat.get("id")))
+        acc = db.scalar(
+            select(TelegramAccount).where(TelegramAccount.telegram_user_id == chat.get("id"))
+        )
         if acc is not None:
             acc.blocked_at = None
         return "unblocked"
@@ -503,18 +639,33 @@ def group_event_types() -> list[str]:
 def _has_linked_members(db: Session, org_id: uuid.UUID, _event_type: str) -> bool:
     if not enabled():
         return False
-    return bool(db.scalar(select(exists().where(
-        TelegramAccount.user_id == Membership.user_id, Membership.organization_id == org_id,
-        Membership.status == "ACTIVE"))))
+    return bool(
+        db.scalar(
+            select(
+                exists().where(
+                    TelegramAccount.user_id == Membership.user_id,
+                    Membership.organization_id == org_id,
+                    Membership.status == "ACTIVE",
+                )
+            )
+        )
+    )
 
 
 def _has_destination(db: Session, org_id: uuid.UUID, event_type: str) -> bool:
     if not enabled():
         return False
-    return bool(db.scalar(select(exists().where(
-        TelegramDestination.organization_id == org_id,
-        TelegramDestination.status == "ACTIVE",
-        TelegramDestination.event_types.contains([event_type])))))
+    return bool(
+        db.scalar(
+            select(
+                exists().where(
+                    TelegramDestination.organization_id == org_id,
+                    TelegramDestination.status == "ACTIVE",
+                    TelegramDestination.event_types.contains([event_type]),
+                )
+            )
+        )
+    )
 
 
 def _direct(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDelivery) -> None:
@@ -528,20 +679,31 @@ def _direct(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDeliv
     messages = builder(db, event)
     if not messages:
         return
-    rows = db.execute(select(TelegramAccount.user_id, TelegramAccount.telegram_user_id).where(
-        TelegramAccount.user_id.in_({m.user_id for m in messages}),
-        TelegramAccount.notifications_enabled.is_(True), TelegramAccount.blocked_at.is_(None),
-        TelegramAccount.user_id == Membership.user_id,
-        Membership.organization_id == event.organization_id, Membership.status == "ACTIVE",
-    )).all()
+    rows = db.execute(
+        select(TelegramAccount.user_id, TelegramAccount.telegram_user_id).where(
+            TelegramAccount.user_id.in_({m.user_id for m in messages}),
+            TelegramAccount.notifications_enabled.is_(True),
+            TelegramAccount.blocked_at.is_(None),
+            TelegramAccount.user_id == Membership.user_id,
+            Membership.organization_id == event.organization_id,
+            Membership.status == "ACTIVE",
+        )
+    ).all()
     chat_of = dict(rows)
     markup = mini_app_markup()
     for m in messages:
         if m.user_id in chat_of:
             text = m.title + (f"\n{m.body}" if m.body else "")
-            queue(db, chat_id=chat_of[m.user_id], kind="DIRECT", text=text, user_id=m.user_id,
-                  organization_id=event.organization_id, reply_markup=markup,
-                  source_delivery_id=delivery.id)
+            queue(
+                db,
+                chat_id=chat_of[m.user_id],
+                kind="DIRECT",
+                text=text,
+                user_id=m.user_id,
+                organization_id=event.organization_id,
+                reply_markup=markup,
+                source_delivery_id=delivery.id,
+            )
 
 
 def _group(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDelivery) -> None:
@@ -551,12 +713,22 @@ def _group(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDelive
     text = render(db, event)
     if not text:
         return
-    for d in db.scalars(select(TelegramDestination).where(
+    for d in db.scalars(
+        select(TelegramDestination).where(
             TelegramDestination.organization_id == event.organization_id,
             TelegramDestination.status == "ACTIVE",
-            TelegramDestination.event_types.contains([event.event_type]))):
-        queue(db, chat_id=d.chat_id, kind="GROUP", text=text, destination_id=d.id,
-              organization_id=event.organization_id, source_delivery_id=delivery.id)
+            TelegramDestination.event_types.contains([event.event_type]),
+        )
+    ):
+        queue(
+            db,
+            chat_id=d.chat_id,
+            kind="GROUP",
+            text=text,
+            destination_id=d.id,
+            organization_id=event.organization_id,
+            source_delivery_id=delivery.id,
+        )
 
 
 def subscribe_direct(event_type: str) -> None:
@@ -578,8 +750,11 @@ def _send(client: httpx.Client | None, m: TelegramMessage) -> tuple[str, str | N
     if get_settings().telegram_mode == "mock":
         log.info("telegram mock send chat=%s kind=%s", m.chat_id, m.kind)
         return "sent", None, 0
-    body: dict[str, Any] = {"chat_id": m.chat_id, "text": m.text,
-                            "link_preview_options": {"is_disabled": True}}
+    body: dict[str, Any] = {
+        "chat_id": m.chat_id,
+        "text": m.text,
+        "link_preview_options": {"is_disabled": True},
+    }
     if m.reply_markup:
         body["reply_markup"] = m.reply_markup
     try:
@@ -604,22 +779,31 @@ def _send(client: httpx.Client | None, m: TelegramMessage) -> tuple[str, str | N
     return "retry", f"{r.status_code} {desc}", 0
 
 
-def send_due(session_factory: sessionmaker, *, limit: int = 20,
-             now: datetime | None = None) -> dict[str, int]:
+def send_due(
+    session_factory: sessionmaker, *, limit: int = 20, now: datetime | None = None
+) -> dict[str, int]:
     stats = {"sent": 0, "retried": 0, "dead": 0}
     if not enabled():
         return stats
-    client = httpx.Client(timeout=10.0, transport=TRANSPORT, follow_redirects=False) \
-        if get_settings().telegram_mode == "live" else None
+    client = (
+        httpx.Client(timeout=10.0, transport=TRANSPORT, follow_redirects=False)
+        if get_settings().telegram_mode == "live"
+        else None
+    )
     try:
         for _ in range(limit):
             with session_factory() as db:
                 current = now or datetime.now(UTC)
-                m = db.scalar(select(TelegramMessage).where(
-                    TelegramMessage.status == "PENDING",
-                    TelegramMessage.next_attempt_at <= current)
-                    .order_by(TelegramMessage.next_attempt_at).limit(1)
-                    .with_for_update(skip_locked=True))
+                m = db.scalar(
+                    select(TelegramMessage)
+                    .where(
+                        TelegramMessage.status == "PENDING",
+                        TelegramMessage.next_attempt_at <= current,
+                    )
+                    .order_by(TelegramMessage.next_attempt_at)
+                    .limit(1)
+                    .with_for_update(skip_locked=True)
+                )
                 if m is None:
                     break
                 m.attempts += 1
@@ -629,8 +813,9 @@ def send_due(session_factory: sessionmaker, *, limit: int = 20,
                     m.status, m.sent_at = "SENT", current
                     stats["sent"] += 1
                 elif outcome == "retry" and m.attempts < MAX_ATTEMPTS:
-                    m.next_attempt_at = current + max(outbox.backoff(m.attempts),
-                                                      timedelta(seconds=after))
+                    m.next_attempt_at = current + max(
+                        outbox.backoff(m.attempts), timedelta(seconds=after)
+                    )
                     stats["retried"] += 1
                 else:
                     m.status = "DEAD"
@@ -650,8 +835,9 @@ def _mark_blocked(db: Session, m: TelegramMessage, now: datetime) -> None:
         if d is not None and d.status == "ACTIVE":
             d.status, d.revoked_at = "REVOKED", now  # bot was removed from the chat
     else:
-        acc = db.scalar(select(TelegramAccount).where(
-            TelegramAccount.telegram_user_id == m.chat_id))
+        acc = db.scalar(
+            select(TelegramAccount).where(TelegramAccount.telegram_user_id == m.chat_id)
+        )
         if acc is not None:
             acc.blocked_at = now
 
@@ -661,30 +847,67 @@ def set_webhook(url: str) -> dict:
     with the secret token and only the update types the bot handles."""
     s = get_settings()
     with httpx.Client(timeout=10.0, transport=TRANSPORT) as c:
-        r = c.post(f"https://api.telegram.org/bot{_bot_token()}/setWebhook", json={
-            "url": url, "secret_token": s.telegram_webhook_secret.get_secret_value(),
-            "allowed_updates": ["message", "my_chat_member"], "drop_pending_updates": False})
+        r = c.post(
+            f"https://api.telegram.org/bot{_bot_token()}/setWebhook",
+            json={
+                "url": url,
+                "secret_token": s.telegram_webhook_secret.get_secret_value(),
+                "allowed_updates": ["message", "my_chat_member"],
+                "drop_pending_updates": False,
+            },
+        )
         return r.json()
 
 
 def cleanup(db: Session, now: datetime) -> dict:
     s = get_settings()
     n = s.job_batch_size
-    replays = db.execute(delete(TelegramAuthReplay).where(
-        TelegramAuthReplay.digest.in_(select(TelegramAuthReplay.digest).where(
-            TelegramAuthReplay.expires_at < now).limit(n).scalar_subquery()))).rowcount
-    codes = db.execute(delete(TelegramLinkCode).where(
-        TelegramLinkCode.code_hash.in_(select(TelegramLinkCode.code_hash).where(
-            TelegramLinkCode.expires_at < now - timedelta(days=1)).limit(n)
-            .scalar_subquery()))).rowcount
-    updates = db.execute(delete(TelegramUpdate).where(
-        TelegramUpdate.update_id.in_(select(TelegramUpdate.update_id).where(
-            TelegramUpdate.received_at < now - timedelta(days=2)).limit(n)
-            .scalar_subquery()))).rowcount
-    msgs = db.execute(delete(TelegramMessage).where(
-        TelegramMessage.id.in_(select(TelegramMessage.id).where(
-            TelegramMessage.status != "PENDING",
-            TelegramMessage.created_at < now - timedelta(days=s.outbox_retention_days))
-            .limit(n).scalar_subquery()))).rowcount
-    return {"telegram_replays": replays, "telegram_link_codes": codes,
-            "telegram_updates": updates, "telegram_messages": msgs}
+    replays = db.execute(
+        delete(TelegramAuthReplay).where(
+            TelegramAuthReplay.digest.in_(
+                select(TelegramAuthReplay.digest)
+                .where(TelegramAuthReplay.expires_at < now)
+                .limit(n)
+                .scalar_subquery()
+            )
+        )
+    ).rowcount
+    codes = db.execute(
+        delete(TelegramLinkCode).where(
+            TelegramLinkCode.code_hash.in_(
+                select(TelegramLinkCode.code_hash)
+                .where(TelegramLinkCode.expires_at < now - timedelta(days=1))
+                .limit(n)
+                .scalar_subquery()
+            )
+        )
+    ).rowcount
+    updates = db.execute(
+        delete(TelegramUpdate).where(
+            TelegramUpdate.update_id.in_(
+                select(TelegramUpdate.update_id)
+                .where(TelegramUpdate.received_at < now - timedelta(days=2))
+                .limit(n)
+                .scalar_subquery()
+            )
+        )
+    ).rowcount
+    msgs = db.execute(
+        delete(TelegramMessage).where(
+            TelegramMessage.id.in_(
+                select(TelegramMessage.id)
+                .where(
+                    TelegramMessage.status != "PENDING",
+                    TelegramMessage.created_at < now - timedelta(days=s.outbox_retention_days),
+                )
+                .limit(n)
+                .scalar_subquery()
+            )
+        )
+    ).rowcount
+    return {
+        "telegram_replays": replays,
+        "telegram_link_codes": codes,
+        "telegram_updates": updates,
+        "telegram_messages": msgs,
+    }

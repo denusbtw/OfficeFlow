@@ -15,27 +15,50 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 WEEKDAYS = {
-    "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5,
-    "sunday": 6, "понеділ": 0, "вівтор": 1, "серед": 2, "четвер": 3, "п'ятниц": 4,
-    "пʼятниц": 4, "пятниц": 4, "субот": 5, "неділ": 6,
+    "monday": 0,
+    "tuesday": 1,
+    "wednesday": 2,
+    "thursday": 3,
+    "friday": 4,
+    "saturday": 5,
+    "sunday": 6,
+    "понеділ": 0,
+    "вівтор": 1,
+    "серед": 2,
+    "четвер": 3,
+    "п'ятниц": 4,
+    "пʼятниц": 4,
+    "пятниц": 4,
+    "субот": 5,
+    "неділ": 6,
 }
 # Imperative verbs only: "do team building events need approval?" is a question.
-_PLAN = re.compile(r"\b(організ\w*|сплануй\w*|заплануй\w*|створи\w*|підготуй\w*|"
-                   r"plan|organi[sz]e|create|prepare|set up|book)\b", re.I)
-_QUESTION = re.compile(r"^\s*(do|does|is|are|can|what|which|how|who|when|where|why|чи|що|"
-                       r"як\w*|хто|коли|де|чому|скільки)\b", re.I)
+_PLAN = re.compile(
+    r"\b(організ\w*|сплануй\w*|заплануй\w*|створи\w*|підготуй\w*|"
+    r"plan|organi[sz]e|create|prepare|set up|book)\b",
+    re.I,
+)
+_QUESTION = re.compile(
+    r"^\s*(do|does|is|are|can|what|which|how|who|when|where|why|чи|що|"
+    r"як\w*|хто|коли|де|чому|скільки)\b",
+    re.I,
+)
 _ROOM = re.compile(r"кімнат|переговор|room", re.I)
 _FIND = re.compile(r"вільн|знайд|find|available|free|є\s", re.I)
 _FOOD = re.compile(r"їж|їдл|піц|обід|кейтерин|food|pizza|lunch|catering|meal", re.I)
 _PEOPLE = re.compile(
     r"(\d{1,4})\s*(?:людей|люди|осіб|особи|учасник\w*|працівник\w*|співробітник\w*|"
-    r"колег\w*|people|persons|employees|attendees|guests|participants)", re.I)
+    r"колег\w*|people|persons|employees|attendees|guests|participants)",
+    re.I,
+)
 _MONEY = re.compile(r"(\d[\d\s,.]*\d|\d)\s*(?:грн|гривень|uah|₴)", re.I)
 _ISO = re.compile(r"\b(20\d{2})-(\d{2})-(\d{2})\b")
 _DMY = re.compile(r"\b(\d{1,2})\.(\d{1,2})(?:\.(20\d{2}))?\b")
-_TIME = re.compile(r"(?:\bо|\bat|\bз|\bfrom)?\s*\b([01]?\d|2[0-3])[:.]([0-5]\d)\b|"
-                   r"(?:\bо|\bat)\s+([01]?\d|2[0-3])\b(?!\s*(?:люд|осіб|people|грн|uah))",
-                   re.I)
+_TIME = re.compile(
+    r"(?:\bо|\bat|\bз|\bfrom)?\s*\b([01]?\d|2[0-3])[:.]([0-5]\d)\b|"
+    r"(?:\bо|\bat)\s+([01]?\d|2[0-3])\b(?!\s*(?:люд|осіб|people|грн|uah))",
+    re.I,
+)
 _HOURS = re.compile(r"(\d{1,2})\s*(?:год\w*|hours?|h\b)", re.I)
 _MINUTES = re.compile(r"(\d{1,3})\s*(?:хв\w*|min\w*)", re.I)
 _QUOTED = re.compile(r"[\"«“]([^\"»”]{2,120})[\"»”]")
@@ -62,8 +85,9 @@ def _date(text: str, today: date) -> str | None:
     for word, wd in WEEKDAYS.items():
         if word in low:
             d = today + timedelta(days=(wd - today.weekday()) % 7 or 7)
-            if ("next week" in low or "наступного тижня" in low) and \
-                    d.isocalendar()[1] == today.isocalendar()[1]:
+            if ("next week" in low or "наступного тижня" in low) and d.isocalendar()[
+                1
+            ] == today.isocalendar()[1]:
                 d += timedelta(days=7)
             return d.isoformat()
     return None
@@ -95,8 +119,16 @@ def extract_intent(payload: dict) -> dict:
     today = date.fromisoformat(payload["today"])
     plan = bool(_PLAN.search(text)) and not (_QUESTION.search(text) and text.strip().endswith("?"))
     room = bool(_ROOM.search(text))
-    if plan and not (room and _FIND.search(text) and not re.search(r"поді|event|тімбілд|"
-                                                                   r"team", text, re.I)):
+    if plan and not (
+        room
+        and _FIND.search(text)
+        and not re.search(
+            r"поді|event|тімбілд|"
+            r"team",
+            text,
+            re.I,
+        )
+    ):
         intent = "plan_event"
     elif room and _FIND.search(text):
         intent = "find_room"
@@ -125,14 +157,41 @@ def extract_intent(payload: dict) -> dict:
 
 
 _WORD = re.compile(r"[\wʼ']+", re.U)
-_STOP = {"what", "which", "how", "the", "and", "for", "are", "is", "does", "яка", "який",
-         "яке", "які", "як", "що", "чи", "для", "про", "компанії", "company", "our", "наш",
-         "наша", "can", "можна", "треба", "потрібно"}
+_STOP = {
+    "what",
+    "which",
+    "how",
+    "the",
+    "and",
+    "for",
+    "are",
+    "is",
+    "does",
+    "яка",
+    "який",
+    "яке",
+    "які",
+    "як",
+    "що",
+    "чи",
+    "для",
+    "про",
+    "компанії",
+    "company",
+    "our",
+    "наш",
+    "наша",
+    "can",
+    "можна",
+    "треба",
+    "потрібно",
+}
 
 
 def _stems(text: str) -> set[str]:
-    return {w[:5] for w in (t.lower() for t in _WORD.findall(text))
-            if len(w) >= 3 and w not in _STOP}
+    return {
+        w[:5] for w in (t.lower() for t in _WORD.findall(text)) if len(w) >= 3 and w not in _STOP
+    }
 
 
 def _sentences(text: str) -> list[str]:
@@ -149,8 +208,13 @@ def answer_question(payload: dict) -> dict:
             scored.append((score, bool(src.get("approved")), src, sent))
     scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
     if not scored or scored[0][0] < 2:
-        return {"answer": "", "citations": [], "conflict": False, "conflict_note": None,
-                "insufficient": True}
+        return {
+            "answer": "",
+            "citations": [],
+            "conflict": False,
+            "conflict_note": None,
+            "insufficient": True,
+        }
     best_score, _, best_src, best_sent = scored[0]
     conflict, note = False, None
     nums = set(re.findall(r"\d+", best_sent))
@@ -160,11 +224,18 @@ def answer_question(payload: dict) -> dict:
         other = set(re.findall(r"\d+", sent))
         if nums and other and nums != other:
             conflict = True
-            note = (f"'{best_src['title']}' and '{src['title']}' state different values: "
-                    f"\"{best_sent}\" vs \"{sent}\"")
+            note = (
+                f"'{best_src['title']}' and '{src['title']}' state different values: "
+                f'"{best_sent}" vs "{sent}"'
+            )
             break
-    return {"answer": best_sent, "citations": [best_src["ref"]], "conflict": conflict,
-            "conflict_note": note, "insufficient": False}
+    return {
+        "answer": best_sent,
+        "citations": [best_src["ref"]],
+        "conflict": conflict,
+        "conflict_note": note,
+        "insufficient": False,
+    }
 
 
 class DeterministicTestChatModel(BaseChatModel):

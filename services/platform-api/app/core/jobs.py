@@ -18,12 +18,20 @@ def outbox_retention(db: Session, ctx: JobContext) -> dict:
     (source_delivery_id is set to NULL by the FK)."""
     settings = get_settings()
     cutoff = ctx.now - timedelta(days=settings.outbox_retention_days)
-    open_delivery = select(literal(1)).where(OutboxDelivery.event_id == OutboxEvent.id,
-                                             OutboxDelivery.status != "DELIVERED").exists()
-    ids = select(OutboxEvent.id).where(OutboxEvent.created_at < cutoff, ~open_delivery) \
-        .order_by(OutboxEvent.created_at).limit(settings.job_batch_size)
-    deleted = db.execute(delete(OutboxEvent).where(OutboxEvent.id.in_(ids.scalar_subquery()))
-                         ).rowcount
+    open_delivery = (
+        select(literal(1))
+        .where(OutboxDelivery.event_id == OutboxEvent.id, OutboxDelivery.status != "DELIVERED")
+        .exists()
+    )
+    ids = (
+        select(OutboxEvent.id)
+        .where(OutboxEvent.created_at < cutoff, ~open_delivery)
+        .order_by(OutboxEvent.created_at)
+        .limit(settings.job_batch_size)
+    )
+    deleted = db.execute(
+        delete(OutboxEvent).where(OutboxEvent.id.in_(ids.scalar_subquery()))
+    ).rowcount
     return {"deleted_events": deleted, "cutoff": cutoff.isoformat()}
 
 
@@ -36,29 +44,49 @@ def cleanup(db: Session, ctx: JobContext) -> dict:
     s = get_settings()
     n = s.job_batch_size
     session_cutoff = ctx.now - timedelta(days=s.session_retention_days)
-    sids = select(UserSession.id).where(or_(
-        UserSession.expires_at < session_cutoff, UserSession.revoked_at < session_cutoff)).limit(n)
-    sessions = db.execute(delete(UserSession).where(UserSession.id.in_(sids.scalar_subquery()))
-                          ).rowcount
+    sids = (
+        select(UserSession.id)
+        .where(
+            or_(UserSession.expires_at < session_cutoff, UserSession.revoked_at < session_cutoff)
+        )
+        .limit(n)
+    )
+    sessions = db.execute(
+        delete(UserSession).where(UserSession.id.in_(sids.scalar_subquery()))
+    ).rowcount
     idem_cutoff = ctx.now - timedelta(hours=s.idempotency_ttl_hours)
-    pk = (IdempotencyRecord.organization_id, IdempotencyRecord.user_id,
-          IdempotencyRecord.scope, IdempotencyRecord.key)
+    pk = (
+        IdempotencyRecord.organization_id,
+        IdempotencyRecord.user_id,
+        IdempotencyRecord.scope,
+        IdempotencyRecord.key,
+    )
     old = select(*pk).where(IdempotencyRecord.created_at < idem_cutoff).limit(n)
     idem = db.execute(delete(IdempotencyRecord).where(tuple_(*pk).in_(old))).rowcount
     hook_cutoff = ctx.now - timedelta(days=s.outbox_retention_days)
-    wids = select(WebhookDelivery.id).where(WebhookDelivery.status != "PENDING",
-                                            WebhookDelivery.created_at < hook_cutoff).limit(n)
-    hooks = db.execute(delete(WebhookDelivery).where(
-        WebhookDelivery.id.in_(wids.scalar_subquery()))).rowcount
+    wids = (
+        select(WebhookDelivery.id)
+        .where(WebhookDelivery.status != "PENDING", WebhookDelivery.created_at < hook_cutoff)
+        .limit(n)
+    )
+    hooks = db.execute(
+        delete(WebhookDelivery).where(WebhookDelivery.id.in_(wids.scalar_subquery()))
+    ).rowcount
     from app.core.api_tokens import ApiTokenUsage
 
-    usage = db.execute(delete(ApiTokenUsage).where(
-        ApiTokenUsage.window_start < ctx.now - timedelta(hours=1))).rowcount
+    usage = db.execute(
+        delete(ApiTokenUsage).where(ApiTokenUsage.window_start < ctx.now - timedelta(hours=1))
+    ).rowcount
     from app.core import mailer, telegram
 
-    return {"sessions": sessions, "idempotency_records": idem, "webhook_deliveries": hooks,
-            "token_usage_windows": usage, **telegram.cleanup(db, ctx.now),
-            **mailer.cleanup(db, ctx.now)}
+    return {
+        "sessions": sessions,
+        "idempotency_records": idem,
+        "webhook_deliveries": hooks,
+        "token_usage_windows": usage,
+        **telegram.cleanup(db, ctx.now),
+        **mailer.cleanup(db, ctx.now),
+    }
 
 
 def reencrypt_secrets(db: Session, ctx: JobContext) -> dict:
@@ -69,11 +97,18 @@ def reencrypt_secrets(db: Session, ctx: JobContext) -> dict:
     if kid is None:
         return {"skipped": "no keyring"}
     current = f"{crypto.PREFIX}{kid}:%"
-    rows = db.scalars(select(webhooks.WebhookSubscription).where(or_(
-        ~webhooks.WebhookSubscription.secret.like(current),
-        webhooks.WebhookSubscription.previous_secret.is_not(None)
-        & ~webhooks.WebhookSubscription.previous_secret.like(current)))
-        .limit(get_settings().job_batch_size).with_for_update(skip_locked=True)).all()
+    rows = db.scalars(
+        select(webhooks.WebhookSubscription)
+        .where(
+            or_(
+                ~webhooks.WebhookSubscription.secret.like(current),
+                webhooks.WebhookSubscription.previous_secret.is_not(None)
+                & ~webhooks.WebhookSubscription.previous_secret.like(current),
+            )
+        )
+        .limit(get_settings().job_batch_size)
+        .with_for_update(skip_locked=True)
+    ).all()
     changed = sum(webhooks.reencrypt(s) for s in rows)
     return {"webhook_subscriptions": changed, "active_kid": kid}
 
