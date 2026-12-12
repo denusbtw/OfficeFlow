@@ -35,14 +35,14 @@ jobs:
       - name: Lint, render and validate every profile
         run: |
           for env in local staging production; do
-            helm lint "$CHART" -f "$CHART/values-$env.yaml" --strict
-            helm template of "$CHART" -n officeflow -f "$CHART/values-$env.yaml" > "/tmp/$env.yaml"
+            helm lint "$CHART" -f "$CHART/values-$env.yaml" --strict --kube-version 1.31.0
+            helm template of "$CHART" -n officeflow --kube-version 1.31.0 -f "$CHART/values-$env.yaml" > "/tmp/$env.yaml"
             "$(go env GOPATH)/bin/kubeconform" -strict -summary -kubernetes-version 1.31.0 "/tmp/$env.yaml"
           done
       - name: Production guard rails reject unsafe values
         run: |
           for bad in aiAgent.config.LLM_PROVIDER=fake localSecrets.create=true ingress.tls.enabled=false; do
-            if helm template of "$CHART" --set "$bad" > /dev/null 2>&1; then
+            if helm template of "$CHART" --kube-version 1.31.0 --set "$bad" > /dev/null 2>&1; then
               echo "chart accepted unsafe production value: $bad"; exit 1
             fi
           done
