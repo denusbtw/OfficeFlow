@@ -86,7 +86,23 @@ def reminders(db: Session, ctx: JobContext) -> dict:
     return {"sent": sent}
 
 
+def series_horizon(db: Session, ctx: JobContext) -> dict:
+    """Keep every active series materialized up to its rolling horizon."""
+    from app.modules.events import series as series_mod
+    from app.modules.events.models import EventSeries
+
+    threshold = ctx.now + series_mod.HORIZON - timedelta(days=7)
+    rows = db.scalars(select(EventSeries).where(
+        EventSeries.status == "ACTIVE",
+        or_(EventSeries.generated_until.is_(None), EventSeries.generated_until < threshold))
+        .limit(get_settings().job_batch_size).with_for_update(skip_locked=True)).all()
+    created = sum(len(series_mod.materialize(db, s, now=ctx.now, actor_user_id=None,
+                                             correlation_id=ctx.correlation_id)) for s in rows)
+    return {"series": len(rows), "occurrences_created": created}
+
+
 def register() -> None:
+    register_job(Job("events.series_horizon", timedelta(hours=1), series_horizon))
     register_job(Job("events.lifecycle", timedelta(minutes=1), lifecycle))
     # Every minute: an event published shortly before its start still gets a reminder.
     register_job(Job("events.reminders", timedelta(minutes=1), reminders))

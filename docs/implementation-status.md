@@ -1,8 +1,10 @@
 # Implementation status
 
-Last verified: 2026-12-12 (slice 8). Verification = `make test` (163 passed),
-`make lint` (clean), `alembic upgrade → downgrade 0007 → upgrade` and
-`alembic check` (no drift).
+Last verified: 2026-12-12 (slice 9). Verification = `make test` (180 passed),
+`make lint` (clean), `alembic upgrade → downgrade 0008 → upgrade` and
+`alembic check` (no drift). Slice 9 (series, attendance, agenda) is verified by
+API tests against PostgreSQL only; it was not exercised in the live/compose runs.
+(Correction: the slice-8 report said 163 tests; the real count after slice 8 was 162.)
 
 **Docker Compose run (slice 8)** with the current code: image built from
 `services/platform-api/Dockerfile` (CA added only in a temporary build context
@@ -86,9 +88,10 @@ stated gaps. **Not implemented** = nothing in the code.
 | Invitations (users, departments) | Implemented | Idempotent; foreign users rejected. |
 | RSVP with capacity and deadline | Implemented | Concurrency-safe (row lock), tested with 8 parallel requests. |
 | Optimistic concurrency (ETag / If-Match) | Implemented | |
+| Recurring series | Implemented | DAILY/WEEKLY(+weekdays)/MONTHLY, interval, count/until, IANA time zone with wall-clock time kept across DST (gap → shifted forward, overlap → first instant). Occurrences are real events, identity = local date; materialized 180 days ahead, extended hourly by a job. Single-occurrence edit/cancel = exception. Series edits (content, time of day, duration, end) apply only to future DRAFT/REJECTED/SCHEDULED non-exception occurrences; ACTIVE/COMPLETED/CANCELLED never change. Changing frequency/weekdays is not supported (end the series, create a new one); no "this and following" split. ADR-0013. |
+| Attendance | Implemented | Separate from RSVP: self check-in (30 min before start until end, LATE after 15 min), organizer marking PRESENT/LATE/ABSENT/EXCUSED for ACTIVE/COMPLETED events, report with RSVP counts and no-shows. |
+| Multi-session agenda | Implemented | Sessions inside an event's period; no own lifecycle/RSVP. Editing the event period does not re-validate existing sessions. |
 | Automatic ACTIVE/COMPLETED by time | Implemented | Job every minute; org setting `auto_lifecycle` (default on). Manual transitions still work. |
-| Recurring events, multi-session agenda | Not implemented | |
-| Attendance (actual presence) | Not implemented | RSVP is kept separate so it can be added. |
 | Notifications on publish/cancel | Implemented | In-app, to invited/accepted/tentative participants. |
 | Reminders | Implemented | In-app + webhook, once per event, `reminder_hours_before` (default 24, 0 = off) to ACCEPTED/TENTATIVE. Job runs every minute; an event published less than a minute before its start gets none. |
 | Calendar publication | Not implemented | |

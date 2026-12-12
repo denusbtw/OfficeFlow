@@ -41,6 +41,8 @@ TABLES = [
     "integration.outbox_deliveries", "integration.outbox_events", "integration.scheduled_jobs",
     "events.event_reminders",
     "booking.bookings", "booking.resources", "events.event_participants", "events.events",
+    "events.event_series",
+    "events.event_attendance", "events.event_sessions",
     "audit.audit_events", "core.idempotency_keys", "core.module_configurations",
     "core.invitations", "core.role_assignments", "core.memberships", "core.departments",
     "identity.api_token_usage", "identity.api_tokens", "identity.sessions",

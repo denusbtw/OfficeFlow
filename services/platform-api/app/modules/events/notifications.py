@@ -35,5 +35,8 @@ def register() -> None:
 
     register_builder(OUTBOX_PUBLISHED, _participants("Event published"))
     register_builder(OUTBOX_CANCELLED, _participants("Event cancelled"))
+    from app.modules.events.series import OUTBOX_UPDATED
+
+    register_builder(OUTBOX_UPDATED, _participants("Event changed"))
     # Reminders go only to people who said they are coming (or might).
     register_builder(OUTBOX_REMINDER, _participants("Reminder", ("ACCEPTED", "TENTATIVE")))

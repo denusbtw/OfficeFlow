@@ -28,6 +28,6 @@ SPEC = ModuleSpec(
     }),
     settings_model=EventsSettings,
     business_events=("events.event_published", "events.event_cancelled",
-                     "events.event_reminder"),
+                     "events.event_reminder", "events.event_updated"),
     on_register=_on_register,
 )

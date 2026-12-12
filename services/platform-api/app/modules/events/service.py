@@ -254,6 +254,8 @@ def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) ->
     for k in changes:
         v = getattr(body, k)
         setattr(ev, k, str(v) if k == "online_url" and v is not None else v)
+    if ev.series_id is not None and changes:
+        ev.is_exception = True  # series-level edits no longer override this occurrence
     _validate(ev, _settings(db, ctx))
     if ev.capacity is not None:
         accepted = _accepted_count(db, ev.id)
@@ -289,6 +291,8 @@ def transition(db, ctx, event_id, action: str, reason: str | None = None) -> Eve
     before = ev.status
     ev.status = to
     ev.status_reason = reason
+    if ev.series_id is not None and to == S.CANCELLED:
+        ev.is_exception = True
     if action == "approve":
         ev.approved_by_user_id = ctx.user_id
     if action == "revise":

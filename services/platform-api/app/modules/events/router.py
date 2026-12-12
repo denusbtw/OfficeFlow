@@ -10,7 +10,7 @@ from app.core.errors import PreconditionFailed, PreconditionRequired
 from app.core.idempotency import run_idempotent
 from app.core.modules import require_enabled
 from app.core.schemas import Page, PageParams, page_params
-from app.modules.events import service
+from app.modules.events import extras, series, service
 from app.modules.events.models import EVENT_STATUSES, RSVP_STATUSES
 from app.modules.events.schemas import (
     EventCreate,
@@ -148,5 +148,104 @@ def build_router() -> APIRouter:
                                 source=p.source, responded_at=p.responded_at) for p, name in rows]
         return ParticipantsPage(items=items, total=total, limit=paging.limit,
                                 offset=paging.offset, summary=summary)
+
+    # ---------------------------------------------------------- recurring series
+
+    def _version(if_match: str | None) -> int:
+        if not if_match:
+            raise PreconditionRequired("If-Match header with the series ETag is required")
+        try:
+            return int(if_match.strip().removeprefix("W/").strip('"'))
+        except ValueError:
+            raise PreconditionFailed("Malformed If-Match header") from None
+
+    @r.get("/event-series", response_model=list[series.SeriesOut])
+    def list_series(ctx: Ctx, db: DbSession):
+        return [series.out(db, s) for s in series.list_series(db, ctx)]
+
+    @r.post("/event-series", status_code=201, response_model=series.SeriesOut)
+    def create_series(body: series.SeriesCreate, ctx: Ctx, db: DbSession, response: Response):
+        s = series.create_series(db, ctx, body)
+        db.commit()
+        _etag(response, s.version)
+        return series.out(db, s)
+
+    @r.get("/event-series/{series_id}", response_model=series.SeriesOut)
+    def get_series(series_id: uuid.UUID, ctx: Ctx, db: DbSession, response: Response):
+        s = series.get_series(db, ctx, series_id)
+        _etag(response, s.version)
+        return series.out(db, s)
+
+    @r.patch("/event-series/{series_id}", response_model=series.SeriesOut)
+    def update_series(series_id: uuid.UUID, body: series.SeriesUpdate, ctx: Ctx,
+                      db: DbSession, response: Response,
+                      if_match: Annotated[str | None, Header()] = None):
+        s = series.update_series(db, ctx, series_id, body, _version(if_match))
+        db.commit()
+        _etag(response, s.version)
+        return series.out(db, s)
+
+    @r.post("/event-series/{series_id}/publish", response_model=series.SeriesOut)
+    def publish_series(series_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        s = series.publish_series(db, ctx, series_id)
+        db.commit()
+        return series.out(db, s)
+
+    @r.post("/event-series/{series_id}/invitations", response_model=InviteOut)
+    def invite_series(series_id: uuid.UUID, body: InviteIn, ctx: Ctx, db: DbSession):
+        n = series.invite_series(db, ctx, series_id, body)
+        db.commit()
+        return InviteOut(invited=n, already_participating=0)
+
+    @r.post("/event-series/{series_id}/end", response_model=series.SeriesOut)
+    def end_series(series_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        s = series.end_series(db, ctx, series_id)
+        db.commit()
+        return series.out(db, s)
+
+    # ---------------------------------------------------------- attendance
+
+    @r.post("/events/{event_id}/check-in")
+    def check_in(event_id: uuid.UUID, ctx: Ctx, db: DbSession) -> dict[str, str]:
+        status = extras.check_in(db, ctx, event_id)
+        db.commit()
+        return {"status": status}
+
+    @r.put("/events/{event_id}/attendance", response_model=extras.AttendanceReport)
+    def record_attendance(event_id: uuid.UUID, body: extras.AttendanceIn, ctx: Ctx,
+                          db: DbSession):
+        extras.record_attendance(db, ctx, event_id, body)
+        db.commit()
+        return extras.report(db, ctx, event_id)
+
+    @r.get("/events/{event_id}/attendance", response_model=extras.AttendanceReport)
+    def attendance(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return extras.report(db, ctx, event_id)
+
+    # ---------------------------------------------------------- agenda
+
+    @r.get("/events/{event_id}/sessions", response_model=list[extras.SessionOut])
+    def list_sessions(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return [extras.SessionOut.model_validate(x, from_attributes=True)
+                for x in extras.list_sessions(db, ctx, event_id)]
+
+    @r.post("/events/{event_id}/sessions", status_code=201, response_model=extras.SessionOut)
+    def add_session(event_id: uuid.UUID, body: extras.SessionIn, ctx: Ctx, db: DbSession):
+        x = extras.add_session(db, ctx, event_id, body)
+        db.commit()
+        return extras.SessionOut.model_validate(x, from_attributes=True)
+
+    @r.put("/events/{event_id}/sessions/{session_id}", response_model=extras.SessionOut)
+    def replace_session(event_id: uuid.UUID, session_id: uuid.UUID, body: extras.SessionIn,
+                        ctx: Ctx, db: DbSession):
+        x = extras.replace_session(db, ctx, event_id, session_id, body)
+        db.commit()
+        return extras.SessionOut.model_validate(x, from_attributes=True)
+
+    @r.delete("/events/{event_id}/sessions/{session_id}", status_code=204)
+    def delete_session(event_id: uuid.UUID, session_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        extras.delete_session(db, ctx, event_id, session_id)
+        db.commit()
+        return Response(status_code=204)
 
     return r
