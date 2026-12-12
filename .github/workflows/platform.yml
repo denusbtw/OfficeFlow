@@ -12,6 +12,8 @@ on:
       - .github/workflows/platform.yml
   pull_request:
     paths: *paths
+  # Manual run, e.g. for a first run after the initial push (path filters see no diff then).
+  workflow_dispatch:
 
 permissions:
   contents: read
