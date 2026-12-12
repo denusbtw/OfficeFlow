@@ -34,6 +34,7 @@ TABLES = [
     "finance.expense_records", "finance.approval_steps", "finance.expense_requests",
     "finance.approval_policy_steps", "finance.approval_policies", "finance.budgets",
     "finance.delegations", "finance.categories", "core.notifications",
+    "integration.webhook_deliveries", "integration.webhook_subscriptions",
     "integration.outbox_deliveries", "integration.outbox_events", "integration.scheduled_jobs",
     "events.event_reminders",
     "booking.bookings", "booking.resources", "events.event_participants", "events.events",

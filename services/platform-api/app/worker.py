@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.db import get_engine
 from app.core.outbox import dispatch_once
 from app.core.scheduler import run_due
+from app.core.webhooks import send_due
 from app.main import create_app
 
 log = logging.getLogger("officeflow.worker")
@@ -37,7 +38,8 @@ def main(poll_seconds: float = 2.0) -> None:
             except Exception:  # noqa: BLE001 - e.g. DB unavailable; retried next loop
                 log.exception("scheduler pass failed")
         stats = dispatch_once(dbmod._SessionLocal)
-        if not any(stats.values()):
+        sent = send_due(dbmod._SessionLocal)
+        if not any(stats.values()) and not any(sent.values()):
             time.sleep(poll_seconds)
     log.info("worker stopped")
 

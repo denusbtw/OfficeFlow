@@ -30,6 +30,7 @@ class Perm(StrEnum):
     FINANCE_VIEW_REPORTS = "finance.view_reports"
     FINANCE_MANAGE_POLICIES = "finance.manage_policies"
     OUTBOX_OPERATE = "outbox.operate"
+    WEBHOOKS_MANAGE = "integrations.manage_webhooks"
     FOOD_CREATE_SESSION = "food.create_session"
     FOOD_MANAGE_SESSION = "food.manage_session"  # act on sessions organised by others
     FOOD_MANAGE_VENDORS = "food.manage_vendors"

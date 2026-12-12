@@ -93,6 +93,9 @@ class Consumer:
     handler: Handler
     event_types: frozenset[str] = field(default_factory=frozenset)
     max_attempts: int = 8
+    # Optional emit-time filter (db, organization_id, event_type) -> bool: skip
+    # creating a delivery nobody will act on (e.g. no webhook configured).
+    accepts: Callable[[Session, uuid.UUID, str], bool] | None = None
 
 
 _consumers: dict[str, Consumer] = {}
@@ -109,7 +112,7 @@ def unregister_consumer(name: str) -> None:  # tests
 def subscribe(consumer_name: str, event_type: str) -> None:
     c = _consumers[consumer_name]
     _consumers[consumer_name] = Consumer(c.name, c.handler, c.event_types | {event_type},
-                                         c.max_attempts)
+                                         c.max_attempts, c.accepts)
 
 
 def emit(db: Session, *, organization_id: uuid.UUID, event_type: str,
@@ -122,7 +125,8 @@ def emit(db: Session, *, organization_id: uuid.UUID, event_type: str,
     db.flush()
     now = datetime.now(UTC)
     for c in _consumers.values():
-        if event_type in c.event_types:
+        if event_type in c.event_types and (
+                c.accepts is None or c.accepts(db, organization_id, event_type)):
             db.add(OutboxDelivery(organization_id=organization_id, event_id=ev.id,
                                   consumer=c.name, next_attempt_at=now))
     db.flush()

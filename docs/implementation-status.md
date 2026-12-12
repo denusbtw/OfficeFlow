@@ -1,10 +1,11 @@
 # Implementation status
 
-Last verified: 2026-12-12 (slice 4). Verification = `make test` (122 passed),
-`make lint` (clean), `alembic upgrade → downgrade 0003 → upgrade` and
-`alembic check` (no drift). The worker loop with the scheduler was not run as a
-process or in Docker in slice 4; jobs are tested by calling `run_due` with an
-injected clock. Docker image built; API and outbox worker ran as
+Last verified: 2026-12-12 (slice 5). Verification = `make test` (138 passed),
+`make lint` (clean), `alembic upgrade → downgrade 0004 → upgrade` and
+`alembic check` (no drift). The worker loop (scheduler, webhook sender) was not
+run as a process or in Docker in slices 4–5; jobs and the sender are tested by
+calling them directly, with an injected clock and a mocked HTTP transport/DNS.
+No webhook was sent to a real network endpoint. Docker image built; API and outbox worker ran as
 separate containers against PostgreSQL 16: signup → organization → invitation →
 expense request → submit → worker delivers "Approval needed" → approve → worker
 delivers "Request approved", both deliveries DELIVERED (slice 2; slice 3 was not
@@ -35,10 +36,13 @@ stated gaps. **Not implemented** = nothing in the code.
 | Idempotency keys | Implemented | `POST /events`, `POST /bookings`. |
 | Transactional outbox | Implemented | Per-consumer deliveries, backoff, DEAD state, replay API, parallel workers (SKIP LOCKED). ADR-0006. |
 | In-app notifications | Implemented | First outbox consumer; idempotent; tenant-filtered recipients. |
-| Email / Telegram / webhook delivery | Not implemented | No external consumer exists yet. |
+| Outbound webhooks | Implemented | Org admin CRUD, event-type filter, Standard Webhooks HMAC signature, secret rotation with 24 h overlap, per-endpoint retries/DEAD, delivery log, redeliver, ping, SSRF guard (https only, public IPs only, re-checked per send, no redirects). ADR-0010. |
+| Webhook secrets at rest | Partial | Stored in plaintext (needed for HMAC); no KMS/envelope encryption. |
+| API tokens / service accounts | Not implemented | n8n can receive webhooks but cannot call the API back (cookie sessions only). |
+| Email / Telegram delivery | Not implemented | |
 | Outbox retention / cleanup | Implemented | Hourly job deletes events older than `OFFICEFLOW_OUTBOX_RETENTION_DAYS` (30) whose deliveries are all DELIVERED; PENDING/DEAD kept. |
 | Background job scheduler | Implemented | In the worker; advisory lock per job, state in `integration.scheduled_jobs`, `GET /platform/jobs`. ADR-0009. Fixed intervals, no cron expressions. |
-| Audit/session/idempotency-key retention | Not implemented | Expired sessions and idempotency records accumulate. |
+| Session / idempotency / webhook-log retention | Implemented | Hourly `core.cleanup`: sessions 7 days after expiry/revocation, idempotency records after 24 h, finished webhook deliveries after 30 days. Audit log is kept forever. |
 | PostgreSQL Row-Level Security | Not implemented | Tenant isolation = app filters + composite FKs. |
 | Rate limiting (general) | Not implemented | Only login lockout and a Content-Length cap. |
 

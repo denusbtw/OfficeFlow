@@ -1,0 +1,313 @@
+"""Outbound webhooks (ADR-0010): tenant-configured HTTPS endpoints receive the
+organization's business events, signed per the Standard Webhooks scheme.
+
+Pipeline:
+  outbox event --(consumer "webhooks.fanout", same DB)--> one webhook_deliveries row
+  per matching active subscription --(send_due, in the worker)--> HTTP POST.
+
+Each endpoint has its own delivery rows, retries and DEAD state, so one broken
+endpoint never blocks another or the in-app notifications.
+
+Payloads are thin (ids + reason), the same as the outbox payload: receivers fetch
+details through the API. No personal data is pushed to third parties by default.
+"""
+
+import base64
+import hashlib
+import hmac
+import ipaddress
+import json
+import logging
+import secrets
+import socket
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    select,
+)
+from sqlalchemy.dialects.postgresql import JSONB, insert
+from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
+
+from app.core import outbox
+from app.core.config import get_settings
+from app.core.db import Base, created_at_col, uuid_pk
+from app.core.errors import UnprocessableEntity
+
+log = logging.getLogger("officeflow.webhooks")
+
+FANOUT_CONSUMER = "webhooks.fanout"
+PING = "webhook.ping"
+MAX_SUBSCRIPTIONS_PER_ORG = 10
+MAX_ATTEMPTS = 8
+SECRET_PREFIX = "whsec_"  # noqa: S105 - format prefix, not a secret
+PREVIOUS_SECRET_GRACE = timedelta(hours=24)
+
+
+class WebhookSubscription(Base):
+    __tablename__ = "webhook_subscriptions"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "id", name="uq_webhook_subscriptions_org_id"),
+        {"schema": "integration"},
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core.organizations.id"),
+                                                       nullable=False, index=True)
+    url: Mapped[str] = mapped_column(String(2000), nullable=False)
+    description: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    event_types: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Needed in plaintext to compute HMACs. Not encrypted at rest yet (see ADR-0010).
+    secret: Mapped[str] = mapped_column(String(200), nullable=False)
+    previous_secret: Mapped[str | None] = mapped_column(String(200))
+    previous_secret_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column()
+    created_at: Mapped[datetime] = created_at_col()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                 default=lambda: datetime.now(UTC))
+
+
+class WebhookDelivery(Base):
+    __tablename__ = "webhook_deliveries"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id", "subscription_id"],
+                             ["integration.webhook_subscriptions.organization_id",
+                              "integration.webhook_subscriptions.id"],
+                             name="fk_webhook_deliveries_subscription", ondelete="CASCADE"),
+        # message_id = outbox event id (or a fresh id for pings): the receiver's
+        # de-duplication key, and ours.
+        UniqueConstraint("subscription_id", "message_id", name="uq_webhook_deliveries_message"),
+        CheckConstraint("status IN ('PENDING','DELIVERED','DEAD')", name="status"),
+        Index("ix_webhook_deliveries_due", "status", "next_attempt_at"),
+        Index("ix_webhook_deliveries_sub_created", "subscription_id", "created_at"),
+        {"schema": "integration"},
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    organization_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    subscription_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    message_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    event_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    # Envelope snapshot: outbox rows may be removed by retention before we send.
+    body: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_status_code: Mapped[int | None] = mapped_column(Integer)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_duration_ms: Mapped[int | None] = mapped_column(Integer)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = created_at_col()
+
+
+# ------------------------------------------------------------------ event catalog
+
+
+def event_catalog() -> list[str]:
+    from app.core import modules
+
+    types = {t for s in modules.registered() for t in s.business_events}
+    return sorted(types)
+
+
+# ------------------------------------------------------------------ secrets / signing
+
+
+def new_secret() -> str:
+    return SECRET_PREFIX + base64.b64encode(secrets.token_bytes(32)).decode()
+
+
+def sign(secret: str, msg_id: str, timestamp: int, body: bytes) -> str:
+    key = base64.b64decode(secret.removeprefix(SECRET_PREFIX))
+    content = f"{msg_id}.{timestamp}.".encode() + body
+    return "v1," + base64.b64encode(hmac.new(key, content, hashlib.sha256).digest()).decode()
+
+
+def signature_header(sub: WebhookSubscription, msg_id: str, timestamp: int, body: bytes,
+                     now: datetime) -> str:
+    """Space-separated signatures; during the rotation grace period the previous
+    secret signs too, so receivers can switch keys without dropping messages."""
+    sigs = [sign(sub.secret, msg_id, timestamp, body)]
+    if sub.previous_secret and sub.previous_secret_expires_at and \
+            sub.previous_secret_expires_at > now:
+        sigs.append(sign(sub.previous_secret, msg_id, timestamp, body))
+    return " ".join(sigs)
+
+
+# ------------------------------------------------------------------ SSRF guard
+
+
+def _resolve(host: str) -> list[str]:  # patched in tests
+    return [ai[4][0] for ai in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)]
+
+
+def check_url(url: str) -> None:
+    """Reject URLs that would let a tenant reach internal services (SSRF).
+
+    Checked on create/update AND before every send (DNS can change). A resolve-
+    then-connect gap remains (DNS rebinding within seconds); see ADR-0010.
+    """
+    settings = get_settings()
+    parts = urlsplit(url)
+    if parts.scheme != "https" and not (parts.scheme == "http" and settings.webhook_allow_http):
+        raise UnprocessableEntity("Webhook URL must use https", code="webhook_url_scheme")
+    if not parts.hostname or parts.username or parts.password:
+        raise UnprocessableEntity("Webhook URL must have a host and no credentials",
+                                  code="webhook_url_invalid")
+    if settings.webhook_allow_private_networks:
+        return
+    try:
+        addrs = _resolve(parts.hostname)
+    except OSError:
+        raise UnprocessableEntity("Webhook host does not resolve",
+                                  code="webhook_url_unresolvable") from None
+    for a in addrs:
+        ip = ipaddress.ip_address(a.split("%", 1)[0])
+        if not ip.is_global or ip.is_multicast:
+            raise UnprocessableEntity("Webhook URL points to a non-public address",
+                                      code="webhook_url_forbidden")
+
+
+# ------------------------------------------------------------------ fan-out (outbox consumer)
+
+
+def envelope(ev: outbox.OutboxEvent) -> dict[str, Any]:
+    return {"id": str(ev.id), "type": ev.event_type, "organization_id": str(ev.organization_id),
+            "created_at": ev.created_at.isoformat(), "payload_version": ev.payload_version,
+            "data": ev.payload}
+
+
+def fanout(db: Session, ev: outbox.OutboxEvent, _delivery: outbox.OutboxDelivery) -> None:
+    subs = db.scalars(select(WebhookSubscription).where(
+        WebhookSubscription.organization_id == ev.organization_id,
+        WebhookSubscription.active.is_(True)))
+    body = envelope(ev)
+    now = datetime.now(UTC)
+    for sub in subs:
+        if ev.event_type not in sub.event_types:
+            continue
+        # Idempotent: a replayed outbox delivery does not duplicate webhook rows.
+        db.execute(insert(WebhookDelivery).values(
+            id=uuid.uuid4(), organization_id=sub.organization_id, subscription_id=sub.id,
+            message_id=ev.id, event_type=ev.event_type, body=body, status="PENDING",
+            attempts=0, next_attempt_at=now).on_conflict_do_nothing(
+                constraint="uq_webhook_deliveries_message"))
+
+
+def has_subscribers(db: Session, organization_id: uuid.UUID, event_type: str) -> bool:
+    return db.scalar(select(select(WebhookSubscription.id).where(
+        WebhookSubscription.organization_id == organization_id,
+        WebhookSubscription.active.is_(True),
+        WebhookSubscription.event_types.contains([event_type])).exists())) is True
+
+
+def subscribe_all_business_events() -> None:
+    for t in event_catalog():
+        outbox.subscribe(FANOUT_CONSUMER, t)
+
+
+def register() -> None:
+    outbox.register_consumer(outbox.Consumer(FANOUT_CONSUMER, fanout,
+                                             accepts=has_subscribers))
+    subscribe_all_business_events()
+
+
+# ------------------------------------------------------------------ sender (worker)
+
+_transport: httpx.BaseTransport | None = None  # tests inject httpx.MockTransport
+
+
+def _client() -> httpx.Client:
+    return httpx.Client(timeout=get_settings().webhook_timeout_seconds, follow_redirects=False,
+                        transport=_transport, headers={"User-Agent": "OfficeFlow-Webhooks/1"})
+
+
+def _attempt(client: httpx.Client, sub: WebhookSubscription, d: WebhookDelivery,
+             now: datetime) -> tuple[int | None, str | None, int]:
+    body = json.dumps(d.body, separators=(",", ":"), sort_keys=True).encode()
+    ts = int(now.timestamp())
+    headers = {"Content-Type": "application/json", "webhook-id": str(d.message_id),
+               "webhook-timestamp": str(ts),
+               "webhook-signature": signature_header(sub, str(d.message_id), ts, body, now)}
+    started = time.monotonic()
+    try:
+        check_url(sub.url)
+        r = client.post(sub.url, content=body, headers=headers)
+    except UnprocessableEntity as exc:
+        return None, f"blocked: {exc.message}", 0
+    except httpx.HTTPError as exc:
+        return None, f"{type(exc).__name__}: {exc}"[:2000], int((time.monotonic() - started)
+                                                                * 1000)
+    ms = int((time.monotonic() - started) * 1000)
+    if 200 <= r.status_code < 300:
+        return r.status_code, None, ms
+    return r.status_code, f"HTTP {r.status_code}", ms
+
+
+def send_due(session_factory: sessionmaker, *, limit: int = 20,
+             now: datetime | None = None) -> dict[str, int]:
+    """Send up to `limit` due deliveries. The row lock is held during the HTTP call
+    (bounded by the timeout) so that parallel workers never double-send."""
+    stats = {"delivered": 0, "retried": 0, "dead": 0}
+    with _client() as client:
+        for _ in range(limit):
+            with session_factory() as db:
+                current = now or datetime.now(UTC)
+                d = db.scalar(select(WebhookDelivery).where(
+                    WebhookDelivery.status == "PENDING",
+                    WebhookDelivery.next_attempt_at <= current,
+                ).order_by(WebhookDelivery.next_attempt_at).limit(1)
+                    .with_for_update(skip_locked=True))
+                if d is None:
+                    break
+                sub = db.get(WebhookSubscription, d.subscription_id)
+                d.attempts += 1
+                if sub is None or not sub.active:
+                    d.status, d.last_error = "DEAD", "subscription inactive"
+                    stats["dead"] += 1
+                    db.commit()
+                    continue
+                code, error, ms = _attempt(client, sub, d, current)
+                d.last_status_code, d.last_error, d.last_duration_ms = code, error, ms
+                if error is None:
+                    d.status, d.delivered_at = "DELIVERED", current
+                    stats["delivered"] += 1
+                elif d.attempts >= MAX_ATTEMPTS:
+                    d.status = "DEAD"
+                    stats["dead"] += 1
+                    log.error("webhook delivery %s dead: %s", d.id, error)
+                else:
+                    d.next_attempt_at = current + outbox.backoff(d.attempts)
+                    stats["retried"] += 1
+                db.commit()
+    return stats
+
+
+def enqueue_ping(db: Session, sub: WebhookSubscription) -> WebhookDelivery:
+    msg = uuid.uuid4()
+    now = datetime.now(UTC)
+    d = WebhookDelivery(organization_id=sub.organization_id, subscription_id=sub.id,
+                        message_id=msg, event_type=PING,
+                        body={"id": str(msg), "type": PING,
+                              "organization_id": str(sub.organization_id),
+                              "created_at": now.isoformat(), "payload_version": 1,
+                              "data": {"subscription_id": str(sub.id)}},
+                        status="PENDING", attempts=0, next_attempt_at=now)
+    db.add(d)
+    db.flush()
+    return d

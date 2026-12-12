@@ -3,7 +3,17 @@ import logging
 from fastapi import APIRouter, FastAPI
 from sqlalchemy import text
 
-from app.core import api_auth, api_org, api_outbox, api_platform, jobs, modules, notifications
+from app.core import (
+    api_auth,
+    api_org,
+    api_outbox,
+    api_platform,
+    api_webhooks,
+    jobs,
+    modules,
+    notifications,
+    webhooks,
+)
 from app.core.config import get_settings
 from app.core.db import get_engine
 from app.core.errors import install_error_handlers
@@ -26,6 +36,7 @@ def create_app() -> FastAPI:
     logging.basicConfig(level=logging.INFO)
     settings = get_settings()
     _register_builtin_modules()
+    webhooks.register()  # after modules: subscribes to their business events
     app = FastAPI(title="OfficeFlow Platform API", version="0.1.0",
                   openapi_url=f"{API_PREFIX}/openapi.json", docs_url=f"{API_PREFIX}/docs")
     # Order: the last added middleware runs first; correlation id must exist
@@ -40,6 +51,7 @@ def create_app() -> FastAPI:
     api.include_router(notifications.router)
     api.include_router(api_outbox.router)
     api.include_router(api_platform.router)
+    api.include_router(api_webhooks.router)
     for spec in modules.registered():
         api.include_router(spec.router_factory())
     app.include_router(api)

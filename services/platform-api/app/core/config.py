@@ -27,6 +27,15 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = True
     outbox_retention_days: int = Field(default=30, ge=1)
     job_batch_size: int = Field(default=500, ge=1, le=10_000)
+    # Retention of expired/revoked login sessions and of idempotency records.
+    session_retention_days: int = Field(default=7, ge=1)
+    idempotency_ttl_hours: int = Field(default=24, ge=1)
+
+    # Outbound webhooks (ADR-0010). The two allow_* switches exist for local
+    # development against http://localhost receivers; never enable in production.
+    webhook_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
+    webhook_allow_http: bool = False
+    webhook_allow_private_networks: bool = False
 
 
 @lru_cache

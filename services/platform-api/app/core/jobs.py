@@ -2,10 +2,11 @@
 
 from datetime import timedelta
 
-from sqlalchemy import delete, literal, select
+from sqlalchemy import delete, literal, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.models import IdempotencyRecord, UserSession
 from app.core.outbox import OutboxDelivery, OutboxEvent
 from app.core.scheduler import Job, JobContext, register_job
 
@@ -26,5 +27,32 @@ def outbox_retention(db: Session, ctx: JobContext) -> dict:
     return {"deleted_events": deleted, "cutoff": cutoff.isoformat()}
 
 
+def cleanup(db: Session, ctx: JobContext) -> dict:
+    """Expired or revoked login sessions (after a grace period, for forensics),
+    idempotency records past their TTL, finished webhook deliveries past the
+    outbox retention window. Bounded by `job_batch_size` per table."""
+    from app.core.webhooks import WebhookDelivery
+
+    s = get_settings()
+    n = s.job_batch_size
+    session_cutoff = ctx.now - timedelta(days=s.session_retention_days)
+    sids = select(UserSession.id).where(or_(
+        UserSession.expires_at < session_cutoff, UserSession.revoked_at < session_cutoff)).limit(n)
+    sessions = db.execute(delete(UserSession).where(UserSession.id.in_(sids.scalar_subquery()))
+                          ).rowcount
+    idem_cutoff = ctx.now - timedelta(hours=s.idempotency_ttl_hours)
+    pk = (IdempotencyRecord.organization_id, IdempotencyRecord.user_id,
+          IdempotencyRecord.scope, IdempotencyRecord.key)
+    old = select(*pk).where(IdempotencyRecord.created_at < idem_cutoff).limit(n)
+    idem = db.execute(delete(IdempotencyRecord).where(tuple_(*pk).in_(old))).rowcount
+    hook_cutoff = ctx.now - timedelta(days=s.outbox_retention_days)
+    wids = select(WebhookDelivery.id).where(WebhookDelivery.status != "PENDING",
+                                            WebhookDelivery.created_at < hook_cutoff).limit(n)
+    hooks = db.execute(delete(WebhookDelivery).where(
+        WebhookDelivery.id.in_(wids.scalar_subquery()))).rowcount
+    return {"sessions": sessions, "idempotency_records": idem, "webhook_deliveries": hooks}
+
+
 def register() -> None:
     register_job(Job("outbox.retention", timedelta(hours=1), outbox_retention))
+    register_job(Job("core.cleanup", timedelta(hours=1), cleanup))
