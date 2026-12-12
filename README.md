@@ -2,21 +2,23 @@
 
 Multi-tenant workplace automation platform for companies of 10–100 people.
 
-Built so far (slices 1–13): the platform backend with tenancy, identity, scoped
-RBAC, the module system, Events, Booking, Finance & Approvals, Food orders, a
-transactional outbox with a worker, background jobs (deadlines, event lifecycle,
-reminders, retention), signed outbound webhooks, organization API tokens for integrations,
-booking calendar sync (mock provider + Google adapter, ICS), the Telegram bot
-backend (verified linking, Mini App sign-in, direct and group notifications),
-e-mail delivery over SMTP, n8n integration workflows (`automation/n8n`), and
-in-app notifications, and the AI service (`services/ai-agent`: knowledge
-assistant with permission-filtered RAG on pgvector, and a LangGraph agent that
-prepares events/bookings/food/expenses and executes them only after the user's
-confirmation). The frontend (incl. Mini App UI) and Kubernetes are **not built
-yet**. No real LLM has been run yet: the AI tests and evals use a labelled
-deterministic test implementation; Ollama is supported but unverified here.
-See [docs/implementation-status.md](docs/implementation-status.md) for the exact,
-verified state.
+Built (slices 1 to 16): the platform backend (tenancy, identity, scoped RBAC, module system,
+Events, Booking, Finance and Approvals, Food orders, transactional outbox with a worker,
+background jobs, signed webhooks, API tokens, calendar sync with a mock provider and a Google
+adapter, Telegram bot backend, e-mail, in-app notifications), n8n workflows, the AI service
+(permission-filtered RAG on pgvector and a LangGraph agent that executes only after the user
+confirms), the web app with a Telegram Mini App view, Docker Compose, a Helm chart,
+observability, CI workflows, synthetic demo companies and Playwright end-to-end scenarios A to K.
+
+Not production-ready: no real LLM has been run (tests and demos use a labelled deterministic test
+model; Ollama is wired but unverified), the Helm chart has not been installed on a cluster, and
+Google Calendar, Telegram and SMTP were exercised against mocks only. See
+[docs/release-readiness.md](docs/release-readiness.md) for the assessment and
+[docs/implementation-status.md](docs/implementation-status.md) for the exact, verified state.
+
+Documentation: [product](docs/product.md), [architecture](docs/architecture.md),
+[database](docs/database.md), [security](docs/security.md), [operations](docs/operations.md),
+[testing](docs/testing.md), [ten-minute demo](docs/demo.md), [ADRs](docs/adr/).
 
 ## Layout
 
@@ -39,8 +41,10 @@ infrastructure/compose/    PostgreSQL (pgvector image) + migrate jobs + API + wo
 infrastructure/kubernetes/ Helm chart with local/staging/production values (ADR-0020)
 infrastructure/monitoring/ Prometheus config + alerts, Grafana dashboards (ADR-0019)
 data/                      synthetic demo companies and the API seed script (make seed)
+tests/e2e/                 Playwright browser scenarios A to K against the running stack (make e2e)
+scripts/                   OpenAPI export, latency probe (make perf), local smoke helpers
 .github/workflows/         CI per component (lint, types, tests, audits, contracts, Helm)
-docs/                      ADRs, implementation status, security notes
+docs/                      product, architecture, database, security, operations, testing, demo, ADRs, status
 ```
 
 ## Run locally
@@ -78,6 +82,10 @@ OFFICEFLOW_TEST_ADMIN_URL=postgresql://postgres@localhost:5432/postgres make tes
 
 The suite creates and drops a database named `officeflow_test`; it builds the
 schema through the Alembic migration, so migrations are tested on every run.
+
+Other suites: `make test-ai`, `make eval-ai`, `make test-n8n`, `make test-web`. With the stack
+running: `make e2e` (browser scenarios, [tests/e2e/README.md](tests/e2e/README.md)) and
+`make perf` (latency probe). Strategy and recorded results: [docs/testing.md](docs/testing.md).
 
 ## API conventions
 

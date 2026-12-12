@@ -48,9 +48,11 @@ _FIND = re.compile(r"вільн|знайд|find|available|free|є\s", re.I)
 _FOOD = re.compile(r"їж|їдл|піц|обід|кейтерин|food|pizza|lunch|catering|meal", re.I)
 _PEOPLE = re.compile(
     r"(\d{1,4})\s*(?:людей|люди|осіб|особи|учасник\w*|працівник\w*|співробітник\w*|"
-    r"колег\w*|people|persons|employees|attendees|guests|participants)",
+    r"колег\w*|people|persons|employees|attendees|guests|participants|colleagues?|"
+    r"coworkers?|teammates?|staff)",
     re.I,
 )
+_BUDGET = re.compile(r"budget|бюджет|кошторис|estimate", re.I)
 _MONEY = re.compile(r"(\d[\d\s,.]*\d|\d)\s*(?:грн|гривень|uah|₴)", re.I)
 _ISO = re.compile(r"\b(20\d{2})-(\d{2})-(\d{2})\b")
 _DMY = re.compile(r"\b(\d{1,2})\.(\d{1,2})(?:\.(20\d{2}))?\b")
@@ -150,6 +152,7 @@ def extract_intent(payload: dict) -> dict:
         "attendees": int(people[1]) if people else None,
         "budget": _money(text),
         "food": bool(_FOOD.search(text)),
+        "wants_budget": bool(_BUDGET.search(text)),
         "vendor": None,
         "room": None,
         "question": text if intent == "question" else None,

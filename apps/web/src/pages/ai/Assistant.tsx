@@ -25,6 +25,7 @@ export const AI_ERRORS: Record<string, string> = {
   room_occupied: "The room is already booked for that time.",
   insufficient_budget: "The budget does not cover this expense.",
   date_in_past: "The date is in the past.",
+  llm_error: "The language model is not reachable right now. Nothing was changed; try again later.",
   tokens_not_accepted: "The assistant only works with a signed-in user session.",
 };
 

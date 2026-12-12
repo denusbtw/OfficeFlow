@@ -1,0 +1,123 @@
+# Operations
+
+## Local development
+
+The root `README.md` has the commands; in short:
+
+| Goal | Command |
+|---|---|
+| Install dependencies and migrate | `make setup` |
+| Platform API on :8000, worker | `make run`; `cd services/platform-api && uv run python -m app.worker` |
+| AI service on :8100 | `cd services/ai-agent && uv run uvicorn app.main:app --port 8100` |
+| Web app on :5173 | `make run-web` |
+| Everything in containers | `cp .env.example infrastructure/compose/.env`, edit it, `make up` |
+| Demo data | `make seed` (logins in `data/README.md`) |
+| Metrics and dashboards | `make obs-up` |
+| All checks | `make lint test test-ai test-web contracts-check`; stack running: `make e2e perf` |
+
+Plain-HTTP local use needs `OFFICEFLOW_COOKIE_SECURE=false`; outside `development` the platform
+refuses insecure settings.
+
+## Kubernetes deployment
+
+`infrastructure/kubernetes/helm/officeflow/README.md` has the install commands and values. The
+order is: create the two Secrets (database URLs, encryption keyring), install or upgrade the
+chart with the production values and an image digest. The migration Job runs before the new
+pods; a failed migration stops the upgrade with the old version still serving.
+
+Health endpoints for probes and load balancers:
+
+| Endpoint | Meaning | Used as |
+|---|---|---|
+| platform `/healthz` | process is up | liveness |
+| platform `/readyz` | database reachable | readiness |
+| AI `/readyz` | AI database reachable; deliberately not the model | readiness |
+| AI `/llmz` | model endpoint reachable (503 when not) | monitoring only, alert `OfficeFlowLlmDown` |
+| worker `:9101/metrics` | outbox, jobs, sync gauges | Prometheus |
+
+Not verified on a real cluster (see `docs/release-readiness.md`).
+
+## Connecting an external (local) LLM
+
+The AI service talks to any Ollama or OpenAI-compatible endpoint. Generation and embeddings are
+configured separately:
+
+```bash
+LLM_PROVIDER=ollama                 # or openai_compatible (llama.cpp server, vLLM, LM Studio)
+LLM_BASE_URL=http://gpu-host:11434
+LLM_MODEL=qwen2.5:3b-instruct       # fits 4 GB VRAM quantized
+LLM_API_KEY=                        # only for openai_compatible endpoints that need one
+LLM_TIMEOUT=60
+LLM_MAX_CONCURRENT_REQUESTS=1       # per AI replica; raise only if the GPU has room
+EMBEDDING_PROVIDER=ollama
+EMBEDDING_BASE_URL=http://gpu-host:11434
+EMBEDDING_MODEL=nomic-embed-text
+EMBEDDING_DIMENSION=768
+```
+
+Steps: `ollama pull qwen2.5:3b-instruct && ollama pull nomic-embed-text`, set the variables,
+restart the AI service, check `GET /llmz` returns 200 and `GET /api/v1/ai/status` shows the
+model without the test label. After changing the embedding model or dimension, run
+`POST /api/v1/knowledge/reindex` (organization admin): chunks embedded with another model are
+ignored by retrieval until re-indexed, never mixed. Then run `make eval-ai` against the real
+model before relying on it; the stored eval results so far are for the test model only.
+
+`LLM_PROVIDER=fake` is a deterministic test implementation; production values refuse it.
+
+## Backup and restore
+
+Both databases are ordinary PostgreSQL databases; back them up together so AI proposals and
+platform objects stay consistent.
+
+```bash
+pg_dump -Fc -f platform-$(date +%F).dump "$PLATFORM_DB"     # -h/-U as needed
+pg_dump -Fc -f ai-$(date +%F).dump "$AI_DB"
+```
+
+Restore into empty databases (the AI one needs the `vector` extension available on the server):
+
+```bash
+createdb officeflow && pg_restore --no-owner -d officeflow platform-YYYY-MM-DD.dump
+createdb officeflow_ai && pg_restore --no-owner -d officeflow_ai ai-YYYY-MM-DD.dump
+```
+
+Then start the services; the migrations are already at the dumped revision, and running
+`make migrate` is a no-op or brings an older dump forward. Keep the encryption keyring
+(`OFFICEFLOW_SECRETS_KEYS`) backed up separately: without it, encrypted integration secrets in
+the dump cannot be read (everything else can).
+
+Verified on 2026-12-12: both demo databases dumped and restored with identical row counts and
+Alembic revision; the API started on the restored database and served the demo login
+(`docs/testing.md`). For production, use the database provider's point-in-time recovery in
+addition; dumps alone lose up to a day.
+
+## Failure recovery
+
+| Failure | What the system does | What an operator does |
+|---|---|---|
+| Worker down | Business writes still succeed; outbox deliveries wait as `PENDING`; alert `OfficeFlowOutboxBacklog` | Restart the worker; it drains the backlog in order of due time |
+| Consumer keeps failing (webhook endpoint, SMTP, Telegram) | Exponential backoff from 10 s, capped at 1 h; after 8 attempts `DEAD`; alert `OfficeFlowDeadDeliveries` | Fix the cause, then `POST /api/v1/outbox/deliveries/{id}/replay` (org admin) |
+| Calendar provider down | Booking stays `PENDING_EXTERNAL`, conflicts still enforced, sync retried; sync issues recorded | Usually nothing; persistent issues appear under `GET /calendar-sync-issues`, resolve or `POST /bookings/{id}/retry-sync` |
+| Calendar drift (event changed or deleted on the provider side) | Recorded as a sync issue, never silently overwritten | Resolve the issue in the integrations page |
+| LLM down | AI runs fail with `llm_error`, everything else works; alert `OfficeFlowLlmDown` | Restore the model host; no data repair needed |
+| AI service crashed during execution of a confirmed plan | Steps done so far are kept as drafts; each step has an idempotency key | The user confirms again after 2 minutes; the graph resumes from its checkpoint without duplicating steps |
+| Scheduled job failing | `officeflow_jobs_failing` gauge, alert `OfficeFlowJobsFailing` | Check the worker log by job name; jobs are idempotent and rerun on the next tick |
+| Database restored from an older backup | Outbox deliveries after the backup are lost; idempotency keys prevent duplicates for retried client calls | Ask integrations to re-sync; check `DEAD` and `PENDING` deliveries |
+
+## Troubleshooting
+
+| Symptom | Likely cause | Check |
+|---|---|---|
+| Login works but every POST returns 403 `csrf_failed` | Client does not send `X-CSRF-Token`, or a new login replaced the session | Response of `POST /auth/login`, cookie `of_csrf` |
+| Login cookie not kept locally | Secure cookie over plain HTTP | `OFFICEFLOW_COOKIE_SECURE=false` for local HTTP only |
+| Every tenant call returns 404 | Missing or wrong `X-Organization-Id`, or membership not active | `GET /api/v1/auth/me` memberships |
+| 403 `module_disabled` | Module switched off for the organization | Admin, Modules tab |
+| `no_eligible_approver` on submit | The only person with the step's role is the requester | Add another approver or a delegation |
+| Booking stays `PENDING_EXTERNAL` | Calendar provider unreachable or worker not running | Worker log, `/calendar-sync-issues`, worker metrics |
+| Assistant says "Test mode" | `LLM_PROVIDER=fake` | AI service environment |
+| Assistant: "The language model is not reachable" | Model endpoint down or wrong URL | `GET /llmz` on the AI service |
+| Assistant answers "I could not find this in the company documents available to you" | No authorized evidence, or embeddings from another model | Document visibility; `POST /knowledge/reindex` after a model change |
+| Platform refuses to start outside development | Missing keyring, insecure cookie or webhook development switches | Startup log names the setting |
+
+Logs are JSON with `correlation_id`; the same id is returned in `X-Request-ID` and in every
+error body, so a user-reported error can be traced across the API, worker and AI service.

@@ -21,6 +21,7 @@ Fields:
 - "attendees": integer number of people, else null.
 - "budget": number in the organization currency, else null.
 - "food": true if the user wants food or a food order.
+- "wants_budget": true if the user asks to prepare or estimate a budget or expense request.
 - "vendor": a food vendor name only if the user named one, else null.
 - "room": a room name only if the user named one, else null.
 - "question": the user's question if intent is "question", else null.
@@ -37,6 +38,7 @@ class Intent(BaseModel):
     attendees: int | None = Field(None, ge=1, le=1000)
     budget: float | None = Field(None, ge=0, le=10_000_000)
     food: bool = False
+    wants_budget: bool = False
     vendor: str | None = Field(None, max_length=200)
     room: str | None = Field(None, max_length=200)
     question: str | None = Field(None, max_length=4000)
@@ -83,6 +85,7 @@ def merge(prior: Intent, new: Intent) -> Intent:
         if getattr(new, k) is not None:
             data[k] = getattr(new, k)
     data["food"] = prior.food or new.food
+    data["wants_budget"] = prior.wants_budget or new.wants_budget
     return Intent.model_validate(data)
 
 
@@ -93,11 +96,16 @@ def missing(intent: Intent) -> list[str]:
         need = ("date", "start_time")
     else:
         need = ()
-    return [k for k in need if getattr(intent, k) is None]
+    out = [k for k in need if getattr(intent, k) is None]
+    # Asked for a budget but gave no amount: ask instead of inventing a number.
+    if intent.intent == "plan_event" and intent.wants_budget and intent.budget is None:
+        out.append("budget")
+    return out
 
 
 QUESTIONS = {
     "date": "On which date?",
     "start_time": "At what time should it start?",
     "attendees": "How many people will attend?",
+    "budget": "What total budget should I request, in the organization currency?",
 }

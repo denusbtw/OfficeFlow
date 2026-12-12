@@ -1,0 +1,107 @@
+# Testing
+
+## Strategy
+
+| Layer | Where | Runs against | Count (slice 16) |
+|---|---|---|---|
+| Platform unit and integration | `services/platform-api/tests` | real PostgreSQL; schema built by the Alembic migrations on every run | 221 |
+| AI service unit and integration | `services/ai-agent/tests` | real PostgreSQL with pgvector, deterministic test model | 40 |
+| AI evaluation (retrieval and agent) | `services/ai-agent/evals`, `make eval-ai` | scratch database, test model | 2 suites, pass rate 1.0 |
+| n8n workflow checks | `automation/n8n/tests` | workflow JSON and a signed-webhook receiver | 23 |
+| Web unit and component | `apps/web/src/test` (vitest, Testing Library) | mocked HTTP | 35 |
+| Browser end-to-end | `tests/e2e` (Playwright) | the whole running stack | 11 (scenarios A to J, plus K at phone size) |
+| Contracts | `make contracts-check` | generated OpenAPI vs `packages/api-contracts` | 2 |
+| Static | `make lint` | ruff, mypy ratchet, ESLint, tsc, actionlint | |
+
+Principles, applied throughout:
+
+- **Real database, no SQLite.** Concurrency rules live in PostgreSQL (exclusion constraint,
+  row locks, advisory locks); a fake database would test something else.
+- **Tests go through the API.** Business rules, RBAC, audit and outbox are exercised as a
+  client sees them. The demo seed and every E2E setup also use only the public API.
+- **Negative paths are first-class.** Every scenario checks what must *not* happen: no second
+  booking, no approval out of turn, no cross-tenant row, no model-invented answer.
+- **The AI is tested without a model.** `LLM_PROVIDER=fake` is a labelled deterministic
+  implementation (the UI shows "Test mode"); it is not evidence about a real model's quality.
+
+## Running
+
+```bash
+OFFICEFLOW_TEST_ADMIN_URL=postgresql://postgres@localhost:5432/postgres make test     # platform
+AI_TEST_ADMIN_URL=postgresql://postgres@localhost:5432/postgres make test-ai          # AI
+make eval-ai test-n8n test-web lint contracts-check
+make e2e                                   # stack must be running, see tests/e2e/README.md
+make perf                                  # stack must be running and seeded
+```
+
+## Performance (spec 30)
+
+`scripts/perf_probe.py` measures the main non-AI endpoints. Reads run against the seeded demo
+company (30 people, 18 visible events, 6 resources); writes run in a scratch organization.
+
+Recorded 2026-12-12: one uvicorn process (no `--workers`), PostgreSQL 16 on the same host,
+4 vCPU Intel Xeon, 15 GB RAM, cloud sandbox. Client on the same host.
+
+| Endpoint | p50 / p95 sequential | p50 / p95 at 10 concurrent | Throughput |
+|---|---|---|---|
+| `GET /events` | 5.9 / 8.8 ms | 70.5 / 82.5 ms | 141 req/s |
+| `GET /resources` | 4.3 / 4.8 ms | 61.2 / 76.3 ms | 160 req/s |
+| `GET /resources/availability` | 5.6 / 6.1 ms | 73.3 / 83.8 ms | 137 req/s |
+| `GET /finance/requests` | 7.2 / 8.2 ms | 103.9 / 121.0 ms | 95 req/s |
+| `GET /notifications` | 4.9 / 6.4 ms | 59.7 / 72.0 ms | 166 req/s |
+| `POST /bookings` | 6.0 / 6.9 ms | 81.4 / 103.2 ms | 121 req/s |
+| `POST /events` | 5.5 / 6.0 ms | 74.4 / 92.1 ms | 132 req/s |
+
+Same-slot race: 50 concurrent attempts, 1 created, 49 rejected with 409. Zero errors elsewhere.
+
+Reading the numbers: throughput is the same sequentially and at 10 concurrent requests, so one
+process is CPU-bound at about 130 to 170 requests per second and the extra latency under
+concurrency is queueing. A 100-person company produces far less load than that. More API
+replicas (the Helm chart's `replicaCount`, or uvicorn `--workers`) scale it linearly until the
+database becomes the limit; that was not measured.
+
+Objectives derived from these measurements, for a single API replica on comparable hardware:
+
+- p95 below 50 ms for single requests to the endpoints above;
+- p95 below 200 ms with 10 concurrent clients;
+- zero 5xx; conflicting writes always end with exactly one winner.
+
+In production the Prometheus rules (ADR-0019) alert at a 5xx ratio above 5 % and at an overall p95
+above 1 s. The alert threshold is deliberately looser than the objective: it pages on an outage,
+while the objective is what a dashboard review should hold the service to.
+
+**AI latency is measured separately.** With the test model, a chat turn (retrieval, graph,
+persistence, platform calls) took p50 28.8 ms, p95 33.2 ms over 20 sequential turns. That is
+the service's own overhead only. A real model on a 4 GB VRAM GPU will dominate this by orders of
+magnitude; it has not been measured here because no GPU or model was available. The AI service
+serialises model calls (`LLM_MAX_CONCURRENT_REQUESTS`, default 1) and times them out (`LLM_TIMEOUT`) for that reason.
+
+## Evidence of verification (slice 16)
+
+- E2E A to J: all 10 passed in three consecutive full runs (2 and 4 workers), 42 to 48 s per run,
+  against local processes: platform API and worker, AI service with the test model, a second AI
+  service with an unreachable LLM, Vite dev server, PostgreSQL 16 with pgvector.
+- Platform tests unchanged since slice 15 (221 passed); AI 40 passed; web 35 passed; typecheck,
+  ESLint, ruff, OpenAPI contract checks clean.
+- Backup and restore: `pg_dump -Fc` of both databases restored into fresh databases with
+  matching row counts (events, bookings, expense requests, knowledge chunks, AI runs) and the
+  same Alembic revision; the API started on the restored database and served the demo login.
+
+Defects the E2E suite found and that were fixed in slice 16:
+
+1. The test model did not recognise "colleagues" as a head count (Demo 4 sentence).
+2. "Prepare an estimated budget" without an amount was silently ignored; the agent now asks for
+   the budget before proposing a plan.
+3. A failed model call (`llm_error`) was shown with the raw server text; the UI now says the
+   model is unreachable and that nothing was changed.
+
+## Known limitations of the test evidence
+
+- No real LLM or embedding model was run; RAG quality with real embeddings is unmeasured.
+- The full `docker compose up` stack was verified in earlier slices, not in slice 16 (the
+  sandbox's Docker daemon had stopped); slice 16 ran the same code as local processes.
+- No Kubernetes cluster install; Helm is validated by lint, template and kubeconform only.
+- The GitHub workflows have not run on GitHub; each step was run locally.
+- Google Calendar, Telegram and SMTP are verified against mocks and local receivers only.
+- E2E runs in Chrome only (Chromium engine); no Firefox or Safari. Phone size is covered by one
+  scenario (K), not by running every scenario at phone size.

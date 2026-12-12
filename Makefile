@@ -3,7 +3,7 @@ AI := services/ai-agent
 WEB := apps/web
 COMPOSE := docker compose -f infrastructure/compose/docker-compose.yml
 
-.PHONY: setup seed obs-up contracts contracts-check install test test-n8n e2e-n8n test-ai eval-ai e2e-ai test-web build-web run-web lint migrate run up down
+.PHONY: setup seed obs-up e2e perf contracts contracts-check install test test-n8n e2e-n8n test-ai eval-ai e2e-ai test-web build-web run-web lint migrate run up down
 
 # First-time local setup: dependencies + platform schema.
 setup: install migrate
@@ -47,10 +47,19 @@ build-web:
 run-web:
 	cd $(WEB) && npm run dev
 
+# Browser end-to-end scenarios A-J against a running stack (tests/e2e/README.md).
+# Not part of CI: it needs the whole stack and, for J, a second AI instance with an offline LLM.
+e2e:
+	cd tests/e2e && npm ci && npx playwright test
+
+# Latency of the main non-AI endpoints against a running, seeded stack (docs/testing.md).
+perf:
+	uv run --project $(API) python scripts/perf_probe.py $(ARGS)
+
 # Same checks as CI (.github/workflows), minus tests.
 lint:
-	cd $(API) && uv run ruff check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py
-	cd $(API) && uv run ruff format --check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py
+	cd $(API) && uv run ruff check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py
+	cd $(API) && uv run ruff format --check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py
 	cd $(API) && uv run mypy
 	cd $(AI) && uv run ruff check app tests migrations scripts
 	cd $(AI) && uv run ruff format --check app tests migrations scripts

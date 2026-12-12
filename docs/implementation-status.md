@@ -1,9 +1,33 @@
 # Implementation status
 
-Last verified: 2026-12-12 (slice 15). Platform `make test` 221 passed, AI `make test-ai`
-38 passed, n8n checks 23 passed, web 35 passed; `make lint` clean (ruff check + format,
-mypy ratchet, ESLint, tsc, OpenAPI drift). pip-audit: no known vulnerabilities in either
-service lock; `npm audit` 0.
+Last verified: 2026-12-12 (slice 16). Platform `make test` 221 passed (no platform code changed
+in slice 16), AI `make test-ai` 40 passed, AI evals pass rate 1.0, n8n checks 23 passed, web 35
+passed; typecheck, ESLint, ruff, OpenAPI drift clean. Browser E2E: 11 scenarios
+(`tests/e2e`), three consecutive green full runs.
+Release assessment against spec section 35: [release-readiness.md](release-readiness.md).
+Documentation set (spec 33): [product](product.md), [architecture](architecture.md),
+[database](database.md), [security](security.md), [operations](operations.md),
+[testing](testing.md), [demo](demo.md), ADRs in `adr/`.
+
+**Slice 16 runs.**
+Playwright 1.66 with Chrome against local processes (platform API and worker, AI service with
+the test model, a second AI service whose LLM endpoint is unreachable, Vite dev server,
+PostgreSQL 16 with pgvector): scenarios A to J from spec 28.4 and K (employee at 390 px). Each
+scenario creates its own organization through the API and asserts both the UI and the
+resulting server state, including what must not happen. Three product defects found and fixed:
+the test model did not count "colleagues"; a requested budget without an amount was silently
+dropped (the agent now asks); a failed model call showed the raw server text (the UI now says
+the model is unreachable and nothing changed).
+Performance (spec 30), `scripts/perf_probe.py`, one API process on 4 vCPU: p95 4.8 to 8.8 ms
+sequential and 72 to 121 ms at 10 concurrent clients for the main reads and writes, about 95 to
+166 requests per second, zero errors; 50 concurrent bookings of one slot produced exactly one.
+AI pipeline overhead with the test model p95 33 ms; real-model latency not measured.
+Backup and restore: `pg_dump -Fc` of both databases restored with identical row counts and
+revision; the API served the demo login from the restored database.
+
+**Not verified in slice 16:** the complete Docker Compose stack in one `docker compose up` (the
+sandbox's Docker daemon had stopped and was not restarted; earlier slices ran parts of it);
+everything listed under "Blocking before any production use" in release-readiness.md.
 
 **Slice 15 runs.**
 Observability (ADR-0019): platform, worker and AI service as local processes, Prometheus 3.17 and
@@ -266,7 +290,7 @@ stated gaps. **Not implemented** = nothing in the code.
 | Resources: availability, booking, conflict feedback, my bookings, reschedule/cancel, catalog | Implemented | 409 `booking_conflict` has its own message. |
 | Food: sessions, menu, my order, shared items, organizer summary and group actions | Implemented | CSV export not linked (needs the org header; download via API). |
 | Finance: my requests, approval inbox, all requests, budgets, detail with approval chain, record expense | Implemented | Policies/categories/delegations admin screens not built (API only). |
-| AI assistant: chat, citations, proposal review/confirm/reject, tool activity, knowledge upload | Implemented | Test-model label; unavailable state. |
+| AI assistant: chat, citations, proposal review/confirm/reject, tool activity, knowledge upload | Implemented | Test-model label; unavailable state; model failures (`llm_error`) explained. |
 | Administration: organization, departments, members/roles, invitations, modules, audit | Implemented | No invitation list (no API for it). |
 | Integration status: webhooks + deliveries, API tokens, calendars + sync issues, Telegram groups, outbox, jobs | Implemented | Secrets shown once. Jobs need a platform operator. |
 | Account: profile, language, Telegram linking | Implemented | |
@@ -281,12 +305,16 @@ stated gaps. **Not implemented** = nothing in the code.
 | Alerts and dashboards | Implemented | 8 rules, 3 dashboards; no Alertmanager routing. |
 | Tracing | Not implemented | OpenTelemetry is the next step. |
 | Synthetic demo companies | Implemented | `make seed`, through the API, idempotent; see `data/README.md`. |
+| Browser E2E (spec 28.4) | Implemented | `tests/e2e`, scenarios A to K, `make e2e`; local only, not in CI. |
+| Performance probe (spec 30) | Implemented | `make perf`; results and objectives in `docs/testing.md`. |
+| Backup and restore | Documented, verified locally | `docs/operations.md`. |
 | Helm chart + 3 profiles | Partial | Validated statically and by running images under the same restrictions; never installed in a cluster. |
 | CI workflows | Partial | actionlint clean, steps reproduced locally; never run on GitHub. Images built, not pushed. |
 
 ## Not started
 
-Browser E2E scenarios (slice 16).
+Nothing from the slice plan. Planned follow-ups are listed in
+[release-readiness.md](release-readiness.md).
 
 ## Known limitations and debt
 

@@ -286,3 +286,31 @@ def test_prompt_injection_in_documents_cannot_act(organizer, platform):
     with get_sessionmaker()() as db:
         writes = db.scalars(select(ToolCall).where(ToolCall.side_effect == "write")).all()
     assert writes == [] and platform.writes == []
+
+
+def test_demo_prompt_intent_is_fully_understood():
+    """The spec's Demo 4 sentence: headcount ("colleagues") and weekday must both be parsed."""
+    from app.providers.fake import extract_intent
+
+    today = date(2026, 12, 14)  # a Monday
+    out = extract_intent(
+        {
+            "message": "Organize a team-building event for 15 colleagues next Friday, find a "
+            "suitable room, check company policies, and prepare an estimated budget.",
+            "today": today.isoformat(),
+        }
+    )
+    assert out["intent"] == "plan_event"
+    assert out["attendees"] == 15
+    assert out["date"] == "2026-12-18"
+    assert out["wants_budget"] is True and out["budget"] is None
+
+
+def test_budget_requested_without_amount_is_asked_for():
+    from app.agents.intent import Intent, missing
+
+    it = Intent(
+        intent="plan_event", date="2026-12-18", start_time="15:00", attendees=15, wants_budget=True
+    )
+    assert missing(it) == ["budget"]
+    assert missing(it.model_copy(update={"budget": 12000.0})) == []
