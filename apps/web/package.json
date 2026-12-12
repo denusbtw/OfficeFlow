@@ -8,7 +8,8 @@
     "build": "npm run typecheck && vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
-    "gen:api": "openapi-typescript ../../packages/api-contracts/openapi.json -o src/api/platform.d.ts && openapi-typescript ../../packages/api-contracts/ai-openapi.json -o src/api/ai.d.ts"
+    "gen:api": "openapi-typescript ../../packages/api-contracts/openapi.json -o src/api/platform.d.ts && openapi-typescript ../../packages/api-contracts/ai-openapi.json -o src/api/ai.d.ts",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.7",
@@ -17,6 +18,7 @@
     "react-router": "8.5.4"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@playwright/test": "1.66.0",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "16.3.3",
@@ -25,9 +27,13 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.0",
     "jsdom": "31.2.0",
     "openapi-typescript": "7.13.0",
     "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
     "vite": "8.4.2",
     "vitest": "5.1.2"
   }

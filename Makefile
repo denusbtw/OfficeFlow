@@ -3,7 +3,7 @@ AI := services/ai-agent
 WEB := apps/web
 COMPOSE := docker compose -f infrastructure/compose/docker-compose.yml
 
-.PHONY: setup seed obs-up install test test-n8n e2e-n8n test-ai eval-ai e2e-ai test-web build-web run-web lint migrate run up down
+.PHONY: setup seed obs-up contracts contracts-check install test test-n8n e2e-n8n test-ai eval-ai e2e-ai test-web build-web run-web lint migrate run up down
 
 # First-time local setup: dependencies + platform schema.
 setup: install migrate
@@ -47,10 +47,26 @@ build-web:
 run-web:
 	cd $(WEB) && npm run dev
 
+# Same checks as CI (.github/workflows), minus tests.
 lint:
-	cd $(API) && uv run ruff check .
+	cd $(API) && uv run ruff check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py
+	cd $(API) && uv run ruff format --check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py
+	cd $(API) && uv run mypy
 	cd $(AI) && uv run ruff check app tests migrations scripts
-	cd $(WEB) && npm run typecheck
+	cd $(AI) && uv run ruff format --check app tests migrations scripts
+	cd $(AI) && uv run mypy
+	cd $(WEB) && npm run lint && npm run typecheck
+	$(MAKE) contracts-check
+
+# OpenAPI documents in packages/api-contracts (regenerate, or fail on drift).
+contracts:
+	uv run --project $(API) python scripts/export_openapi.py platform
+	uv run --project $(AI) python scripts/export_openapi.py ai
+	cd $(WEB) && npm run gen:api
+
+contracts-check:
+	uv run --project $(API) python scripts/export_openapi.py platform --check
+	uv run --project $(AI) python scripts/export_openapi.py ai --check
 
 migrate:
 	cd $(API) && uv run alembic upgrade head

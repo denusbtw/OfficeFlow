@@ -31,11 +31,15 @@ services/platform-api/     FastAPI modular monolith (business core)
   app/core/scheduler.py    periodic jobs, run by the same worker
   app/core/webhooks.py     outbound webhooks (fan-out consumer + sender in the worker)
   migrations/              Alembic revisions 0001–0012
-  tests/                   215 tests (API-level + allocation property test) against real PostgreSQL
+  tests/                   221 tests (API-level + allocation property test) against real PostgreSQL
 services/ai-agent/         AI service: RAG, LangGraph agent, evals (own DB, pgvector)
 apps/web/                  React web app + Telegram Mini App (one origin via proxy)
 packages/api-contracts/    openapi.json (platform) and ai-openapi.json (AI service)
-infrastructure/compose/    PostgreSQL (pgvector image) + migrate jobs + API + worker + AI service + web (+ n8n profile)
+infrastructure/compose/    PostgreSQL (pgvector image) + migrate jobs + API + worker + AI service + web (+ n8n, observability profiles)
+infrastructure/kubernetes/ Helm chart with local/staging/production values (ADR-0020)
+infrastructure/monitoring/ Prometheus config + alerts, Grafana dashboards (ADR-0019)
+data/                      synthetic demo companies and the API seed script (make seed)
+.github/workflows/         CI per component (lint, types, tests, audits, contracts, Helm)
 docs/                      ADRs, implementation status, security notes
 ```
 
@@ -61,6 +65,10 @@ With Docker:
 cp .env.example infrastructure/compose/.env   # set POSTGRES_PASSWORD, AI_DB_PASSWORD (and OFFICEFLOW_SECRETS_KEYS)
 make up             # web: http://localhost:5173, API docs: http://localhost:8000/api/v1/docs
 ```
+
+Demo data: `make seed` (platform and AI service running) loads two synthetic companies;
+logins in [data/README.md](data/README.md). Monitoring: `make obs-up`
+([infrastructure/monitoring](infrastructure/monitoring/README.md)).
 
 ## Tests
 

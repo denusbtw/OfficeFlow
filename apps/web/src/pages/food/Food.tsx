@@ -1,5 +1,5 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import { errorMessage, get, post, put } from "../../api/client";
 import type { FoodSession, FoodSummary, Member, MenuItem, MyOrder, Page, Vendor } from "../../api/types";
@@ -155,17 +155,20 @@ export function MyOrderEditor({ fs, editable }: { fs: FoodSession; editable: boo
   });
   const vendors = useQuery({ queryKey: ["food", "vendors"], queryFn: () => get<Vendor[]>("food/vendors") });
   const order = useQuery({ queryKey: ["food", "order", fs.id], queryFn: () => get<MyOrder>(`food/sessions/${fs.id}/my-order`) });
-  const [cart, setCart] = useState<Record<string, number>>({});
+  const saved = useMemo(
+    () => Object.fromEntries((order.data?.lines ?? []).map((l) => [l.menu_item_id, l.quantity])),
+    [order.data],
+  );
+  // Unsaved edits on top of the saved order; null = nothing edited (derived, no effect needed).
+  const [edits, setCart] = useState<Record<string, number> | null>(null);
+  const cart = edits ?? saved;
   const [sharing, setSharing] = useState<MenuItem | null>(null);
-  useEffect(() => {
-    if (order.data) setCart(Object.fromEntries(order.data.lines.map((l) => [l.menu_item_id, l.quantity])));
-  }, [order.data]);
   const items = useMemo(() => menus.flatMap((m) => m.data ?? []).filter((i) => i.available), [menus]);
   const total = items.reduce((sum, i) => sum + (cart[i.id] ?? 0) * i.price_minor, 0);
-  const dirty = JSON.stringify(cartToLines(cart)) !== JSON.stringify(cartToLines(Object.fromEntries((order.data?.lines ?? []).map((l) => [l.menu_item_id, l.quantity]))));
+  const dirty = JSON.stringify(cartToLines(cart)) !== JSON.stringify(cartToLines(saved));
   const save = useMutation({
     mutationFn: () => put<MyOrder>(`food/sessions/${fs.id}/my-order`, { lines: cartToLines(cart) }),
-    onSuccess: (o) => { qc.setQueryData(["food", "order", fs.id], o); toast("Order saved"); },
+    onSuccess: (o) => { qc.setQueryData(["food", "order", fs.id], o); setCart(null); toast("Order saved"); },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   const vendorName = (id: string) => vendors.data?.find((v) => v.id === id)?.name ?? "";

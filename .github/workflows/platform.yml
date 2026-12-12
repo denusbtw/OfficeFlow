@@ -1,0 +1,99 @@
+name: platform-api
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - services/platform-api/**
+      - automation/n8n/**
+      - data/**
+      - packages/api-contracts/openapi.json
+      - scripts/export_openapi.py
+      - .github/workflows/platform.yml
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: services/platform-api
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run ruff check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py
+      - run: uv run ruff format --check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py
+      # Ratchet: modules listed under [[tool.mypy.overrides]] are legacy debt (ADR-0020).
+      - run: uv run mypy
+      - name: OpenAPI contract is up to date
+        run: uv run python ../../scripts/export_openapi.py platform --check
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # CI-only throwaway database; the suite creates and drops officeflow_test.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run pytest
+        env:
+          OFFICEFLOW_TEST_ADMIN_URL: postgresql://postgres@localhost:5432/postgres
+      - name: Migrations upgrade/downgrade roundtrip
+        env:
+          OFFICEFLOW_DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/ci_roundtrip
+        run: |
+          psql -h localhost -U postgres -c "CREATE DATABASE ci_roundtrip"
+          uv run alembic upgrade head
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+      - name: n8n workflow checks
+        run: uv run pytest ../../automation/n8n/tests -q
+
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv export --frozen --no-emit-project --format requirements-txt -o /tmp/requirements.txt
+      - run: uvx pip-audit==2.10.1 -r /tmp/requirements.txt --disable-pip --progress-spinner off
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: [lint, test]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      # Build only. Publishing (GHCR, signed, by digest) is a release decision - see ADR-0020.
+      - uses: docker/build-push-action@v7
+        with:
+          context: services/platform-api
+          push: false
+          tags: officeflow-platform-api:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -1,14 +1,31 @@
 # Implementation status
 
-Last verified: 2026-12-12 (slice 14). Web app (`apps/web`, ADR-0018):
-`npm run typecheck` (clean), `npm test` (35 passed: navigation by permissions and
-modules, sign-in and session expiry, role dashboards, event lifecycle rules,
-builder steps/validation/creation, If-Match on edit, booking 409 conflict, food
-order PUT, finance approval and requester guard, AI confirmation with proposal
-hash and expired-proposal message, AI unavailable and test-mode states,
-notifications, Mini App sign-in states), `npm run build` (app + Mini App
-entries), `npm audit` (0 vulnerabilities). Platform and AI service code unchanged
-in this slice, so their slice-13 results below still apply.
+Last verified: 2026-12-12 (slice 15). Platform `make test` 221 passed, AI `make test-ai`
+38 passed, n8n checks 23 passed, web 35 passed; `make lint` clean (ruff check + format,
+mypy ratchet, ESLint, tsc, OpenAPI drift). pip-audit: no known vulnerabilities in either
+service lock; `npm audit` 0.
+
+**Slice 15 runs.**
+Observability (ADR-0019): platform, worker and AI service as local processes, Prometheus 3.17 and
+Grafana 13.4 in containers; all three scrape targets up, 8 alert rules loaded (promtool OK), the
+three provisioned dashboards returned data for every panel; logs are JSON with correlation ids.
+Demo data: `make seed` on a freshly migrated database created Atlas Digital (30 people, 6
+resources, 3 vendors, policies, budgets, 6 knowledge documents, recurring series, events in
+several states, bookings, a group food order, expense requests in pending/approved/partially
+approved/rejected/draft) and Borealis Logistics; the second run created nothing. Two seed defects
+were business-rule conflicts, fixed in the seed, not in the API: a department manager cannot be
+the approver of their own request; HYBRID events need an online URL.
+Helm (ADR-0020): `helm lint --strict`, `helm template` and kubeconform (1.31, strict) for local,
+staging and production (15/22/24 objects valid); production guard rails reject the fake LLM,
+non-Secure cookies, Ingress without TLS and chart-made secrets. The slice-15 images ran under the
+chart's pod restrictions with plain Docker (read-only root, uid 10001/101, no capabilities,
+writable tmpfs only): migrations, API (`/readyz` ready, staging settings), worker metrics, AI
+service, and the web pod with the chart's nginx config (CSP, `/healthz`, `/metrics` not served).
+CI: workflows pass actionlint; every step was run locally except the GitHub-hosted actions.
+
+**Not verified in slice 15:** a real Kubernetes install (kind could not start in the sandbox:
+kubeadm init failed), ingress routing and NetworkPolicy enforcement in a cluster, the workflows on
+GitHub, Alertmanager routing.
 
 **Slice 14 live runs** (`apps/web/scripts/live-smoke.mjs`, Chrome via Playwright),
 twice, against the real platform API and AI service as local uvicorn processes on
@@ -256,14 +273,26 @@ stated gaps. **Not implemented** = nothing in the code.
 | i18n | Partial | English complete; Ukrainian for navigation and common strings, English fallback. |
 | Image | Implemented | nginx, unprivileged, CSP; compose service `web` on 127.0.0.1:5173. |
 
+## Operations (ADR-0019, ADR-0020)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Metrics (API, worker, AI), JSON logs, correlation id | Implemented | Route templates as labels; `/metrics` optionally token-protected. |
+| Alerts and dashboards | Implemented | 8 rules, 3 dashboards; no Alertmanager routing. |
+| Tracing | Not implemented | OpenTelemetry is the next step. |
+| Synthetic demo companies | Implemented | `make seed`, through the API, idempotent; see `data/README.md`. |
+| Helm chart + 3 profiles | Partial | Validated statically and by running images under the same restrictions; never installed in a cluster. |
+| CI workflows | Partial | actionlint clean, steps reproduced locally; never run on GitHub. Images built, not pushed. |
+
 ## Not started
 
-Kubernetes/Helm, CI pipeline, observability, synthetic demo company,
-browser E2E scenarios.
+Browser E2E scenarios (slice 16).
 
 ## Known limitations and debt
 
 - Offset pagination; switch to keyset for large audit logs.
 - `GET /organizations/current/members` is visible to every member (names, emails).
 - Signup reveals whether an email is registered (409).
+- mypy ratchet: 24 platform and 12 AI modules still have `ignore_errors` (pre-existing typing debt).
+- The AI evaluation run leaves psycopg pool threads that log a warning at exit (cosmetic).
 - `starlette.testclient` warns that `httpx` support is deprecated; tests still pass.

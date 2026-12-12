@@ -1,0 +1,94 @@
+name: ai-agent
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - services/ai-agent/**
+      - packages/api-contracts/ai-openapi.json
+      - scripts/export_openapi.py
+      - .github/workflows/ai.yml
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: services/ai-agent
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run ruff check app tests migrations scripts
+      - run: uv run ruff format --check app tests migrations scripts
+      - run: uv run mypy
+      - name: OpenAPI contract is up to date
+        run: uv run python ../../scripts/export_openapi.py ai --check
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      # LLM_PROVIDER=fake: the labelled deterministic test implementation (ADR-0017).
+      - run: uv run pytest
+        env:
+          AI_TEST_ADMIN_URL: postgresql://postgres@localhost:5432/postgres
+      - name: Evaluation suite (deterministic model)
+        env:
+          AI_DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/ci_eval
+          LLM_PROVIDER: fake
+          EMBEDDING_PROVIDER: fake
+        run: |
+          psql -h localhost -U postgres -c "CREATE DATABASE ci_eval"
+          uv run python -m app.manage migrate
+          uv run python -m app.evaluations.run
+
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv export --frozen --no-emit-project --format requirements-txt -o /tmp/requirements.txt
+      - run: uvx pip-audit==2.10.1 -r /tmp/requirements.txt --disable-pip --progress-spinner off
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: [lint, test]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: services/ai-agent
+          push: false
+          tags: officeflow-ai-agent:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

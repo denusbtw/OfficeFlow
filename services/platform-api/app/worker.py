@@ -8,7 +8,7 @@ import time
 
 from app.core import mailer, telegram
 from app.core.config import get_settings
-from app.core.db import get_engine
+from app.core.db import session_factory
 from app.core.observability import (
     JOB_RUNS,
     NOTIFICATION_SENDS,
@@ -48,8 +48,7 @@ def record_jobs(out: dict) -> None:
 
 def main(poll_seconds: float = 2.0) -> None:
     create_app()  # registers modules, consumers and notification builders
-    get_engine()
-    from app.core import db as dbmod
+    sessions = session_factory()
 
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
@@ -63,13 +62,13 @@ def main(poll_seconds: float = 2.0) -> None:
     while _running:
         if scheduler_enabled:
             try:
-                record_jobs(run_due(dbmod._SessionLocal))
+                record_jobs(run_due(sessions))
             except Exception:  # noqa: BLE001 - e.g. DB unavailable; retried next loop
                 log.exception("scheduler pass failed")
-        stats = dispatch_once(dbmod._SessionLocal)
-        sent = send_due(dbmod._SessionLocal)
-        tg = telegram.send_due(dbmod._SessionLocal)
-        mail = mailer.send_due(dbmod._SessionLocal)
+        stats = dispatch_once(sessions)
+        sent = send_due(sessions)
+        tg = telegram.send_due(sessions)
+        mail = mailer.send_due(sessions)
         record(stats, OUTBOX_DELIVERIES)
         record(sent, WEBHOOK_DELIVERIES)
         record(tg, NOTIFICATION_SENDS, channel="telegram")

@@ -40,6 +40,14 @@ def get_engine():
     return _engine
 
 
+def session_factory() -> sessionmaker[Session]:
+    """The process-wide session factory (initialises the engine on first use)."""
+    get_engine()
+    if _SessionLocal is None:  # pragma: no cover
+        raise RuntimeError("Database engine not initialised")
+    return _SessionLocal
+
+
 def reset_engine() -> None:
     """Used by tests after changing the database URL."""
     global _engine, _SessionLocal

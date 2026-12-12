@@ -72,11 +72,10 @@ function Chat() {
   const { t } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
-  const [active, setActive] = useState<string | null>(null);
+  const [picked, setActive] = useState<string | null>(null);
   const convs = useQuery({ queryKey: ["ai", "conversations"], queryFn: () => get<Conversation[]>("ai/conversations") });
-  useEffect(() => {
-    if (!active && convs.data?.length) setActive(convs.data[0].id);
-  }, [convs.data, active]);
+  // Derived, not synced in an effect: the newest conversation until the user picks one.
+  const active = picked ?? convs.data?.[0]?.id ?? null;
   const create = useMutation({
     mutationFn: (title: string) => post<Conversation>("ai/conversations", { title }),
     onSuccess: (c) => {

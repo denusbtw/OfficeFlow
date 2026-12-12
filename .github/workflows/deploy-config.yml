@@ -1,0 +1,70 @@
+name: deploy-config
+
+# Helm chart, compose file, monitoring config and the workflows themselves.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - infrastructure/**
+      - .github/workflows/**
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  helm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CHART: infrastructure/kubernetes/helm/officeflow
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - run: go install github.com/yannh/kubeconform/cmd/kubeconform@v0.7.0
+      - name: Lint, render and validate every profile
+        run: |
+          for env in local staging production; do
+            helm lint "$CHART" -f "$CHART/values-$env.yaml" --strict
+            helm template of "$CHART" -n officeflow -f "$CHART/values-$env.yaml" > "/tmp/$env.yaml"
+            "$(go env GOPATH)/bin/kubeconform" -strict -summary -kubernetes-version 1.31.0 "/tmp/$env.yaml"
+          done
+      - name: Production guard rails reject unsafe values
+        run: |
+          for bad in aiAgent.config.LLM_PROVIDER=fake localSecrets.create=true ingress.tls.enabled=false; do
+            if helm template of "$CHART" --set "$bad" > /dev/null 2>&1; then
+              echo "chart accepted unsafe production value: $bad"; exit 1
+            fi
+          done
+
+  compose-and-monitoring:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compose file is valid (all profiles)
+        env:
+          POSTGRES_PASSWORD: ci-only
+          AI_DB_PASSWORD: ci-only
+        run: docker compose -f infrastructure/compose/docker-compose.yml --profile observability --profile automation config -q
+      - name: Prometheus config and alert rules
+        run: |
+          docker run --rm -v "$PWD/infrastructure/monitoring/prometheus:/etc/prometheus:ro" \
+            --entrypoint promtool prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yml
+
+  actionlint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
