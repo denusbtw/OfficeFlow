@@ -10,8 +10,8 @@ from app.core.schemas import Out, Page, Strict, TimeZoneName
 class Capability(StrEnum):
     RSVP = "rsvp"
     BOOKING = "booking"
-    FOOD = "food"  # flag only: the Food module is not implemented yet
-    FINANCE = "finance"  # flag only: the Finance module is not implemented yet
+    FOOD = "food"  # allows attaching a food-order session
+    FINANCE = "finance"  # allows linking expense requests
 
 
 class Visibility(StrEnum):

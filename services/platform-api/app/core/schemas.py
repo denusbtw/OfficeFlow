@@ -209,3 +209,25 @@ class AuditEventOut(Out):
     data: dict
     correlation_id: str | None
     created_at: datetime
+
+
+class DepartmentPermissionsOut(Out):
+    department_id: uuid.UUID
+    permissions: list[str]
+
+
+class MyAccessOut(Out):
+    """The caller's effective access in the current organization. Consumed by the
+    UI and by the AI service, which filters knowledge and tools with it; the
+    platform still re-authorizes every action on its own."""
+
+    user_id: uuid.UUID
+    organization_id: uuid.UUID
+    timezone: str
+    currency: str
+    membership_kind: str
+    department_id: uuid.UUID | None
+    roles: list[RoleAssignmentOut]
+    organization_permissions: list[str]
+    department_permissions: list[DepartmentPermissionsOut]
+    is_token: bool

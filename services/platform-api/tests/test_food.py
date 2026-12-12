@@ -306,3 +306,18 @@ def test_cross_tenant(food, app):
     r = b.put(f"food/sessions/{bs['id']}/my-order",
               {"lines": [{"menu_item_id": it["Cola"]}]})
     assert r.status_code == 422
+
+
+def test_session_create_idempotent(admin):
+    from tests.conftest import future, iso
+
+    r = admin.post("food/vendors", {"name": "Idem Pizza", "kind": "RESTAURANT", "currency": "UAH"})
+    assert r.status_code == 201, r.text
+    body = {"title": "Lunch", "vendor_ids": [r.json()["id"]], "vendor_policy": "SINGLE",
+            "funding": "EMPLOYEE", "deadline_at": iso(future(hours=30))}
+    h = {"Idempotency-Key": "food-1"}
+    a = admin.post("food/sessions", body, headers=h)
+    b = admin.post("food/sessions", body, headers=h)
+    assert a.status_code == b.status_code == 201, a.text
+    assert a.json()["id"] == b.json()["id"] and b.headers["Idempotent-Replayed"] == "true"
+    assert len(admin.get("food/sessions").json()) == 1

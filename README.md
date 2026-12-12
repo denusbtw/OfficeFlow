@@ -2,22 +2,26 @@
 
 Multi-tenant workplace automation platform for companies of 10–100 people.
 
-Built so far (slices 1–12): the platform backend with tenancy, identity, scoped
+Built so far (slices 1–13): the platform backend with tenancy, identity, scoped
 RBAC, the module system, Events, Booking, Finance & Approvals, Food orders, a
 transactional outbox with a worker, background jobs (deadlines, event lifecycle,
 reminders, retention), signed outbound webhooks, organization API tokens for integrations,
 booking calendar sync (mock provider + Google adapter, ICS), the Telegram bot
 backend (verified linking, Mini App sign-in, direct and group notifications),
 e-mail delivery over SMTP, n8n integration workflows (`automation/n8n`), and
-in-app notifications. AI service, the frontend (incl. Mini App UI) and
-Kubernetes are **not built yet**.
+in-app notifications, and the AI service (`services/ai-agent`: knowledge
+assistant with permission-filtered RAG on pgvector, and a LangGraph agent that
+prepares events/bookings/food/expenses and executes them only after the user's
+confirmation). The frontend (incl. Mini App UI) and Kubernetes are **not built
+yet**. No real LLM has been run yet: the AI tests and evals use a labelled
+deterministic test implementation; Ollama is supported but unverified here.
 See [docs/implementation-status.md](docs/implementation-status.md) for the exact,
 verified state.
 
 ## Layout
 
 ```
-services/platform-api/     FastAPI modular monolith (the only service so far)
+services/platform-api/     FastAPI modular monolith (business core)
   app/core/                identity, tenancy, permissions, module registry, audit, idempotency
   app/modules/events/      templates, lifecycle state machine, invitations, RSVP
   app/modules/booking/     resources, collision-safe bookings, availability
@@ -27,9 +31,10 @@ services/platform-api/     FastAPI modular monolith (the only service so far)
   app/core/scheduler.py    periodic jobs, run by the same worker
   app/core/webhooks.py     outbound webhooks (fan-out consumer + sender in the worker)
   migrations/              Alembic revisions 0001–0012
-  tests/                   212 tests (API-level + allocation property test) against real PostgreSQL
-packages/api-contracts/    openapi.json exported from the running app
-infrastructure/compose/    PostgreSQL + migrate job + API
+  tests/                   215 tests (API-level + allocation property test) against real PostgreSQL
+services/ai-agent/         AI service: RAG, LangGraph agent, evals (own DB, pgvector)
+packages/api-contracts/    openapi.json (platform) and ai-openapi.json (AI service)
+infrastructure/compose/    PostgreSQL (pgvector image) + migrate jobs + API + worker + AI service (+ n8n profile)
 docs/                      ADRs, implementation status, security notes
 ```
 
@@ -49,7 +54,7 @@ cd services/platform-api && uv run python -m app.worker
 With Docker:
 
 ```bash
-cp .env.example infrastructure/compose/.env   # set POSTGRES_PASSWORD (and OFFICEFLOW_SECRETS_KEYS)
+cp .env.example infrastructure/compose/.env   # set POSTGRES_PASSWORD, AI_DB_PASSWORD (and OFFICEFLOW_SECRETS_KEYS)
 make up             # http://localhost:8000/api/v1/docs
 ```
 
@@ -71,8 +76,8 @@ schema through the Alembic migration, so migrations are tested on every run.
   among the caller's active memberships; a non-member gets 404.
 - Errors: `{"error": {"code", "message", "details", "correlation_id"}}`.
 - `X-Request-ID` is accepted or generated and echoed back.
-- `Idempotency-Key` on `POST /events`, `POST /bookings`, `POST /finance/requests`
-  and `POST /finance/requests/{id}/expenses`.
+- `Idempotency-Key` on `POST /events`, `POST /bookings`, `POST /food/sessions`,
+  `POST /finance/requests` and `POST /finance/requests/{id}/expenses`.
 - `PATCH /events/{id}` and `PATCH /finance/requests/{id}` require `If-Match` with
   the `ETag` from `GET` (428 / 412).
 - Money: integer minor units (`*_amount_minor`) plus ISO 4217 `currency`.

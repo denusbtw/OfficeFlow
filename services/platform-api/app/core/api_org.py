@@ -31,6 +31,7 @@ from app.core.schemas import (
     MemberUpdate,
     ModuleOut,
     ModuleUpdate,
+    MyAccessOut,
     OrganizationCreate,
     OrganizationOut,
     OrganizationUpdate,
@@ -80,6 +81,45 @@ def create_organization(body: OrganizationCreate, principal: CurrentPrincipal, d
 @router.get("/organizations/current", response_model=OrganizationOut)
 def get_current(ctx: Tenant):
     return ctx.organization
+
+
+@router.get("/organizations/current/my-access", response_model=MyAccessOut)
+def my_access(ctx: Tenant):
+    return _access(ctx)
+
+
+@router.post("/organizations/current/my-access/verify", response_model=MyAccessOut)
+def verify_access(ctx: Tenant):
+    """Same answer as GET, but as an unsafe method it passes the session CSRF check.
+    Services that sit behind the same origin (the AI service) call it before acting
+    on a state-changing request, because only the platform can verify the token."""
+    return _access(ctx)
+
+
+def _access(ctx: TenantContext) -> dict:
+    if ctx.token_scopes is not None:
+        org_perms = sorted(p.value for p in ctx.token_scopes)
+        dept: dict[uuid.UUID, set[str]] = {}
+        roles: list[dict] = []
+    else:
+        org_perms = sorted({p.value for r, s in ctx.assignments if s is None
+                            for p in ROLE_PERMISSIONS[r]})
+        dept = {}
+        for r, s in ctx.assignments:
+            if s is not None:
+                dept.setdefault(s, set()).update(p.value for p in ROLE_PERMISSIONS[r])
+        roles = [{"role": r, "department_id": s} for r, s in ctx.assignments]
+    return {
+        "user_id": ctx.user_id, "organization_id": ctx.org_id,
+        "timezone": ctx.organization.timezone, "currency": ctx.organization.currency,
+        "membership_kind": ctx.membership.kind, "department_id": ctx.membership.department_id,
+        "roles": roles, "organization_permissions": org_perms,
+        "department_permissions": [
+            {"department_id": d, "permissions": sorted(ps - set(org_perms))}
+            for d, ps in sorted(dept.items(), key=lambda kv: str(kv[0]))
+        ],
+        "is_token": ctx.token_scopes is not None,
+    }
 
 
 @router.patch("/organizations/current", response_model=OrganizationOut)

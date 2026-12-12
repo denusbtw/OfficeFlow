@@ -1,10 +1,12 @@
 API := services/platform-api
+AI := services/ai-agent
 COMPOSE := docker compose -f infrastructure/compose/docker-compose.yml
 
-.PHONY: install test test-n8n e2e-n8n lint migrate run up down
+.PHONY: install test test-n8n e2e-n8n test-ai eval-ai e2e-ai lint migrate run up down
 
 install:
 	cd $(API) && uv sync
+	cd $(AI) && uv sync
 
 # Needs a PostgreSQL 14+ superuser URL; the suite creates and drops `officeflow_test`.
 test:
@@ -18,8 +20,21 @@ test-n8n:
 e2e-n8n:
 	cd $(API) && uv run python ../../automation/n8n/tests/e2e.py
 
+# AI service: needs PostgreSQL 16 with pgvector (see services/ai-agent/README.md).
+test-ai:
+	cd $(AI) && AI_TEST_ADMIN_URL=$${AI_TEST_ADMIN_URL:-postgresql://postgres@localhost:5433/postgres} uv run pytest
+
+# Eval suite with the configured LLM_PROVIDER (fake = deterministic test implementation).
+eval-ai:
+	cd $(AI) && uv run python -m app.evaluations.run
+
+# Platform + AI service must be running (PLATFORM_URL, AI_URL).
+e2e-ai:
+	cd $(AI) && uv run python scripts/e2e_platform.py
+
 lint:
 	cd $(API) && uv run ruff check .
+	cd $(AI) && uv run ruff check app tests migrations scripts
 
 migrate:
 	cd $(API) && uv run alembic upgrade head

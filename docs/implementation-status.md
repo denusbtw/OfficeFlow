@@ -1,9 +1,36 @@
 # Implementation status
 
-Last verified: 2026-12-12 (slice 12). Verification = `make test` (212 passed),
-`make test-n8n` (23 passed), `make e2e-n8n` (passed, real n8n 3.5.6 image),
-`make lint` (clean), `alembic upgrade → downgrade 0011 → upgrade` and
-`alembic check` (no drift). Slices 9 (series, attendance, agenda), 10 (calendar
+Last verified: 2026-12-12 (slice 13). Platform: `make test` (215 passed),
+`make lint` (clean), migrations unchanged (0001–0012). AI service
+(`services/ai-agent`, ADR-0017): `make test-ai` (34 passed, PostgreSQL 16 +
+pgvector 1.0 in Docker), eval suite (9 knowledge + 10 agent cases, all passed
+**with the deterministic test implementation**, not a model), AI migration 0001
+upgrade → downgrade → upgrade and `alembic check` clean.
+
+**Slice 13 end-to-end runs** (`services/ai-agent/scripts/e2e_platform.py`), twice:
+(1) both services as local uvicorn processes on real PostgreSQL databases,
+(2) in Docker Compose (pgvector postgres image, migrate, platform-api, ai-migrate,
+ai-agent; images built in a temporary context with the sandbox CA). Steps:
+organization, organizer and finance approver via invitations, rooms, vendor and
+menu, expense category → AI service refuses a POST without CSRF (verified by the
+platform) → policy upload and a cited answer → plan request without date asks for
+details → follow-up produces a proposal; no event exists before confirmation →
+confirm → the platform shows a PENDING_APPROVAL event, a CONFIRMED booking, an
+OPEN food session linked to the event, and a PENDING_APPROVAL expense request of
+3650.00 UAH (180.00 × 20 + 50.00 delivery) → a second confirm gets 409. In
+compose the AI role was denied CONNECT to the business database.
+
+**Not verified:** any real LLM or embedding model (Ollama registry unreachable
+from the sandbox). Ollama/OpenAI-compatible adapters are wired but untested;
+answer quality numbers do not exist yet. Run `make eval-ai` with
+`LLM_PROVIDER=ollama` on the GPU host to get them.
+
+Fixed in slice 13: compose used `${N8N_DB_PASSWORD:?}` / `${N8N_ENCRYPTION_KEY:?}`
+in the profiled n8n service, which made `docker compose up` fail when those were
+unset even without the `automation` profile (slice-12 regression).
+
+Earlier verification (slice 12): `make test-n8n` (23 passed), `make e2e-n8n`
+(passed, real n8n 3.5.6 image). Slices 9 (series, attendance, agenda), 10 (calendar
 sync) and 11 (Telegram) are verified by API tests against PostgreSQL only; they
 were not exercised in the live/compose runs. The Google Calendar adapter and the
 Telegram Bot API client are tested only against fake HTTP transports, never

@@ -1,10 +1,11 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
-from fastapi.responses import Response
+from fastapi import APIRouter, Depends, Header
+from fastapi.responses import JSONResponse, Response
 
 from app.core.context import DbSession, TenantContext
+from app.core.idempotency import run_idempotent
 from app.core.modules import require_enabled
 from app.modules.food import service
 from app.modules.food.schemas import (
@@ -67,10 +68,13 @@ def build_router() -> APIRouter:
         return [service.session_out(db, s) for s in service.list_sessions(db, ctx, status)]
 
     @r.post("/sessions", status_code=201, response_model=SessionOut)
-    def create_session(body: SessionCreate, ctx: Ctx, db: DbSession):
-        s = service.create_session(db, ctx, body)
-        db.commit()
-        return service.session_out(db, s)
+    def create_session(body: SessionCreate, ctx: Ctx, db: DbSession,
+                       idempotency_key: Annotated[str | None, Header()] = None):
+        code, payload, replayed = run_idempotent(
+            db, ctx, "food.sessions.create", idempotency_key, body.model_dump(mode="json"),
+            lambda: service.session_out(db, service.create_session(db, ctx, body)))
+        headers = {"Idempotent-Replayed": "true"} if replayed else None
+        return JSONResponse(payload, status_code=code, headers=headers)
 
     @r.get("/sessions/{session_id}", response_model=SessionOut)
     def get_session(session_id: uuid.UUID, ctx: Ctx, db: DbSession):

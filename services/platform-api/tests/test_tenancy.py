@@ -111,3 +111,30 @@ def test_audit_trail(admin):
 def _membership_id(admin, user) -> str:
     members = admin.get("organizations/current/members", params={"limit": 200}).json()["items"]
     return next(m["membership_id"] for m in members if m["user_id"] == user.user_id)
+
+
+def test_my_access(admin):
+    r = admin.get("organizations/current/my-access")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["organization_id"] == admin.org and body["user_id"] == admin.user_id
+    assert "knowledge.manage_acl" in body["organization_permissions"]
+    assert body["is_token"] is False and body["membership_kind"] == "MEMBER"
+    dept = create_department(admin, "R&D")
+    mgr = add_member(admin, roles=[{"role": "department_manager", "department_id": dept}],
+                     department_id=dept)
+    body = mgr.get("organizations/current/my-access").json()
+    assert body["department_id"] == dept
+    assert body["organization_permissions"] == []
+    (d,) = body["department_permissions"]
+    assert d["department_id"] == dept and "events.approve" in d["permissions"]
+    emp = add_member(admin)
+    body = emp.get("organizations/current/my-access").json()
+    assert "ai.use_tools" in body["organization_permissions"]
+    assert "knowledge.upload" not in body["organization_permissions"]
+
+
+def test_my_access_verify_requires_csrf(admin):
+    assert admin.post("organizations/current/my-access/verify").status_code == 200
+    r = admin.post("organizations/current/my-access/verify", csrf=False)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "csrf_failed"

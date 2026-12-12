@@ -1,0 +1,64 @@
+"""Settings. LLM_* and EMBEDDING_* names follow the specification (section 17)."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    environment: Literal["development", "test", "production"] = "development"
+    database_url: str = Field(
+        "postgresql+psycopg://postgres@localhost:5433/officeflow_ai",
+        validation_alias="AI_DATABASE_URL")
+    # Platform API base, reached server-to-server. Never chosen by a model.
+    platform_api_url: str = "http://localhost:8000/api/v1"
+    platform_timeout: float = 15.0
+    session_cookie_name: str = "of_session"
+
+    # Generation model. "fake" is a deterministic TEST implementation, not an LLM.
+    llm_provider: Literal["ollama", "openai_compatible", "fake"] = "ollama"
+    llm_base_url: str = "http://localhost:11434"
+    llm_model: str = "qwen2.5:3b-instruct"
+    llm_api_key: str | None = None
+    llm_timeout: float = 60.0
+    llm_max_concurrent_requests: int = Field(1, ge=1, le=16)
+    llm_temperature: float = 0.0
+
+    # Embedding model, independent from the generation model.
+    embedding_provider: Literal["ollama", "fake"] = "ollama"
+    embedding_base_url: str = "http://localhost:11434"
+    embedding_model: str = "nomic-embed-text"
+    embedding_dimension: int = Field(768, ge=8, le=4096)
+
+    # Knowledge limits.
+    max_upload_bytes: int = 2 * 1024 * 1024
+    max_pdf_pages: int = 200
+    max_extracted_chars: int = 400_000
+    chunk_size: int = 1200
+    chunk_overlap: int = 150
+    chunking_version: str = "md-paragraph-v1"
+    retrieval_top_k: int = 6
+    retrieval_candidates: int = 30
+    # Minimum cosine similarity for a chunk to count as evidence when it has no
+    # full-text match. Below it the assistant abstains.
+    min_vector_similarity: float = 0.35
+
+    proposal_ttl_minutes: int = 30
+    max_message_chars: int = 4000
+
+    @property
+    def sync_database_url(self) -> str:
+        return self.database_url
+
+    @property
+    def psycopg_conninfo(self) -> str:
+        return self.database_url.replace("postgresql+psycopg://", "postgresql://", 1)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

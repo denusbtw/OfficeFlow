@@ -343,6 +343,105 @@
         }
       }
     },
+    "/api/v1/organizations/current/my-access": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "My Access",
+        "operationId": "my_access_api_v1_organizations_current_my_access_get",
+        "parameters": [
+          {
+            "name": "x-organization-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Organization-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyAccessOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/current/my-access/verify": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Verify Access",
+        "description": "Same answer as GET, but as an unsafe method it passes the session CSRF check.\nServices that sit behind the same origin (the AI service) call it before acting\non a state-changing request, because only the platform can verify the token.",
+        "operationId": "verify_access_api_v1_organizations_current_my_access_verify_post",
+        "parameters": [
+          {
+            "name": "x-organization-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Organization-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyAccessOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/departments": {
       "get": {
         "tags": [
@@ -9316,6 +9415,22 @@
         "operationId": "create_session_api_v1_food_sessions_post",
         "parameters": [
           {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
             "name": "x-organization-id",
             "in": "header",
             "required": false,
@@ -11611,6 +11726,28 @@
         ],
         "title": "DepartmentOut"
       },
+      "DepartmentPermissionsOut": {
+        "properties": {
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Department Id"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permissions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "department_id",
+          "permissions"
+        ],
+        "title": "DepartmentPermissionsOut"
+      },
       "DestinationOut": {
         "properties": {
           "id": {
@@ -13579,6 +13716,84 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ModuleUpdate"
+      },
+      "MyAccessOut": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Organization Id"
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "membership_kind": {
+            "type": "string",
+            "title": "Membership Kind"
+          },
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/RoleAssignmentOut"
+            },
+            "type": "array",
+            "title": "Roles"
+          },
+          "organization_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Organization Permissions"
+          },
+          "department_permissions": {
+            "items": {
+              "$ref": "#/components/schemas/DepartmentPermissionsOut"
+            },
+            "type": "array",
+            "title": "Department Permissions"
+          },
+          "is_token": {
+            "type": "boolean",
+            "title": "Is Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "organization_id",
+          "timezone",
+          "currency",
+          "membership_kind",
+          "department_id",
+          "roles",
+          "organization_permissions",
+          "department_permissions",
+          "is_token"
+        ],
+        "title": "MyAccessOut",
+        "description": "The caller's effective access in the current organization. Consumed by the\nUI and by the AI service, which filters knowledge and tools with it; the\nplatform still re-authorizes every action on its own."
       },
       "MyOrderIn": {
         "properties": {
@@ -16916,7 +17131,7 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 15,
+            "maxItems": 16,
             "minItems": 1,
             "title": "Scopes"
           },

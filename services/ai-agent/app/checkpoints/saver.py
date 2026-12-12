@@ -1,0 +1,33 @@
+"""Durable LangGraph checkpoints in PostgreSQL (the AI service's own database).
+
+A run waiting for confirmation is just a checkpoint: it survives restarts and is
+resumed by thread id (= run id). Checkpoints hold only plain JSON state: no
+cookies, CSRF tokens or platform clients (those travel in the runtime context,
+which is never persisted). Pickle fallback stays disabled.
+"""
+
+from functools import lru_cache
+
+from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+
+from app.config import get_settings
+
+
+@lru_cache
+def get_pool() -> ConnectionPool:
+    return ConnectionPool(get_settings().psycopg_conninfo, min_size=1, max_size=5, open=True,
+                          kwargs={"autocommit": True, "prepare_threshold": 0,
+                                  "row_factory": dict_row})
+
+
+@lru_cache
+def get_checkpointer() -> PostgresSaver:
+    return PostgresSaver(get_pool(), serde=JsonPlusSerializer(pickle_fallback=False))
+
+
+def setup() -> None:
+    """Creates/migrates the checkpoint tables (idempotent). Run with migrations."""
+    get_checkpointer().setup()

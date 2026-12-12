@@ -37,6 +37,11 @@ class Perm(StrEnum):
     FOOD_CREATE_SESSION = "food.create_session"
     FOOD_MANAGE_SESSION = "food.manage_session"  # act on sessions organised by others
     FOOD_MANAGE_VENDORS = "food.manage_vendors"
+    # AI service (slice 13). The AI service enforces these; every action it takes
+    # on the user's behalf is re-authorized here with the user's own session.
+    KNOWLEDGE_UPLOAD = "knowledge.upload"
+    KNOWLEDGE_MANAGE_ACL = "knowledge.manage_acl"
+    AI_USE_TOOLS = "ai.use_tools"
 
 
 class Role(StrEnum):
@@ -51,7 +56,8 @@ class Role(StrEnum):
 # Roles that are meaningful only with a department scope.
 DEPARTMENT_SCOPED_ROLES = {Role.DEPARTMENT_MANAGER}
 
-_EMPLOYEE = {Perm.EVENTS_CREATE, Perm.BOOKINGS_CREATE, Perm.FINANCE_CREATE_REQUEST}
+_EMPLOYEE = {Perm.EVENTS_CREATE, Perm.BOOKINGS_CREATE, Perm.FINANCE_CREATE_REQUEST,
+             Perm.AI_USE_TOOLS}
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Perm]] = {
     Role.ORG_ADMIN: frozenset(Perm),
@@ -76,12 +82,13 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Perm]] = {
             Perm.EVENTS_VIEW_ORGANIZATION,
             Perm.EVENTS_MANAGE_TEMPLATES,
             Perm.FOOD_CREATE_SESSION,
+            Perm.KNOWLEDGE_UPLOAD,
         }
     ),
     Role.OFFICE_MANAGER: frozenset(
         _EMPLOYEE
         | {Perm.BOOKINGS_MANAGE_RESOURCES, Perm.FOOD_CREATE_SESSION, Perm.FOOD_MANAGE_SESSION,
-           Perm.FOOD_MANAGE_VENDORS}
+           Perm.FOOD_MANAGE_VENDORS, Perm.KNOWLEDGE_UPLOAD}
     ),
     Role.FINANCE_APPROVER: frozenset(
         _EMPLOYEE
