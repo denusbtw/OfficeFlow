@@ -133,16 +133,17 @@ def get_caller(request: Request, db: DbSession) -> Principal:
     raw = raw.strip()
     if scheme.lower() != "bearer" or not api_tokens.looks_like_token(raw):
         raise Unauthenticated("Unsupported Authorization header")
-    t = api_tokens.lookup(db, raw)
     now = _now()
+    t = api_tokens.lookup(db, raw, now)
     if t is None or t.revoked_at is not None or t.expires_at <= now:
         raise Unauthenticated("API token is invalid, expired or revoked")
     user = db.get(User, t.service_user_id)
     if user is None or user.status != "ACTIVE":
         raise Unauthenticated("API token is invalid, expired or revoked")
+    api_tokens.count_request(db, t, now)
     if t.last_used_at is None or now - t.last_used_at > timedelta(minutes=1):
         t.last_used_at = now
-        db.commit()
+    db.commit()
     # No CSRF check: a bearer token is not an ambient browser credential.
     return Principal(user=user, session=None, token=t)
 

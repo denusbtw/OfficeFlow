@@ -50,7 +50,12 @@ def cleanup(db: Session, ctx: JobContext) -> dict:
                                             WebhookDelivery.created_at < hook_cutoff).limit(n)
     hooks = db.execute(delete(WebhookDelivery).where(
         WebhookDelivery.id.in_(wids.scalar_subquery()))).rowcount
-    return {"sessions": sessions, "idempotency_records": idem, "webhook_deliveries": hooks}
+    from app.core.api_tokens import ApiTokenUsage
+
+    usage = db.execute(delete(ApiTokenUsage).where(
+        ApiTokenUsage.window_start < ctx.now - timedelta(hours=1))).rowcount
+    return {"sessions": sessions, "idempotency_records": idem, "webhook_deliveries": hooks,
+            "token_usage_windows": usage}
 
 
 def register() -> None:

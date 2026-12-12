@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     webhook_allow_http: bool = False
     webhook_allow_private_networks: bool = False
 
+    # API tokens (ADR-0011): requests per token per minute, shared by all replicas.
+    api_token_rate_limit_per_minute: int = Field(default=120, ge=1)
+
 
 @lru_cache
 def get_settings() -> Settings:

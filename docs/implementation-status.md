@@ -1,17 +1,28 @@
 # Implementation status
 
-Last verified: 2026-12-12 (slice 6). Verification = `make test` (152 passed),
-`make lint` (clean), `alembic upgrade → downgrade 0005 → upgrade` and
-`alembic check` (no drift). The worker loop (scheduler, webhook sender) was not
-run as a process or in Docker in slices 4–5; jobs and the sender are tested by
-calling them directly, with an injected clock and a mocked HTTP transport/DNS.
-No webhook was sent to a real network endpoint. Docker image built; API and outbox worker ran as
-separate containers against PostgreSQL 16: signup → organization → invitation →
-expense request → submit → worker delivers "Approval needed" → approve → worker
-delivers "Request approved", both deliveries DELIVERED (slice 2; slice 3 was not
-re-run in Docker). The compose file itself
-was validated with `docker compose config` only (image pulls from ghcr are
-blocked in the build environment).
+Last verified: 2026-12-12 (slice 7). Verification = `make test` (155 passed),
+`make lint` (clean), `alembic upgrade → downgrade 0006 → upgrade` and
+`alembic check` (no drift).
+
+**Live run (slice 7)**, as real processes, not Docker: PostgreSQL 16, `uvicorn`
+API, **two** worker replicas, a local HTTP webhook receiver
+(`scripts/webhook_receiver.py`, verifies signatures). Steps that were actually executed
+(`scripts/smoke_setup.py` + manual checks):
+signup → login → organization → CSRF refusal without header → webhook
+subscription + ping → API token → event created, invited and published **with
+the token** (no cookie, no CSRF, no org header) → RSVP → people-only and
+scope-denied calls refused (401/403) → food session with an order and an empty
+one → after the deadline the worker locked the first and cancelled the second →
+event moved SCHEDULED → ACTIVE → COMPLETED by the scheduler → reminder sent
+(in-app + webhook) → receiver stopped: deliveries retried with
+`Connection refused`, receiver restarted: delivered on the next attempt →
+rate limit (5/min in the smoke config) returned 429 with `Retry-After` →
+rotation with and without grace period → revoke → 401. Every received webhook had
+a valid signature and a unique `webhook-id` (no double send with two workers);
+each job ran once per interval across both replicas; no errors in API or worker
+logs; workers stopped cleanly on SIGTERM.
+Not run: Docker/compose images for slices 3–7 (last image run was slice 2), real
+external webhook endpoints, real n8n.
 
 Legend: **Implemented** = code + automated tests. **Partial** = works, with the
 stated gaps. **Not implemented** = nothing in the code.
@@ -39,7 +50,9 @@ stated gaps. **Not implemented** = nothing in the code.
 | Outbound webhooks | Implemented | Org admin CRUD, event-type filter, Standard Webhooks HMAC signature, secret rotation with 24 h overlap, per-endpoint retries/DEAD, delivery log, redeliver, ping, SSRF guard (https only, public IPs only, re-checked per send, no redirects). ADR-0010. |
 | Webhook secrets at rest | Partial | Stored in plaintext (needed for HMAC); no KMS/envelope encryption. |
 | API tokens / service accounts | Implemented | Org admin issues `oft_` bearer tokens (SHA-256 stored, shown once, 1–365 days, max 20 active). Scopes ⊆ creator's org-wide permissions; admin, role, module, webhook, token and approval permissions are never grantable. Organization fixed by the token; no CSRF. Service account = password-less user + SERVICE membership, hidden from member lists and invitations. ADR-0011. |
-| Token rotation, per-token rate limit, IP allow-list | Not implemented | Rotate = create new + revoke old. |
+| Token rotation | Implemented | `POST /api-tokens/{id}/rotate`: new secret, same service account and scopes; old secret valid for `grace_hours` (0–168, default 24). |
+| Per-token rate limit | Implemented | Fixed one-minute window in PostgreSQL (shared by all replicas), `OFFICEFLOW_API_TOKEN_RATE_LIMIT_PER_MINUTE` (120); 429 + `Retry-After`. Up to 2× burst across a window boundary. People (cookie sessions) are not rate-limited. |
+| Token IP allow-list | Not implemented | |
 | Email / Telegram delivery | Not implemented | |
 | Outbox retention / cleanup | Implemented | Hourly job deletes events older than `OFFICEFLOW_OUTBOX_RETENTION_DAYS` (30) whose deliveries are all DELIVERED; PENDING/DEAD kept. |
 | Background job scheduler | Implemented | In the worker; advisory lock per job, state in `integration.scheduled_jobs`, `GET /platform/jobs`. ADR-0009. Fixed intervals, no cron expressions. |
@@ -64,7 +77,7 @@ stated gaps. **Not implemented** = nothing in the code.
 | Recurring events, multi-session agenda | Not implemented | |
 | Attendance (actual presence) | Not implemented | RSVP is kept separate so it can be added. |
 | Notifications on publish/cancel | Implemented | In-app, to invited/accepted/tentative participants. |
-| Reminders | Implemented | In-app, once per event, `reminder_hours_before` (default 24, 0 = off) to ACCEPTED/TENTATIVE. An event published inside the window gets its reminder on the next run. |
+| Reminders | Implemented | In-app + webhook, once per event, `reminder_hours_before` (default 24, 0 = off) to ACCEPTED/TENTATIVE. Job runs every minute; an event published less than a minute before its start gets none. |
 | Calendar publication | Not implemented | |
 | Finance capability | Implemented | Expense requests can link to events with the `finance` capability; event cancellation cancels open requests. |
 | Food capability | Implemented | Food sessions can link to events with the `food` capability; event cancellation cancels them. |

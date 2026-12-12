@@ -2,7 +2,7 @@
 
 Multi-tenant workplace automation platform for companies of 10–100 people.
 
-Built so far (slices 1–6): the platform backend with tenancy, identity, scoped
+Built so far (slices 1–7): the platform backend with tenancy, identity, scoped
 RBAC, the module system, Events, Booking, Finance & Approvals, Food orders, a
 transactional outbox with a worker, background jobs (deadlines, event lifecycle,
 reminders, retention), signed outbound webhooks, organization API tokens for integrations, and in-app
@@ -23,8 +23,8 @@ services/platform-api/     FastAPI modular monolith (the only service so far)
   app/core/outbox.py       transactional outbox + dispatcher (app/worker.py runs it)
   app/core/scheduler.py    periodic jobs, run by the same worker
   app/core/webhooks.py     outbound webhooks (fan-out consumer + sender in the worker)
-  migrations/              Alembic revisions 0001–0006
-  tests/                   152 tests (API-level + allocation property test) against real PostgreSQL
+  migrations/              Alembic revisions 0001–0007
+  tests/                   155 tests (API-level + allocation property test) against real PostgreSQL
 packages/api-contracts/    openapi.json exported from the running app
 infrastructure/compose/    PostgreSQL + migrate job + API
 docs/                      ADRs, implementation status, security notes
@@ -74,3 +74,15 @@ schema through the Alembic migration, so migrations are tested on every run.
   the `ETag` from `GET` (428 / 412).
 - Money: integer minor units (`*_amount_minor`) plus ISO 4217 `currency`.
 - Lists: `limit` (≤200) / `offset`, response `{items, total, limit, offset}`.
+
+## End-to-end smoke (local processes)
+
+```bash
+export OFFICEFLOW_COOKIE_SECURE=false OFFICEFLOW_WEBHOOK_ALLOW_HTTP=true \
+       OFFICEFLOW_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true   # local receiver only
+python scripts/webhook_receiver.py &              # 127.0.0.1:9911, logs to /tmp/smoke
+uv run uvicorn app.main:app --port 8800 &          # from services/platform-api
+uv run python -m app.worker &
+python scripts/smoke_setup.py                      # expects the API on :8800
+```
+Then watch `/tmp/smoke/received.jsonl` and the event/food statuses for 2–3 minutes.

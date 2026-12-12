@@ -40,10 +40,23 @@ offboarding breaks automations, audit shows the wrong actor).
   service membership; `last_used_at` is written at most once a minute.
   Max 20 active tokens per organization.
 
+## Addendum (slice 7): rotation and rate limiting
+
+- `POST /api-tokens/{id}/rotate` issues a new secret for the same service
+  account and scopes. The previous hash stays valid for `grace_hours` (default
+  24, max 168, capped by the token's expiry) so the integration can be switched
+  without downtime; `grace_hours = 0` invalidates it at once. Revocation clears it.
+- Rate limit per token: fixed one-minute windows counted in
+  `identity.api_token_usage` with an upsert, committed even when the request
+  fails, so every API replica sees the same count. Over the limit: 429
+  `rate_limited` with `Retry-After`. Chosen over an in-process limiter (wrong with
+  several replicas) and over Redis (no Redis in the stack). Cost: one write per
+  token request. Fixed windows allow up to 2× the limit across a boundary.
+
 ## Consequences / gaps
 
-- No rotation endpoint (create + revoke), no per-token rate limit, no IP
-  allow-list, no "used from" log beyond `last_used_at` and the audit trail.
+- No IP allow-list, no "used from" log beyond `last_used_at` and the audit trail.
+- Cookie (people) traffic has no general rate limit; only login lockout.
 - Department-scoped tokens are not supported (scopes are org-wide only).
 - A token with `events.view_organization` sees what an org-wide viewer sees;
   scopes are coarse by design of the permission catalog.

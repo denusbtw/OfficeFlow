@@ -2181,6 +2181,83 @@
         }
       }
     },
+    "/api/v1/api-tokens/{token_id}/rotate": {
+      "post": {
+        "tags": [
+          "integrations"
+        ],
+        "summary": "Rotate Token",
+        "description": "New secret for the same service account and scopes; the old secret stays\nvalid for `grace_hours` (0 = immediately invalid).",
+        "operationId": "rotate_token_api_v1_api_tokens__token_id__rotate_post",
+        "parameters": [
+          {
+            "name": "token_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Token Id"
+            }
+          },
+          {
+            "name": "x-organization-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Organization-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TokenRotate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/api-tokens/{token_id}": {
       "delete": {
         "tags": [
@@ -12900,6 +12977,18 @@
             ],
             "title": "Revoked At"
           },
+          "previous_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Expires At"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -12921,6 +13010,7 @@
           "expires_at",
           "last_used_at",
           "revoked_at",
+          "previous_expires_at",
           "created_at",
           "token"
         ],
@@ -12987,6 +13077,18 @@
             ],
             "title": "Revoked At"
           },
+          "previous_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Expires At"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -13004,9 +13106,31 @@
           "expires_at",
           "last_used_at",
           "revoked_at",
+          "previous_expires_at",
           "created_at"
         ],
         "title": "TokenOut"
+      },
+      "TokenRotate": {
+        "properties": {
+          "expires_in_days": {
+            "type": "integer",
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Expires In Days",
+            "default": 90
+          },
+          "grace_hours": {
+            "type": "integer",
+            "maximum": 168.0,
+            "minimum": 0.0,
+            "title": "Grace Hours",
+            "default": 24
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TokenRotate"
       },
       "TransitionIn": {
         "properties": {

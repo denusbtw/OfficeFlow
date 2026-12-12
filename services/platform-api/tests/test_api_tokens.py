@@ -157,3 +157,51 @@ def test_expiry_bounds_and_limit(admin):
         _token(admin)
     r = admin.post("api-tokens", {"name": "x", "scopes": ["events.create"]})
     assert r.status_code == 409 and r.json()["error"]["code"] == "api_token_limit"
+
+
+def test_rotation_with_grace_period(admin):
+    t = _token(admin)
+    old = Bot(admin.app, t["token"])
+    r = admin.post(f"api-tokens/{t['id']}/rotate", {"grace_hours": 1, "expires_in_days": 30})
+    assert r.status_code == 200, r.text
+    rotated = r.json()
+    assert rotated["token"] != t["token"] and rotated["previous_expires_at"] is not None
+    assert rotated["service_user_id"] == t["service_user_id"]
+    new = Bot(admin.app, rotated["token"])
+    assert new.get("events").status_code == 200
+    assert old.get("events").status_code == 200  # still inside the grace period
+    with _sf()() as db:
+        db.execute(update(ApiToken).where(ApiToken.id == uuid.UUID(t["id"]))
+                   .values(previous_expires_at=datetime.now(UTC) - timedelta(seconds=1)))
+        db.commit()
+    assert old.get("events").status_code == 401
+    assert new.get("events").status_code == 200
+
+
+def test_rotation_without_grace_and_revoked(admin):
+    t = _token(admin)
+    r = admin.post(f"api-tokens/{t['id']}/rotate", {"grace_hours": 0})
+    assert r.status_code == 200
+    assert Bot(admin.app, t["token"]).get("events").status_code == 401
+    assert Bot(admin.app, r.json()["token"]).get("events").status_code == 200
+    admin.request("DELETE", f"api-tokens/{t['id']}")
+    r = admin.post(f"api-tokens/{t['id']}/rotate")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "api_token_inactive"
+    assert Bot(admin.app, t["token"]).post(f"api-tokens/{t['id']}/rotate").status_code == 401
+
+
+def test_rate_limit_per_token(admin, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "api_token_rate_limit_per_minute", 3)
+    a = Bot(admin.app, _token(admin)["token"])
+    b = Bot(admin.app, _token(admin)["token"])
+    codes = [a.get("events").status_code for _ in range(4)]
+    if codes[-1] == 200:  # crossed a minute boundary mid-test: one more try
+        codes = [a.get("events").status_code for _ in range(4)]
+    assert codes[-1] == 429
+    r = a.get("events")
+    assert r.status_code == 429 and r.json()["error"]["code"] == "rate_limited"
+    assert 1 <= int(r.headers["Retry-After"]) <= 60
+    assert b.get("events").status_code == 200  # limits are per token
+    assert admin.get("events").status_code == 200  # people are not token-limited

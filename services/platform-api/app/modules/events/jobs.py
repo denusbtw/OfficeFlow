@@ -88,4 +88,5 @@ def reminders(db: Session, ctx: JobContext) -> dict:
 
 def register() -> None:
     register_job(Job("events.lifecycle", timedelta(minutes=1), lifecycle))
-    register_job(Job("events.reminders", timedelta(minutes=5), reminders))
+    # Every minute: an event published shortly before its start still gets a reminder.
+    register_job(Job("events.reminders", timedelta(minutes=1), reminders))

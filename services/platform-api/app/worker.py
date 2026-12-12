@@ -14,6 +14,8 @@ from app.core.webhooks import send_due
 from app.main import create_app
 
 log = logging.getLogger("officeflow.worker")
+# httpx logs every webhook request URL at INFO; URLs may embed receiver secrets.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 _running = True
 
 

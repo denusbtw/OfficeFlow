@@ -13,14 +13,15 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import DateTime, ForeignKey, Index, String, func, select
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, and_, func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core import audit
+from app.core.config import get_settings
 from app.core.context import DbSession, Tenant, TenantContext
 from app.core.db import Base, created_at_col, uuid_pk
-from app.core.errors import Conflict, Forbidden, NotFound, UnprocessableEntity
+from app.core.errors import Conflict, Forbidden, NotFound, RateLimited, UnprocessableEntity
 from app.core.models import Membership, User
 from app.core.permissions import Perm
 from app.core.schemas import Strict
@@ -53,6 +54,9 @@ class ApiToken(Base):
                                                        nullable=False, unique=True)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    # After rotation the previous token keeps working until previous_expires_at.
+    previous_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    previous_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     display_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
     scopes: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     created_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"),
@@ -63,6 +67,19 @@ class ApiToken(Base):
     created_at: Mapped[datetime] = created_at_col()
 
 
+class ApiTokenUsage(Base):
+    """Fixed one-minute windows per token, in PostgreSQL so that every API
+    replica enforces the same limit. Old windows are removed by core.cleanup."""
+
+    __tablename__ = "api_token_usage"
+    __table_args__ = {"schema": "identity"}
+
+    token_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.api_tokens.id", ondelete="CASCADE"), primary_key=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 def new_token() -> str:
     return TOKEN_PREFIX + secrets.token_urlsafe(32)
 
@@ -71,8 +88,27 @@ def looks_like_token(value: str) -> bool:
     return value.startswith(TOKEN_PREFIX)
 
 
-def lookup(db, raw: str) -> ApiToken | None:
-    return db.scalar(select(ApiToken).where(ApiToken.token_hash == token_digest(raw)))
+def lookup(db, raw: str, now: datetime) -> ApiToken | None:
+    d = token_digest(raw)
+    return db.scalar(select(ApiToken).where(or_(
+        ApiToken.token_hash == d,
+        and_(ApiToken.previous_token_hash == d, ApiToken.previous_expires_at > now))))
+
+
+def count_request(db, t: ApiToken, now: datetime) -> None:
+    """Count this request; raise 429 over the limit. The caller commits, so the
+    count survives even if the request itself fails later."""
+    window = now.replace(second=0, microsecond=0)
+    used = db.scalar(insert(ApiTokenUsage).values(token_id=t.id, window_start=window, count=1)
+                     .on_conflict_do_update(index_elements=["token_id", "window_start"],
+                                            set_={"count": ApiTokenUsage.count + 1})
+                     .returning(ApiTokenUsage.count))
+    limit = get_settings().api_token_rate_limit_per_minute
+    if used > limit:
+        db.commit()
+        retry = 60 - now.second
+        raise RateLimited(f"API token rate limit of {limit} requests per minute exceeded",
+                          retry_after=max(retry, 1))
 
 
 # ------------------------------------------------------------------ API
@@ -104,7 +140,14 @@ class TokenOut(BaseModel):
     expires_at: datetime
     last_used_at: datetime | None
     revoked_at: datetime | None
+    previous_expires_at: datetime | None
     created_at: datetime
+
+
+class TokenRotate(Strict):
+    expires_in_days: int = Field(90, ge=1, le=365)
+    # How long the old token keeps working, so the integration can be updated.
+    grace_hours: int = Field(24, ge=0, le=168)
 
 
 class TokenCreated(TokenOut):
@@ -179,6 +222,34 @@ def create_token(body: TokenCreate, ctx: Tenant, db: DbSession):
     return _out(t, TokenCreated, token=raw)
 
 
+@router.post("/{token_id}/rotate", response_model=TokenCreated)
+def rotate_token(token_id: uuid.UUID, ctx: Tenant, db: DbSession,
+                 body: TokenRotate | None = None):
+    """New secret for the same service account and scopes; the old secret stays
+    valid for `grace_hours` (0 = immediately invalid)."""
+    _require_person(ctx)
+    body = body or TokenRotate()
+    t = db.scalar(select(ApiToken).where(ApiToken.organization_id == ctx.org_id,
+                                         ApiToken.id == token_id).with_for_update())
+    if t is None:
+        raise NotFound("API token not found")
+    now = datetime.now(UTC)
+    if t.revoked_at is not None or t.expires_at <= now:
+        raise Conflict("Only an active token can be rotated", code="api_token_inactive")
+    raw = new_token()
+    if body.grace_hours:
+        t.previous_token_hash = t.token_hash
+        t.previous_expires_at = min(now + timedelta(hours=body.grace_hours), t.expires_at)
+    else:
+        t.previous_token_hash = t.previous_expires_at = None
+    t.token_hash, t.display_prefix = token_digest(raw), raw[:12]
+    t.expires_at = now + timedelta(days=body.expires_in_days)
+    _audit(db, ctx, "api_token.rotated", t, {"grace_hours": body.grace_hours,
+                                              "expires_at": t.expires_at.isoformat()})
+    db.commit()
+    return _out(t, TokenCreated, token=raw)
+
+
 @router.delete("/{token_id}", status_code=204)
 def revoke_token(token_id: uuid.UUID, ctx: Tenant, db: DbSession):
     _require_person(ctx)
@@ -188,6 +259,7 @@ def revoke_token(token_id: uuid.UUID, ctx: Tenant, db: DbSession):
         raise NotFound("API token not found")
     if t.revoked_at is None:
         t.revoked_at = datetime.now(UTC)
+        t.previous_token_hash = t.previous_expires_at = None
         m = db.scalar(select(Membership).where(Membership.organization_id == ctx.org_id,
                                                Membership.user_id == t.service_user_id))
         if m is not None:
