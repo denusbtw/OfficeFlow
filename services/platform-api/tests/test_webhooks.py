@@ -293,3 +293,21 @@ def test_production_requires_keyring(monkeypatch):
     with pytest.raises(ValidationError):
         Settings(environment="production", secrets_keys="k1:" + "A" * 43 + "=",
                  webhook_allow_http=True)
+
+
+def test_operator_internal_target(admin, net, monkeypatch):
+    """ADR-0016: exactly the operator-declared host:port may be http/private."""
+    from app.core.config import get_settings
+
+    net["ip"] = "10.1.2.3"
+    assert _create(admin, url="http://n8n:5678/webhook/x").status_code == 422
+    monkeypatch.setenv("OFFICEFLOW_WEBHOOK_INTERNAL_TARGETS", "n8n:5678")
+    get_settings.cache_clear()
+    try:
+        assert _create(admin, url="http://n8n:5678/webhook/x").status_code == 201
+        for other in ("http://n8n:5679/webhook/x", "http://n8n/webhook/x",
+                      "http://u:p@n8n:5678/x", "http://n8n.evil.com:5678/x"):
+            assert _create(admin, url=other).status_code == 422, other
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()

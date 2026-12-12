@@ -195,6 +195,9 @@ def check_url(url: str) -> None:
     """
     settings = get_settings()
     parts = urlsplit(url)
+    if parts.hostname and parts.port and not (parts.username or parts.password) and \
+            f"{parts.hostname}:{parts.port}" in settings.internal_webhook_targets():
+        return  # operator-declared internal integration runtime (e.g. n8n), ADR-0016
     if parts.scheme != "https" and not (parts.scheme == "http" and settings.webhook_allow_http):
         raise UnprocessableEntity("Webhook URL must use https", code="webhook_url_scheme")
     if not parts.hostname or parts.username or parts.password:

@@ -1,7 +1,8 @@
 # Implementation status
 
-Last verified: 2026-12-12 (slice 11). Verification = `make test` (207 passed),
-`make lint` (clean), `alembic upgrade → downgrade 0010 → upgrade` and
+Last verified: 2026-12-12 (slice 12). Verification = `make test` (212 passed),
+`make test-n8n` (23 passed), `make e2e-n8n` (passed, real n8n 3.5.6 image),
+`make lint` (clean), `alembic upgrade → downgrade 0011 → upgrade` and
 `alembic check` (no drift). Slices 9 (series, attendance, agenda), 10 (calendar
 sync) and 11 (Telegram) are verified by API tests against PostgreSQL only; they
 were not exercised in the live/compose runs. The Google Calendar adapter and the
@@ -172,9 +173,22 @@ stated gaps. **Not implemented** = nothing in the code.
 | Mini App frontend | Not implemented | Planned with the web frontend (slice 14). |
 | Live Telegram run | Not done | Needs a bot token and a public HTTPS endpoint. |
 
+## Automation and e-mail (ADR-0016)
+
+| Feature | Status | Notes |
+|---|---|---|
+| n8n workflows (5) | Implemented | Event announcement, vendor order hand-off, failure digest, approval reminder, food deadline reminder. |
+| Webhook signature + dedupe in n8n | Implemented, run in real n8n | Event-announcement flow executed in `n8nio/n8n:3.5.6` against mocks. Other four: imported, not executed. |
+| n8n in compose | Implemented | Profile `automation`, own database and role (no CONNECT on business DB, verified), UI on localhost. |
+| Internal webhook target | Implemented | Operator setting `OFFICEFLOW_WEBHOOK_INTERNAL_TARGETS`. |
+| n8n licence review | Documented | `docs/n8n-licensing.md`; SaaS use needs clarification with n8n. |
+| E-mail notifications | Implemented | Same recipients as in-app, opt-out, retry/dead-letter. Fake SMTP in tests; no real server run. |
+| Invitation e-mails | Implemented | Body encrypted at rest, wiped after send. |
+| Multi-organization n8n | Not implemented | One organization per workflow set. |
+
 ## Not started
 
-AI agent service and RAG, n8n automation, React frontend and Mini App UI,
+AI agent service and RAG, React frontend and Mini App UI,
 Kubernetes/Helm, CI pipeline, observability.
 
 ## Known limitations and debt

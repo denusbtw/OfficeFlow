@@ -91,6 +91,9 @@ def register_builder(event_type: str, builder: Builder) -> None:
     _builders[event_type] = builder
     outbox.subscribe(CONSUMER, event_type)
     telegram.subscribe_direct(event_type)  # same recipients, Telegram DM (ADR-0015)
+    from app.core import mailer
+
+    mailer.subscribe(event_type)  # and e-mail (ADR-0016)
 
 
 # ------------------------------------------------------------------ API

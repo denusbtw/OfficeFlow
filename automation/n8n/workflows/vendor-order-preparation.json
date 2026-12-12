@@ -1,0 +1,249 @@
+{
+  "name": "OfficeFlow - vendor order preparation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "officeflow-food",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "17bbc66e-ce3d-5e18-8591-e779b3c939ab",
+      "name": "OfficeFlow webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "a0b9a673-69a0-5790-9164-ca7821f13e6d"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Verify the OfficeFlow webhook (Standard Webhooks, ADR-0010) on the RAW body.\n// Needs NODE_FUNCTION_ALLOW_BUILTIN=crypto and the env var OFFICEFLOW_WEBHOOK_SECRET.\nconst crypto = require('crypto');\nconst item = $input.first();\nconst h = item.json.headers || {};\nconst id = h['webhook-id'];\nconst ts = h['webhook-timestamp'];\nconst sigHeader = h['webhook-signature'] || '';\nconst secret = $env.OFFICEFLOW_WEBHOOK_SECRET;\nif (!secret) throw new Error('OFFICEFLOW_WEBHOOK_SECRET is not set');\nif (!id || !ts) throw new Error('missing webhook-id / webhook-timestamp');\nconst now = Math.floor(Date.now() / 1000);\nif (!/^\\d+$/.test(ts) || Math.abs(now - Number(ts)) > 300) throw new Error('stale or invalid webhook timestamp');\nconst raw = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');\nconst expected = crypto.createHmac('sha256', key).update(`${id}.${ts}.`).update(raw).digest('base64');\nconst ok = sigHeader.split(' ').some((s) => {\n  const v = Buffer.from(s.split(',')[1] || '');\n  const e = Buffer.from(expected);\n  return v.length === e.length && crypto.timingSafeEqual(v, e);\n});\nif (!ok) throw new Error('invalid webhook signature');\nconst body = JSON.parse(raw.toString('utf8'));\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nreturn [{ json: { ...body, webhook_id: id, duplicate: seen.includes(id) } }];\n"
+      },
+      "id": "e7ca2f5b-cbc9-529b-9d1a-eb6ccc27897f",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "0ff5b79f-5801-55d3-b9b4-e11a140bd337",
+              "leftValue": "={{ $json.type === 'food.group_submitted' && !$json.duplicate }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "aa4f69a5-5e1a-5aca-80b6-e2c391f3b47f",
+      "name": "Handle this event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.OFFICEFLOW_API_URL }}/food/groups/{{ $json.data.group_id }}/export.csv",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "id": "af97bcf7-9da1-5971-8e38-3058f4c795b0",
+      "name": "Export order CSV",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        200
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "officeflow-api",
+          "name": "OfficeFlow API token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.OFFICEFLOW_AUTOMATION_FROM_EMAIL }}",
+        "toEmail": "={{ $env.OFFICEFLOW_PROCUREMENT_EMAIL }}",
+        "subject": "=OfficeFlow food order {{ $('Verify signature').first().json.data.group_id }}",
+        "emailFormat": "text",
+        "text": "=A food order was submitted in OfficeFlow. Lines:\n\n{{ $json.data }}\n\nPlace it with the vendor, then mark it confirmed in OfficeFlow (or POST /food/groups/<id>/confirm).",
+        "options": {}
+      },
+      "id": "177f8a33-8b79-5330-b255-6c2bfb6806a6",
+      "name": "E-mail procurement",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1100,
+        200
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "officeflow-smtp",
+          "name": "OfficeFlow SMTP"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Remember processed webhook ids (OfficeFlow retries until it gets a 2xx).\n// Runs after the work succeeded, so a failed run is retried, not skipped.\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nconst id = $('Verify signature').first().json.webhook_id;\nif (!seen.includes(id)) seen.push(id);\nstore.seenWebhookIds = seen.slice(-1000);\nreturn [{ json: { remembered: id } }];\n"
+      },
+      "id": "c7d1c652-b4a6-5b80-aadc-3a6baa115435",
+      "name": "Remember delivery",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 204
+        }
+      },
+      "id": "c0367fce-63ec-561a-b7b0-561afda33cc1",
+      "name": "Respond 204",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "OfficeFlow webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Handle this event?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle this event?": {
+      "main": [
+        [
+          {
+            "node": "Export order CSV",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 204",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Export order CSV": {
+      "main": [
+        [
+          {
+            "node": "E-mail procurement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "E-mail procurement": {
+      "main": [
+        [
+          {
+            "node": "Remember delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember delivery": {
+      "main": [
+        [
+          {
+            "node": "Respond 204",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "officeflow": {
+      "description": "food.group_submitted webhook -> export the order lines (CSV) through the API -> e-mail them to procurement. Confirmation stays a human action in OfficeFlow.",
+      "contract": "ADR-0016"
+    }
+  },
+  "tags": [],
+  "id": "479b28af94c3534e"
+}

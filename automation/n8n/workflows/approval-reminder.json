@@ -1,0 +1,196 @@
+{
+  "name": "OfficeFlow - approval reminder",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "953363f1-9af7-546a-a6c3-64b2a4e5a0b3",
+      "name": "Weekdays 09:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.OFFICEFLOW_API_URL }}/finance/requests",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "status",
+              "value": "PENDING_APPROVAL"
+            },
+            {
+              "name": "limit",
+              "value": "200"
+            }
+          ]
+        }
+      },
+      "id": "2a2246cd-ae64-5bce-a90b-451eb74328d8",
+      "name": "Pending requests",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "officeflow-api",
+          "name": "OfficeFlow API token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Count only. Amounts and requesters never go to a chat (spec 6.3, 20.4).\nconst page = $input.first().json;\nconst cutoff = Date.now() - 24 * 3600 * 1000;\nconst waiting = (page.items || []).filter((r) => r.submitted_at && Date.parse(r.submitted_at) < cutoff).length;\nreturn [{ json: { waiting } }];\n"
+      },
+      "id": "5e33fdc9-c537-5783-b47c-060199395319",
+      "name": "Count overdue",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "2b5f7d8a-c78a-547e-92aa-bf99a57ecdcb",
+              "leftValue": "={{ $json.waiting }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "405cedc0-de2d-534d-ad7d-cd66c030e7e0",
+      "name": "Any overdue?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OFFICEFLOW_CHAT_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.waiting + ' finance request(s) have waited more than 24 h for approval. Open OfficeFlow, Approvals.' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "3e2a8107-a1a1-5c28-9070-db2a5055293e",
+      "name": "Remind approvers",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Weekdays 09:00": {
+      "main": [
+        [
+          {
+            "node": "Pending requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pending requests": {
+      "main": [
+        [
+          {
+            "node": "Count overdue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Count overdue": {
+      "main": [
+        [
+          {
+            "node": "Any overdue?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any overdue?": {
+      "main": [
+        [
+          {
+            "node": "Remind approvers",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "officeflow": {
+      "description": "Weekdays 09:00: count finance requests pending > 24 h -> chat reminder without amounts.",
+      "contract": "ADR-0016"
+    }
+  },
+  "tags": [],
+  "id": "f12dde44eb3b5d42"
+}

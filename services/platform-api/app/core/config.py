@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     webhook_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
     webhook_allow_http: bool = False
     webhook_allow_private_networks: bool = False
+    # Operator-trusted internal receivers, "host:port" comma-separated (e.g.
+    # "n8n:5678"): http and private addresses allowed for exactly these.
+    webhook_internal_targets: str = ""
 
     # API tokens (ADR-0011): requests per token per minute, shared by all replicas.
     api_token_rate_limit_per_minute: int = Field(default=120, ge=1)
@@ -53,6 +56,19 @@ class Settings(BaseSettings):
     telegram_mini_app_url: str | None = None
     telegram_init_data_max_age_seconds: int = Field(default=300, ge=30, le=86_400)
     telegram_link_code_ttl_minutes: int = Field(default=10, ge=1, le=60)
+
+    # E-mail (ADR-0016). off: nothing is queued. console: queued and logged
+    # (recipient and subject only), never sent; development only. smtp: sent.
+    email_mode: Literal["off", "console", "smtp"] = "off"
+    email_from: str = "OfficeFlow <no-reply@officeflow.local>"
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = Field(default=None, repr=False)
+    smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    smtp_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    # Base URL of the web app, used for links in e-mails.
+    public_web_url: str = "http://localhost:5173"
 
     # Keyring for stored secrets (ADR-0012): "<kid>:<base64 32 bytes>,...", first
     # one encrypts. Required outside development.
@@ -77,9 +93,20 @@ class Settings(BaseSettings):
                 raise ValueError("telegram_webhook_secret must be at least 32 characters")
             if self.telegram_mode == "mock" and self.environment not in ("development", "test"):
                 raise ValueError("telegram_mode=mock is for development only")
+        if self.email_mode == "smtp" and not self.smtp_host:
+            raise ValueError("email_mode=smtp needs smtp_host")
+        if self.environment not in ("development", "test"):
+            if self.email_mode == "console":
+                raise ValueError("email_mode=console is for development only")
+            if self.email_mode == "smtp" and self.smtp_security == "none" and self.smtp_password:
+                raise ValueError("SMTP credentials over an unencrypted connection")
         if self.telegram_mini_app_url and not self.telegram_mini_app_url.startswith("https://"):
             raise ValueError("telegram_mini_app_url must be https (Telegram requirement)")
         return self
+
+
+    def internal_webhook_targets(self) -> set[str]:
+        return {t.strip().lower() for t in self.webhook_internal_targets.split(",") if t.strip()}
 
 
 @lru_cache

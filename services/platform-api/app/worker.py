@@ -6,7 +6,7 @@ import logging
 import signal
 import time
 
-from app.core import telegram
+from app.core import mailer, telegram
 from app.core.config import get_settings
 from app.core.db import get_engine
 from app.core.outbox import dispatch_once
@@ -43,7 +43,8 @@ def main(poll_seconds: float = 2.0) -> None:
         stats = dispatch_once(dbmod._SessionLocal)
         sent = send_due(dbmod._SessionLocal)
         tg = telegram.send_due(dbmod._SessionLocal)
-        if not any(stats.values()) and not any(sent.values()) and not any(tg.values()):
+        mail = mailer.send_due(dbmod._SessionLocal)
+        if not any(v for d in (stats, sent, tg, mail) for v in d.values()):
             time.sleep(poll_seconds)
     log.info("worker stopped")
 

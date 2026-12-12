@@ -1,0 +1,290 @@
+{
+  "name": "OfficeFlow - event announcement",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "officeflow-events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "56d2e6d6-8937-5713-9a91-60eca358a3dd",
+      "name": "OfficeFlow webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "ab712a29-ceb9-517e-977f-3d16439b001a"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Verify the OfficeFlow webhook (Standard Webhooks, ADR-0010) on the RAW body.\n// Needs NODE_FUNCTION_ALLOW_BUILTIN=crypto and the env var OFFICEFLOW_WEBHOOK_SECRET.\nconst crypto = require('crypto');\nconst item = $input.first();\nconst h = item.json.headers || {};\nconst id = h['webhook-id'];\nconst ts = h['webhook-timestamp'];\nconst sigHeader = h['webhook-signature'] || '';\nconst secret = $env.OFFICEFLOW_WEBHOOK_SECRET;\nif (!secret) throw new Error('OFFICEFLOW_WEBHOOK_SECRET is not set');\nif (!id || !ts) throw new Error('missing webhook-id / webhook-timestamp');\nconst now = Math.floor(Date.now() / 1000);\nif (!/^\\d+$/.test(ts) || Math.abs(now - Number(ts)) > 300) throw new Error('stale or invalid webhook timestamp');\nconst raw = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');\nconst expected = crypto.createHmac('sha256', key).update(`${id}.${ts}.`).update(raw).digest('base64');\nconst ok = sigHeader.split(' ').some((s) => {\n  const v = Buffer.from(s.split(',')[1] || '');\n  const e = Buffer.from(expected);\n  return v.length === e.length && crypto.timingSafeEqual(v, e);\n});\nif (!ok) throw new Error('invalid webhook signature');\nconst body = JSON.parse(raw.toString('utf8'));\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nreturn [{ json: { ...body, webhook_id: id, duplicate: seen.includes(id) } }];\n"
+      },
+      "id": "87557775-767e-5ba6-b42e-2edff08b17c2",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "3511052c-1f50-564b-9931-bb169c623df9",
+              "leftValue": "={{ $json.type === 'events.event_published' && !$json.duplicate }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e3266667-d54f-5f07-b079-db8c47604a4d",
+      "name": "Handle this event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.OFFICEFLOW_API_URL }}/events/{{ $json.data.event_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "81d71908-186f-54e1-a5a1-87ff48dc47ee",
+      "name": "Get event",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        200
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "officeflow-api",
+          "name": "OfficeFlow API token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "6980ca71-ac95-51c6-b8ef-3f7cf3304a1f",
+              "leftValue": "={{ $json.visibility }}",
+              "rightValue": "ORGANIZATION",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3ec0d39b-e864-5562-a7dd-3cbe9b1965a0",
+      "name": "Organization-wide?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OFFICEFLOW_CHAT_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: 'New event: ' + $json.title + ' (' + DateTime.fromISO($json.starts_at).setZone($env.OFFICEFLOW_TIMEZONE || 'UTC').toFormat('yyyy-LL-dd HH:mm') + ')' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "3402d3ce-c791-53be-8075-f1497624e60e",
+      "name": "Post to company chat",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Remember processed webhook ids (OfficeFlow retries until it gets a 2xx).\n// Runs after the work succeeded, so a failed run is retried, not skipped.\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nconst id = $('Verify signature').first().json.webhook_id;\nif (!seen.includes(id)) seen.push(id);\nstore.seenWebhookIds = seen.slice(-1000);\nreturn [{ json: { remembered: id } }];\n"
+      },
+      "id": "cc954c99-7862-51fc-a011-d9b6e9ef5d94",
+      "name": "Remember delivery",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 204
+        }
+      },
+      "id": "3a96fb2d-edd3-59e5-a76d-3bcddb969cf6",
+      "name": "Respond 204",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "OfficeFlow webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Handle this event?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle this event?": {
+      "main": [
+        [
+          {
+            "node": "Get event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 204",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get event": {
+      "main": [
+        [
+          {
+            "node": "Organization-wide?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Organization-wide?": {
+      "main": [
+        [
+          {
+            "node": "Post to company chat",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Remember delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post to company chat": {
+      "main": [
+        [
+          {
+            "node": "Remember delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember delivery": {
+      "main": [
+        [
+          {
+            "node": "Respond 204",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "officeflow": {
+      "description": "events.event_published webhook -> fetch the event with the API token -> post title and time to a chat webhook, only for organization-wide events.",
+      "contract": "ADR-0016"
+    }
+  },
+  "tags": [],
+  "id": "98c4741aaca453a2"
+}

@@ -1,0 +1,248 @@
+{
+  "name": "OfficeFlow - integration failure digest",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "bfd53412-0c13-5f3e-b6c9-3869e4534dd1",
+      "name": "Every hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.OFFICEFLOW_API_URL }}/outbox/deliveries",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "status",
+              "value": "DEAD"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "145860e5-fbb3-5067-aeda-c1134c75bf6a",
+      "name": "Dead outbox deliveries",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "officeflow-api",
+          "name": "OfficeFlow API token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.OFFICEFLOW_API_URL }}/calendar-sync-issues",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "status",
+              "value": "OPEN"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "13e435a0-abdf-5dc9-9b19-954574d81c39",
+      "name": "Open calendar issues",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "officeflow-api",
+          "name": "OfficeFlow API token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Counts only: the digest goes to an ops mailbox, payloads stay in OfficeFlow.\nconst dead = $('Dead outbox deliveries').first().json;\nconst issues = $('Open calendar issues').first().json;\nconst byType = {};\nfor (const d of dead.items || []) byType[d.event_type] = (byType[d.event_type] || 0) + 1;\nconst total = (dead.total || 0) + (issues.total || 0);\nconst lines = Object.entries(byType).map(([t, n]) => `  ${t}: ${n}`);\nreturn [{ json: { total, text: `Dead outbox deliveries: ${dead.total || 0}\\n${lines.join('\\n')}\\nOpen calendar sync issues: ${issues.total || 0}\\n\\nReview and replay them in OfficeFlow (Integrations).` } }];\n"
+      },
+      "id": "3df28dfc-16c9-525c-92c1-d9ac64253f20",
+      "name": "Summarize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "b89df4ff-1149-52a7-8a31-20cc2a83e089",
+              "leftValue": "={{ $json.total }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a147a2ca-7f62-5181-890e-7cfbc46eb171",
+      "name": "Anything failing?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.OFFICEFLOW_AUTOMATION_FROM_EMAIL }}",
+        "toEmail": "={{ $env.OFFICEFLOW_OPS_EMAIL }}",
+        "subject": "=OfficeFlow: {{ $json.total }} integration failures need review",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {}
+      },
+      "id": "a7a2abe3-e102-5586-a847-5b02bc8ab56e",
+      "name": "E-mail operations",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1100,
+        300
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "officeflow-smtp",
+          "name": "OfficeFlow SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every hour": {
+      "main": [
+        [
+          {
+            "node": "Dead outbox deliveries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dead outbox deliveries": {
+      "main": [
+        [
+          {
+            "node": "Open calendar issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open calendar issues": {
+      "main": [
+        [
+          {
+            "node": "Summarize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize": {
+      "main": [
+        [
+          {
+            "node": "Anything failing?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything failing?": {
+      "main": [
+        [
+          {
+            "node": "E-mail operations",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "officeflow": {
+      "description": "Hourly: dead outbox deliveries and open calendar sync issues -> ops e-mail (counts only).",
+      "contract": "ADR-0016"
+    }
+  },
+  "tags": [],
+  "id": "a3389a14a9f15119"
+}

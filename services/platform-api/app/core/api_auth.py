@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel
 from sqlalchemy import select, update
 
 from app.core import audit
@@ -125,6 +126,27 @@ def logout_all(principal: CurrentPrincipal, db: DbSession, response: Response):
     )
     db.commit()
     _clear(response)
+
+
+class PreferencesIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    email_notifications: bool
+
+
+class PreferencesOut(BaseModel):
+    email_notifications: bool
+
+
+@router.get("/me/preferences", response_model=PreferencesOut)
+def get_preferences(principal: CurrentPrincipal):
+    return PreferencesOut(email_notifications=principal.user.email_notifications)
+
+
+@router.patch("/me/preferences", response_model=PreferencesOut)
+def set_preferences(body: PreferencesIn, principal: CurrentPrincipal, db: DbSession):
+    principal.user.email_notifications = body.email_notifications
+    db.commit()
+    return PreferencesOut(email_notifications=principal.user.email_notifications)
 
 
 @router.get("/me", response_model=MeOut)

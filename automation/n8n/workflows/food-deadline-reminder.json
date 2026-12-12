@@ -1,0 +1,148 @@
+{
+  "name": "OfficeFlow - food deadline reminder",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "487c276b-1dd3-5edd-9c47-bd2122c01ddb",
+      "name": "Every 15 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.OFFICEFLOW_API_URL }}/food/sessions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "status",
+              "value": "OPEN"
+            }
+          ]
+        }
+      },
+      "id": "6d5a7b7c-e127-5d1c-972b-4a86b73a3d92",
+      "name": "Open food sessions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "officeflow-api",
+          "name": "OfficeFlow API token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Sessions closing within the next hour, each reminded once.\nconst store = $getWorkflowStaticData('global');\nconst done = store.remindedSessions || [];\nconst now = Date.now();\nconst out = [];\nfor (const s of $input.all().map((i) => i.json)) {\n  const left = Date.parse(s.deadline_at) - now;\n  if (s.status === 'OPEN' && left > 0 && left <= 3600 * 1000 && !done.includes(s.id)) {\n    out.push({ json: { id: s.id, title: s.title, deadline_at: s.deadline_at } });\n    done.push(s.id);\n  }\n}\nstore.remindedSessions = done.slice(-500);\nreturn out;\n"
+      },
+      "id": "3c24857a-33b5-56bb-9718-c2e024968502",
+      "name": "Closing soon",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OFFICEFLOW_CHAT_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: 'Food order \"' + $json.title + '\" closes at ' + DateTime.fromISO($json.deadline_at).setZone($env.OFFICEFLOW_TIMEZONE || 'UTC').toFormat('HH:mm') + '. Order in OfficeFlow.' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "2d634376-743f-513c-9030-bcd49634c6ef",
+      "name": "Post reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Every 15 minutes": {
+      "main": [
+        [
+          {
+            "node": "Open food sessions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open food sessions": {
+      "main": [
+        [
+          {
+            "node": "Closing soon",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Closing soon": {
+      "main": [
+        [
+          {
+            "node": "Post reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "officeflow": {
+      "description": "Every 15 min: open food sessions closing within an hour -> one chat reminder each.",
+      "contract": "ADR-0016"
+    }
+  },
+  "tags": [],
+  "id": "0ef403900a915a0b"
+}

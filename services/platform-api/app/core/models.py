@@ -46,6 +46,9 @@ class User(Base):
     is_platform_operator: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Notification e-mails (ADR-0016). Invitations are always sent.
+    email_notifications: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True,
+                                                      server_default="true")
     created_at: Mapped[datetime] = created_at_col()
 
 

@@ -277,7 +277,13 @@ def create_invitation(body: InvitationCreate, ctx: Tenant, db: DbSession):
         db.rollback()
         raise Conflict("A pending invitation for this email exists",
                        code="invitation_exists") from None
-    _audit(db, ctx, "invitation.created", "invitation", inv.id, {"email": body.email})
+    from app.core import mailer
+
+    emailed = mailer.queue_invitation(
+        db, organization_id=ctx.org_id, organization_name=ctx.organization.name,
+        to=inv.email, inviter_name=ctx.user.full_name, token=token, expires_at=inv.expires_at)
+    _audit(db, ctx, "invitation.created", "invitation", inv.id,
+           {"email": body.email, "emailed": emailed})
     db.commit()
     return InvitationOut(id=inv.id, email=inv.email, status=inv.status,
                          expires_at=inv.expires_at, token=token)
