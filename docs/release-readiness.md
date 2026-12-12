@@ -99,11 +99,11 @@ verified only in part. **Not verified** = built, never run against the real depe
 
 | Criterion | Status | Evidence |
 |---|---|---|
-| Docker Compose environment works | **Partial** | compose runs in slices 8 and 13 (platform, worker, AI) and the web image run separately in slice 14; the complete stack including `web` has not been brought up together in one `docker compose up` |
+| Docker Compose environment works | Verified | one `docker compose up` with all profiles: 10 services healthy; seed and the 11 E2E scenarios passed against it (`docs/implementation-status.md`) |
 | Migrations run | Verified | test suites build schemas from migrations; roundtrips recorded |
 | Synthetic data seeded | Verified | `make seed`, idempotent (slice 15) |
 | Unit and integration tests run | Verified | 221 + 40 + 23 + 35 |
-| E2E tests run | Verified locally | 11 scenarios, three consecutive green runs; not in CI |
+| E2E tests run | Verified locally | 11 scenarios, three consecutive green runs against local processes and three against the Compose stack; not in CI |
 | Helm templates validate | Verified | helm lint, template, kubeconform for three profiles; **no cluster install** |
 | Observability operational | Verified locally | Prometheus and Grafana runs in slice 15; no Alertmanager routing, no tracing |
 
@@ -123,13 +123,12 @@ verified only in part. **Not verified** = built, never run against the real depe
    thresholds on real embeddings.
 2. Install the Helm chart on a real cluster; verify Ingress, TLS, NetworkPolicies, the migration
    hook and rolling upgrades.
-3. Bring up the complete Compose stack once in one go and run the E2E suite against it.
-4. Run the GitHub workflows on GitHub and add the E2E suite as a workflow with service
-   containers.
-5. Connect Google Calendar, Telegram and an SMTP provider with real credentials in a staging
+3. Run the GitHub workflows on GitHub (every step has been reproduced locally) and add the E2E
+   suite as a workflow on top of the Compose stack.
+4. Connect Google Calendar, Telegram and an SMTP provider with real credentials in a staging
    organization.
-6. External security review or penetration test; red-team the AI with a real model.
-7. Decide on PostgreSQL row-level security before any managed SaaS offering (ADR-0002).
+5. External security review or penetration test; red-team the AI with a real model.
+6. Decide on PostgreSQL row-level security before any managed SaaS offering (ADR-0002).
 
 ## Known limitations (product)
 

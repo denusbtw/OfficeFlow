@@ -25,9 +25,26 @@ AI pipeline overhead with the test model p95 33 ms; real-model latency not measu
 Backup and restore: `pg_dump -Fc` of both databases restored with identical row counts and
 revision; the API served the demo login from the restored database.
 
-**Not verified in slice 16:** the complete Docker Compose stack in one `docker compose up` (the
-sandbox's Docker daemon had stopped and was not restarted; earlier slices ran parts of it);
-everything listed under "Blocking before any production use" in release-readiness.md.
+**Complete Compose stack (after slice 16, 2026-12-12).** Images built from the commit, then one
+`docker compose up --wait` with the `observability` and `automation` profiles: PostgreSQL
+(pgvector), both migration jobs, platform API, outbox worker, AI service, web (nginx), Prometheus,
+Grafana and n8n all healthy; Prometheus scraped API, worker and AI; the AI and n8n database
+roles were denied CONNECT to the business database; the web served the CSP and `nosniff`
+headers. `make seed` ran twice (second run created nothing). The E2E suite (11 scenarios) passed
+three consecutive times through the compose web container, with scenario J's offline-LLM AI
+instance as an extra container on the compose network. The perf probe gave p95 77 to 134 ms at
+10 concurrent clients inside containers. The only local deviation from the committed compose
+file: an override (not committed) that used the prebuilt images and moved PostgreSQL's host port
+from 5432, which the sandbox's own PostgreSQL occupies.
+**CI workflows, run locally step by step on a clean clone:** all 29 steps that do not need Docker
+passed (ruff, format, mypy, contracts, pytest 221/40/23, migration roundtrip, AI evals,
+pip-audit, npm ci/lint/generated types/typecheck/test/build/audit, Helm lint/template/kubeconform
+for three profiles, guard rails, compose config, promtool, actionlint); the image jobs were
+reproduced with `docker build`. Not run on GitHub itself. Found and fixed: the Helm steps now pin
+`--kube-version 1.31.0`, because helm's built-in default depends on how the binary was built.
+
+**Not verified in slice 16:** everything listed under "Blocking before any production use" in
+release-readiness.md.
 
 **Slice 15 runs.**
 Observability (ADR-0019): platform, worker and AI service as local processes, Prometheus 3.17 and

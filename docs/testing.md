@@ -83,6 +83,9 @@ serialises model calls (`LLM_MAX_CONCURRENT_REQUESTS`, default 1) and times them
   service with an unreachable LLM, Vite dev server, PostgreSQL 16 with pgvector.
 - Platform tests unchanged since slice 15 (221 passed); AI 40 passed; web 35 passed; typecheck,
   ESLint, ruff, OpenAPI contract checks clean.
+- The same 11 scenarios, three consecutive runs, against the complete `docker compose up` stack
+  (all profiles) through the nginx web container; perf probe inside containers: p95 77 to 134 ms
+  at 10 concurrent clients, 95 to 160 requests per second, same-slot race 1 of 50.
 - Backup and restore: `pg_dump -Fc` of both databases restored into fresh databases with
   matching row counts (events, bookings, expense requests, knowledge chunks, AI runs) and the
   same Alembic revision; the API started on the restored database and served the demo login.
@@ -98,10 +101,8 @@ Defects the E2E suite found and that were fixed in slice 16:
 ## Known limitations of the test evidence
 
 - No real LLM or embedding model was run; RAG quality with real embeddings is unmeasured.
-- The full `docker compose up` stack was verified in earlier slices, not in slice 16 (the
-  sandbox's Docker daemon had stopped); slice 16 ran the same code as local processes.
+- The GitHub workflows have been reproduced step by step locally, not run on GitHub.
 - No Kubernetes cluster install; Helm is validated by lint, template and kubeconform only.
-- The GitHub workflows have not run on GitHub; each step was run locally.
 - Google Calendar, Telegram and SMTP are verified against mocks and local receivers only.
 - E2E runs in Chrome only (Chromium engine); no Firefox or Safari. Phone size is covered by one
   scenario (K), not by running every scenario at phone size.
