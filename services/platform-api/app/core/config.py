@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = True
     outbox_retention_days: int = Field(default=30, ge=1)
     job_batch_size: int = Field(default=500, ge=1, le=10_000)
+    # External-calendar resources are pulled at most this often (ADR-0014).
+    calendar_pull_interval_seconds: int = Field(default=50, ge=10, le=86_400)
     # Retention of expired/revoked login sessions and of idempotency records.
     session_retention_days: int = Field(default=7, ge=1)
     idempotency_ttl_hours: int = Field(default=24, ge=1)

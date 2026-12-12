@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 from app.core import audit, modules
 from app.core.errors import Conflict, Forbidden, InvalidState, NotFound, UnprocessableEntity
 from app.core.permissions import Perm
-from app.modules.booking.models import Booking, Resource
+from app.modules.booking import sync
+from app.modules.booking.models import ACTIVE_STATUSES, Booking, CalendarConnection, Resource
 from app.modules.booking.schemas import (
     BlockCreate,
     BookingCreate,
@@ -106,7 +107,7 @@ def availability(db, ctx, starts_at, ends_at, resource_type=None, min_capacity=N
         stmt = stmt.where(Resource.capacity >= min_capacity)
     resources = db.scalars(stmt.order_by(Resource.name)).all()
     busy = set(db.scalars(select(Booking.resource_id).where(
-        Booking.organization_id == ctx.org_id, Booking.status == "CONFIRMED",
+        Booking.organization_id == ctx.org_id, Booking.status.in_(ACTIVE_STATUSES),
         Booking.period.op("&&")(func.tstzrange(starts_at, ends_at, "[)")))))
     return [(r, r.id not in busy) for r in resources]
 
@@ -168,16 +169,43 @@ def create_booking(db, ctx, body: BookingCreate) -> Booking:
                                   code="capacity_exceeded", details={"capacity": r.capacity})
     if body.event_id is not None:
         _check_event_link(db, ctx, body.event_id)
+    _check_calendar_available(db, r)
     b = Booking(organization_id=ctx.org_id, resource_id=r.id, user_id=ctx.user_id,
                 event_id=body.event_id, kind="RESERVATION", purpose=body.purpose,
                 attendee_count=body.attendee_count, starts_at=body.starts_at,
-                ends_at=body.ends_at, timezone=body.timezone or ctx.organization.timezone)
+                ends_at=body.ends_at, timezone=body.timezone or ctx.organization.timezone,
+                status=_initial_status(r))
     db.add(b)
     _flush_or_conflict(db)
+    _after_write(db, ctx, r, b)
     _audit(db, ctx, "booking.created", "booking", b.id,
            {"resource_id": str(r.id), "starts_at": b.starts_at.isoformat(),
-            "ends_at": b.ends_at.isoformat()})
+            "ends_at": b.ends_at.isoformat(), "status": b.status})
     return b
+
+
+def _is_external(r: Resource) -> bool:
+    return r.calendar_mode == "EXTERNAL"
+
+
+def _initial_status(r: Resource) -> str:
+    # A local insert does not make an external reservation real (spec 9.4).
+    return "PENDING_EXTERNAL" if _is_external(r) else "CONFIRMED"
+
+
+def _check_calendar_available(db, r: Resource) -> None:
+    if not _is_external(r):
+        return
+    conn = db.get(CalendarConnection, r.calendar_connection_id)
+    if conn is None or conn.status != "ACTIVE":
+        raise Conflict("The calendar that owns this resource is not connected; the booking "
+                       "cannot be confirmed now", code="calendar_unavailable",
+                       details={"connection_status": conn.status if conn else None})
+
+
+def _after_write(db, ctx, r: Resource, b: Booking) -> None:
+    if _is_external(r):
+        sync.request_sync(db, b, ctx.correlation_id)
 
 
 def create_block(db, ctx, body: BlockCreate) -> Booking:
@@ -186,11 +214,14 @@ def create_block(db, ctx, body: BlockCreate) -> Booking:
     reservation silently."""
     ctx.require(Perm.BOOKINGS_MANAGE_RESOURCES)
     r = get_resource(db, ctx, body.resource_id)
+    _check_calendar_available(db, r)
     b = Booking(organization_id=ctx.org_id, resource_id=r.id, user_id=ctx.user_id,
                 kind="BLOCK", purpose=body.purpose, starts_at=body.starts_at,
-                ends_at=body.ends_at, timezone=ctx.organization.timezone)
+                ends_at=body.ends_at, timezone=ctx.organization.timezone,
+                status=_initial_status(r))
     db.add(b)
     _flush_or_conflict(db)
+    _after_write(db, ctx, r, b)
     _audit(db, ctx, "booking.blocked", "booking", b.id, {"resource_id": str(r.id)})
     return b
 
@@ -199,18 +230,27 @@ def _can_modify(ctx, b: Booking) -> bool:
     return b.user_id == ctx.user_id or ctx.has(Perm.BOOKINGS_MANAGE_RESOURCES)
 
 
+def _reject_external_owned(b: Booking) -> None:
+    if b.kind == "EXTERNAL":
+        raise Conflict("This booking comes from the external calendar; change it there",
+                       code="external_owned")
+
+
 def cancel_booking(db, ctx, booking_id, reason=None) -> Booking:
     b = get_booking(db, ctx, booking_id, lock=True)
     if not _can_modify(ctx, b):
         raise Forbidden("Only the booking owner or an office manager can cancel it",
                         code="permission_denied")
-    if b.status != "CONFIRMED":
+    _reject_external_owned(b)
+    if b.status not in ACTIVE_STATUSES:
         raise InvalidState(f"Booking in status {b.status} cannot be cancelled")
     b.status = "CANCELLED"
     b.cancelled_at = datetime.now(UTC)
     b.cancelled_by_user_id = ctx.user_id
     b.cancel_reason = reason
     db.flush()
+    if b.external_sync is not None:  # the provider may hold the event: remove it
+        sync.request_sync(db, b, ctx.correlation_id)
     _audit(db, ctx, "booking.cancelled", "booking", b.id, {"reason": reason})
     return b
 
@@ -220,21 +260,44 @@ def reschedule_booking(db, ctx, booking_id, body: BookingReschedule) -> Booking:
     if not _can_modify(ctx, b):
         raise Forbidden("Only the booking owner or an office manager can change it",
                         code="permission_denied")
-    if b.status != "CONFIRMED":
+    _reject_external_owned(b)
+    if b.status not in ("CONFIRMED", "PENDING_EXTERNAL"):
         raise InvalidState(f"Booking in status {b.status} cannot be rescheduled")
     r = get_resource(db, ctx, b.resource_id)
     if b.kind == "RESERVATION":
         _check_window(db, ctx, r, body.starts_at, body.ends_at)
+    _check_calendar_available(db, r)
     old = (b.starts_at.isoformat(), b.ends_at.isoformat())
     b.starts_at, b.ends_at = body.starts_at, body.ends_at
+    if _is_external(r):
+        b.status = "PENDING_EXTERNAL"  # the new period needs the calendar's confirmation
     _flush_or_conflict(db)
+    _after_write(db, ctx, r, b)
     _audit(db, ctx, "booking.rescheduled", "booking", b.id,
            {"from": old, "to": (b.starts_at.isoformat(), b.ends_at.isoformat())})
     return b
 
 
+def retry_sync(db, ctx, booking_id) -> Booking:
+    """SYNC_ERROR -> PENDING_EXTERNAL and push again; or re-push a failed delete."""
+    b = get_booking(db, ctx, booking_id, lock=True)
+    if not _can_modify(ctx, b):
+        raise Forbidden("Only the booking owner or an office manager can retry it",
+                        code="permission_denied")
+    if b.external_sync != "FAILED":
+        raise InvalidState("Booking has no failed calendar synchronization",
+                           code="nothing_to_retry")
+    r = get_resource(db, ctx, b.resource_id)
+    if b.status == "SYNC_ERROR":
+        _check_calendar_available(db, r)
+        b.status = "PENDING_EXTERNAL"
+    sync.request_sync(db, b, ctx.correlation_id)
+    _audit(db, ctx, "booking.sync_retried", "booking", b.id)
+    return b
+
+
 def list_bookings(db, ctx, *, resource_id=None, event_id=None, mine=False, status=None,
-                  starts_from=None, starts_to=None, limit=50, offset=0):
+                  starts_from=None, starts_to=None, limit=50, offset=0, sync_failed=False):
     stmt = select(Booking).where(Booking.organization_id == ctx.org_id)
     if resource_id:
         stmt = stmt.where(Booking.resource_id == resource_id)
@@ -244,6 +307,8 @@ def list_bookings(db, ctx, *, resource_id=None, event_id=None, mine=False, statu
         stmt = stmt.where(Booking.user_id == ctx.user_id)
     if status:
         stmt = stmt.where(Booking.status == status)
+    if sync_failed:
+        stmt = stmt.where(Booking.external_sync == "FAILED")
     if starts_from:
         stmt = stmt.where(Booking.ends_at > starts_from)
     if starts_to:
@@ -263,14 +328,18 @@ def on_event_cancelled(db: Session, payload: dict) -> None:
     rows = db.execute(
         update(Booking)
         .where(Booking.organization_id == payload["organization_id"],
-               Booking.event_id == payload["event_id"], Booking.status == "CONFIRMED")
+               Booking.event_id == payload["event_id"], Booking.status.in_(ACTIVE_STATUSES))
         .values(status="CANCELLED", cancelled_at=datetime.now(UTC),
                 cancelled_by_user_id=payload["actor_user_id"], cancel_reason="event cancelled",
                 version=Booking.version + 1)
-        .returning(Booking.id)
+        .returning(Booking.id, Booking.external_sync)
         .execution_options(synchronize_session=False)
-    ).scalars().all()
-    for bid in rows:
+    ).all()
+    for bid, ext in rows:
+        if ext is not None:
+            # Compensation: the external calendar event is removed asynchronously.
+            b = db.get(Booking, bid, populate_existing=True)
+            sync.request_sync(db, b, payload.get("correlation_id"))
         audit.record(db, action="booking.cancelled", entity_type="booking", entity_id=bid,
                      organization_id=payload["organization_id"],
                      actor_user_id=payload["actor_user_id"],

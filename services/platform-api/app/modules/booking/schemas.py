@@ -45,6 +45,10 @@ class ResourceOut(Out):
     capacity: int | None
     max_booking_minutes: int
     status: str
+    calendar_mode: str
+    calendar_connection_id: uuid.UUID | None
+    external_calendar_id: str | None
+    last_pulled_at: datetime | None
 
 
 class AvailabilityOut(BaseModel):
@@ -98,5 +102,98 @@ class BookingOut(Out):
     status: str
     cancelled_at: datetime | None
     cancel_reason: str | None
+    external_sync: str | None
+    external_event_id: str | None
+    external_synced_at: datetime | None
+    sync_error: str | None
     version: int
     created_at: datetime
+
+
+class CalendarProvider(StrEnum):
+    MOCK = "MOCK"
+    GOOGLE = "GOOGLE"
+
+
+class CalendarConnectionCreate(Strict):
+    name: str = Field(min_length=1, max_length=200)
+    provider: CalendarProvider
+    # GOOGLE: the service-account key JSON as issued by Google Cloud. Never a
+    # user's password (spec 14.3). Stored encrypted, never returned.
+    credentials: dict | None = None
+
+
+class CalendarConnectionOut(Out):
+    id: uuid.UUID
+    name: str
+    provider: str
+    status: str
+    has_credentials: bool
+    last_checked_at: datetime | None
+    last_error: str | None
+    revoked_at: datetime | None
+    created_at: datetime
+
+    @model_validator(mode="before")
+    @classmethod
+    def _flag(cls, v):
+        if not isinstance(v, dict):
+            v = {k: getattr(v, k) for k in ("id", "name", "provider", "status",
+                                             "last_checked_at", "last_error", "revoked_at",
+                                             "created_at")} | {
+                "has_credentials": bool(getattr(v, "credentials", None))}
+        return v
+
+
+class ConnectionTestIn(Strict):
+    calendar_id: str | None = Field(None, min_length=1, max_length=300)
+
+
+class ResourceCalendarIn(Strict):
+    mode: str = Field(pattern="^(INTERNAL|EXTERNAL)$")
+    connection_id: uuid.UUID | None = None
+    external_calendar_id: str | None = Field(None, min_length=1, max_length=300)
+
+    @model_validator(mode="after")
+    def _external_needs_mapping(self):
+        if self.mode == "EXTERNAL" and (self.connection_id is None
+                                        or self.external_calendar_id is None):
+            raise ValueError("EXTERNAL mode needs connection_id and external_calendar_id")
+        return self
+
+
+class SyncIssueOut(Out):
+    id: uuid.UUID
+    resource_id: uuid.UUID | None
+    booking_id: uuid.UUID | None
+    kind: str
+    detail: str
+    status: str
+    resolved_at: datetime | None
+    resolved_by_user_id: uuid.UUID | None
+    created_at: datetime
+
+
+class MockEventIn(_Period):
+    calendar_id: str = Field(min_length=1, max_length=300)
+    event_id: str = Field(min_length=1, max_length=300, pattern="^[a-v0-9]{5,300}$")
+    summary: str = Field("", max_length=500)
+    cancelled: bool = False
+
+
+class MockEventOut(Out):
+    calendar_id: str
+    event_id: str
+    summary: str
+    starts_at: datetime
+    ends_at: datetime
+    status: str
+    etag: int
+
+
+class MockCalendarIn(Strict):
+    calendar_id: str = Field(min_length=1, max_length=300)
+
+
+class MockOutageIn(MockCalendarIn):
+    until: AwareDatetime | None = None

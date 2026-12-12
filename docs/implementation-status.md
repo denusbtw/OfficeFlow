@@ -1,9 +1,11 @@
 # Implementation status
 
-Last verified: 2026-12-12 (slice 9). Verification = `make test` (180 passed),
-`make lint` (clean), `alembic upgrade → downgrade 0008 → upgrade` and
-`alembic check` (no drift). Slice 9 (series, attendance, agenda) is verified by
-API tests against PostgreSQL only; it was not exercised in the live/compose runs.
+Last verified: 2026-12-12 (slice 10). Verification = `make test` (194 passed),
+`make lint` (clean), `alembic upgrade → downgrade 0009 → upgrade` and
+`alembic check` (no drift). Slices 9 (series, attendance, agenda) and 10
+(calendar sync) are verified by API tests against PostgreSQL only; they were not
+exercised in the live/compose runs. The Google Calendar adapter is tested only
+against a fake HTTP transport, never against Google.
 (Correction: the slice-8 report said 163 tests; the real count after slice 8 was 162.)
 
 **Docker Compose run (slice 8)** with the current code: image built from
@@ -110,7 +112,12 @@ stated gaps. **Not implemented** = nothing in the code.
 | Rules: capacity, max duration, horizon, past bookings | Implemented | Horizon configurable per organization. |
 | Linking to events, cancel cascade | Implemented | Event cancellation cancels its bookings in the same transaction. |
 | Operating hours, recurring bookings | Not implemented | |
-| External calendar mode, Google Calendar, mock calendar | Not implemented | Statuses for external confirmation are deliberately absent until the adapter exists. |
+| External calendar mode | Implemented | ADR-0014. `PENDING_EXTERNAL → CONFIRMED / REJECTED / SYNC_ERROR`; a local insert is never shown as confirmed. |
+| Mock calendar provider | Implemented | DB-backed, shared by API and workers; sync tokens, expiry, outages, auto-decline; control endpoints. |
+| Google Calendar adapter | Implemented, **not run against Google** | Service-account JWT, events insert/update/delete/list, 410 → full resync, rate-limit 403 transient. Needs real credentials. |
+| Bidirectional sync | Implemented | Push = state-based outbox consumer, deterministic event ids; pull job every minute, etag echo skip, conflicts → issue list. Polling only, no provider push channels. |
+| Sync issue review, retry | Implemented | `/calendar-sync-issues`, `POST /bookings/{id}/retry-sync`, owner notifications. |
+| ICS export | Implemented | Single booking and resource feed. |
 
 ## Finance module
 

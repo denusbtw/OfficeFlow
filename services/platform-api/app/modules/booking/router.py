@@ -2,13 +2,14 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import AwareDatetime
 
 from app.core.context import DbSession, TenantContext
 from app.core.idempotency import run_idempotent
 from app.core.modules import require_enabled
 from app.core.schemas import Page, PageParams, page_params
+from app.modules.booking import calendar_admin as cal
 from app.modules.booking import service
 from app.modules.booking.schemas import (
     AvailabilityOut,
@@ -16,11 +17,20 @@ from app.modules.booking.schemas import (
     BookingCreate,
     BookingOut,
     BookingReschedule,
+    CalendarConnectionCreate,
+    CalendarConnectionOut,
     CancelIn,
+    ConnectionTestIn,
+    MockCalendarIn,
+    MockEventIn,
+    MockEventOut,
+    MockOutageIn,
+    ResourceCalendarIn,
     ResourceCreate,
     ResourceOut,
     ResourceType,
     ResourceUpdate,
+    SyncIssueOut,
 )
 
 Ctx = Annotated[TenantContext, Depends(require_enabled(service.MODULE_ID))]
@@ -69,14 +79,16 @@ def build_router() -> APIRouter:
         ctx: Ctx, db: DbSession, paging: Paging,
         resource_id: uuid.UUID | None = None, event_id: uuid.UUID | None = None,
         mine: bool = False,
-        status: Annotated[str | None, Query(pattern="^(CONFIRMED|CANCELLED)$")] = None,
+        status: Annotated[str | None, Query(
+            pattern="^(PENDING_EXTERNAL|CONFIRMED|REJECTED|SYNC_ERROR|CANCELLED)$")] = None,
         starts_from: Annotated[AwareDatetime | None, Query(alias="from")] = None,
         starts_to: Annotated[AwareDatetime | None, Query(alias="to")] = None,
+        sync_failed: bool = False,
     ):
         items, total = service.list_bookings(
             db, ctx, resource_id=resource_id, event_id=event_id, mine=mine, status=status,
             starts_from=starts_from, starts_to=starts_to, limit=paging.limit,
-            offset=paging.offset)
+            offset=paging.offset, sync_failed=sync_failed)
         return Page(items=items, total=total, limit=paging.limit, offset=paging.offset)
 
     @r.post("/bookings", status_code=201, response_model=BookingOut)
@@ -109,5 +121,111 @@ def build_router() -> APIRouter:
         b = service.reschedule_booking(db, ctx, booking_id, body)
         db.commit()
         return b
+
+    @r.post("/bookings/{booking_id}/retry-sync", response_model=BookingOut)
+    def retry_sync(booking_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        b = service.retry_sync(db, ctx, booking_id)
+        db.commit()
+        return b
+
+    @r.get("/bookings/{booking_id}/ics", response_class=Response,
+           responses={200: {"content": {"text/calendar": {}}}})
+    def booking_ics(booking_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        b = service.get_booking(db, ctx, booking_id)
+        res = service.get_resource(db, ctx, b.resource_id)
+        return Response(cal.ics(res, [b]), media_type="text/calendar; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{b.id}.ics"'})
+
+    @r.get("/resources/{resource_id}/ics", response_class=Response,
+           responses={200: {"content": {"text/calendar": {}}}})
+    def resource_ics(
+        resource_id: uuid.UUID, ctx: Ctx, db: DbSession,
+        starts_from: Annotated[AwareDatetime, Query(alias="from")],
+        starts_to: Annotated[AwareDatetime, Query(alias="to")],
+    ):
+        res = service.get_resource(db, ctx, resource_id)
+        items, _ = service.list_bookings(db, ctx, resource_id=resource_id,
+                                         starts_from=starts_from, starts_to=starts_to,
+                                         limit=1000, offset=0)
+        items = [b for b in items if b.status in ("CONFIRMED", "PENDING_EXTERNAL")]
+        return Response(cal.ics(res, items), media_type="text/calendar; charset=utf-8")
+
+    # ---------------------------------------------------------------- calendars
+
+    @r.put("/resources/{resource_id}/calendar", response_model=ResourceOut)
+    def set_calendar(resource_id: uuid.UUID, body: ResourceCalendarIn, ctx: Ctx, db: DbSession):
+        res = cal.set_resource_calendar(db, ctx, resource_id, body)
+        db.commit()
+        return res
+
+    @r.post("/resources/{resource_id}/calendar/pull")
+    def pull_now(resource_id: uuid.UUID, ctx: Ctx, db: DbSession) -> dict:
+        stats = cal.pull_now(db, ctx, resource_id)
+        db.commit()
+        return stats
+
+    @r.get("/calendar-connections", response_model=list[CalendarConnectionOut])
+    def list_connections(ctx: Ctx, db: DbSession):
+        return cal.list_connections(db, ctx)
+
+    @r.post("/calendar-connections", status_code=201, response_model=CalendarConnectionOut)
+    def create_connection(body: CalendarConnectionCreate, ctx: Ctx, db: DbSession):
+        c = cal.create_connection(db, ctx, body)
+        db.commit()
+        return c
+
+    @r.get("/calendar-connections/{connection_id}", response_model=CalendarConnectionOut)
+    def get_connection(connection_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return cal.get_connection(db, ctx, connection_id)
+
+    @r.post("/calendar-connections/{connection_id}/test", response_model=CalendarConnectionOut)
+    def test_connection(connection_id: uuid.UUID, ctx: Ctx, db: DbSession,
+                        body: ConnectionTestIn | None = None):
+        c = cal.test_connection(db, ctx, connection_id, body.calendar_id if body else None)
+        db.commit()
+        return c
+
+    @r.post("/calendar-connections/{connection_id}/revoke",
+            response_model=CalendarConnectionOut)
+    def revoke_connection(connection_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        c = cal.revoke_connection(db, ctx, connection_id)
+        db.commit()
+        return c
+
+    @r.get("/calendar-sync-issues", response_model=Page[SyncIssueOut])
+    def list_issues(ctx: Ctx, db: DbSession, paging: Paging,
+                    status: Annotated[str | None, Query(pattern="^(OPEN|RESOLVED)$")] = None):
+        items, total = cal.list_issues(db, ctx, status, paging.limit, paging.offset)
+        return Page(items=items, total=total, limit=paging.limit, offset=paging.offset)
+
+    @r.post("/calendar-sync-issues/{issue_id}/resolve", response_model=SyncIssueOut)
+    def resolve_issue(issue_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        i = cal.resolve_issue(db, ctx, issue_id)
+        db.commit()
+        return i
+
+    # Mock provider controls: simulate changes made directly in the calendar.
+    @r.get("/calendar-connections/{connection_id}/mock/events",
+           response_model=list[MockEventOut])
+    def mock_events(connection_id: uuid.UUID, calendar_id: str, ctx: Ctx, db: DbSession):
+        return cal.mock_list(db, ctx, connection_id, calendar_id)
+
+    @r.put("/calendar-connections/{connection_id}/mock/events", response_model=MockEventOut)
+    def mock_put(connection_id: uuid.UUID, body: MockEventIn, ctx: Ctx, db: DbSession):
+        e = cal.mock_put(db, ctx, connection_id, body)
+        db.commit()
+        return e
+
+    @r.post("/calendar-connections/{connection_id}/mock/expire-sync-tokens", status_code=204)
+    def mock_expire(connection_id: uuid.UUID, body: MockCalendarIn, ctx: Ctx, db: DbSession):
+        cal.mock_expire_tokens(db, ctx, connection_id, body.calendar_id)
+        db.commit()
+        return Response(status_code=204)
+
+    @r.post("/calendar-connections/{connection_id}/mock/outage", status_code=204)
+    def mock_outage(connection_id: uuid.UUID, body: MockOutageIn, ctx: Ctx, db: DbSession):
+        cal.mock_outage(db, ctx, connection_id, body.calendar_id, body.until)
+        db.commit()
+        return Response(status_code=204)
 
     return r
