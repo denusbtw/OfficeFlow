@@ -106,7 +106,7 @@ restore:
 	@test -n "$(BACKUP_DIR)" || (echo "Usage: make restore BACKUP_DIR=backups/officeflow-backup-..." >&2; exit 2)
 	bash scripts/restore.sh "$(BACKUP_DIR)" $(ARGS)
 
-# Automated end-to-end Disaster Recovery drill against PostgreSQL+pgvector container.
+# Disaster Recovery drill: backup.sh + restore.sh against a throwaway PostgreSQL container.
 dr-verify:
 	uv run --project $(API) python scripts/dr_verify.py $(ARGS)
 
