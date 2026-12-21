@@ -13,6 +13,8 @@ from datetime import datetime
 
 import httpx
 
+from app.tools.catalog import MODULE_IDS
+
 ALL_EMPLOYEE = ["ai.use_tools", "bookings.create", "events.create", "finance.create_request"]
 
 
@@ -57,7 +59,7 @@ class FakePlatform:
         roles=None,
         department_id=None,
         department_permissions=None,
-        enabled_modules=None,
+        enabled_modules=MODULE_IDS,  # like the real platform, always reported
         org_id=None,
     ) -> tuple[str, str, str]:
         token, csrf, uid = uuid.uuid4().hex, uuid.uuid4().hex, str(uuid.uuid4())
@@ -232,6 +234,14 @@ class FakePlatform:
             self.bookings.append(b)
             self.writes.append(("booking", b["id"]))
             return httpx.Response(201, json=b)
+        if method == "GET" and (m := re.fullmatch(r"/bookings/([0-9a-f-]+)", path)):
+            found = [b for b in self.bookings if b.get("id") == m[1]]
+            return httpx.Response(200, json=found[0]) if found else self._err(404, "not_found")
+        if method == "GET" and (m := re.fullmatch(r"/food/sessions/([0-9a-f-]+)", path)):
+            found_session = self.food_sessions.get(m[1])
+            if found_session is None:
+                return self._err(404, "not_found")
+            return httpx.Response(200, json=found_session)
         if method == "POST" and path == "/food/sessions":
             if not self._perm(prof, "food.create_session"):
                 return self._err(403, "permission_denied")

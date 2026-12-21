@@ -96,14 +96,6 @@ class PlatformClient:
     def post(self, path: str, json: Any = None, *, idempotency_key: str | None = None) -> Any:
         return self.request("POST", path, json=json, idempotency_key=idempotency_key)
 
-    def get_ai_tools(self) -> list[dict] | None:
-        """Optional dynamic tool discovery from the platform API; returns None if unavailable."""
-        try:
-            data = self.get("/organizations/current/ai-tools")
-        except PlatformError:
-            return None
-        return data if isinstance(data, list) else None
-
 
 def idempotency_key(action_id: uuid.UUID, step: str) -> str:
     return f"ai-{action_id}-{step}"

@@ -189,7 +189,7 @@
           "ai"
         ],
         "summary": "Stream Message",
-        "description": "Server-Sent Events endpoint for progressive message delivery while keeping\nPOST /messages 100% compatible.",
+        "description": "Server-Sent Events delivery of the same reply as POST /messages. The answer is\nproduced and checked completely first, then sent in chunks; this is not\ntoken-by-token model streaming.",
         "operationId": "stream_message_api_v1_ai_conversations__conversation_id__messages_stream_post",
         "parameters": [
           {
@@ -346,6 +346,48 @@
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/actions/{action_id}/resume": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "Resume Action",
+        "description": "Continue a confirmed execution that was interrupted (no duplicates).",
+        "operationId": "resume_action_api_v1_ai_actions__action_id__resume_post",
+        "parameters": [
+          {
+            "name": "action_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Action Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",

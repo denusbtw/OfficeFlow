@@ -21,6 +21,10 @@ from app.observability import TOOL_CALLS
 from app.platform.client import PlatformClient, PlatformError
 from app.security.access import Access
 
+# Module ids as the platform registers them (pinned by tests/test_platform_contract.py).
+EVENTS, BOOKING, FOOD, FINANCE = "events", "booking", "food", "finance"
+MODULE_IDS = (EVENTS, BOOKING, FOOD, FINANCE)
+
 
 @dataclass
 class ToolContext:
@@ -85,7 +89,7 @@ TOOLS: dict[str, Tool] = {
             "read",
             None,
             lambda ctx: ctx.platform.get("/event-templates"),
-            module="events",
+            module=EVENTS,
         ),
         Tool(
             "find_available_rooms",
@@ -101,7 +105,7 @@ TOOLS: dict[str, Tool] = {
                     "min_capacity": min_capacity,
                 },
             ),
-            module="bookings",
+            module=BOOKING,
         ),
         Tool(
             "get_food_vendors",
@@ -109,7 +113,7 @@ TOOLS: dict[str, Tool] = {
             "read",
             None,
             lambda ctx: ctx.platform.get("/food/vendors"),
-            module="food",
+            module=FOOD,
         ),
         Tool(
             "get_vendor_menu",
@@ -117,7 +121,7 @@ TOOLS: dict[str, Tool] = {
             "read",
             None,
             lambda ctx, vendor_id: ctx.platform.get(f"/food/vendors/{_id(vendor_id)}/menu"),
-            module="food",
+            module=FOOD,
         ),
         Tool(
             "list_finance_categories",
@@ -125,7 +129,7 @@ TOOLS: dict[str, Tool] = {
             "read",
             None,
             lambda ctx: ctx.platform.get("/finance/categories"),
-            module="finance",
+            module=FINANCE,
         ),
         Tool(
             "list_my_events",
@@ -135,7 +139,7 @@ TOOLS: dict[str, Tool] = {
             lambda ctx, starts_from, starts_to: ctx.platform.get(
                 "/events", mine="true", **{"from": starts_from, "to": starts_to}, limit=100
             ),
-            module="events",
+            module=EVENTS,
         ),
         Tool(
             "get_event_details",
@@ -143,7 +147,7 @@ TOOLS: dict[str, Tool] = {
             "read",
             None,
             lambda ctx, event_id: ctx.platform.get(f"/events/{_id(event_id)}"),
-            module="events",
+            module=EVENTS,
         ),
         Tool(
             "get_expense_request",
@@ -151,7 +155,23 @@ TOOLS: dict[str, Tool] = {
             "read",
             None,
             lambda ctx, request_id: ctx.platform.get(f"/finance/requests/{_id(request_id)}"),
-            module="finance",
+            module=FINANCE,
+        ),
+        Tool(
+            "get_booking",
+            "One booking",
+            "read",
+            None,
+            lambda ctx, booking_id: ctx.platform.get(f"/bookings/{_id(booking_id)}"),
+            module=BOOKING,
+        ),
+        Tool(
+            "get_food_session",
+            "One food-order session",
+            "read",
+            None,
+            lambda ctx, session_id: ctx.platform.get(f"/food/sessions/{_id(session_id)}"),
+            module=FOOD,
         ),
         # ------------------------------------------------------------ drafts
         Tool(
@@ -160,7 +180,7 @@ TOOLS: dict[str, Tool] = {
             "write",
             "events.create",
             lambda ctx, body, key: ctx.platform.post("/events", body, idempotency_key=key),
-            module="events",
+            module=EVENTS,
         ),
         Tool(
             "prepare_booking_request",
@@ -168,7 +188,7 @@ TOOLS: dict[str, Tool] = {
             "write",
             "bookings.create",
             lambda ctx, body, key: ctx.platform.post("/bookings", body, idempotency_key=key),
-            module="bookings",
+            module=BOOKING,
         ),
         Tool(
             "prepare_food_session",
@@ -176,7 +196,7 @@ TOOLS: dict[str, Tool] = {
             "write",
             "food.create_session",
             lambda ctx, body, key: ctx.platform.post("/food/sessions", body, idempotency_key=key),
-            module="food",
+            module=FOOD,
         ),
         Tool(
             "prepare_expense_request",
@@ -186,7 +206,7 @@ TOOLS: dict[str, Tool] = {
             lambda ctx, body, key: ctx.platform.post(
                 "/finance/requests", body, idempotency_key=key
             ),
-            module="finance",
+            module=FINANCE,
         ),
         # ------------------------------------------------------------ controlled actions
         Tool(
@@ -195,7 +215,7 @@ TOOLS: dict[str, Tool] = {
             "write",
             "events.create",
             lambda ctx, event_id: ctx.platform.post(f"/events/{_id(event_id)}/submit", {}),
-            module="events",
+            module=EVENTS,
         ),
         Tool(
             "submit_expense_request",
@@ -205,26 +225,21 @@ TOOLS: dict[str, Tool] = {
             lambda ctx, request_id: ctx.platform.post(
                 f"/finance/requests/{_id(request_id)}/submit"
             ),
-            module="finance",
+            module=FINANCE,
         ),
     ]
 }
 
 
-def available_tools(access: Access, platform: PlatformClient | None = None) -> list[dict]:
-    """Return tools enabled for the caller's organization and permissions.
-    Optionally intersects with platform-advertised tools from /organizations/current/ai-tools."""
-    remote = platform.get_ai_tools() if platform is not None else None
-    allowed_remote: set[str] | None = None
-    if remote is not None:
-        allowed_remote = {str(t["name"]) for t in remote if isinstance(t, dict) and t.get("name")}
+def available_tools(access: Access) -> list[dict]:
+    """Tools of the static allowlist that the caller's organization modules and
+    permissions allow. The platform's /ai-tools listing is descriptive only and is
+    deliberately not turned into callable tools."""
     out = []
     for t in TOOLS.values():
         if t.module and not access.module_enabled(t.module):
             continue
         if t.permission and not access.has(t.permission, access.department_id):
-            continue
-        if allowed_remote is not None and t.name not in allowed_remote:
             continue
         out.append(
             {

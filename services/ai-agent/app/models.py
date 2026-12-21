@@ -88,6 +88,7 @@ class Document(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     created_at: Mapped[datetime] = mapped_column(TS, nullable=False, default=_now)
     updated_at: Mapped[datetime] = mapped_column(TS, nullable=False, default=_now)
+    deleted_at: Mapped[datetime | None] = mapped_column(TS)
 
 
 class DocumentVersion(Base):

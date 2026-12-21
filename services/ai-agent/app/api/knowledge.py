@@ -13,8 +13,7 @@ from app.db import get_db
 from app.errors import ApiError, Forbidden, NotFound, Unprocessable
 from app.ingestion import pipeline
 from app.ingestion.extract import RejectedFile
-from app.ingestion.storage import STORE
-from app.models import Document, DocumentVersion
+from app.models import Chunk, Document, DocumentVersion
 from app.providers.embeddings import embedding_model_id
 from app.retrieval.search import visible_documents
 from app.security.access import Caller, get_caller, require
@@ -114,6 +113,12 @@ def _visible(db: Session, caller: Caller, document_id: uuid.UUID) -> Document:
     if doc is None:
         raise NotFound("Document not found")
     return doc
+
+
+def _revoke_approval(caller: Caller, doc: Document) -> None:
+    """Approval covers the content an administrator saw, not whatever replaces it."""
+    if not caller.access.has_org_wide("knowledge.manage_acl"):
+        doc.approved = False
 
 
 def _can_edit(caller: Caller, doc: Document) -> None:
@@ -220,6 +225,8 @@ async def new_version(
         db.rollback()
         raise _rejected(exc) from None
     # A failed version is kept (with its error) and the previous one stays active.
+    if version.status == "READY":
+        _revoke_approval(caller, doc)
     db.commit()
     out = _out(db, doc, versions=True)
     if version.status == "FAILED":
@@ -242,6 +249,8 @@ def update_document(document_id: uuid.UUID, body: DocumentUpdate, caller: Who, d
             raise Forbidden("Missing permission knowledge.manage_acl")
     else:
         _can_edit(caller, doc)
+    if any(changes.get(f) not in (None, getattr(doc, f)) for f in ("title", "kind")):
+        _revoke_approval(caller, doc)
     for k, v in changes.items():
         if v is None:
             raise Unprocessable(f"{k} cannot be null")
@@ -265,11 +274,11 @@ def delete_document(document_id: uuid.UUID, caller: Who, db: Db):
     if not caller.access.has_org_wide("knowledge.manage_acl"):
         raise Forbidden("Missing permission knowledge.manage_acl")
     doc = _visible(db, caller, document_id)
-    for ver in db.scalars(
-        select(DocumentVersion).where(DocumentVersion.document_id == doc.id)
-    ).all():
-        STORE.delete(ver)
-    db.execute(delete(Document).where(Document.id == doc.id))  # versions, chunks cascade
+    # Soft delete: hidden from every query at once and no longer searchable. The
+    # originals are kept until the retention purge (`app.manage expire`).
+    db.execute(delete(Chunk).where(Chunk.document_id == doc.id))
+    doc.status, doc.approved = "INACTIVE", False
+    doc.deleted_at = doc.updated_at = datetime.now(UTC)
     db.commit()
     return Response(status_code=204)
 
@@ -301,6 +310,7 @@ def reindex_stale(caller: Who, db: Db):
         .where(
             Document.organization_id == caller.access.organization_id,
             Document.status == "ACTIVE",
+            Document.deleted_at.is_(None),
             (DocumentVersion.embedding_model != model)
             | (DocumentVersion.embedding_dimension != s.embedding_dimension)
             | (DocumentVersion.chunking_version != s.chunking_version),

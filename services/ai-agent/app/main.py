@@ -1,6 +1,7 @@
 import hmac
 import re
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Header, Response
 from sqlalchemy import text
@@ -10,6 +11,7 @@ from starlette.responses import JSONResponse
 
 from app import errors
 from app.api import ai, knowledge
+from app.checkpoints.saver import close_pool
 from app.config import get_settings
 from app.db import get_engine
 from app.observability import (
@@ -55,11 +57,18 @@ class BodyLimitMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    yield
+    close_pool()  # the LangGraph checkpoint pool
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_format, settings.log_level)
     app = FastAPI(
         title="OfficeFlow AI service",
+        lifespan=lifespan,
         version="0.1.0",
         description="Knowledge assistant (RAG) and workplace agent with human "
         "confirmation. Acts only with the signed-in person's session.",

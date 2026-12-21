@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     # Minimum cosine similarity for a chunk to count as evidence when it has no
     # full-text match. Below it the assistant abstains.
     min_vector_similarity: float = 0.35
+    # Floor for real dense models, whose cosine scores start much higher than the
+    # hashing test embedder's. Chosen for mxbai-embed-large; re-check for others.
+    dense_min_vector_similarity: float = 0.58
+    # Deleted documents are purged for good after this many days.
+    knowledge_retention_days: int = Field(30, ge=0, le=3650)
 
     proposal_ttl_minutes: int = 30
     max_message_chars: int = 4000

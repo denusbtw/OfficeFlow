@@ -118,7 +118,7 @@ def visible_documents(stmt: Select, access: Access) -> Select:
                 ),
             ),
         )
-    return stmt.where(cond)
+    return stmt.where(cond, Document.deleted_at.is_(None))
 
 
 def _lexical_fallback(
@@ -238,7 +238,7 @@ def search_with_meta(
     # Real dense models (e.g. mxbai-embed-large) have higher baseline cosine scores than
     # the sparse hashing test embedder, so calibrate the semantic-only threshold accordingly.
     sim_gate = (
-        max(s.min_vector_similarity, 0.58)
+        max(s.min_vector_similarity, s.dense_min_vector_similarity)
         if s.embedding_provider != "fake"
         else s.min_vector_similarity
     )

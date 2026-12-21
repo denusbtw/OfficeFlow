@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.agents import service
 from app.config import get_settings
 from app.db import get_db
+from app.errors import ApiError
 from app.models import Conversation, Message
 from app.providers.llm import model_info
 from app.security.access import Caller, get_caller
@@ -141,13 +142,18 @@ def _sse(event: str, data: dict) -> str:
 
 @router.post("/conversations/{conversation_id}/messages/stream")
 def stream_message(conversation_id: uuid.UUID, body: MessageCreate, caller: Who, db: Db):
-    """Server-Sent Events endpoint for progressive message delivery while keeping
-    POST /messages 100% compatible."""
+    """Server-Sent Events delivery of the same reply as POST /messages. The answer is
+    produced and checked completely first, then sent in chunks; this is not
+    token-by-token model streaming."""
     c = service.own_conversation(db, caller, conversation_id)
 
     def _events():
         yield _sse("status", {"status": "RUNNING"})
-        run = service.post_message(db, caller, c, body.content)
+        try:
+            run = service.post_message(db, caller, c, body.content)
+        except ApiError as exc:
+            yield _sse("error", {"code": exc.code, "message": str(exc)})
+            return
         reply = db.scalars(
             select(Message).where(Message.run_id == run.id, Message.role == "assistant")
         ).first()
@@ -184,6 +190,12 @@ def cancel_run(run_id: uuid.UUID, caller: Who, db: Db):
 def confirm_action(action_id: uuid.UUID, body: ConfirmIn, caller: Who, db: Db):
     run = service.confirm(db, caller, action_id, body.proposal_hash)
     return service.run_view(db, run)
+
+
+@router.post("/actions/{action_id}/resume")
+def resume_action(action_id: uuid.UUID, caller: Who, db: Db):
+    """Continue a confirmed execution that was interrupted (no duplicates)."""
+    return service.run_view(db, service.resume(db, caller, action_id))
 
 
 @router.post("/actions/{action_id}/reject")

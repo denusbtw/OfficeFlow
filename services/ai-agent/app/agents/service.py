@@ -11,7 +11,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from langgraph.types import Command
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -25,6 +25,7 @@ from app.security.access import Caller
 from app.tools.catalog import ToolContext
 
 STALE_EXECUTION = timedelta(minutes=2)
+ABANDONED_EXECUTION = timedelta(hours=24)
 
 
 def _now() -> datetime:
@@ -83,8 +84,42 @@ def expire_due(db: Session) -> int:
             .where(Run.id.in_(ids), Run.status == "AWAITING_CONFIRMATION")
             .values(status="EXPIRED", updated_at=now, finished_at=now)
         )
+    _abandon(db, now)
     db.commit()
     return len(ids)
+
+
+def _abandon(db: Session, now: datetime) -> None:
+    """Close executions nobody resumed, saying what had already been done."""
+    rows = db.execute(
+        select(Run, Action)
+        .join(Action, Action.run_id == Run.id)
+        .where(Run.status == "EXECUTING", Run.updated_at < now - ABANDONED_EXECUTION)
+        .with_for_update(skip_locked=True)
+    ).all()
+    for run, act in rows:
+        done = [
+            s
+            for s in (act.results or {}).get("steps", [])
+            if s.get("status") == "done" and s.get("step") != "recheck_availability"
+        ]
+        reply = "Execution was interrupted and never resumed. "
+        reply += (
+            f"Completed on the platform: {planner.describe_steps(done)}. " if done else ""
+        ) + "Check OfficeFlow before asking again."
+        run.status, run.finished_at, run.updated_at = "FAILED", now, now
+        run.error_code, run.error = "execution_abandoned", reply[:500]
+        act.status = "FAILED"
+        db.add(
+            Message(
+                conversation_id=run.conversation_id,
+                organization_id=run.organization_id,
+                role="assistant",
+                content=reply,
+                data={"run_id": str(run.id), "status": run.status},
+                run_id=run.id,
+            )
+        )
 
 
 def _apply(db: Session, run: Run, values: dict) -> Message:
@@ -221,14 +256,12 @@ def confirm(db: Session, caller: Caller, action_id: uuid.UUID, proposal_hash: st
     expire_due(db)
     act = _action(db, caller, action_id)
     run = db.get(Run, act.run_id)
-    graph = planner.compiled()
     if (
         act.status == "CONFIRMED"
         and run.status == "EXECUTING"
-        and run.updated_at < _now() - STALE_EXECUTION
         and act.proposal_hash == proposal_hash
     ):
-        return _resume_after_crash(db, caller, act, run)
+        return _resume(db, caller, act, run)
     if act.proposal_hash != proposal_hash:
         raise Conflict(
             "The proposal changed; review the current proposal and confirm it",
@@ -257,34 +290,37 @@ def confirm(db: Session, caller: Caller, action_id: uuid.UUID, proposal_hash: st
         raise Conflict(f"The proposal is already {act.status.lower()}", code="action_not_pending")
     run.status, run.updated_at = "EXECUTING", now
     db.commit()
-    started = time.monotonic()
-    try:
-        graph.invoke(
-            Command(
-                resume={"approved": True, "proposal_hash": proposal_hash, "action_id": str(act.id)}
-            ),
-            _config(run),
-            context=_ctx(db, caller, run),
-        )
-    except Exception:
-        db.rollback()
-        RUNS.labels(kind=run.kind.lower(), status="error").inc()
-        RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
-        raise
-    return _finish(db, act, run, started=started)
+    resume = {"approved": True, "proposal_hash": proposal_hash, "action_id": str(act.id)}
+    return _execute(db, caller, act, run, Command(resume=resume))
 
 
-def _resume_after_crash(db: Session, caller: Caller, act: Action, run: Run) -> Run:
+def resume(db: Session, caller: Caller, action_id: uuid.UUID) -> Run:
+    """Continue a confirmed execution that was interrupted."""
+    expire_due(db)
+    act = _action(db, caller, action_id)
+    run = db.get(Run, act.run_id)
+    if act.status != "CONFIRMED" or run.status != "EXECUTING":
+        raise Conflict("There is no interrupted execution to resume", code="invalid_state")
+    return _resume(db, caller, act, run)
+
+
+def is_resumable(run: Run) -> bool:
+    return run.status == "EXECUTING" and (
+        run.error_code is not None or run.updated_at < _now() - STALE_EXECUTION
+    )
+
+
+def _resume(db: Session, caller: Caller, act: Action, run: Run) -> Run:
     now = _now()
-    cutoff = now - STALE_EXECUTION
+    # Atomic claim: only an execution that reported a failure or went quiet.
     claimed = db.scalar(
         update(Run)
         .where(
             Run.id == run.id,
             Run.status == "EXECUTING",
-            Run.updated_at < cutoff,
+            or_(Run.error_code.is_not(None), Run.updated_at < now - STALE_EXECUTION),
         )
-        .values(updated_at=now)
+        .values(updated_at=now, error_code=None, error=None)
         .returning(Run.id)
     )
     if claimed is None:
@@ -292,30 +328,66 @@ def _resume_after_crash(db: Session, caller: Caller, act: Action, run: Run) -> R
         raise Conflict("Execution is already in progress", code="execution_in_progress")
     db.commit()
     db.refresh(run)
-    graph = planner.compiled()
-    snap = graph.get_state(_config(run))
+    snap = planner.compiled().get_state(_config(run))
+    graph_input = None
+    if "confirm" in snap.next:
+        graph_input = Command(
+            resume={"approved": True, "proposal_hash": act.proposal_hash, "action_id": str(act.id)}
+        )
+    return _execute(db, caller, act, run, graph_input)
+
+
+def _execute(db: Session, caller: Caller, act: Action, run: Run, graph_input) -> Run:
     started = time.monotonic()
-    try:
-        if "confirm" in snap.next:
-            graph.invoke(
-                Command(
-                    resume={
-                        "approved": True,
-                        "proposal_hash": act.proposal_hash,
-                        "action_id": str(act.id),
-                    }
-                ),
-                _config(run),
-                context=_ctx(db, caller, run),
-            )
-        elif "execute" in snap.next:
-            graph.invoke(None, _config(run), context=_ctx(db, caller, run))
-    except Exception:
+
+    def failed():
         db.rollback()
         RUNS.labels(kind=run.kind.lower(), status="error").inc()
         RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
+
+    try:
+        planner.compiled().invoke(graph_input, _config(run), context=_ctx(db, caller, run))
+    except planner.OutcomeUnknown as exc:
+        failed()
+        reply = (
+            f"The platform did not answer during {exc.step}, so it is not known whether "
+            "that happened. "
+        )
+        if exc.done:
+            reply += f"Already completed: {planner.describe_steps(exc.done)}. "
+        reply += "Retry to check and continue; retrying does not create duplicates."
+        _suspend(db, act, run, "outcome_unknown", reply)
+        return run
+    except Exception:
+        failed()
+        _suspend(
+            db,
+            act,
+            run,
+            "execution_interrupted",
+            "Execution was interrupted; some steps may have been done. "
+            "Retry to continue without creating duplicates.",
+        )
         raise
     return _finish(db, act, run, started=started)
+
+
+def _suspend(db: Session, act: Action, run: Run, code: str, reply: str) -> None:
+    """Leave the run EXECUTING and resumable, and say what is known."""
+    db.refresh(act)
+    run.error_code, run.error, run.updated_at = code, reply[:500], _now()
+    run.result = {**(run.result or {}), "results": (act.results or {}).get("steps", [])}
+    db.add(
+        Message(
+            conversation_id=run.conversation_id,
+            organization_id=run.organization_id,
+            role="assistant",
+            content=reply,
+            data={"run_id": str(run.id), "status": run.status},
+            run_id=run.id,
+        )
+    )
+    db.commit()
 
 
 def _finish(db: Session, act: Action, run: Run, *, started: float) -> Run:
@@ -423,6 +495,7 @@ def run_view(db: Session, run: Run, *, with_trace: bool = True) -> dict:
             "expires_at": act.expires_at,
             "decided_at": act.decided_at,
             "results": act.results,
+            "resumable": is_resumable(run),
         },
     }
     if with_trace:
