@@ -62,10 +62,10 @@ sha256_file() {
 }
 
 echo "[backup] Target directory: ${OUT_DIR}"
-PG_VERSION="$(run_psql postgres -c "SHOW server_version;")"
+PG_VERSION="$(run_psql postgres -c "SHOW server_version;" | tr -d '\r')"
 echo "[backup] PostgreSQL server_version: ${PG_VERSION}"
 
-EXISTING_DBS="$(run_psql postgres -c "SELECT datname FROM pg_database WHERE datistemplate = false;")"
+EXISTING_DBS="$(run_psql postgres -c "SELECT datname FROM pg_database WHERE datistemplate = false;" | tr -d '\r')"
 DUMPED_DBS=()
 ARTIFACTS=()
 
@@ -101,7 +101,8 @@ done
 
 if [[ ${#CONFIG_ITEMS[@]} -gt 0 ]]; then
   echo "[backup] Archiving config manifests -> ${CONFIG_ARCHIVE}"
-  tar -czf "${OUT_DIR}/${CONFIG_ARCHIVE}" -C "${REPO_ROOT}" "${CONFIG_ITEMS[@]}"
+  # Written through stdout: GNU tar reads "C:/..." after -f as a remote host.
+  tar -czf - -C "${REPO_ROOT}" "${CONFIG_ITEMS[@]}" > "${OUT_DIR}/${CONFIG_ARCHIVE}"
   ARTIFACTS+=("${CONFIG_ARCHIVE}")
 fi
 

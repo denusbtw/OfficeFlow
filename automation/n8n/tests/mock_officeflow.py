@@ -55,4 +55,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    HTTPServer(("127.0.0.1", int(os.environ.get("MOCK_PORT", "9920"))), Handler).serve_forever()
+    host = os.environ.get("MOCK_HOST", "127.0.0.1")
+    HTTPServer((host, int(os.environ.get("MOCK_PORT", "9920"))), Handler).serve_forever()

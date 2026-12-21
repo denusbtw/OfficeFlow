@@ -1,16 +1,14 @@
-"""Automated end-to-end Disaster Recovery (DR) verification for OfficeFlow.
+"""Automated Disaster Recovery drill that exercises the shipped scripts.
 
-Creates isolated source databases (`officeflow_dr_src`, `officeflow_ai_dr_src`) inside
-a running PostgreSQL+pgvector Docker container, runs real Alembic migrations for both
-platform-api and ai-agent, inserts realistic records across all core modules + pgvector
-chunks, dumps with `pg_dump -Fc` + SHA-256 manifest, restores into fresh isolated target
-databases (`officeflow_dr_dst`, `officeflow_ai_dr_dst`), verifies exact Alembic heads,
-row counts, and data/vector integrity, and outputs structured JSON results.
+Starts its own throwaway PostgreSQL+pgvector container (with the same init
+scripts as the Compose stack, so the service roles exist), runs both services'
+migrations, inserts records, then runs scripts/backup.sh and scripts/restore.sh
+exactly as an operator would. Checks that a tampered backup is rejected without
+changing anything, and that the service roles can read and write the restored
+data. Nothing outside the throwaway container is touched.
 
-Usage:
+Usage (needs Docker, bash and uv):
     uv run --project services/platform-api python scripts/dr_verify.py
-    DR_PG_CONTAINER=officeflow-test-pg DR_PG_PORT=55433 \\
-        uv run --project services/platform-api python scripts/dr_verify.py
 """
 
 from __future__ import annotations
@@ -20,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -116,37 +115,6 @@ def _psql(container: str, user: str, database: str, sql: str) -> str:
         capture_binary=True,
     )
     return proc.stdout.decode("utf-8").strip()
-
-
-def _drop_and_create_db(container: str, user: str, dbname: str, *, pgvector: bool = False) -> None:
-    safe_db = _check_ident(dbname)
-    sql = (
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "  # noqa: S608
-        f"WHERE datname = '{safe_db}' AND pid <> pg_backend_pid();\n"
-        f'DROP DATABASE IF EXISTS "{safe_db}";\n'
-        f'CREATE DATABASE "{safe_db}";\n'
-    )
-    _psql(container, user, "postgres", sql)
-    if pgvector:
-        _psql(container, user, safe_db, "CREATE EXTENSION IF NOT EXISTS vector;\n")
-
-
-def _drop_db(container: str, user: str, dbname: str) -> None:
-    safe_db = _check_ident(dbname)
-    sql = (
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "  # noqa: S608
-        f"WHERE datname = '{safe_db}' AND pid <> pg_backend_pid();\n"
-        f'DROP DATABASE IF EXISTS "{safe_db}";\n'
-    )
-    _psql(container, user, "postgres", sql)
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _seed_platform_data(container: str, user: str, dbname: str) -> dict[str, str]:
@@ -278,236 +246,185 @@ def _get_alembic_head(container: str, user: str, dbname: str) -> str:
     return _psql(container, user, dbname, "SELECT version_num FROM alembic_version;")
 
 
-def _dump_db(container: str, user: str, dbname: str, out_file: Path) -> dict[str, Any]:
-    proc = _run(
-        ["docker", "exec", container, "pg_dump", "-U", user, "-Fc", "-d", dbname],
-        capture_binary=True,
-    )
-    out_file.write_bytes(proc.stdout)
+def _collect(container: str, user: str) -> dict[str, Any]:
     return {
-        "file": out_file.name,
-        "sha256": _sha256_file(out_file),
-        "size_bytes": out_file.stat().st_size,
+        "platform_head": _get_alembic_head(container, user, "officeflow"),
+        "ai_head": _get_alembic_head(container, user, "officeflow_ai"),
+        "platform_rows": _collect_table_counts(container, user, "officeflow", PLATFORM_TABLES),
+        "ai_rows": _collect_table_counts(container, user, "officeflow_ai", AI_TABLES),
     }
 
 
-def _restore_db(container: str, user: str, dbname: str, dump_file: Path) -> None:
+def _find_bash() -> str:
+    # On Windows a bare "bash" may be WSL, which cannot reach Docker the same way.
+    git_bash = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git/bin/bash.exe"
+    if os.name == "nt" and git_bash.exists():
+        return str(git_bash)
+    found = shutil.which("bash")
+    if not found:
+        raise RuntimeError("bash is required to run the backup and restore scripts")
+    return found
+
+
+def _script(container: str, user: str, *args: str, check: bool = True) -> tuple[int, str]:
+    env = dict(os.environ, PG_CONTAINER=container, PG_USER=user)
+    env.pop("DB_SUFFIX", None)
+    proc = subprocess.run(  # noqa: S603 - explicit argv, shell=False
+        [_find_bash(), *args],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    out = proc.stdout + proc.stderr
+    if check and proc.returncode != 0:
+        raise RuntimeError(f"{args[0]} failed (exit {proc.returncode}):\n{out[-2000:]}")
+    return proc.returncode, out
+
+
+def _start_postgres(name: str) -> tuple[str, int]:
+    password = uuid.uuid4().hex
+    init = (REPO_ROOT / "infrastructure/compose/postgres-init").resolve().as_posix()
     _run(
         [
-            "docker",
-            "exec",
-            "-i",
-            container,
-            "pg_restore",
-            "-U",
-            user,
-            "-d",
-            dbname,
-            "--no-owner",
-            "--no-acl",
-            "--exit-on-error",
-        ],
-        stdin_bytes=dump_file.read_bytes(),
-        capture_binary=True,
-    )
+            "docker", "run", "-d", "--name", name,
+            "-e", "POSTGRES_USER=officeflow",
+            "-e", f"POSTGRES_PASSWORD={password}",
+            "-e", "POSTGRES_DB=officeflow",
+            "-e", f"AI_DB_PASSWORD={uuid.uuid4().hex}",
+            "-e", f"N8N_DB_PASSWORD={uuid.uuid4().hex}",
+            "-v", f"{init}:/docker-entrypoint-initdb.d:ro",
+            "-p", "127.0.0.1::5432",
+            "pgvector/pgvector:pg16",
+        ]
+    )  # fmt: skip
+    for _ in range(60):
+        # -h 127.0.0.1: the temporary server used during initdb listens on the socket only.
+        ready = subprocess.run(  # noqa: S603
+            ["docker", "exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "officeflow"],  # noqa: S607
+            capture_output=True,
+            check=False,
+        )
+        if ready.returncode == 0:
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("PostgreSQL did not become ready")
+    mapping = _run(["docker", "port", name, "5432/tcp"]).stdout.strip().splitlines()[0]
+    return password, int(mapping.rsplit(":", 1)[1])
 
 
-def run_dr_verification(
-    container: str,
-    host: str,
-    port: int,
-    user: str,
-    password: str,
-    keep_dbs: bool,
-) -> dict[str, Any]:
+def run_dr_verification(keep: bool = False) -> dict[str, Any]:
     started = time.perf_counter()
-    plat_src = "officeflow_dr_src"
-    plat_dst = "officeflow_dr_dst"
-    ai_src = "officeflow_ai_dr_src"
-    ai_dst = "officeflow_ai_dr_dst"
-
+    user = "officeflow"
+    name = f"officeflow-dr-{uuid.uuid4().hex[:8]}"
     report: dict[str, Any] = {
         "status": "FAIL",
         "timestamp_utc": datetime.now(UTC).isoformat(timespec="seconds"),
-        "container": container,
-        "host": host,
-        "port": port,
         "checks": {},
     }
-
     try:
-        # 1. Create clean source databases
-        _drop_and_create_db(container, user, plat_src, pgvector=False)
-        _drop_and_create_db(container, user, ai_src, pgvector=True)
-
-        # 2. Run Alembic migrations for both services
-        plat_env = dict(os.environ)
-        plat_env["OFFICEFLOW_DATABASE_URL"] = (
-            f"postgresql+psycopg://{user}:{password}@{host}:{port}/{plat_src}"
+        password, port = _start_postgres(name)
+        url = f"postgresql+psycopg://{user}:{password}@127.0.0.1:{port}"
+        _run(
+            ["uv", "run", "alembic", "upgrade", "head"],
+            cwd=PLATFORM_DIR,
+            env=dict(os.environ, OFFICEFLOW_DATABASE_URL=f"{url}/officeflow"),
         )
-        _run(["uv", "run", "alembic", "upgrade", "head"], cwd=PLATFORM_DIR, env=plat_env)
+        # Migrate the AI database as its own role, as the Compose stack does.
+        _psql(name, user, "postgres", "ALTER ROLE officeflow_ai PASSWORD 'dr-drill';\n")
+        ai_url = f"postgresql+psycopg://officeflow_ai:dr-drill@127.0.0.1:{port}/officeflow_ai"
+        _run(
+            ["uv", "run", "python", "-m", "app.manage", "migrate"],
+            cwd=AI_DIR,
+            env=dict(os.environ, AI_DATABASE_URL=ai_url),
+        )
 
-        ai_env = dict(os.environ)
-        ai_env["AI_DATABASE_URL"] = f"postgresql+psycopg://{user}:{password}@{host}:{port}/{ai_src}"
-        _run(["uv", "run", "python", "-m", "app.manage", "migrate"], cwd=AI_DIR, env=ai_env)
+        plat = _seed_platform_data(name, user, "officeflow")
+        ai = _seed_ai_data(name, user, "officeflow_ai", plat["org_id"], plat["user_id"])
+        before = _collect(name, user)
+        checks: dict[str, bool] = {}
 
-        # 3. Seed realistic test records
-        plat_ids = _seed_platform_data(container, user, plat_src)
-        ai_ids = _seed_ai_data(container, user, ai_src, plat_ids["org_id"], plat_ids["user_id"])
-
-        plat_src_head = _get_alembic_head(container, user, plat_src)
-        ai_src_head = _get_alembic_head(container, user, ai_src)
-        plat_src_counts = _collect_table_counts(container, user, plat_src, PLATFORM_TABLES)
-        ai_src_counts = _collect_table_counts(container, user, ai_src, AI_TABLES)
-
-        # 4. Dump + checksum manifest + checksum verification
         with tempfile.TemporaryDirectory(prefix="officeflow-dr-") as tmp:
-            tmp_dir = Path(tmp)
-            plat_dump = tmp_dir / "officeflow.dump"
-            ai_dump = tmp_dir / "officeflow_ai.dump"
-            manifest = {
-                "format_version": 1,
-                "created_at_utc": report["timestamp_utc"],
-                "artifacts": [
-                    _dump_db(container, user, plat_src, plat_dump),
-                    _dump_db(container, user, ai_src, ai_dump),
-                ],
-            }
-            manifest_path = tmp_dir / "manifest.json"
-            manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            root = Path(tmp).as_posix()
+            backup_started = time.perf_counter()
+            _script(name, user, "scripts/backup.sh", root)
+            report["backup_seconds"] = round(time.perf_counter() - backup_started, 2)
+            backup = next(Path(tmp).glob("officeflow-backup-*"))
+            manifest = json.loads((backup / "manifest.json").read_text(encoding="utf-8"))
+            report["artifacts"] = manifest["artifacts"]
 
-            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
-            for art in loaded["artifacts"]:
-                actual = _sha256_file(tmp_dir / art["file"])
-                if actual != art["sha256"]:
-                    raise RuntimeError(f"Checksum mismatch for {art['file']}")
-            report["artifacts"] = loaded["artifacts"]
+            # Lose data after the backup; the restore must bring it back.
+            _psql(name, user, "officeflow", "DELETE FROM booking.bookings;\n")
+            dump = backup / "officeflow_ai.dump"
+            original = dump.read_bytes()
+            dump.write_bytes(original + b"tampered")
+            code, out = _script(
+                name, user, "scripts/restore.sh", backup.as_posix(), "--clean", check=False
+            )
+            checks["tampered_backup_rejected"] = code != 0 and "checksum mismatch" in out
+            checks["rejected_restore_changed_nothing"] = (
+                _psql(name, user, "officeflow", "SELECT count(*) FROM booking.bookings;") == "0"
+            )
+            dump.write_bytes(original)
 
-            # 5. Create fresh isolated destination databases & restore
-            _drop_and_create_db(container, user, plat_dst, pgvector=False)
-            _drop_and_create_db(container, user, ai_dst, pgvector=True)
+            code, out = _script(name, user, "scripts/restore.sh", backup.as_posix(), check=False)
+            checks["non_empty_target_needs_clean"] = code != 0 and "--clean" in out
 
-            _restore_db(container, user, plat_dst, plat_dump)
-            _restore_db(container, user, ai_dst, ai_dump)
+            restore_started = time.perf_counter()
+            _script(name, user, "scripts/restore.sh", backup.as_posix(), "--clean")
+            report["restore_seconds"] = round(time.perf_counter() - restore_started, 2)
 
-        # 6. Compare Alembic heads and row counts
-        plat_dst_head = _get_alembic_head(container, user, plat_dst)
-        ai_dst_head = _get_alembic_head(container, user, ai_dst)
-        plat_dst_counts = _collect_table_counts(container, user, plat_dst, PLATFORM_TABLES)
-        ai_dst_counts = _collect_table_counts(container, user, ai_dst, AI_TABLES)
-
-        # 7. Data & pgvector similarity integrity checks
-        org_slug = _psql(
-            container,
-            user,
-            plat_dst,
-            f"SELECT slug FROM core.organizations WHERE id = '{plat_ids['org_id']}';",  # noqa: S608
+        after = _collect(name, user)
+        report["before"], report["after"] = before, after
+        checks["alembic_heads_match"] = (before["platform_head"], before["ai_head"]) == (
+            after["platform_head"],
+            after["ai_head"],
         )
-        expense_sql = (
-            "SELECT estimated_amount_minor || ':' || currency "  # noqa: S608
-            f"FROM finance.expense_requests WHERE id = '{plat_ids['expense_id']}';"
-        )
-        expense_amt = _psql(container, user, plat_dst, expense_sql)
-        booking_purpose = _psql(
-            container,
-            user,
-            plat_dst,
-            f"SELECT purpose FROM booking.bookings WHERE id = '{plat_ids['booking_id']}';",  # noqa: S608
+        checks["row_counts_match"] = (
+            before["platform_rows"] == after["platform_rows"]
+            and before["ai_rows"] == after["ai_rows"]
+            and all(v >= 1 for v in after["platform_rows"].values())
         )
         vec_sql = (
             "SELECT vector_dims(embedding), round((embedding <=> embedding)::numeric, 4) "  # noqa: S608
-            f"FROM knowledge.chunks WHERE id = '{ai_ids['chunk_id']}';"
+            f"FROM knowledge.chunks WHERE id = '{ai['chunk_id']}';"
         )
-        vec_check = _psql(container, user, ai_dst, vec_sql)
-        fts_sql = (
-            "SELECT count(*) FROM knowledge.chunks "  # noqa: S608
-            f"WHERE id = '{ai_ids['chunk_id']}' "
-            "AND tsv @@ plainto_tsquery('simple', 'backups');"
+        checks["pgvector_ok"] = _psql(name, user, "officeflow_ai", vec_sql) == "1024|0.0000"
+        # The service role can write its own data, and still cannot enter the business database.
+        _psql(
+            name,
+            user,
+            "officeflow_ai",
+            "SET ROLE officeflow_ai; UPDATE ai.conversations SET title = title;",
         )
-        fts_check = _psql(container, user, ai_dst, fts_sql)
-
-        checks = {
-            "platform_alembic_match": plat_src_head == plat_dst_head and bool(plat_dst_head),
-            "ai_alembic_match": ai_src_head == ai_dst_head and bool(ai_dst_head),
-            "platform_row_counts_match": plat_src_counts == plat_dst_counts
-            and all(v >= 1 for v in plat_dst_counts.values()),
-            "ai_row_counts_match": ai_src_counts == ai_dst_counts
-            and all(v >= 1 for v in ai_dst_counts.values()),
-            "org_slug_intact": org_slug == "dr-verify-corp",
-            "expense_amount_intact": expense_amt == "150000:UAH",
-            "booking_purpose_intact": booking_purpose == "DR Quarterly Townhall Room Hold",
-            "pgvector_dims_and_cosine_ok": vec_check == "1024|0.0000",
-            "fts_tsvector_intact": fts_check == "1",
-        }
-        report["alembic_heads"] = {
-            "platform_src": plat_src_head,
-            "platform_dst": plat_dst_head,
-            "ai_src": ai_src_head,
-            "ai_dst": ai_dst_head,
-        }
-        report["row_counts"] = {
-            "platform_src": plat_src_counts,
-            "platform_dst": plat_dst_counts,
-            "ai_src": ai_src_counts,
-            "ai_dst": ai_dst_counts,
-        }
+        checks["ai_role_can_write"] = True
+        acl = (
+            "SELECT has_database_privilege('officeflow_ai', 'officeflow', 'CONNECT'), "
+            "has_database_privilege('n8n', 'officeflow', 'CONNECT');"
+        )
+        checks["service_roles_kept_out_of_business_db"] = (
+            _psql(name, user, "postgres", acl) == "f|f"
+        )
         report["checks"] = checks
         report["status"] = "PASS" if all(checks.values()) else "FAIL"
     finally:
-        if not keep_dbs:
-            for db in (plat_src, plat_dst, ai_src, ai_dst):
-                try:
-                    _drop_db(container, user, db)
-                except Exception:  # noqa: BLE001, S110 - best-effort cleanup
-                    pass
+        if not keep:
+            subprocess.run(["docker", "rm", "-f", "-v", name], capture_output=True, check=False)  # noqa: S603, S607
+        else:
+            report["container"] = name
         report["elapsed_seconds"] = round(time.perf_counter() - started, 2)
-
     return report
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="OfficeFlow automated DR backup/restore verifier.")
-    parser.add_argument(
-        "--container",
-        default=os.environ.get("DR_PG_CONTAINER", "officeflow-test-pg"),
-        help="Running PostgreSQL+pgvector Docker container name (default: officeflow-test-pg)",
-    )
-    parser.add_argument(
-        "--host",
-        default=os.environ.get("DR_PG_HOST", "127.0.0.1"),
-        help="Host reachable from local uv/alembic (default: 127.0.0.1)",
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=int(os.environ.get("DR_PG_PORT", "55433")),
-        help="PostgreSQL host port (default: 55433)",
-    )
-    parser.add_argument(
-        "--user",
-        default=os.environ.get("DR_PG_USER", "postgres"),
-        help="PostgreSQL superuser (default: postgres)",
-    )
-    parser.add_argument(
-        "--password",
-        default=os.environ.get("DR_PG_PASSWORD", "postgres"),
-        help="PostgreSQL superuser password (default: postgres)",
-    )
-    parser.add_argument(
-        "--keep-dbs",
-        action="store_true",
-        help="Do not drop temporary DR databases after verification",
-    )
+    parser = argparse.ArgumentParser(description="OfficeFlow backup/restore drill.")
+    parser.add_argument("--keep", action="store_true", help="Keep the throwaway container")
     args = parser.parse_args()
-
-    result = run_dr_verification(
-        container=args.container,
-        host=args.host,
-        port=args.port,
-        user=args.user,
-        password=args.password,
-        keep_dbs=args.keep_dbs,
-    )
+    result = run_dr_verification(keep=args.keep)
     print(json.dumps(result, indent=2))
     return 0 if result["status"] == "PASS" else 1
 

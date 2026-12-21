@@ -53,8 +53,10 @@ OfficeFlow database.
 | `OFFICEFLOW_OPS_EMAIL` | failure digest & DLQ alert recipient |
 
 n8n settings the workflows rely on: `NODE_FUNCTION_ALLOW_BUILTIN=crypto` (signature
-check and digest hashing), `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` (env access in expressions
-and Code nodes; keep secrets other than the ones above out of the n8n environment).
+check and digest hashing) and `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` (env access in
+expressions and Code nodes). Compose and Helm ship with both. That is safe only because
+n8n's database password and encryption key are mounted as files (`*_FILE`); keep secrets
+other than the variables above out of the n8n environment.
 
 ## Reliability
 
@@ -74,10 +76,10 @@ From `services/platform-api` (needs `node`):
 
     .venv/bin/pytest ../../automation/n8n/tests -q
 
-`make e2e-n8n` additionally runs the event-announcement workflow inside the real
-`n8nio/n8n:3.5.6` image against `tests/mock_officeflow.py`: a valid signed
-webhook gives 204 and one chat post, a redelivery gives 204 without a second
-post, a bad signature returns 401.
+`make e2e-n8n` additionally starts the real n8n service exactly as
+`docker-compose.yml` ships it, against `tests/mock_officeflow.py` and Mailpit: the
+announcement posts once per delivery and rejects a bad signature, and the vendor order
+is e-mailed once. The four scheduled/error workflows are covered by the unit tests only.
 
 The unit tests check structure (known node types, connections, reachability, semantic
 version metadata), absence of hardcoded credentials and hosts, documented env vars, and

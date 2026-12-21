@@ -38,9 +38,9 @@ if (-not $Container -and -not $env:PGHOST) {
 function Invoke-Psql {
     param([string]$Database, [string]$Sql)
     if ($Container) {
-        $out = & docker exec $Container psql -v ON_ERROR_STOP=1 -U $PgUser -d $Database -At -c $Sql
+        $out = & docker exec -e "PGOPTIONS=-c client_min_messages=warning" $Container psql -q -v ON_ERROR_STOP=1 -U $PgUser -d $Database -At -c $Sql
     } else {
-        $out = & psql -v ON_ERROR_STOP=1 -U $PgUser -d $Database -At -c $Sql
+        $out = & psql -q -v ON_ERROR_STOP=1 -U $PgUser -d $Database -At -c $Sql
     }
     if ($LASTEXITCODE -ne 0) { throw "psql failed on database '$Database': $Sql" }
     return $out
@@ -51,7 +51,7 @@ function Invoke-PgRestore {
     if ($Container) {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = "docker"
-        $psi.Arguments = "exec -i $Container pg_restore -U $PgUser -d $Database --no-owner --no-acl --exit-on-error"
+        $psi.Arguments = "exec -i $Container pg_restore -U $PgUser -d $Database --exit-on-error --single-transaction"
         $psi.RedirectStandardInput = $true
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true
@@ -70,71 +70,107 @@ function Invoke-PgRestore {
             throw "pg_restore failed for '$Database': $stderr"
         }
     } else {
-        & pg_restore -U $PgUser -d $Database --no-owner --no-acl --exit-on-error $DumpPath
+        & pg_restore -U $PgUser -d $Database --exit-on-error --single-transaction $DumpPath
         if ($LASTEXITCODE -ne 0) { throw "pg_restore failed for '$Database'" }
     }
 }
 
+function Get-Owner {
+    param([string]$Database)
+    switch ($Database) {
+        "officeflow" { return $PgUser }
+        "officeflow_ai" { return "officeflow_ai" }
+        "officeflow_n8n" { return "n8n" }
+        default { throw "Unknown database in manifest: '$Database'" }
+    }
+}
+
+function Get-Scalar {
+    param([string]$Database, [string]$Sql)
+    $value = Invoke-Psql -Database $Database -Sql $Sql | Select-Object -Last 1
+    if ($null -eq $value) { return "" }
+    return "$value".Trim()
+}
+
+if ("$DbSuffix" -cnotmatch '^[a-z0-9_]*$') { throw "DbSuffix may only contain lowercase letters, digits and _" }
+
+# 1. Verify every artifact before touching anything.
 Write-Host "[restore] Validating SHA-256 checksums from $ManifestPath..."
 $Manifest = Get-Content -Raw -Path $ManifestPath | ConvertFrom-Json
+$verified = @()
 foreach ($art in $Manifest.artifacts) {
+    if ($art.file -notmatch '^[A-Za-z0-9_][A-Za-z0-9._-]*$') { throw "Unsafe artifact name in manifest: '$($art.file)'" }
     $fpath = Join-Path $BackupDir $art.file
     if (-not (Test-Path $fpath)) {
         throw "Missing backup artifact: $($art.file)"
     }
     $actual = (Get-FileHash -Algorithm SHA256 -Path $fpath).Hash.ToLowerInvariant()
-    if ($actual -ne $art.sha256.ToLowerInvariant()) {
+    if ($actual -ne "$($art.sha256)".ToLowerInvariant()) {
         throw "Checksum mismatch for $($art.file): expected $($art.sha256), got $actual"
     }
     Write-Host "[restore] OK checksum: $($art.file) ($($actual.Substring(0, 12))...)"
+    $verified += $art.file
 }
 
-foreach ($srcDb in $Manifest.databases) {
-    $targetDb = "$srcDb$DbSuffix"
-    $dumpPath = Join-Path $BackupDir "$srcDb.dump"
-    Write-Host "[restore] Preparing database '$targetDb' (from $srcDb.dump)..."
-
-    $exists = (Invoke-Psql -Database "postgres" -Sql "SELECT 1 FROM pg_database WHERE datname = '$targetDb';" | Select-Object -First 1)
-    if ($Clean -and $exists -and $exists.Trim() -eq "1") {
-        Write-Host "[restore] Dropping existing database '$targetDb' (-Clean)..."
-        Invoke-Psql -Database "postgres" -Sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$targetDb' AND pid <> pg_backend_pid();" | Out-Null
-        Invoke-Psql -Database "postgres" -Sql "DROP DATABASE `"$targetDb`";" | Out-Null
-        $exists = ""
+$databases = @($Manifest.databases)
+if ($databases.Count -eq 0) { throw "No databases listed in manifest.json" }
+foreach ($db in $databases) {
+    $owner = Get-Owner $db
+    if ($verified -notcontains "$db.dump") { throw "$db.dump has no verified checksum" }
+    if ((Get-Scalar "postgres" "SELECT 1 FROM pg_roles WHERE rolname = '$owner';") -ne "1") {
+        throw "Role '$owner' does not exist; create it first (infrastructure/compose/postgres-init)"
     }
-    if (-not ($exists -and $exists.Trim() -eq "1")) {
-        Invoke-Psql -Database "postgres" -Sql "CREATE DATABASE `"$targetDb`";" | Out-Null
+    $target = "$db$DbSuffix"
+    if ((Get-Scalar "postgres" "SELECT 1 FROM pg_database WHERE datname = '$target';") -eq "1") {
+        $tables = Get-Scalar $target "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema');"
+        if ($tables -ne "0" -and -not $Clean) { throw "Database '$target' is not empty; pass -Clean to replace it" }
     }
-
-    if ($srcDb -eq "officeflow_ai") {
-        Write-Host "[restore] Ensuring pgvector extension on '$targetDb'..."
-        Invoke-Psql -Database $targetDb -Sql "CREATE EXTENSION IF NOT EXISTS vector;" | Out-Null
-    }
-
-    Write-Host "[restore] Restoring '$targetDb'..."
-    Invoke-PgRestore -Database $targetDb -DumpPath $dumpPath
 }
 
-Write-Host "[restore] Running post-restore verification..."
-foreach ($srcDb in $Manifest.databases) {
-    $targetDb = "$srcDb$DbSuffix"
-    if ($srcDb -eq "officeflow") {
-        $rev = (Invoke-Psql -Database $targetDb -Sql "SELECT version_num FROM alembic_version;" | Select-Object -First 1).Trim()
-        Write-Host "[verify] $targetDb alembic_version: $rev"
-        foreach ($tbl in @("core.organizations", "identity.users", "events.events", "booking.bookings", "finance.expense_requests")) {
-            $cnt = (Invoke-Psql -Database $targetDb -Sql "SELECT count(*) FROM $tbl;" | Select-Object -First 1).Trim()
-            Write-Host "[verify] $targetDb ${tbl}: $cnt row(s)"
+try {
+    # 2. Restore into temporary databases.
+    foreach ($db in $databases) {
+        $owner = Get-Owner $db
+        $tmp = "$db${DbSuffix}__restoring"
+        Write-Host "[restore] Restoring $db.dump into '$tmp' (owner $owner)..."
+        Invoke-Psql -Database "postgres" -Sql "DROP DATABASE IF EXISTS $tmp WITH (FORCE);" | Out-Null
+        Invoke-Psql -Database "postgres" -Sql "CREATE DATABASE $tmp OWNER $owner;" | Out-Null
+        if ($db -eq "officeflow_ai") {
+            Invoke-Psql -Database $tmp -Sql "CREATE EXTENSION IF NOT EXISTS vector;" | Out-Null
         }
-    } elseif ($srcDb -eq "officeflow_ai") {
-        $rev = (Invoke-Psql -Database $targetDb -Sql "SELECT version_num FROM alembic_version;" | Select-Object -First 1).Trim()
-        $ext = (Invoke-Psql -Database $targetDb -Sql "SELECT extversion FROM pg_extension WHERE extname = 'vector';" | Select-Object -First 1).Trim()
-        Write-Host "[verify] $targetDb alembic_version: $rev (pgvector: $ext)"
-        foreach ($tbl in @("knowledge.documents", "knowledge.document_versions", "knowledge.chunks", "ai.conversations")) {
-            $cnt = (Invoke-Psql -Database $targetDb -Sql "SELECT count(*) FROM $tbl;" | Select-Object -First 1).Trim()
-            Write-Host "[verify] $targetDb ${tbl}: $cnt row(s)"
+        Invoke-PgRestore -Database $tmp -DumpPath (Join-Path $BackupDir "$db.dump")
+    }
+
+    # 3. Verify as the service role.
+    Write-Host "[restore] Verifying restored databases..."
+    foreach ($db in $databases) {
+        $owner = Get-Owner $db
+        $tmp = "$db${DbSuffix}__restoring"
+        $tables = @()
+        if ($db -eq "officeflow") { $tables = @("core.organizations", "identity.users", "events.events", "booking.bookings", "finance.expense_requests") }
+        if ($db -eq "officeflow_ai") { $tables = @("knowledge.documents", "knowledge.document_versions", "knowledge.chunks", "ai.conversations") }
+        if ($tables.Count) { Write-Host "[verify] $db alembic_version: $(Get-Scalar $tmp 'SELECT version_num FROM alembic_version;')" }
+        foreach ($tbl in $tables) {
+            $cnt = Get-Scalar $tmp "SET ROLE $owner; SELECT count(*) FROM $tbl;"
+            Write-Host "[verify] $db ${tbl}: $cnt row(s) (read as $owner)"
         }
-    } elseif ($srcDb -eq "officeflow_n8n") {
-        $cnt = (Invoke-Psql -Database $targetDb -Sql "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';" | Select-Object -First 1).Trim()
-        Write-Host "[verify] $targetDb public tables: $cnt"
+        $foreign = Get-Scalar $tmp "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema') AND tableowner <> '$owner';"
+        if ($foreign -ne "0") { throw "${db}: $foreign table(s) are not owned by $owner" }
+    }
+
+    # 4. Swap in.
+    foreach ($db in $databases) {
+        $target = "$db$DbSuffix"
+        Invoke-Psql -Database "postgres" -Sql "DROP DATABASE IF EXISTS $target WITH (FORCE);" | Out-Null
+        Invoke-Psql -Database "postgres" -Sql "ALTER DATABASE ${target}__restoring RENAME TO $target;" | Out-Null
+        if ($db -eq "officeflow") {
+            Invoke-Psql -Database "postgres" -Sql "REVOKE ALL ON DATABASE $target FROM PUBLIC;" | Out-Null
+        }
+        Write-Host "[restore] '$target' is in place."
+    }
+} finally {
+    foreach ($db in $databases) {
+        try { Invoke-Psql -Database "postgres" -Sql "DROP DATABASE IF EXISTS $db${DbSuffix}__restoring WITH (FORCE);" | Out-Null } catch {}
     }
 }
 

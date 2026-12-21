@@ -431,3 +431,36 @@ def test_error_dlq_handler_redacts_secrets():
     assert "oft_secret12345" not in text
     assert "whsec_abcd1234==" not in text
     assert "[REDACTED]" in text
+
+
+# ------------------------------------------------------------------ shipped deployment
+
+REPO = ROOT.parents[1]
+
+
+def _compose_n8n_block() -> str:
+    text = (REPO / "infrastructure/compose/docker-compose.yml").read_text(encoding="utf-8")
+    start = text.index("\n  n8n:\n")
+    return text[start : text.index("\nsecrets:\n", start)]
+
+
+def test_shipped_compose_lets_workflows_read_env():
+    """Every workflow reads $env; with access blocked none of them can run."""
+    assert "N8N_BLOCK_ENV_ACCESS_IN_NODE:-false}" in _compose_n8n_block()
+    values = (REPO / "infrastructure/kubernetes/helm/officeflow/values.yaml").read_text()
+    assert 'N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"' in values
+
+
+def test_n8n_credentials_are_never_environment_variables():
+    """Env access is only safe while the database password and key are files."""
+    block = _compose_n8n_block()
+    for name in ("DB_POSTGRESDB_PASSWORD", "N8N_ENCRYPTION_KEY"):
+        assert f"{name}_FILE: /run/secrets/" in block
+        assert not re.search(rf"^\s+{name}:", block, re.M), name
+
+
+def test_every_alert_says_who_acts_and_how():
+    text = (REPO / "infrastructure/monitoring/prometheus/alerts.yml").read_text(encoding="utf-8")
+    for alert in text.split("- alert: ")[1:]:
+        for key in ("severity:", "owner:", "runbook:"):
+            assert key in alert, (alert.splitlines()[0], key)

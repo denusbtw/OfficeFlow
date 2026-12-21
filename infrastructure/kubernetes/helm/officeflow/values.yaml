@@ -75,6 +75,8 @@ platformApi:
   config:
     ENVIRONMENT: production
     COOKIE_SECURE: "true"
+    # Reverse proxies in front of platform-api (the ingress controller is one).
+    TRUSTED_PROXY_HOPS: "1"
     LOG_FORMAT: json
     LOG_LEVEL: INFO
     PUBLIC_WEB_URL: https://officeflow.example.com
@@ -136,7 +138,10 @@ n8n:
   enabled: false
   image: n8nio/n8n:3.5.6
   port: 5678
-  # Required keys: DB_POSTGRESDB_PASSWORD, N8N_ENCRYPTION_KEY.
+  # Required keys: DB_POSTGRESDB_PASSWORD, N8N_ENCRYPTION_KEY (mounted as files, never
+  # as environment variables). Optional keys, exposed to workflows as environment:
+  # OFFICEFLOW_WEBHOOK_SECRET, OFFICEFLOW_EVENTS_WEBHOOK_SECRET,
+  # OFFICEFLOW_FOOD_WEBHOOK_SECRET, OFFICEFLOW_CHAT_WEBHOOK_URL.
   existingSecret: officeflow-n8n
   config:
     DB_TYPE: postgresdb
@@ -146,15 +151,20 @@ n8n:
     DB_POSTGRESDB_USER: n8n
     N8N_DIAGNOSTICS_ENABLED: "false"
     N8N_PERSONALIZATION_ENABLED: "false"
-    N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
+    # The bundled workflows read $env. Safe because the credentials above are files.
+    N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+    OFFICEFLOW_TIMEZONE: UTC
+    OFFICEFLOW_AUTOMATION_FROM_EMAIL: ""
+    OFFICEFLOW_PROCUREMENT_EMAIL: ""
+    OFFICEFLOW_OPS_EMAIL: ""
     N8N_RESTRICT_FILE_ACCESS_TO: /workflows
     NODE_FUNCTION_ALLOW_BUILTIN: crypto
   persistence:
     size: 1Gi
     storageClass: ""
   resources:
-    requests: {cpu: 50m, memory: 256Mi}
-    limits: {cpu: 500m, memory: 768Mi}
+    requests: {cpu: 100m, memory: 640Mi}
+    limits: {cpu: 1500m, memory: 1536Mi}
 
 # Local clusters only: let the chart create the three Secrets from these values.
 # Rendering fails if this is enabled with global.environment=production.

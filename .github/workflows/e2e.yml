@@ -1,12 +1,13 @@
 name: e2e
 
-# Full-stack Docker Compose E2E gate: runs manually, weekly, or on PRs carrying the `run-e2e` label.
+# Full-stack Docker Compose E2E gate: runs manually, weekly, on reengineering/* PRs,
+# or on PRs carrying the `run-e2e` label.
 on:
   workflow_dispatch:
   schedule:
     - cron: "0 3 * * 1"
   pull_request:
-    types: [labeled, synchronize, reopened]
+    types: [opened, labeled, synchronize, reopened]
 
 permissions:
   contents: read
@@ -17,7 +18,10 @@ concurrency:
 
 jobs:
   compose-e2e:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-e2e')
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'run-e2e') ||
+      startsWith(github.head_ref, 'reengineering/')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -69,14 +73,16 @@ jobs:
           npx playwright install --with-deps chromium
           npx playwright test
 
-      - name: Run automated DR backup/restore verification
+      # Both run in their own throwaway containers, not against the stack above.
+      - name: Backup/restore drill with the shipped scripts
         run: |
-          cd services/platform-api && uv sync --frozen
-          cd ../ai-agent && uv sync --frozen
-          cd ../..
-          PG_CID="$(docker compose -f "$COMPOSE_FILE" ps -q postgres)"
-          DR_PG_CONTAINER="$PG_CID" DR_PG_PORT=5432 DR_PG_USER="$POSTGRES_USER" DR_PG_PASSWORD="$POSTGRES_PASSWORD" \
-            uv run --project services/platform-api python scripts/dr_verify.py
+          (cd services/platform-api && uv sync --frozen)
+          (cd services/ai-agent && uv sync --frozen)
+          uv run --project services/platform-api python scripts/dr_verify.py
+
+      - name: n8n workflows with the shipped Compose settings
+        working-directory: services/platform-api
+        run: uv run python ../../automation/n8n/tests/e2e.py
 
       - name: Collect Compose logs on failure
         if: failure()
