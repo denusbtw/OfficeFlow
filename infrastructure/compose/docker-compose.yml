@@ -201,6 +201,18 @@ services:
     mem_limit: 256m
     cpus: "0.5"
 
+  # Local SMTP catcher for development. Optional: docker compose --profile mail up -d
+  # Catches every e-mail the platform sends; read them at http://localhost:8025.
+  # In .env: OFFICEFLOW_EMAIL_MODE=smtp, OFFICEFLOW_SMTP_HOST=mailpit,
+  # OFFICEFLOW_SMTP_PORT=1025, OFFICEFLOW_SMTP_SECURITY=none (no username/password).
+  mailpit:
+    image: axllent/mailpit:v1.35.0
+    profiles: ["mail"]
+    environment:
+      MP_MAX_MESSAGES: 500
+    ports:
+      - "127.0.0.1:8025:8025"
+
   # Observability (ADR-0019). Optional: docker compose --profile observability up
   # Prometheus http://localhost:9090, Grafana http://localhost:3000 (dashboards in folder OfficeFlow).
   prometheus:
