@@ -148,6 +148,11 @@ class RoleAssignmentIn(Strict):
     department_id: uuid.UUID | None = None
 
 
+class RoleOut(BaseModel):
+    role: str
+    permissions: list[str]
+
+
 class RoleAssignmentOut(BaseModel):
     role: Role
     department_id: uuid.UUID | None

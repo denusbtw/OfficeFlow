@@ -59,6 +59,7 @@ from app.core.schemas import (
     PageParams,
     RoleAssignmentIn,
     RoleAssignmentOut,
+    RoleOut,
     RolesReplace,
     page_params,
 )
@@ -851,7 +852,7 @@ def accept_invitation(
 # ------------------------------------------------------------------ roles, modules & AI tools
 
 
-@router.get("/roles")
+@router.get("/roles", response_model=list[RoleOut])
 def list_roles(ctx: Tenant):
     return [{"role": r.value, "permissions": sorted(role_permissions(r))} for r in Role]
 

@@ -30,6 +30,8 @@ jobs:
       POSTGRES_PASSWORD: ci-e2e-postgres-password
       AI_DB_PASSWORD: ci-e2e-ai-password
       OFFICEFLOW_COOKIE_SECURE: "false"
+      # The scenarios sign up dozens of people from one address within a minute.
+      OFFICEFLOW_AUTH_RATE_LIMIT_PER_MINUTE: "0"
       LLM_PROVIDER: fake
       EMBEDDING_PROVIDER: fake
       EMBEDDING_DIMENSION: "256"
@@ -51,11 +53,19 @@ jobs:
         run: |
           docker compose -f "$COMPOSE_FILE" up -d --build postgres migrate platform-api outbox-worker ai-migrate ai-agent web
 
+      # Scenario J skips itself without this second AI instance, whose model is unreachable.
+      - name: Start the AI instance with an offline model
+        run: |
+          docker compose -f "$COMPOSE_FILE" run -d --no-deps --name ai-offline \
+            -p 127.0.0.1:8101:8100 -e LLM_PROVIDER=ollama -e LLM_BASE_URL=http://127.0.0.1:9 \
+            -e LLM_TIMEOUT=3 ai-agent
+
       - name: Wait for services to become healthy
         run: |
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8000/readyz >/dev/null && \
                curl -fsS http://127.0.0.1:8100/readyz >/dev/null && \
+               curl -fsS http://127.0.0.1:8101/readyz >/dev/null && \
                curl -fsS http://127.0.0.1:5173/ >/dev/null; then
               echo "All services ready after $((i * 2))s"
               exit 0

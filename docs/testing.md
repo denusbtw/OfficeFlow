@@ -2,13 +2,13 @@
 
 ## Strategy
 
-| Layer | Where | Runs against | Count (slice 16) |
+| Layer | Where | Runs against | Count (2026-12-21) |
 |---|---|---|---|
-| Platform unit and integration | `services/platform-api/tests` | real PostgreSQL; schema built by the Alembic migrations on every run | 221 |
-| AI service unit and integration | `services/ai-agent/tests` | real PostgreSQL with pgvector, deterministic test model | 40 |
+| Platform unit and integration | `services/platform-api/tests` | real PostgreSQL; schema built by the Alembic migrations on every run | 296 |
+| AI service unit and integration | `services/ai-agent/tests` | real PostgreSQL with pgvector, deterministic test model | 73 |
 | AI evaluation (retrieval and agent) | `services/ai-agent/evals`, `make eval-ai` | scratch database, test model | 2 suites, pass rate 1.0 |
-| n8n workflow checks | `automation/n8n/tests` | workflow JSON and a signed-webhook receiver | 23 |
-| Web unit and component | `apps/web/src/test` (vitest, Testing Library) | mocked HTTP | 35 |
+| n8n workflow checks | `automation/n8n/tests` | workflow JSON and a signed-webhook receiver | 32 |
+| Web unit and component | `apps/web/src/test` (vitest, Testing Library) | mocked HTTP | 115 |
 | Browser end-to-end | `tests/e2e` (Playwright) | the whole running stack | 11 (scenarios A to J, plus K at phone size) |
 | Contracts | `make contracts-check` | generated OpenAPI vs `packages/api-contracts` | 2 |
 | Static | `make lint` | ruff, mypy ratchet, ESLint, tsc, actionlint | |
@@ -100,8 +100,9 @@ Defects the E2E suite found and that were fixed in slice 16:
 
 ## Known limitations of the test evidence
 
-- No real LLM or embedding model was run; RAG quality with real embeddings is unmeasured.
-- The browser E2E suite is not part of the GitHub workflows (the four workflows pass on GitHub).
+- One run with a real local model is recorded in `audit/`; its dataset is small.
+- The browser E2E workflow runs weekly, manually and on `reengineering/*` pull requests, not on
+  every pull request (label `run-e2e` adds one).
 - No Kubernetes cluster install; Helm is validated by lint, template and kubeconform only.
 - Google Calendar, Telegram and SMTP are verified against mocks and local receivers only.
 - E2E runs in Chrome only (Chromium engine); no Firefox or Safari. Phone size is covered by one

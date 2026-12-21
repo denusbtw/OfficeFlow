@@ -32,6 +32,28 @@ describe("AI message stream", () => {
   });
 });
 
+describe("conversations", () => {
+  it("takes no text for the old conversation while a new one is being created", async () => {
+    const conv = (id: string, title: string) => ({ id, title, created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" });
+    let created!: () => void;
+    const gate = new Promise<void>((resolve) => { created = resolve; });
+    signedIn(mockServer(), ADMIN, { roles: ["org_admin"] })
+      .on("GET /ai/status", { model: { provider: "ollama", model: "m" }, embedding: {}, can_use_tools: true })
+      .on("GET /ai/conversations", [conv("old", "Old talk")])
+      .on("GET /ai/conversations/old", { ...conv("old", "Old talk"), messages: [] })
+      .on("GET /ai/conversations/new", { ...conv("new", "New conversation"), messages: [] })
+      .on("POST /ai/conversations", async () => { await gate; return { status: 201, body: conv("new", "New conversation") }; });
+    renderApp("/assistant");
+    await screen.findByRole("textbox", { name: "Message" });
+    await userEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull());
+    created();
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    await userEvent.type(box, "Hello");
+    expect(box).toHaveValue("Hello");
+  });
+});
+
 describe("knowledge documents", () => {
   it("deletes a document after confirmation", async () => {
     const doc = {

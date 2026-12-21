@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import Depends, Header, Request
+from fastapi import Depends, Header, Request, Security
+from fastapi.security import APIKeyCookie, HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -22,6 +23,18 @@ from app.core.permissions import Perm, Role, perm_name, role_permissions
 from app.core.security import digest_equals, token_digest
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+# Documentation only (OpenAPI security schemes and the Authorize button): get_principal and
+# get_caller read and verify the credentials themselves.
+_session_cookie = APIKeyCookie(
+    name="of_session",
+    scheme_name="session",
+    description="Session cookie; unsafe methods also need X-CSRF-Token",
+    auto_error=False,
+)
+_api_token = HTTPBearer(
+    scheme_name="api_token", description="Organization API token", auto_error=False
+)
 
 DbSession = Annotated[Session, Depends(get_db)]
 
@@ -97,7 +110,11 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def get_principal(request: Request, db: DbSession) -> Principal:
+def get_principal(
+    request: Request,
+    db: DbSession,
+    _cookie: Annotated[str | None, Security(_session_cookie)] = None,
+) -> Principal:
     settings = get_settings()
     token = request.cookies.get(settings.session_cookie_name)
     if not token:
@@ -130,7 +147,12 @@ def get_principal(request: Request, db: DbSession) -> Principal:
 CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
 
 
-def get_caller(request: Request, db: DbSession) -> Principal:
+def get_caller(
+    request: Request,
+    db: DbSession,
+    _cookie: Annotated[str | None, Security(_session_cookie)] = None,
+    _bearer: Annotated[HTTPAuthorizationCredentials | None, Security(_api_token)] = None,
+) -> Principal:
     """Tenant endpoints: a person's session, or an organization API token."""
     auth = request.headers.get("authorization")
     if not auth:
