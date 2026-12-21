@@ -1,39 +1,63 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { en, type MessageKey } from "./en";
-import { uk } from "./uk";
+import { getLocale, setActiveLocale, translate, translateCount, type Locale, type PluralKey, type Vars } from "./core";
+import type { MessageKey } from "./en";
 
-export type Locale = "en" | "uk";
-const DICTS: Record<Locale, Record<MessageKey, string>> = { en, uk };
-const KEY = "officeflow.locale";
+export * from "./core";
+export * from "./format";
+export * from "./labels";
+export type { MessageKey } from "./en";
 
 interface I18n {
   locale: Locale;
   setLocale: (l: Locale) => void;
-  t: (key: MessageKey, vars?: Record<string, string | number>) => string;
+  /** Applies an organization default; a language the person chose earlier always wins. */
+  setDefaultLocale: (l: string | null | undefined) => void;
+  t: (key: MessageKey, vars?: Vars) => string;
+  /** Plural-aware: `plural("count.items", 3)`. */
+  plural: (key: PluralKey, count: number, vars?: Vars) => string;
 }
 
 const Ctx = createContext<I18n | null>(null);
+const KEY = "officeflow.locale";
+const isLocale = (v: unknown): v is Locale => v === "en" || v === "uk";
 
-export function translate(locale: Locale, key: MessageKey, vars?: Record<string, string | number>) {
-  let s = DICTS[locale][key] ?? en[key] ?? key;
-  for (const [k, v] of Object.entries(vars ?? {})) s = s.replaceAll(`{${k}}`, String(v));
-  return s;
+function storedLocale(): Locale | null {
+  const v = localStorage.getItem(KEY);
+  return isLocale(v) ? v : null;
+}
+
+/** Stored choice, then the Telegram client's language, then the browser's. */
+function detectLocale(): Locale {
+  const tg = (window as { Telegram?: { WebApp?: { initDataUnsafe?: { user?: { language_code?: string } } } } })
+    .Telegram?.WebApp?.initDataUnsafe?.user?.language_code;
+  const hint = tg ?? navigator.language;
+  return storedLocale() ?? (hint?.toLowerCase().startsWith("uk") ? "uk" : "en");
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(
-    () => (localStorage.getItem(KEY) as Locale | null) ?? "en",
-  );
+  const [locale, setLocaleState] = useState<Locale>(() => {
+    const l = detectLocale();
+    setActiveLocale(l);
+    return l;
+  });
+  // Non-React helpers (error messages) read the active locale.
+  if (getLocale() !== locale) setActiveLocale(locale);
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
   const setLocale = useCallback((l: Locale) => {
     localStorage.setItem(KEY, l);
-    document.documentElement.lang = l;
+    setActiveLocale(l);
     setLocaleState(l);
   }, []);
-  const t = useCallback<I18n["t"]>((k, v) => translate(locale, k, v), [locale]);
-  const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
+  const setDefaultLocale = useCallback((l: string | null | undefined) => {
+    if (isLocale(l) && !storedLocale()) setLocaleState(l);
+  }, []);
+  const value = useMemo<I18n>(() => ({
+    locale, setLocale, setDefaultLocale,
+    t: (k, v) => translate(locale, k, v),
+    plural: (k, n, v) => translateCount(locale, k, n, v),
+  }), [locale, setLocale, setDefaultLocale]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
@@ -41,32 +65,4 @@ export function useI18n(): I18n {
   const v = useContext(Ctx);
   if (!v) throw new Error("I18nProvider missing");
   return v;
-}
-
-const intlLocale = (l: Locale) => (l === "uk" ? "uk-UA" : "en-GB");
-
-/** Dates are shown in the organization's time zone, not the browser's. */
-export function formatDateTime(iso: string | null | undefined, tz: string, locale: Locale) {
-  if (!iso) return "—";
-  return new Intl.DateTimeFormat(intlLocale(locale), {
-    timeZone: tz, dateStyle: "medium", timeStyle: "short",
-  }).format(new Date(iso));
-}
-
-export function formatDate(iso: string | null | undefined, tz: string, locale: Locale) {
-  if (!iso) return "—";
-  return new Intl.DateTimeFormat(intlLocale(locale), { timeZone: tz, dateStyle: "medium" }).format(
-    new Date(iso.length === 10 ? `${iso}T12:00:00Z` : iso),
-  );
-}
-
-export function formatTime(iso: string, tz: string, locale: Locale) {
-  return new Intl.DateTimeFormat(intlLocale(locale), { timeZone: tz, timeStyle: "short" }).format(
-    new Date(iso),
-  );
-}
-
-export function formatMoney(minor: number | null | undefined, currency: string, locale: Locale) {
-  if (minor === null || minor === undefined) return "—";
-  return new Intl.NumberFormat(intlLocale(locale), { style: "currency", currency }).format(minor / 100);
 }

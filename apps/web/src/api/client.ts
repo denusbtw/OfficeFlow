@@ -7,6 +7,8 @@
  * - Errors arrive as {"error": {code, message, details}} and become ApiError.
  */
 
+import { apiErrorMessage } from "../i18n/labels";
+
 export const CSRF_COOKIE = "of_csrf";
 const ORG_KEY = "officeflow.org";
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -148,13 +150,7 @@ export async function downloadFile(path: string, filename: string, query?: Reque
   URL.revokeObjectURL(objUrl);
 }
 
+/** Localized text for a thrown value (see i18n/labels). */
 export function errorMessage(e: unknown): string {
-  if (e instanceof ApiError) {
-    if (e.code === "validation_error" && Array.isArray(e.details)) {
-      const first = e.details[0] as { loc?: unknown[]; msg?: string };
-      return `${e.message}: ${first?.loc?.slice(1).join(".") ?? ""} ${first?.msg ?? ""}`.trim();
-    }
-    return e.message;
-  }
-  return e instanceof Error ? e.message : String(e);
+  return apiErrorMessage(e);
 }

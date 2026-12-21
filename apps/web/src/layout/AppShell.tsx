@@ -1,52 +1,61 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { NavLink } from "react-router";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { NavLink, useLocation } from "react-router";
+import { navRoutes } from "../app/routes";
 import { useSession } from "../app/session";
-import { useI18n, type Locale } from "../i18n";
-import type { MessageKey } from "../i18n/en";
+import { useI18n } from "../i18n";
+import { LanguageSelect, ThemeSelect } from "../ui/ui";
 
-interface NavItem { to: string; label: MessageKey; show: boolean }
-
-export function useNavItems(): NavItem[] {
+export function useNavItems() {
   const s = useSession();
-  const admin = ["organization.manage", "users.invite", "users.assign_roles", "modules.configure"].some(s.can);
-  const integrations = ["integrations.manage_webhooks", "integrations.manage_api_tokens",
-    "integrations.manage_calendars", "integrations.manage_telegram", "outbox.operate"].some(s.can);
-  return [
-    { to: "/", label: "nav.dashboard", show: true },
-    { to: "/events", label: "nav.events", show: s.moduleOn("events") },
-    { to: "/resources", label: "nav.resources", show: s.moduleOn("booking") },
-    { to: "/food", label: "nav.food", show: s.moduleOn("food") },
-    { to: "/finance", label: "nav.finance", show: s.moduleOn("finance") },
-    { to: "/assistant", label: "nav.ai", show: true },
-    { to: "/activity", label: "nav.activity", show: true },
-    { to: "/admin", label: "nav.admin", show: admin },
-    { to: "/integrations", label: "nav.integrations", show: integrations },
-  ];
+  return navRoutes(s.modules.filter((m) => m.enabled).map((m) => m.id))
+    .filter((r) => r.nav!.visible?.(s) ?? true)
+    .map((r) => ({ to: r.path, label: r.nav!.label }));
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
   const s = useSession();
-  const { t, locale, setLocale } = useI18n();
+  const { t, setDefaultLocale } = useI18n();
+  const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
+  const main = useRef<HTMLElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const previousPath = useRef(pathname);
+
+  useEffect(() => setDefaultLocale(s.organization?.locale), [s.organization?.locale, setDefaultLocale]);
+
+  // Move focus to the new page's content, so keyboard and screen-reader users follow.
+  useEffect(() => {
+    if (previousPath.current === pathname) return;
+    previousPath.current = pathname;
+    main.current?.focus();
+  }, [pathname]);
+
+  // The mobile drawer takes focus, closes on Escape and gives focus back.
   useEffect(() => {
     if (!open) return;
+    sidebar.current?.querySelector<HTMLElement>("a")?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      toggle.current?.focus();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
-  const items = useNavItems().filter((i) => i.show);
+
+  const items = useNavItems();
   return (
     <>
       <a className="skip" href="#main">{t("nav.skip")}</a>
       <div className="topbar">
         <strong>{t("app.name")}</strong>
-        <button type="button" className="btn btn-ghost" aria-expanded={open} aria-controls="sidebar"
+        <button ref={toggle} type="button" className="btn btn-ghost" aria-expanded={open} aria-controls="sidebar"
           onClick={() => setOpen((o) => !o)}>☰ {t("nav.menu")}</button>
       </div>
       <div className="shell">
-        <aside id="sidebar" className={`sidebar ${open ? "open" : ""}`}>
+        {open ? <button type="button" className="backdrop" aria-label={t("nav.closeMenu")} onClick={() => setOpen(false)} /> : null}
+        <aside ref={sidebar} id="sidebar" className={`sidebar ${open ? "open" : ""}`}>
           <div className="brand">{t("app.name")}</div>
           {s.me.memberships.length > 1 ? (
             <label className="small">
@@ -58,26 +67,21 @@ export function AppShell({ children }: { children: ReactNode }) {
               </select>
             </label>
           ) : <div className="small">{s.organization?.name}</div>}
-          <nav aria-label="Main" onClick={() => setOpen(false)}>
+          <nav aria-label={t("nav.main")} onClick={() => setOpen(false)}>
             {items.map((i) => (
               <NavLink key={i.to} to={i.to} end={i.to === "/"}>{t(i.label)}</NavLink>
             ))}
           </nav>
           <div className="grow" />
-          <nav aria-label="Account">
+          <nav aria-label={t("nav.accountSection")} onClick={() => setOpen(false)}>
             <NavLink to="/account">{t("nav.account")}</NavLink>
           </nav>
           <div className="small">{s.me.user.full_name}<br /><span className="muted">{s.me.user.email}</span></div>
-          <label className="small">
-            {t("nav.language")}
-            <select value={locale} onChange={(e) => setLocale(e.target.value as Locale)}>
-              <option value="en">English</option>
-              <option value="uk">Українська</option>
-            </select>
-          </label>
+          <LanguageSelect />
+          <ThemeSelect />
           <button type="button" className="btn" onClick={() => void s.signOut()}>{t("nav.signout")}</button>
         </aside>
-        <main id="main" className="main" tabIndex={-1}>{children}</main>
+        <main ref={main} id="main" className="main" tabIndex={-1} inert={open}>{children}</main>
       </div>
     </>
   );
