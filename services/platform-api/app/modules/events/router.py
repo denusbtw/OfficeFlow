@@ -15,6 +15,7 @@ from app.modules.events.models import EVENT_STATUSES, RSVP_STATUSES
 from app.modules.events.schemas import (
     EventCreate,
     EventOut,
+    EventReschedule,
     EventUpdate,
     GuestCreate,
     GuestOut,
@@ -111,6 +112,26 @@ def build_router() -> APIRouter:
     @r.get("/events/{event_id}", response_model=EventOut)
     def get_event(event_id: uuid.UUID, ctx: Ctx, db: DbSession, response: Response):
         ev = service.get_visible(db, ctx, event_id)
+        _etag(response, ev.version)
+        return ev
+
+    @r.post("/events/{event_id}/reschedule", response_model=EventOut)
+    def reschedule_event(
+        event_id: uuid.UUID,
+        body: EventReschedule,
+        ctx: Ctx,
+        db: DbSession,
+        response: Response,
+        if_match: Annotated[str | None, Header()] = None,
+    ):
+        if not if_match:
+            raise PreconditionRequired("If-Match header with the event ETag is required")
+        try:
+            version = int(if_match.strip().removeprefix("W/").strip('"'))
+        except ValueError:
+            raise PreconditionFailed("Malformed If-Match header") from None
+        ev = service.reschedule(db, ctx, event_id, body, version)
+        db.commit()
         _etag(response, ev.version)
         return ev
 

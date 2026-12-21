@@ -1,0 +1,45 @@
+import uuid
+
+from sqlalchemy.orm import Session
+
+from app.core.notifications import Message, register_builder
+from app.core.outbox import OutboxEvent
+from app.modules.booking.models import Booking, Resource
+
+
+def _to_owner(title: str):
+    def build(db: Session, ev: OutboxEvent) -> list[Message]:
+        b = db.get(Booking, uuid.UUID(ev.payload["booking_id"]))
+        if b is None:
+            return []
+        r = db.get(Resource, b.resource_id)
+        name = r.name if r else ""
+        heading = title
+        if ev.payload.get("moved") is False:
+            heading = "Booking cancelled: event moved and the slot is taken"
+        start = b.starts_at.astimezone(_zone(b.timezone)).strftime("%Y-%m-%d %H:%M")
+        return [
+            Message(u, heading, f"{name}, {start}", {"booking_id": str(b.id)})
+            for u in {b.user_id, b.booked_for_user_id}
+            if u is not None
+        ]
+
+    return build
+
+
+def _zone(name: str):
+    from zoneinfo import ZoneInfo
+
+    return ZoneInfo(name)
+
+
+def register() -> None:
+    from app.modules.booking import service
+
+    register_builder(service.OUTBOX_WAITLIST_PROMOTED, _to_owner("A waitlisted slot is yours"))
+    register_builder(service.OUTBOX_NO_SHOW, _to_owner("Booking released: no check-in"))
+    register_builder(service.OUTBOX_EVENT_RESCHEDULE, _to_owner("Booking moved with its event"))
+    register_builder(
+        service.OUTBOX_RESOURCE_UNAVAILABLE,
+        _to_owner("Your booked resource was deactivated"),
+    )

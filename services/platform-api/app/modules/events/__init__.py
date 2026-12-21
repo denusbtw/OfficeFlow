@@ -9,6 +9,12 @@ def _router():
     return build_router()
 
 
+def _on_member_deactivated(db, payload: dict) -> None:
+    from app.modules.events.service import on_member_deactivated
+
+    on_member_deactivated(db, payload)
+
+
 def _on_register():
     from app.modules.events import jobs, notifications
 
@@ -73,5 +79,6 @@ SPEC = ModuleSpec(
             "required_permission": Perm.EVENTS_CREATE.value,
         },
     ),
+    on_member_deactivated=_on_member_deactivated,
     on_register=_on_register,
 )

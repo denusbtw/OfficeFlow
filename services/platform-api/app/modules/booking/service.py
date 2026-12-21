@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -45,6 +46,8 @@ _CHECKIN_EARLY = timedelta(minutes=15)
 _LINKABLE_EVENT_STATUSES = {"DRAFT", "PENDING_APPROVAL", "APPROVED", "SCHEDULED"}
 OUTBOX_WAITLIST_PROMOTED = "booking.waitlist_promoted"
 OUTBOX_NO_SHOW = "booking.no_show_released"
+OUTBOX_EVENT_RESCHEDULE = "booking.event_rescheduled_booking"
+OUTBOX_RESOURCE_UNAVAILABLE = "booking.resource_unavailable"
 
 
 def _audit(db, ctx, action, entity_type, entity_id, data=None):
@@ -166,6 +169,7 @@ def update_resource(db, ctx, resource_id, body: ResourceUpdate) -> Resource:
     )
     if "floor_plan_id" in changes and body.floor_plan_id is not None:
         get_floor_plan(db, ctx, body.floor_plan_id)
+    was_shared, old_capacity, old_status = r.is_shared_capacity, r.capacity, r.status
     for k, v in changes.items():
         if v is None and k not in nullable:
             raise UnprocessableEntity(f"{k} cannot be null")
@@ -177,9 +181,81 @@ def update_resource(db, ctx, resource_id, body: ResourceUpdate) -> Resource:
     except IntegrityError:
         db.rollback()
         raise Conflict("Resource name already exists", code="resource_exists") from None
-    # Deactivation keeps existing bookings; they are reviewed by the office manager.
+    if (r.is_shared_capacity, r.capacity) != (was_shared, old_capacity):
+        _revalidate_capacity(db, r)
+    # Deactivation keeps existing bookings; their owners are told to check them.
+    if old_status == "ACTIVE" and r.status != "ACTIVE":
+        _notify_resource_unavailable(db, ctx, r)
     _audit(db, ctx, "resource.updated", "resource", r.id, changes)
     return r
+
+
+def _peak(rows, starts_at: datetime, ends_at: datetime) -> int:
+    """Highest number of seats taken at any instant of [starts_at, ends_at).
+    `rows` are (starts_at, ends_at, seats); back-to-back bookings do not add up."""
+    edges: list[tuple[datetime, int]] = []
+    for s_at, e_at, seats in rows:
+        s_at, e_at = max(s_at, starts_at), min(e_at, ends_at)
+        if s_at < e_at:
+            edges += [(s_at, seats), (e_at, -seats)]
+    used = peak = 0
+    for _, delta in sorted(edges):  # at the same instant, releases sort first
+        used += delta
+        peak = max(peak, used)
+    return peak
+
+
+def _revalidate_capacity(db: Session, r: Resource) -> None:
+    """A capacity or sharing-mode change must not invalidate current bookings."""
+    now = datetime.now(UTC)
+    future = db.scalars(
+        select(Booking)
+        .where(
+            Booking.resource_id == r.id,
+            Booking.status.in_(ACTIVE_STATUSES),
+            Booking.kind == "RESERVATION",
+            Booking.ends_at > now,
+        )
+        .with_for_update()
+    ).all()
+    if r.is_shared_capacity:
+        rows = [(b.starts_at, b.ends_at, b.attendee_count or 1) for b in future]
+        if rows and _peak(rows, min(x[0] for x in rows), max(x[1] for x in rows)) > r.capacity:
+            raise Conflict(
+                "Current bookings need more seats than the new capacity",
+                code="capacity_below_booked",
+            )
+    for b in future:
+        b.is_shared_capacity = r.is_shared_capacity
+    try:
+        db.flush()  # the exclusion constraint rejects overlaps on a now exclusive resource
+    except IntegrityError as e:
+        db.rollback()
+        if getattr(e.orig, "sqlstate", None) != EXCLUSION_VIOLATION:
+            raise
+        raise Conflict(
+            "Overlapping bookings exist; the resource cannot become exclusive",
+            code="capacity_below_booked",
+        ) from None
+
+
+def _notify_resource_unavailable(db: Session, ctx, r: Resource) -> None:
+    ids = db.scalars(
+        select(Booking.id).where(
+            Booking.resource_id == r.id,
+            Booking.status.in_(ACTIVE_STATUSES),
+            Booking.kind == "RESERVATION",
+            Booking.ends_at > datetime.now(UTC),
+        )
+    ).all()
+    for bid in ids:
+        outbox.emit(
+            db,
+            organization_id=ctx.org_id,
+            event_type=OUTBOX_RESOURCE_UNAVAILABLE,
+            payload={"booking_id": str(bid)},
+            correlation_id=ctx.correlation_id,
+        )
 
 
 def _shared_used_and_blocked(
@@ -198,9 +274,17 @@ def _shared_used_and_blocked(
     ]
     if exclude_booking_id is not None:
         cond.append(Booking.id != exclude_booking_id)
-    rows = db.execute(select(Booking.kind, Booking.attendee_count).where(*cond)).all()
-    blocked = any(kind == "BLOCK" for kind, _ in rows)
-    used = sum((cnt or 1) for kind, cnt in rows if kind != "BLOCK")
+    rows = db.execute(
+        select(Booking.kind, Booking.attendee_count, Booking.starts_at, Booking.ends_at).where(
+            *cond
+        )
+    ).all()
+    blocked = any(row.kind == "BLOCK" for row in rows)
+    used = _peak(
+        [(x.starts_at, x.ends_at, x.attendee_count or 1) for x in rows if x.kind != "BLOCK"],
+        starts_at,
+        ends_at,
+    )
     return used, blocked
 
 
@@ -216,21 +300,28 @@ def availability(db, ctx, starts_at, ends_at, resource_type=None, min_capacity=N
         stmt = stmt.where(Resource.capacity >= min_capacity)
     resources = db.scalars(stmt.order_by(Resource.name)).all()
     overlapping = db.execute(
-        select(Booking.resource_id, Booking.kind, Booking.attendee_count).where(
+        select(
+            Booking.resource_id,
+            Booking.kind,
+            Booking.attendee_count,
+            Booking.starts_at,
+            Booking.ends_at,
+        ).where(
             Booking.organization_id == ctx.org_id,
             Booking.status.in_(ACTIVE_STATUSES),
             Booking.period.op("&&")(func.tstzrange(starts_at, ends_at, "[)")),
         )
     ).all()
     busy_exclusive: set[uuid.UUID] = set()
-    used_shared: dict[uuid.UUID, int] = {}
+    seats: dict[uuid.UUID, list] = {}
     blocked_shared: set[uuid.UUID] = set()
-    for rid, kind, cnt in overlapping:
+    for rid, kind, cnt, s_at, e_at in overlapping:
         busy_exclusive.add(rid)
         if kind == "BLOCK":
             blocked_shared.add(rid)
         else:
-            used_shared[rid] = used_shared.get(rid, 0) + (cnt or 1)
+            seats.setdefault(rid, []).append((s_at, e_at, cnt or 1))
+    used_shared = {rid: _peak(rows, starts_at, ends_at) for rid, rows in seats.items()}
 
     out = []
     for r in resources:
@@ -470,12 +561,16 @@ def create_recurring_bookings(db, ctx, body: RecurringBookingCreate) -> list[Boo
         _check_delegate(db, ctx.org_id, body.booked_for_user_id)
     _check_quota(db, ctx.org_id, body.booked_for_user_id or ctx.user_id, additional=body.count)
     _check_calendar_available(db, r)
-    step = timedelta(days=body.interval if body.freq == "DAILY" else body.interval * 7)
+    step_days = body.interval if body.freq == "DAILY" else body.interval * 7
+    # Repeat the local wall-clock time, so 10:00 stays 10:00 across DST changes.
+    zone = ZoneInfo(body.timezone or ctx.organization.timezone)
+    local_start = body.starts_at.astimezone(zone)
+    duration = body.ends_at - body.starts_at
     group_id = uuid.uuid4()
     created: list[Booking] = []
     for i in range(body.count):
-        s_at = body.starts_at + step * i
-        e_at = body.ends_at + step * i
+        s_at = (local_start + timedelta(days=step_days * i)).astimezone(UTC)
+        e_at = s_at + duration
         _check_window(db, ctx.org_id, r, s_at, e_at)
         _check_shared_capacity(db, r, s_at, e_at, body.attendee_count)
         b = Booking(
@@ -734,6 +829,7 @@ def reschedule_booking(
         db, r, body.starts_at, body.ends_at, b.attendee_count, exclude_booking_id=b.id
     )
     old = (b.starts_at.isoformat(), b.ends_at.isoformat())
+    old_start, old_end = b.starts_at, b.ends_at
     b.starts_at, b.ends_at = body.starts_at, body.ends_at
     if _is_external(r):
         b.status = "PENDING_EXTERNAL"  # the new period needs the calendar's confirmation
@@ -747,6 +843,7 @@ def reschedule_booking(
         b.id,
         {"from": old, "to": (b.starts_at.isoformat(), b.ends_at.isoformat())},
     )
+    _promote_waitlist(db, b.resource_id, old_start, old_end, ctx.correlation_id)
     return b
 
 
@@ -768,6 +865,15 @@ def check_in_booking(db, ctx, booking_id) -> Booking:
     return b
 
 
+def _slot_is_free(db, r: Resource, starts_at, ends_at, attendee_count) -> bool:
+    used, blocked = _shared_used_and_blocked(db, r.id, starts_at, ends_at)
+    if blocked:
+        return False
+    if r.is_shared_capacity and r.capacity is not None:
+        return used + (attendee_count or 1) <= r.capacity
+    return used == 0
+
+
 def join_waitlist(db, ctx, resource_id: uuid.UUID, body: WaitlistCreate) -> BookingWaitlist:
     ctx.require(Perm.BOOKINGS_CREATE)
     r = get_resource(db, ctx, resource_id)
@@ -778,6 +884,8 @@ def join_waitlist(db, ctx, resource_id: uuid.UUID, body: WaitlistCreate) -> Book
         raise UnprocessableEntity(
             "attendee_count exceeds resource capacity", code="capacity_exceeded"
         )
+    if _slot_is_free(db, r, body.starts_at, body.ends_at, body.attendee_count):
+        raise Conflict("The slot is free; book it directly", code="slot_available")
     entry = BookingWaitlist(
         organization_id=ctx.org_id,
         resource_id=r.id,
@@ -968,6 +1076,79 @@ def on_event_cancelled(db: Session, payload: dict) -> None:
             data={"reason": "event cancelled", "event_id": str(payload["event_id"])},
         )
         _promote_waitlist(db, rid, s_at, e_at, payload.get("correlation_id"))
+
+
+def on_event_rescheduled(db: Session, payload: dict) -> None:
+    """Move the event's bookings with it. A booking that no longer fits is
+    cancelled and its owner is told, never left at the old time silently."""
+    d_start = payload["new_starts_at"] - payload["old_starts_at"]
+    d_end = payload["new_ends_at"] - payload["old_ends_at"]
+    if not d_start and not d_end:
+        return
+    rows = db.scalars(
+        select(Booking)
+        .where(
+            Booking.organization_id == payload["organization_id"],
+            Booking.event_id == payload["event_id"],
+            Booking.status.in_(ACTIVE_STATUSES),
+            Booking.kind == "RESERVATION",
+        )
+        .order_by(Booking.resource_id, Booking.starts_at)
+        .with_for_update()
+    ).all()
+    correlation_id = payload.get("correlation_id")
+    for b in rows:
+        r = db.scalar(select(Resource).where(Resource.id == b.resource_id).with_for_update())
+        old_start, old_end = b.starts_at, b.ends_at
+        new_start = old_start + d_start
+        new_end = old_end + d_end
+        if new_end <= new_start:
+            new_end = new_start + (old_end - old_start)
+        moved = False
+        fits = r is not None and r.status == "ACTIVE"
+        if fits and r.is_shared_capacity and r.capacity is not None:
+            used, blocked = _shared_used_and_blocked(
+                db, r.id, new_start, new_end, exclude_booking_id=b.id
+            )
+            fits = not blocked and used + (b.attendee_count or 1) <= r.capacity
+        if fits:
+            try:
+                with db.begin_nested():
+                    b.starts_at, b.ends_at = new_start, new_end
+                    if _is_external(r):
+                        b.status = "PENDING_EXTERNAL"
+                    db.flush()
+                moved = True
+            except IntegrityError as e:
+                if getattr(e.orig, "sqlstate", None) != EXCLUSION_VIOLATION:
+                    raise
+                db.refresh(b)
+        if not moved:
+            b.status = "CANCELLED"
+            b.cancelled_at = datetime.now(UTC)
+            b.cancelled_by_user_id = payload.get("actor_user_id")
+            b.cancel_reason = "event rescheduled: slot unavailable"
+            db.flush()
+        if b.external_sync is not None or (moved and r is not None and _is_external(r)):
+            sync.request_sync(db, b, correlation_id)
+        audit.record(
+            db,
+            action="booking.rescheduled" if moved else "booking.cancelled",
+            entity_type="booking",
+            entity_id=b.id,
+            organization_id=b.organization_id,
+            actor_user_id=payload.get("actor_user_id"),
+            correlation_id=correlation_id,
+            data={"reason": "event rescheduled", "event_id": str(payload["event_id"])},
+        )
+        outbox.emit(
+            db,
+            organization_id=b.organization_id,
+            event_type=OUTBOX_EVENT_RESCHEDULE,
+            payload={"booking_id": str(b.id), "moved": moved},
+            correlation_id=correlation_id,
+        )
+        _promote_waitlist(db, b.resource_id, old_start, old_end, correlation_id)
 
 
 def on_member_deactivated(db: Session, payload: dict) -> None:

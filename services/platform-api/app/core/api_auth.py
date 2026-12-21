@@ -35,6 +35,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 _RATE_LOCK = threading.Lock()
 _RATE_BUCKETS: dict[tuple[str, str], deque[float]] = defaultdict(deque)
 _WINDOW_SECONDS = 60.0
+_MAX_BUCKETS = 10_000
 
 
 def reset_auth_rate_limits() -> None:
@@ -42,16 +43,29 @@ def reset_auth_rate_limits() -> None:
         _RATE_BUCKETS.clear()
 
 
+def _client_ip(request: Request) -> str:
+    """Only the X-Forwarded-For entries appended by our own proxies are believable:
+    with N trusted hops that is the Nth from the right. Anything further left is
+    whatever the caller typed."""
+    hops = get_settings().trusted_proxy_hops
+    if hops:
+        parts = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",")]
+        if len(parts) >= hops and parts[-hops]:
+            return parts[-hops]
+    return request.client.host if request.client else "unknown"
+
+
 def check_auth_rate_limit(request: Request, bucket: str) -> None:
     limit = get_settings().auth_rate_limit_per_minute
     if limit <= 0:
         return
-    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (
-        request.client.host if request.client else "unknown"
-    )
+    ip = _client_ip(request)
     now = time.monotonic()
     cutoff = now - _WINDOW_SECONDS
     with _RATE_LOCK:
+        if len(_RATE_BUCKETS) >= _MAX_BUCKETS:
+            for key in [k for k, v in _RATE_BUCKETS.items() if not v or v[-1] <= cutoff]:
+                del _RATE_BUCKETS[key]
         dq = _RATE_BUCKETS[(bucket, ip)]
         while dq and dq[0] <= cutoff:
             dq.popleft()

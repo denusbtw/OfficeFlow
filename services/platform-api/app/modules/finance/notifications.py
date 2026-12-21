@@ -120,3 +120,7 @@ def register() -> None:
     register_builder(service.EV_REJECTED, _requester("Request rejected"))
     register_builder(service.EV_CANCELLED, _requester("Request cancelled"))
     register_builder(service.EV_DEADLOCKED, _deadlocked)
+    register_builder(
+        service.EV_EVENT_CANCELLED_WITH_SPEND,
+        _requester("Event cancelled: money already spent, review this request"),
+    )

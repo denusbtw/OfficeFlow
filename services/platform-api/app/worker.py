@@ -6,9 +6,9 @@ import logging
 import signal
 import time
 
-from app.core import mailer, telegram
+from app.core import mailer, modules, telegram
 from app.core.config import get_settings
-from app.core.db import session_factory
+from app.core.db import get_engine, session_factory
 from app.core.observability import (
     JOB_RUNS,
     NOTIFICATION_SENDS,
@@ -74,6 +74,7 @@ def run_iteration(sessions, *, scheduler_enabled: bool = True) -> bool:
 
 def main(poll_seconds: float = 2.0) -> None:
     create_app()  # registers modules, consumers and notification builders
+    modules.migrate_modules(get_engine())
     sessions = session_factory()
 
     signal.signal(signal.SIGTERM, _stop)

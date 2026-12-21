@@ -1,4 +1,5 @@
 import hmac
+from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI, Header, Response
 from sqlalchemy import text
@@ -43,7 +44,14 @@ def create_app() -> FastAPI:
     install_backlog_metrics(get_engine)
     _register_modules()
     webhooks.register()  # after modules: subscribes to their business events
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        modules.migrate_modules(get_engine())
+        yield
+
     app = FastAPI(
+        lifespan=lifespan,
         title="OfficeFlow Platform API",
         version="0.1.0",
         openapi_url=f"{API_PREFIX}/openapi.json",

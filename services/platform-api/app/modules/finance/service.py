@@ -75,6 +75,7 @@ EV_APPROVED = "finance.request_approved"
 EV_REJECTED = "finance.request_rejected"
 EV_CANCELLED = "finance.request_cancelled"
 EV_DEADLOCKED = "finance.approval_deadlocked"
+EV_EVENT_CANCELLED_WITH_SPEND = "finance.event_cancelled_with_spend"
 # In-process, same transaction: lets other modules react to final decisions.
 DECIDED = "finance.request_decided"
 CANCELLED_EVENT = "finance.request_cancelled"
@@ -161,6 +162,30 @@ def cancel_linked_request(
         {"organization_id": org_id, "request_id": r.id, "reason": reason},
     )
     return True
+
+
+def check_linked_spend(
+    db: Session, org_id: uuid.UUID, request_id: uuid.UUID, total_minor: int
+) -> None:
+    """Public contract: refuse a change that would push a linked request's spend
+    past its approved amount (plus tolerance) or past a budget."""
+    r = db.scalar(
+        select(ExpenseRequest)
+        .where(ExpenseRequest.organization_id == org_id, ExpenseRequest.id == request_id)
+        .with_for_update()
+    )
+    if r is None or r.status != "APPROVED":
+        return
+    settings = _settings(db, org_id)
+    ceiling = r.approved_amount_minor * (100 + settings.overspend_tolerance_percent) // 100
+    if total_minor > ceiling:
+        raise Conflict(
+            "This would exceed the approved amount; a new approval is needed",
+            code="overspend",
+            details={"ceiling_minor": ceiling, "total_minor": total_minor},
+        )
+    if settings.enforce_budgets:
+        _budget_check(db, org_id, r, max(0, total_minor - r.approved_amount_minor))
 
 
 def record_linked_expense(
@@ -1349,9 +1374,11 @@ def list_adjustments(db, ctx, request_id) -> list[ExpenseAdjustment]:
 def record_adjustment(db, ctx, request_id, body: AdjustmentCreate) -> ExpenseAdjustment:
     """Record a corrective ADJUSTMENT or REFUND while leaving original ExpenseRecord immutable."""
     r = get_visible(db, ctx, request_id, lock=True)
-    if not _can_record(ctx, r):
+    # Separation of duties: corrections are made by finance, never by the requester.
+    if r.requester_user_id == ctx.user_id or not ctx.has_org_wide(Perm.FINANCE_MANAGE_POLICIES):
         raise Forbidden(
-            "Only the requester or finance can record adjustments", code="permission_denied"
+            "Only finance staff other than the requester can record adjustments",
+            code="permission_denied",
         )
     if r.status not in ("APPROVED", "COMPLETED"):
         raise InvalidState(f"Cannot record adjustments for a request in status {r.status}")
@@ -1402,7 +1429,14 @@ def record_adjustment(db, ctx, request_id, body: AdjustmentCreate) -> ExpenseAdj
         recorded_by_user_id=ctx.user_id,
     )
     db.add(adj)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise Conflict(
+            "An adjustment with this external reference is already recorded",
+            code="duplicate_adjustment",
+        ) from None
     _audit(
         db,
         ctx,
@@ -1862,6 +1896,14 @@ def on_event_cancelled(db: Session, payload: dict) -> None:
         .with_for_update()
     ).all()
     for r in rows:
+        if r.status == "APPROVED" and actual_amount(db, r.id) > 0:
+            outbox.emit(
+                db,
+                organization_id=r.organization_id,
+                event_type=EV_EVENT_CANCELLED_WITH_SPEND,
+                payload={"request_id": str(r.id)},
+                correlation_id=payload.get("correlation_id"),
+            )
         if _cancel(db, r, "event cancelled"):
             audit.record(
                 db,

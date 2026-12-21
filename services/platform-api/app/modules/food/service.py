@@ -23,7 +23,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -61,6 +61,7 @@ MODULE_ID = "food"
 EV_LOCKED = "food.session_locked"
 EV_GROUP_DROPPED = "food.group_dropped"
 EV_GROUP_SUBMITTED = "food.group_submitted"
+EV_EVENT_CANCELLED_AFTER_ORDER = "food.order_needs_vendor_cancellation"
 CANCELLABLE = ("OPEN", "LOCKED", "PENDING_APPROVAL", "READY_FOR_SUBMISSION")
 
 
@@ -390,10 +391,13 @@ def _check_subsidy_limit(db: Session, s: FoodSession, user_ids: list[uuid.UUID])
         return
     b = compute(db, s, excluded_vendors=_dropped(db, s), fees=_fees(db, s))
     costs = {c["user_id"]: c["company_pays_minor"] for c in participant_costs(s, b)}
-    for uid in user_ids:
+    for uid in sorted(user_ids, key=str):
         this_session = costs.get(uid, 0)
         if this_session == 0:
             continue
+        # Orders in different sessions lock different rows: serialize per person.
+        key = f"food.subsidy:{s.organization_id}:{uid}"
+        db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
         prior = _monthly_company_spend(
             db, s.organization_id, uid, s.deadline_at, exclude_session_id=s.id
         )
@@ -1029,6 +1033,45 @@ def _actual_company_share(db: Session, s: FoodSession, groups: list[FulfillmentG
     return min(planned_company, actual_total)
 
 
+def _session_company_actual(db: Session, s: FoodSession) -> int:
+    groups = list(
+        db.scalars(
+            select(FulfillmentGroup).where(
+                FulfillmentGroup.session_id == s.id, FulfillmentGroup.status != "DROPPED"
+            )
+        )
+    )
+    return _actual_company_share(db, s, groups)
+
+
+def _check_substitution_funding(db: Session, s: FoodSession) -> None:
+    """A dearer substitute must still fit the approved amount and the budget."""
+    if not (s.finance_request_id and modules.is_enabled(db, s.organization_id, "finance")):
+        return
+    groups = db.scalars(
+        select(FulfillmentGroup).where(
+            FulfillmentGroup.session_id == s.id,
+            FulfillmentGroup.status.not_in(("DROPPED", "FAILED")),
+        )
+    ).all()
+    total = sum(
+        g.delivered_amount_minor
+        if g.delivered_amount_minor is not None
+        else g.subtotal_minor + g.delivery_fee_minor
+        for g in groups
+    )
+    b = compute(db, s, excluded_vendors=_excluded_for_actual(db, s), fees=_fees(db, s))
+    costs = participant_costs(s, b)
+    planned_company = sum(c["company_pays_minor"] for c in costs)
+    if s.funding == "MIXED":
+        return  # the company part is capped by the allowances already approved
+    if total <= sum(c["total_minor"] for c in costs):
+        total = min(total, planned_company)
+    from app.modules.finance import service as fin
+
+    fin.check_linked_spend(db, s.organization_id, s.finance_request_id, total)
+
+
 def _maybe_complete(
     db: Session, s: FoodSession, *, actor_user_id=None, correlation_id: str | None = None
 ) -> None:
@@ -1115,6 +1158,8 @@ def substitute_group(db, ctx, group_id, body: SubstituteIn) -> FulfillmentGroup:
     ]
     g.updated_at = datetime.now(UTC)
     db.flush()
+    if body.price_delta_minor > 0:
+        _check_substitution_funding(db, s)
     _audit(
         db,
         ctx,
@@ -1186,8 +1231,12 @@ def refund_group(db, ctx, group_id, body: RefundIn) -> FulfillmentGroup:
         raise UnprocessableEntity(
             "Total refunds cannot exceed delivered amount", code="refund_exceeds_total"
         )
+    # Finance holds actuals only once the session is complete; then the refund's
+    # company part is the change in the company's share, not the gross refund.
+    company_before = _session_company_actual(db, s) if s.status == "COMPLETED" else 0
     g.refund_minor += body.refund_minor
-    if g.refund_minor == base_total:
+    # A FAILED group stays FAILED: it never contributed to actual spend.
+    if g.refund_minor == base_total and g.status != "FAILED":
         g.status = "REFUNDED"
     g.adjustments = [
         *(g.adjustments or []),
@@ -1199,7 +1248,13 @@ def refund_group(db, ctx, group_id, body: RefundIn) -> FulfillmentGroup:
         },
     ]
     g.updated_at = datetime.now(UTC)
-    if s.finance_request_id and modules.is_enabled(db, ctx.org_id, "finance"):
+    db.flush()
+    company_refund = company_before - _session_company_actual(db, s) if company_before else 0
+    if (
+        company_refund > 0
+        and s.finance_request_id
+        and modules.is_enabled(db, ctx.org_id, "finance")
+    ):
         from app.modules.finance import service as fin
 
         fin.record_linked_adjustment(
@@ -1207,7 +1262,7 @@ def refund_group(db, ctx, group_id, body: RefundIn) -> FulfillmentGroup:
             ctx.org_id,
             s.finance_request_id,
             kind="REFUND",
-            amount_minor=body.refund_minor,
+            amount_minor=company_refund,
             currency=s.currency,
             reason=body.note or f"Food vendor refund for group {g.id}",
             actor_user_id=ctx.user_id,
@@ -1259,6 +1314,11 @@ def cancel(db, ctx, session_id, reason=None) -> FoodSession:
     return s
 
 
+def _csv_safe(value: str) -> str:
+    """CSV formula injection guard for user-controlled cells."""
+    return "'" + value if value.lstrip()[:1] in ("=", "+", "-", "@") else value
+
+
 def export_csv(db, ctx, group_id) -> str:
     import csv
     import io
@@ -1268,16 +1328,15 @@ def export_csv(db, ctx, group_id) -> str:
     grp = next(x for x in data["groups"] if x["id"] == g.id)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["vendor", grp["vendor_name"]])
-    w.writerow(["session", s.title])
+    w.writerow(["vendor", _csv_safe(grp["vendor_name"])])
+    w.writerow(["session", _csv_safe(s.title)])
     w.writerow(["delivery_at", s.delivery_at.isoformat() if s.delivery_at else ""])
     w.writerow([])
     w.writerow(["item", "quantity", "unit_price_minor", "total_minor"])
     for ln in grp["lines"]:
-        name = ln["name"]
-        if name[:1] in ("=", "+", "-", "@"):  # CSV formula injection guard
-            name = "'" + name
-        w.writerow([name, ln["quantity"], ln["unit_price_minor"], ln["total_minor"]])
+        w.writerow(
+            [_csv_safe(ln["name"]), ln["quantity"], ln["unit_price_minor"], ln["total_minor"]]
+        )
     w.writerow(["subtotal", "", "", grp["subtotal_minor"]])
     w.writerow(["delivery_fee", "", "", grp["delivery_fee_minor"]])
     w.writerow(["total", "", "", grp["total_minor"]])
@@ -1312,6 +1371,16 @@ def on_event_cancelled(db: Session, payload: dict) -> None:
                 actor_user_id=payload["actor_user_id"],
                 correlation_id=payload.get("correlation_id"),
                 data={"reason": "event cancelled"},
+            )
+        elif s.status == "SUBMITTED":
+            # Already with the vendor: only a person can call it off.
+            s.status_reason = "event cancelled: cancel the order with the vendor"
+            outbox.emit(
+                db,
+                organization_id=s.organization_id,
+                event_type=EV_EVENT_CANCELLED_AFTER_ORDER,
+                payload={"session_id": str(s.id)},
+                correlation_id=payload.get("correlation_id"),
             )
     db.flush()
 
@@ -1379,7 +1448,7 @@ def on_member_deactivated(db: Session, payload: dict) -> None:
             OrderLine.status == "ACTIVE",
         )
     ).rowcount
-    # Remove their share from shared items in open sessions; drop shared items left with <2 sharers.
+    # Remove their share from shared items in open sessions; drop shared items nobody shares.
     shared_ids = list(
         db.scalars(
             select(SharedItemShare.shared_item_id)
@@ -1401,8 +1470,15 @@ def on_member_deactivated(db: Session, payload: dict) -> None:
             rem = db.scalars(
                 select(SharedItemShare.user_id).where(SharedItemShare.shared_item_id == sid)
             ).all()
-            if len(rem) < 2:
+            # The remaining sharers still want the item and now pay for it.
+            if not rem:
                 db.execute(delete(SharedItem).where(SharedItem.id == sid))
+            else:
+                db.execute(
+                    update(SharedItem)
+                    .where(SharedItem.id == sid, SharedItem.created_by_user_id == uid)
+                    .values(created_by_user_id=rem[0])
+                )
     if removed_lines or shared_ids:
         audit.record(
             db,

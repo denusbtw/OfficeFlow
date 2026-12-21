@@ -37,22 +37,23 @@ def discover_specs() -> list[ModuleSpec]:
     from app.modules import booking, events, finance, food
 
     specs: list[ModuleSpec] = [events.SPEC, booking.SPEC, finance.SPEC, food.SPEC]
-    seen_ids = {s.id for s in specs}
+
+    def _add(spec: ModuleSpec) -> None:
+        # The same object may be listed twice (env var and entry point); a different
+        # module reusing an id must stop startup instead of being silently ignored.
+        for known in specs:
+            if known.id == spec.id:
+                if known is not spec:
+                    raise ValueError(f"Duplicate module id {spec.id!r}")
+                return
+        specs.append(spec)
 
     extra_raw = get_settings().extra_modules
     for mod_path in filter(None, (p.strip() for p in extra_raw.split(","))):
-        mod = importlib.import_module(mod_path)
-        spec = _extract_spec(mod, mod_path)
-        if spec.id not in seen_ids:
-            specs.append(spec)
-            seen_ids.add(spec.id)
+        _add(_extract_spec(importlib.import_module(mod_path), mod_path))
 
     for ep in importlib.metadata.entry_points(group="officeflow.modules"):
-        loaded = ep.load()
-        spec = _extract_spec(loaded, f"entry_point:{ep.name}")
-        if spec.id not in seen_ids:
-            specs.append(spec)
-            seen_ids.add(spec.id)
+        _add(_extract_spec(ep.load(), f"entry_point:{ep.name}"))
 
     return specs
 

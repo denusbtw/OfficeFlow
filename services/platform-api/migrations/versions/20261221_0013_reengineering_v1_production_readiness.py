@@ -20,6 +20,74 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+def _repair_role_scopes() -> None:
+    """Before 0013 any role could carry a department, and a department manager could
+    lack one. Such rows are removed (never widened) and recorded in the audit log."""
+    bad = (
+        "(role = 'department_manager' AND department_id IS NULL) "
+        "OR (role <> 'department_manager' AND department_id IS NOT NULL)"
+    )
+    # The one exception to "never widen": an organization whose only administrators
+    # are department-scoped would otherwise be locked out.
+    op.execute(
+        """
+        WITH candidates AS (
+            SELECT DISTINCT ON (ra.organization_id) ra.id, ra.organization_id, ra.membership_id
+            FROM core.role_assignments ra
+            JOIN core.memberships m ON m.id = ra.membership_id AND m.status = 'ACTIVE'
+            WHERE ra.role = 'org_admin' AND ra.department_id IS NOT NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM core.role_assignments o
+                JOIN core.memberships om ON om.id = o.membership_id AND om.status = 'ACTIVE'
+                WHERE o.organization_id = ra.organization_id
+                  AND o.role = 'org_admin' AND o.department_id IS NULL)
+            ORDER BY ra.organization_id, ra.id
+        ), widened AS (
+            UPDATE core.role_assignments ra SET department_id = NULL
+            FROM candidates c WHERE ra.id = c.id
+            RETURNING ra.organization_id, ra.membership_id
+        )
+        INSERT INTO audit.audit_events (organization_id, action, entity_type, entity_id, data)
+        SELECT organization_id, 'migration.admin_scope_widened', 'membership',
+               membership_id::text, '{}'::jsonb
+        FROM widened
+        """
+    )
+    op.execute(
+        f"""
+        WITH removed AS (
+            DELETE FROM core.role_assignments WHERE {bad}
+            RETURNING organization_id, membership_id, role, department_id
+        )
+        INSERT INTO audit.audit_events (organization_id, action, entity_type, entity_id, data)
+        SELECT organization_id, 'migration.role_assignment_removed', 'membership',
+               membership_id::text,
+               jsonb_build_object('role', role, 'department_id', department_id)
+        FROM removed
+        """  # noqa: S608 - constant predicate
+    )
+    # Nobody is left without any role.
+    op.execute(
+        """
+        INSERT INTO core.role_assignments (id, organization_id, membership_id, role)
+        SELECT gen_random_uuid(), m.organization_id, m.id, 'employee'
+        FROM core.memberships m
+        WHERE m.kind = 'MEMBER'
+          AND NOT EXISTS (SELECT 1 FROM core.role_assignments r WHERE r.membership_id = m.id)
+        """
+    )
+    # Accepting a pending invitation with such a role would now violate the constraint.
+    op.execute(
+        """
+        UPDATE core.invitations i SET roles = COALESCE(
+            (SELECT jsonb_agg(r) FROM jsonb_array_elements(i.roles) r
+             WHERE (r->>'role' = 'department_manager') = (r->>'department_id' IS NOT NULL)),
+            '[{"role": "employee", "department_id": null}]'::jsonb)
+        WHERE i.status = 'PENDING'
+        """
+    )
+
+
 def upgrade() -> None:
     # ------------------------------------------------------------------ core
     op.add_column(
@@ -49,6 +117,7 @@ def upgrade() -> None:
         schema="core",
     )
 
+    _repair_role_scopes()
     op.create_check_constraint(
         op.f("ck_role_assignments_role_scope"),
         "role_assignments",

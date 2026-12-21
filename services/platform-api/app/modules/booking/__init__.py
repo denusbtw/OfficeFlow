@@ -26,10 +26,16 @@ def _subscribe():
 
     from app.core import domain_events
     from app.core.scheduler import Job, register_job
-    from app.modules.booking import sync
-    from app.modules.booking.service import noshow_release_job, on_event_cancelled
+    from app.modules.booking import notifications, sync
+    from app.modules.booking.service import (
+        noshow_release_job,
+        on_event_cancelled,
+        on_event_rescheduled,
+    )
 
     domain_events.subscribe("events.event_cancelled", on_event_cancelled)
+    domain_events.subscribe("events.event_rescheduled", on_event_rescheduled)
+    notifications.register()
     sync.register()
     register_job(Job("booking.noshow", timedelta(minutes=1), noshow_release_job))
 
@@ -63,6 +69,8 @@ SPEC = ModuleSpec(
         "booking.changed_externally",
         "booking.waitlist_promoted",
         "booking.no_show_released",
+        "booking.event_rescheduled_booking",
+        "booking.resource_unavailable",
     ),
     backlog_queries=(
         (

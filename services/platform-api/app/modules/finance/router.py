@@ -325,10 +325,21 @@ def build_router() -> APIRouter:
         body: AdjustmentCreate,
         ctx: Ctx,
         db: DbSession,
+        idempotency_key: Annotated[str | None, Header()] = None,
     ):
-        adj = service.record_adjustment(db, ctx, request_id, body)
-        db.commit()
-        return adj
+        code, payload, replayed = run_idempotent(
+            db,
+            ctx,
+            f"finance.adjustments.{request_id}",
+            idempotency_key,
+            body.model_dump(mode="json"),
+            lambda: AdjustmentOut.model_validate(
+                service.record_adjustment(db, ctx, request_id, body)
+            ),
+        )
+        return JSONResponse(
+            payload, status_code=code, headers={"Idempotent-Replayed": "true"} if replayed else None
+        )
 
     # ---------------------------------------------------------- tax adapters
 

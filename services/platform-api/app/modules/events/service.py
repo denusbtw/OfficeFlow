@@ -3,8 +3,10 @@ transaction boundary."""
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
 
-from sqlalchemy import and_, exists, false, func, or_, select
+from sqlalchemy import and_, delete, exists, false, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
@@ -25,11 +27,14 @@ from app.modules.events.models import (
     Event,
     EventGuest,
     EventParticipant,
+    EventReminder,
+    EventSeries,
     EventSession,
     EventTemplate,
 )
 from app.modules.events.schemas import (
     EventCreate,
+    EventReschedule,
     EventsSettings,
     EventUpdate,
     GuestCreate,
@@ -38,10 +43,11 @@ from app.modules.events.schemas import (
     TemplateCreate,
     TemplateUpdate,
 )
-from app.modules.events.state import EDITABLE, INVITABLE, PUBLIC, TRANSITIONS, S, target
+from app.modules.events.state import EDITABLE, INVITABLE, PUBLIC, TERMINAL, TRANSITIONS, S, target
 
 MODULE_ID = "events"
 EVENT_CANCELLED = "events.event_cancelled"
+EVENT_RESCHEDULED = "events.event_rescheduled"
 OUTBOX_PUBLISHED = "events.event_published"
 OUTBOX_CANCELLED = "events.event_cancelled"
 OUTBOX_UPDATED = "events.event_updated"
@@ -299,6 +305,173 @@ def create_event(db, ctx, body: EventCreate) -> Event:
     return ev
 
 
+def publish_rescheduled(db, ctx, ev: Event, old_starts, old_ends) -> None:
+    """Tell other modules (in this transaction) that an event moved."""
+    if ev.starts_at == old_starts and ev.ends_at == old_ends:
+        return
+    db.execute(delete(EventReminder).where(EventReminder.event_id == ev.id))
+    domain_events.publish(
+        db,
+        EVENT_RESCHEDULED,
+        {
+            "organization_id": ctx.org_id,
+            "event_id": ev.id,
+            "actor_user_id": ctx.user_id,
+            "correlation_id": ctx.correlation_id,
+            "old_starts_at": old_starts,
+            "old_ends_at": old_ends,
+            "new_starts_at": ev.starts_at,
+            "new_ends_at": ev.ends_at,
+        },
+    )
+
+
+def _shift_agenda(db, ev: Event, old_starts) -> None:
+    delta = ev.starts_at - old_starts
+    sessions = db.scalars(
+        select(EventSession).where(EventSession.event_id == ev.id).with_for_update()
+    ).all()
+    for sess in sessions:
+        new_s, new_e = sess.starts_at + delta, sess.ends_at + delta
+        if new_s < ev.starts_at or new_e > ev.ends_at:
+            raise UnprocessableEntity(
+                "Agenda sessions would fall outside the rescheduled event period",
+                code="session_outside_event",
+            )
+        sess.starts_at, sess.ends_at = new_s, new_e
+
+
+def reschedule(db, ctx, event_id, body: EventReschedule, if_match_version: int) -> Event:
+    """Move a published or approved event. If it needs approval it goes back to
+    PENDING_APPROVAL; bookings follow in the same transaction."""
+    ev = get_visible(db, ctx, event_id, lock=True)
+    if not _can_manage(ctx, ev):
+        raise Forbidden("Only the organizer can reschedule this event", code="permission_denied")
+    if ev.version != if_match_version:
+        raise PreconditionFailed(
+            "Event was modified by someone else", details={"current_version": ev.version}
+        )
+    if S(ev.status) not in (S.APPROVED, S.SCHEDULED):
+        raise InvalidState(f"Event in status {ev.status} cannot be rescheduled")
+    if body.ends_at <= body.starts_at:
+        raise UnprocessableEntity("Event must end after it starts", code="invalid_period")
+    if body.starts_at <= datetime.now(UTC):
+        raise UnprocessableEntity("Event start is in the past", code="event_in_past")
+    before, old_starts, old_ends = ev.status, ev.starts_at, ev.ends_at
+    ev.starts_at, ev.ends_at = body.starts_at, body.ends_at
+    if ev.registration_deadline is not None:
+        ev.registration_deadline += ev.starts_at - old_starts
+    if ev.series_id is not None:
+        ev.is_exception = True
+    settings = _settings(db, ctx)
+    if ev.requires_approval or settings.require_approval_for_all:
+        ev.status, ev.approved_by_user_id = S.PENDING_APPROVAL, None
+    _validate(ev, settings)
+    _shift_agenda(db, ev, old_starts)
+    try:
+        db.flush()
+    except StaleDataError:
+        raise PreconditionFailed("Event was modified by someone else") from None
+    publish_rescheduled(db, ctx, ev, old_starts, old_ends)
+    _audit(
+        db,
+        ctx,
+        "event.rescheduled",
+        ev.id,
+        {
+            "from": [old_starts.isoformat(), old_ends.isoformat()],
+            "to": [ev.starts_at.isoformat(), ev.ends_at.isoformat()],
+            "status": [before, ev.status],
+            "reason": body.reason,
+        },
+    )
+    outbox.emit(
+        db,
+        organization_id=ctx.org_id,
+        event_type=OUTBOX_UPDATED,
+        payload={"event_id": str(ev.id)},
+        correlation_id=ctx.correlation_id,
+    )
+    return ev
+
+
+def on_member_deactivated(db: Session, payload: dict) -> None:
+    """Offboarding: free the leaver's seats (promoting the waitlist) and hand
+    their upcoming events and series to the person performing the offboarding."""
+    org_id, uid = payload["organization_id"], payload["user_id"]
+    # The publisher is Core: there is no request context, only who did it.
+    ctx: Any = SimpleNamespace(
+        org_id=org_id,
+        user_id=payload.get("actor_user_id"),
+        correlation_id=payload.get("correlation_id"),
+    )
+    now = datetime.now(UTC)
+    open_statuses = [s for s in S if s not in TERMINAL]
+    events = db.scalars(
+        select(Event)
+        .join(EventParticipant, EventParticipant.event_id == Event.id)
+        .where(
+            Event.organization_id == org_id,
+            Event.ends_at > now,
+            Event.status.in_(open_statuses),
+            EventParticipant.user_id == uid,
+            EventParticipant.rsvp_status != "CANCELLED",
+        )
+        .order_by(Event.id)
+        .with_for_update(of=Event)
+    ).all()
+    for ev in events:
+        p = db.scalar(
+            select(EventParticipant).where(
+                EventParticipant.event_id == ev.id, EventParticipant.user_id == uid
+            )
+        )
+        if p is None:  # joined on above, under the event lock
+            continue
+        was_accepted = p.rsvp_status == "ACCEPTED"
+        p.rsvp_status, p.responded_at = "CANCELLED", now
+        db.flush()
+        _audit(db, ctx, "event.participant_removed", ev.id, {"user_id": str(uid)})
+        if was_accepted:
+            _promote_waitlist(db, ctx, ev)
+
+    successor = db.scalar(
+        select(Membership).where(
+            Membership.organization_id == org_id,
+            Membership.user_id == ctx.user_id,
+            Membership.status == "ACTIVE",
+        )
+    )
+    if successor is None or successor.user_id == uid:
+        return
+    owned = db.scalars(
+        select(Event)
+        .where(
+            Event.organization_id == org_id,
+            Event.organizer_user_id == uid,
+            Event.ends_at > now,
+            Event.status.in_(open_statuses),
+        )
+        .with_for_update()
+    ).all()
+    series = db.scalars(
+        select(EventSeries)
+        .where(
+            EventSeries.organization_id == org_id,
+            EventSeries.organizer_user_id == uid,
+            EventSeries.status == "ACTIVE",
+        )
+        .with_for_update()
+    ).all()
+    for ev in owned:
+        ev.organizer_user_id, ev.organizer_membership_id = successor.user_id, successor.id
+    for s in series:
+        s.organizer_user_id, s.organizer_membership_id = successor.user_id, successor.id
+    for ev in owned:
+        _audit(db, ctx, "event.organizer_reassigned", ev.id, {"from": str(uid)})
+    db.flush()
+
+
 def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) -> Event:
     ev = get_visible(db, ctx, event_id, lock=True)
     if not _can_manage(ctx, ev):
@@ -322,22 +495,9 @@ def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) ->
     if ev.series_id is not None and changes:
         ev.is_exception = True  # series-level edits no longer override this occurrence
     _validate(ev, _settings(db, ctx))
-    # E3: check or shift EventSession agenda items on reschedule.
+    # E3: check or shift agenda items on reschedule.
     if ev.starts_at != old_starts or ev.ends_at != old_ends:
-        sessions = db.scalars(
-            select(EventSession).where(EventSession.event_id == ev.id).with_for_update()
-        ).all()
-        if sessions:
-            delta = ev.starts_at - old_starts
-            for sess in sessions:
-                new_s = sess.starts_at + delta
-                new_e = sess.ends_at + delta
-                if new_s < ev.starts_at or new_e > ev.ends_at:
-                    raise UnprocessableEntity(
-                        "Agenda sessions would fall outside the rescheduled event period",
-                        code="session_outside_event",
-                    )
-                sess.starts_at, sess.ends_at = new_s, new_e
+        _shift_agenda(db, ev, old_starts)
     if ev.capacity is not None:
         accepted = _accepted_count(db, ev.id)
         if ev.capacity < accepted:
@@ -350,6 +510,7 @@ def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) ->
         db.flush()
     except StaleDataError:
         raise PreconditionFailed("Event was modified by someone else") from None
+    publish_rescheduled(db, ctx, ev, old_starts, old_ends)
     _audit(db, ctx, "event.updated", ev.id, changes)
     if changes:
         outbox.emit(

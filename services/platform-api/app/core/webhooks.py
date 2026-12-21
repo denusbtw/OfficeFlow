@@ -204,8 +204,8 @@ def _resolve(host: str) -> list[str]:  # patched in tests
 def check_url(url: str) -> None:
     """Reject URLs that would let a tenant reach internal services (SSRF).
 
-    Checked on create/update AND before every send (DNS can change). A resolve-
-    then-connect gap remains (DNS rebinding within seconds); see ADR-0010.
+    Checked on create/update AND before every send (DNS can change); the send
+    connects to the validated address (see `_pinned`).
     """
     settings = get_settings()
     parts = urlsplit(url)
@@ -325,6 +325,38 @@ def _client() -> httpx.Client:
     )
 
 
+def _pinned(url: str) -> tuple[str, dict[str, str], dict[str, Any]]:
+    """Resolve once, validate that answer, and connect to exactly that address, so a
+    DNS answer cannot change between the SSRF check and the connection."""
+    check_url(url)
+    settings = get_settings()
+    parts = urlsplit(url)
+    if settings.webhook_allow_private_networks or (
+        f"{parts.hostname}:{parts.port}" in settings.internal_webhook_targets()
+    ):
+        return url, {}, {}
+    host = parts.hostname or ""
+    try:
+        addr = _resolve(host)[0].split("%", 1)[0]
+    except (OSError, IndexError):
+        raise UnprocessableEntity(
+            "Webhook host does not resolve", code="webhook_url_unresolvable"
+        ) from None
+    ip = ipaddress.ip_address(addr)
+    if not ip.is_global or ip.is_multicast:
+        raise UnprocessableEntity(
+            "Webhook URL points to a non-public address", code="webhook_url_forbidden"
+        )
+    netloc = f"[{addr}]" if ip.version == 6 else addr
+    if parts.port:
+        netloc += f":{parts.port}"
+    return (
+        parts._replace(netloc=netloc).geturl(),
+        {"Host": parts.netloc},
+        {"sni_hostname": host},
+    )
+
+
 def _attempt(
     client: httpx.Client, sub: WebhookSubscription, d: WebhookDelivery, now: datetime
 ) -> tuple[int | None, str | None, int]:
@@ -338,8 +370,10 @@ def _attempt(
     }
     started = time.monotonic()
     try:
-        check_url(sub.url)
-        r = client.post(sub.url, content=body, headers=headers)
+        url, extra_headers, extensions = _pinned(sub.url)
+        r = client.post(
+            url, content=body, headers={**headers, **extra_headers}, extensions=extensions
+        )
     except UnprocessableEntity as exc:
         return None, f"blocked: {exc.message}", 0
     except httpx.HTTPError as exc:
@@ -350,16 +384,22 @@ def _attempt(
     return r.status_code, f"HTTP {r.status_code}", ms
 
 
+def _lease() -> timedelta:
+    # Well beyond one attempt, so only a crashed worker's delivery is ever retried early.
+    return timedelta(seconds=get_settings().webhook_timeout_seconds * 4 + 60)
+
+
 def send_due(
     session_factory: sessionmaker, *, limit: int = 20, now: datetime | None = None
 ) -> dict[str, int]:
-    """Send up to `limit` due deliveries. The row lock is held during the HTTP call
-    (bounded by the timeout) so that parallel workers never double-send."""
+    """Send up to `limit` due deliveries. Each is claimed by pushing its due time past
+    a lease and committing, so no lock or transaction is held during the HTTP call and
+    parallel workers do not double-send."""
     stats = {"delivered": 0, "retried": 0, "dead": 0}
     with _client() as client:
         for _ in range(limit):
+            current = now or datetime.now(UTC)
             with session_factory() as db:
-                current = now or datetime.now(UTC)
                 d = db.scalar(
                     select(WebhookDelivery)
                     .where(
@@ -379,17 +419,26 @@ def send_due(
                     stats["dead"] += 1
                     db.commit()
                     continue
-                code, error, ms = _attempt(client, sub, d, current)
-                d.last_status_code, d.last_error, d.last_duration_ms = code, error, ms
+                d.next_attempt_at = current + _lease()
+                db.flush()
+                db.expunge_all()  # keep the loaded values usable after commit
+                db.commit()
+            code, error, ms = _attempt(client, sub, d, current)
+            with session_factory() as db:
+                row = db.get(WebhookDelivery, d.id, with_for_update=True)
+                # Gone, finished, or re-claimed after our lease ran out: leave it.
+                if row is None or row.status != "PENDING" or row.attempts != d.attempts:
+                    continue
+                row.last_status_code, row.last_error, row.last_duration_ms = code, error, ms
                 if error is None:
-                    d.status, d.delivered_at = "DELIVERED", current
+                    row.status, row.delivered_at = "DELIVERED", current
                     stats["delivered"] += 1
-                elif d.attempts >= MAX_ATTEMPTS:
-                    d.status = "DEAD"
+                elif row.attempts >= MAX_ATTEMPTS:
+                    row.status = "DEAD"
                     stats["dead"] += 1
-                    log.error("webhook delivery %s dead: %s", d.id, error)
+                    log.error("webhook delivery %s dead: %s", row.id, error)
                 else:
-                    d.next_attempt_at = current + outbox.backoff(d.attempts)
+                    row.next_attempt_at = current + outbox.backoff(row.attempts)
                     stats["retried"] += 1
                 db.commit()
     return stats

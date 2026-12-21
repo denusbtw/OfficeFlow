@@ -35,6 +35,20 @@ def _locked(db: Session, ev: OutboxEvent) -> list[Message]:
     ]
 
 
+def _needs_vendor_cancellation(db: Session, ev: OutboxEvent) -> list[Message]:
+    s = db.get(FoodSession, uuid.UUID(ev.payload["session_id"]))
+    if s is None:
+        return []
+    return [
+        Message(
+            s.organizer_user_id,
+            f"Cancel the food order with the vendor: {s.title}",
+            "The event was cancelled after the order was submitted.",
+            {"session_id": str(s.id)},
+        )
+    ]
+
+
 def _dropped(db: Session, ev: OutboxEvent) -> list[Message]:
     g = db.get(FulfillmentGroup, uuid.UUID(ev.payload["group_id"]))
     if g is None:
@@ -69,6 +83,9 @@ def _dropped(db: Session, ev: OutboxEvent) -> list[Message]:
 def register() -> None:
     from app.core import outbox
     from app.core.notifications import register_builder
+    from app.modules.food.service import EV_EVENT_CANCELLED_AFTER_ORDER
+
+    register_builder(EV_EVENT_CANCELLED_AFTER_ORDER, _needs_vendor_cancellation)
     from app.modules.food import service
 
     register_builder(service.EV_LOCKED, _locked)

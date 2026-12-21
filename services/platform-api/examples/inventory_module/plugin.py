@@ -79,9 +79,9 @@ class ItemOut(Out):
     created_at: datetime
 
 
-def ensure_tables(engine) -> None:
+def ensure_tables(bind) -> None:
     """Create plugin-owned tables without touching Core migrations."""
-    InventoryItem.__table__.create(bind=engine, checkfirst=True)
+    InventoryItem.__table__.create(bind=bind, checkfirst=True)
 
 
 def on_member_deactivated(db: Session, payload: dict) -> None:
@@ -276,4 +276,5 @@ SPEC = ModuleSpec(
         },
     ),
     on_member_deactivated=on_member_deactivated,
+    migrate=ensure_tables,
 )

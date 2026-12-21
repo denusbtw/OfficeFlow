@@ -320,6 +320,13 @@ class ExpenseAdjustment(Base):
 
     __tablename__ = "expense_adjustments"
     __table_args__ = (
+        Index(
+            "uq_expense_adjustments_external_ref",
+            "organization_id",
+            "external_ref",
+            unique=True,
+            postgresql_where=text("external_ref IS NOT NULL"),
+        ),
         ForeignKeyConstraint(
             ["organization_id", "request_id"],
             ["finance.expense_requests.organization_id", "finance.expense_requests.id"],

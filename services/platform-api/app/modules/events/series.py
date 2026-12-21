@@ -122,6 +122,8 @@ class SeriesUpdate(Strict):
     duration_minutes: int | None = Field(None, ge=5, le=10080)
     count: int | None = Field(None, ge=1, le=MAX_OCCURRENCES)
     until: AwareDatetime | None = None
+    # "This and following": leave occurrences before this local date untouched.
+    from_date: date | None = None
 
 
 class OccurrenceOut(BaseModel):
@@ -532,6 +534,7 @@ def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int)
     if s.status != "ACTIVE":
         raise InvalidState("Series has ended")
     changes = body.model_dump(exclude_unset=True, mode="json")
+    from_key = body.from_date.isoformat() if body.from_date else ""
     for non_null in ("title", "description", "location_mode", "duration_minutes", "start_time"):
         if non_null in changes and changes[non_null] is None:
             raise UnprocessableEntity(f"{non_null} cannot be null")
@@ -572,6 +575,8 @@ def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int)
     for ev in _occurrences(db, s):
         if ev.starts_at <= now or S(ev.status) in (S.ACTIVE, S.COMPLETED, S.CANCELLED):
             continue  # never touch the past or running/finished occurrences
+        if ev.occurrence_key < from_key:
+            continue
         if ev.occurrence_key not in keep:
             service.transition(db, ctx, ev.id, "cancel", "removed from series")
             cancelled += 1
@@ -579,6 +584,7 @@ def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int)
         if ev.is_exception or S(ev.status) not in MUTABLE:
             continue
         before = (ev.starts_at, ev.ends_at, ev.title, ev.location_text)
+        old_starts, old_ends = ev.starts_at, ev.ends_at
         for k, v in content.items():
             setattr(ev, k, v)
         o = keep[ev.occurrence_key]
@@ -597,6 +603,7 @@ def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int)
                 code="capacity_below_accepted",
                 details={"event_id": str(ev.id)},
             )
+        service.publish_rescheduled(db, ctx, ev, old_starts, old_ends)
         if (ev.starts_at, ev.ends_at, ev.title, ev.location_text) != before:
             updated += 1
             if ev.status == S.SCHEDULED:

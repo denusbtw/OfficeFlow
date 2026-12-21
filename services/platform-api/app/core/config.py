@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     auth_rate_limit_per_minute: int = Field(default=60, ge=0)
     # Comma-separated Python module paths for dynamic plugin discovery.
     extra_modules: str = ""
+    # Reverse proxies in front of the API that append to X-Forwarded-For (the bundled
+    # nginx is one). 0 when clients connect directly.
+    trusted_proxy_hops: int = Field(default=1, ge=0, le=5)
 
     invitation_ttl_hours: int = Field(default=7 * 24, ge=1)
     max_request_body_bytes: int = Field(default=1_000_000, ge=1024)

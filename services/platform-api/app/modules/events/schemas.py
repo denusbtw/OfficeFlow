@@ -122,6 +122,12 @@ class EventUpdate(_EventFields):
     pass
 
 
+class EventReschedule(Strict):
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime
+    reason: str | None = Field(None, max_length=500)
+
+
 class TransitionIn(Strict):
     reason: str | None = Field(None, max_length=500)
 

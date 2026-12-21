@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.context import TenantContext
 from app.core.errors import UnprocessableEntity
 from app.core.models import IdempotencyRecord
+from app.core.observability import IDEMPOTENCY_HITS
 
 
 def run_idempotent(
@@ -45,6 +46,8 @@ def run_idempotent(
     db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(lock_key, 0))))
     existing = db.get(IdempotencyRecord, (ctx.org_id, ctx.user_id, scope, key))
     if existing is not None:
+        outcome = "replay" if existing.request_hash == request_hash else "conflict"
+        IDEMPOTENCY_HITS.labels(outcome=outcome).inc()
         if existing.request_hash != request_hash:
             raise UnprocessableEntity(
                 "Idempotency-Key was already used with a different payload",

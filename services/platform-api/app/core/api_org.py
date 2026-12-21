@@ -561,6 +561,67 @@ def revoke_member_sessions(membership_id: uuid.UUID, ctx: Tenant, db: DbSession)
     return {"revoked": revoked}
 
 
+def _offboard(db, ctx: TenantContext, m: Membership) -> None:
+    """Revoke a just-deactivated member's access and let modules release what they hold.
+    Runs inside the caller's transaction."""
+    from app.core import mailer, telegram
+
+    # The account is global: sessions and Telegram go only with the last membership.
+    remaining_active = db.scalar(
+        select(func.count())
+        .select_from(Membership)
+        .where(Membership.user_id == m.user_id, Membership.status == "ACTIVE")
+    )
+    sessions_revoked, telegram_unlinked = 0, False
+    emails_suppressed = mailer.suppress_pending_for_user(db, ctx.org_id, m.user_id)
+    telegram_suppressed = telegram.suppress_pending_for_user(db, ctx.org_id, m.user_id)
+    if remaining_active == 0:
+        sessions_revoked = db.execute(
+            update(UserSession)
+            .where(UserSession.user_id == m.user_id, UserSession.revoked_at.is_(None))
+            .values(revoked_at=datetime.now(UTC))
+        ).rowcount
+        telegram_unlinked = telegram.unlink(db, m.user_id, ctx.user_id, ctx.correlation_id)
+    payload = {
+        "organization_id": ctx.org_id,
+        "user_id": m.user_id,
+        "membership_id": m.id,
+        "actor_user_id": ctx.user_id,
+        "correlation_id": ctx.correlation_id,
+    }
+    domain_events.publish(db, "core.member_deactivated", payload)
+    outbox.emit(
+        db,
+        organization_id=ctx.org_id,
+        event_type="core.member_deactivated",
+        payload={"user_id": str(m.user_id), "membership_id": str(m.id)},
+        correlation_id=ctx.correlation_id,
+    )
+    # Reactivation must not silently bring back elevated roles.
+    db.execute(delete(RoleAssignment).where(RoleAssignment.membership_id == m.id))
+    db.add(RoleAssignment(organization_id=ctx.org_id, membership_id=m.id, role=Role.EMPLOYEE))
+    _audit(
+        db,
+        ctx,
+        "member.offboarded",
+        "membership",
+        m.id,
+        {
+            "user_id": str(m.user_id),
+            "sessions_revoked": sessions_revoked,
+            "telegram_unlinked": telegram_unlinked,
+            "emails_suppressed": emails_suppressed,
+            "telegram_suppressed": telegram_suppressed,
+        },
+    )
+
+
+@router.post("/organizations/current/members/{membership_id}/offboard", response_model=MemberOut)
+def offboard_member(membership_id: uuid.UUID, ctx: Tenant, db: DbSession):
+    """Deactivate and offboard. Repeating it for a deactivated member changes nothing."""
+    return update_member(membership_id, MemberUpdate(status="DEACTIVATED"), ctx, db)
+
+
 @router.patch("/organizations/current/members/{membership_id}", response_model=MemberOut)
 def update_member(membership_id: uuid.UUID, body: MemberUpdate, ctx: Tenant, db: DbSession):
     ctx.require(Perm.USERS_ASSIGN_ROLES)
@@ -580,51 +641,7 @@ def update_member(membership_id: uuid.UUID, body: MemberUpdate, ctx: Tenant, db:
     db.flush()
 
     if deactivated:
-        from app.core import mailer, telegram
-
-        # Revoke active sessions if the user has no other active memberships.
-        remaining_active = db.scalar(
-            select(func.count())
-            .select_from(Membership)
-            .where(Membership.user_id == m.user_id, Membership.status == "ACTIVE")
-        )
-        sessions_revoked = 0
-        if remaining_active == 0:
-            sessions_revoked = db.execute(
-                update(UserSession)
-                .where(UserSession.user_id == m.user_id, UserSession.revoked_at.is_(None))
-                .values(revoked_at=datetime.now(UTC))
-            ).rowcount
-        emails_suppressed = mailer.suppress_pending_for_user(db, ctx.org_id, m.user_id)
-        telegram_suppressed = telegram.suppress_pending_for_user(db, ctx.org_id, m.user_id)
-        payload = {
-            "organization_id": ctx.org_id,
-            "user_id": m.user_id,
-            "membership_id": m.id,
-            "actor_user_id": ctx.user_id,
-            "correlation_id": ctx.correlation_id,
-        }
-        domain_events.publish(db, "core.member_deactivated", payload)
-        outbox.emit(
-            db,
-            organization_id=ctx.org_id,
-            event_type="core.member_deactivated",
-            payload={"user_id": str(m.user_id), "membership_id": str(m.id)},
-            correlation_id=ctx.correlation_id,
-        )
-        _audit(
-            db,
-            ctx,
-            "member.offboarded",
-            "membership",
-            m.id,
-            {
-                "user_id": str(m.user_id),
-                "sessions_revoked": sessions_revoked,
-                "emails_suppressed": emails_suppressed,
-                "telegram_suppressed": telegram_suppressed,
-            },
-        )
+        _offboard(db, ctx, m)
 
     _audit(
         db,

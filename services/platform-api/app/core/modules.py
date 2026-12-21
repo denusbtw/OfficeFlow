@@ -17,7 +17,7 @@ from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import Connection, Engine, func, select
 from sqlalchemy.orm import Session
 
 from app.core import domain_events, observability
@@ -27,6 +27,7 @@ from app.core.models import ModuleConfiguration
 from app.core.permissions import (
     Perm,
     Role,
+    perm_name,
     register_module_permissions,
     unregister_module_permissions,
 )
@@ -46,6 +47,22 @@ class ModuleLifecycleState(StrEnum):
 
 
 LIFECYCLE_STATES = tuple(s.value for s in ModuleLifecycleState)
+
+# Allowed lifecycle moves (same-state requests are no-ops). INSTALLED is only reached
+# again by reinstalling, and an uninstalled module cannot be archived or disabled.
+_S = ModuleLifecycleState
+TRANSITIONS: dict[str, frozenset[str]] = {
+    _S.INSTALLED: frozenset({_S.ENABLED, _S.DISABLED, _S.UNINSTALLED}),
+    _S.ENABLED: frozenset({_S.DISABLED, _S.ARCHIVED, _S.UNINSTALLED}),
+    _S.DISABLED: frozenset({_S.ENABLED, _S.ARCHIVED, _S.UNINSTALLED}),
+    _S.ARCHIVED: frozenset({_S.ENABLED, _S.DISABLED, _S.UNINSTALLED}),
+    _S.UNINSTALLED: frozenset({_S.INSTALLED, _S.ENABLED}),
+}
+
+# Ids shipped with the platform. Every other module is third party and is held to the
+# namespacing rules in `_validate_external`.
+BUILTIN_MODULE_IDS = frozenset({"events", "booking", "finance", "food"})
+_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 
 
 class NoSettings(BaseModel):
@@ -108,6 +125,12 @@ class ModuleSpec:
         default=None, compare=False
     )
     on_register: Callable[[], None] | None = field(default=None, compare=False)
+    # Creates/upgrades tables the module owns (idempotent). Built-ins use Alembic.
+    migrate: Callable[[Connection], None] | None = field(default=None, compare=False)
+    # (db, organization_id, old_state, new_state), inside the configuring transaction.
+    on_state_change: Callable[[Session, uuid.UUID, str, str], None] | None = field(
+        default=None, compare=False
+    )
 
 
 _REGISTRY: dict[str, ModuleSpec] = {}
@@ -162,7 +185,24 @@ def _register_backlog(spec: ModuleSpec) -> None:
             raise ValueError(f"Invalid backlog_queries entry in module {spec.id!r}: {entry!r}")
 
 
+def _validate_external(spec: ModuleSpec) -> None:
+    """A plugin may only declare and grant permissions inside its own namespace."""
+    core = {p.value for p in Perm}
+    perms = {perm_name(p) for p in spec.permissions}
+    bad = sorted(p for p in perms if p in core or not p.startswith(f"{spec.id}."))
+    if bad:
+        raise ValueError(f"Module {spec.id!r} permissions must be '{spec.id}.*': {bad}")
+    granted = {perm_name(p) for ps in spec.default_role_grants.values() for p in ps}
+    foreign = sorted(granted - perms)
+    if foreign:
+        raise ValueError(f"Module {spec.id!r} grants permissions it does not declare: {foreign}")
+
+
 def register(spec: ModuleSpec) -> None:
+    if not _ID_RE.match(spec.id):
+        raise ValueError(f"Invalid module id {spec.id!r} (expected {_ID_RE.pattern})")
+    if spec.id not in BUILTIN_MODULE_IDS:
+        _validate_external(spec)
     if spec.id in _REGISTRY:
         raise ValueError(f"Module {spec.id!r} already registered")
     _parse_semver(spec.version)
@@ -275,6 +315,7 @@ def configure(
             settings={},
         )
         db.add(cfg)
+    old_state = cfg.lifecycle_state
 
     desired_state: str | None = target_state
     if desired_state is not None:
@@ -289,6 +330,18 @@ def configure(
     elif enabled is not None:
         desired_state = (
             ModuleLifecycleState.ENABLED.value if enabled else ModuleLifecycleState.DISABLED.value
+        )
+        # `enabled: false` on an already inactive module keeps its more specific state.
+        if not enabled and old_state in (_S.ARCHIVED, _S.UNINSTALLED):
+            desired_state = None
+
+    if desired_state == old_state:
+        desired_state = None
+    if desired_state is not None and desired_state not in TRANSITIONS[old_state]:
+        raise Conflict(
+            f"Module cannot move from {old_state} to {desired_state}",
+            code="invalid_lifecycle_transition",
+            details={"from": old_state, "to": desired_state},
         )
 
     if desired_state == ModuleLifecycleState.ENABLED.value:
@@ -325,7 +378,21 @@ def configure(
         merged = {**(cfg.settings or {}), **settings}
         cfg.settings = spec.settings_model.model_validate(merged).model_dump(mode="json")
     db.flush()
+    if desired_state is not None and spec.on_state_change is not None:
+        spec.on_state_change(db, ctx.org_id, old_state, desired_state)
     return cfg
+
+
+def migrate_modules(engine: Engine) -> None:
+    """Run module-owned schema setup. The advisory lock serialises API and worker."""
+    pending = [s for s in _REGISTRY.values() if s.migrate is not None]
+    if not pending:
+        return
+    with engine.begin() as conn:
+        conn.execute(select(func.pg_advisory_xact_lock(func.hashtext("officeflow.modules"))))
+        for spec in pending:
+            if spec.migrate:
+                spec.migrate(conn)
 
 
 def require_enabled(module_id: str):

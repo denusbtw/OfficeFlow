@@ -48,6 +48,12 @@ BUSINESS_ERRORS = Counter(
     ["code"],
     registry=REGISTRY,
 )
+IDEMPOTENCY_HITS = Counter(
+    "officeflow_idempotency_hits_total",
+    "Requests whose Idempotency-Key was seen before",
+    ["outcome"],
+    registry=REGISTRY,
+)
 LOGIN_FAILURES = Counter(
     "officeflow_login_failures_total", "Failed password sign-ins", registry=REGISTRY
 )
