@@ -9,7 +9,7 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core import audit
+from app.core import audit, modules
 from app.core.config import get_settings
 from app.core.scheduler import Job, JobContext, register_job
 from app.modules.food import service
@@ -31,8 +31,12 @@ def autoclose(db: Session, ctx: JobContext) -> dict:
     ).all()
     locked = cancelled = 0
     for s in rows:
+        if not modules.is_enabled(db, s.organization_id, "food"):
+            continue
         if not service.compute(db, s).user_items:
-            service._cancel(db, s, EMPTY_REASON)
+            service._cancel(
+                db, s, EMPTY_REASON, actor_user_id=None, correlation_id=ctx.correlation_id
+            )
             db.flush()
             audit.record(
                 db,

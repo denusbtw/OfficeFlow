@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ApiError, errorMessage, get, post } from "../api/client";
-import type { Booking, EventT, FoodSession, Page, ParticipantsPage } from "../api/types";
+import type { Booking, EventT, FoodSession, Page, ParticipantsPage, Resource } from "../api/types";
 import { SessionProvider, useAuthState, useSession } from "../app/session";
 import { useI18n } from "../i18n";
+import type { MessageKey } from "../i18n/en";
 import { Assistant } from "../pages/ai/Assistant";
 import { MyOrderEditor } from "../pages/food/Food";
 import { DateTime, TimeRange } from "../ui/format";
@@ -21,16 +22,19 @@ export function telegramWebApp(): TelegramWebApp | null {
   return tg && tg.initData ? tg : null;
 }
 
-const LINK_ERRORS: Record<string, string> = {
-  telegram_not_linked: "This Telegram account is not linked to OfficeFlow yet. Open OfficeFlow in a browser, go to Account → Telegram and link it, then reopen this app.",
-  invalid_init_data: "Telegram did not confirm who you are. Close and reopen the app from the bot.",
-  init_data_replayed: "This launch was already used. Close and reopen the app from the bot.",
+const LINK_ERROR_KEYS: Record<string, MessageKey> = {
+  telegram_not_linked: "mini.notLinked",
+  invalid_init_data: "mini.invalidInitData",
+  init_data_replayed: "mini.replayed",
 };
 
 /** Signs in with Telegram's signed initData, then shows the mini app. */
 export function MiniApp({ initData }: { initData: string | null }) {
+  const { t } = useI18n();
   const qc = useQueryClient();
-  const [state, setState] = useState<"auth" | "ready" | { error: string }>(initData ? "auth" : { error: "Open this app from the OfficeFlow bot in Telegram." });
+  const [state, setState] = useState<"auth" | "ready" | { error: string }>(
+    initData ? "auth" : { error: t("mini.openFromBot") },
+  );
   useEffect(() => {
     if (!initData) return;
     let live = true;
@@ -40,32 +44,37 @@ export function MiniApp({ initData }: { initData: string | null }) {
         if (live) setState("ready");
       })
       .catch((e) => {
-        if (live) setState({ error: e instanceof ApiError && LINK_ERRORS[e.code] ? LINK_ERRORS[e.code] : errorMessage(e) });
+        if (live) {
+          const key = e instanceof ApiError ? LINK_ERROR_KEYS[e.code] : undefined;
+          setState({ error: key ? t(key) : errorMessage(e) });
+        }
       });
     return () => { live = false; };
-  }, [initData, qc]);
+  }, [initData, qc, t]);
   if (state === "auth") return <Loading />;
   if (typeof state === "object") return <div className="mini-app"><div className="notice bad" role="alert">{state.error}</div></div>;
   return <MiniSession />;
 }
 
 function MiniSession() {
+  const { t } = useI18n();
   const auth = useAuthState();
   if (auth.status === "loading") return <Loading />;
-  if (auth.status === "anonymous") return <div className="mini-app"><div className="notice bad" role="alert">Your session ended. Close and reopen the app from the bot.</div></div>;
-  if (!auth.session.orgId) return <div className="mini-app"><div className="notice">You are not a member of any organization yet.</div></div>;
+  if (auth.status === "anonymous") return <div className="mini-app"><div className="notice bad" role="alert">{t("mini.sessionEnded")}</div></div>;
+  if (!auth.session.orgId) return <div className="mini-app"><div className="notice">{t("mini.noOrg")}</div></div>;
   return <SessionProvider session={auth.session}><MiniShell /></SessionProvider>;
 }
 
 type MiniTab = "events" | "food" | "bookings" | "ai";
 
 export function MiniShell() {
+  const { t } = useI18n();
   const s = useSession();
   const tabs = ([
-    { id: "events", label: "Events", show: s.moduleOn("events") },
-    { id: "food", label: "Food", show: s.moduleOn("food") },
-    { id: "bookings", label: "Bookings", show: s.moduleOn("booking") },
-    { id: "ai", label: "Assistant", show: true },
+    { id: "events", label: t("nav.events"), show: s.moduleOn("events") },
+    { id: "food", label: t("nav.food"), show: s.moduleOn("food") },
+    { id: "bookings", label: t("mini.myBookings"), show: s.moduleOn("booking") },
+    { id: "ai", label: t("nav.ai"), show: true },
   ] as { id: MiniTab; label: string; show: boolean }[]).filter((x) => x.show);
   const [tab, setTab] = useState<MiniTab>(tabs[0].id);
   return (
@@ -77,7 +86,7 @@ export function MiniShell() {
         {tab === "bookings" ? <MiniBookings /> : null}
         {tab === "ai" ? <Assistant /> : null}
       </main>
-      <nav className="mini-nav" aria-label="Sections" style={{ gridTemplateColumns: `repeat(${tabs.length}, 1fr)` }}>
+      <nav className="mini-nav" aria-label={t("mini.sections")} style={{ gridTemplateColumns: `repeat(${tabs.length}, 1fr)` }}>
         {tabs.map((x) => <button key={x.id} type="button" aria-current={tab === x.id ? "page" : undefined} onClick={() => setTab(x.id)}>{x.label}</button>)}
       </nav>
     </div>
@@ -85,20 +94,43 @@ export function MiniShell() {
 }
 
 function MiniEvents() {
+  const { t } = useI18n();
   const [open, setOpen] = useState<string | null>(null);
   const q = useQuery({
     queryKey: ["events", "mini"],
-    queryFn: () => get<Page<EventT>>("events", { status: "SCHEDULED", from: new Date().toISOString(), limit: 30 }),
+    queryFn: async () => {
+      const nowIso = new Date().toISOString();
+      const [scheduled, active] = await Promise.all([
+        get<Page<EventT>>("events", { status: "SCHEDULED", from: nowIso, limit: 30 }),
+        get<Page<EventT>>("events", { status: "ACTIVE", limit: 30 }),
+      ]);
+      const seen = new Set<string>();
+      const items: EventT[] = [];
+      for (const e of [...active.items, ...scheduled.items]) {
+        if (!seen.has(e.id)) {
+          seen.add(e.id);
+          items.push(e);
+        }
+      }
+      items.sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+      return { items, total: items.length, limit: 30, offset: 0 };
+    },
   });
-  if (open) return <MiniEvent id={open} onBack={() => setOpen(null)} />;
+  const onBack = useCallback(() => setOpen(null), []);
+  if (open) return <MiniEvent id={open} onBack={onBack} />;
   return (
-    <Card title="Upcoming events">
+    <Card title={t("mini.upcomingEvents")}>
       <Query q={q} empty={(d) => d.items.length === 0}>
         {(d) => (
           <ul className="list">
             {d.items.map((e) => (
-              <li key={e.id}><button type="button" className="linklike" onClick={() => setOpen(e.id)}><strong>{e.title}</strong></button><br />
-                <span className="small muted"><TimeRange start={e.starts_at} end={e.ends_at} /></span></li>
+              <li key={e.id} className="row between">
+                <span>
+                  <button type="button" className="linklike" onClick={() => setOpen(e.id)}><strong>{e.title}</strong></button><br />
+                  <span className="small muted"><TimeRange start={e.starts_at} end={e.ends_at} /></span>
+                </span>
+                <Badge value={e.status} />
+              </li>
             ))}
           </ul>
         )}
@@ -108,6 +140,7 @@ function MiniEvents() {
 }
 
 function MiniEvent({ id, onBack }: { id: string; onBack: () => void }) {
+  const { t } = useI18n();
   const s = useSession();
   const qc = useQueryClient();
   const toast = useToast();
@@ -122,7 +155,7 @@ function MiniEvent({ id, onBack }: { id: string; onBack: () => void }) {
   const me = parts.data?.items.find((p) => p.user_id === s.me.user.id);
   const rsvp = useMutation({
     mutationFn: (status: string) => post(`events/${id}/rsvp`, { status }),
-    onSuccess: () => { toast("Response saved"); void qc.invalidateQueries({ queryKey: ["event", id] }); },
+    onSuccess: () => { toast(t("mini.responseSaved")); void qc.invalidateQueries({ queryKey: ["event", id] }); },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   if (ev.isPending) return <Loading />;
@@ -130,18 +163,18 @@ function MiniEvent({ id, onBack }: { id: string; onBack: () => void }) {
   const e = ev.data!;
   return (
     <Card title={e.title}>
-      <Button variant="ghost" onClick={onBack}>← Back</Button>
+      <Button variant="ghost" onClick={onBack}>← {t("common.back")}</Button>
       <p><TimeRange start={e.starts_at} end={e.ends_at} /></p>
       <p>{e.location_text ?? e.location_mode.toLowerCase()}</p>
       {e.description ? <p className="pre small">{e.description}</p> : null}
       {e.capabilities.includes("rsvp") ? (
         <>
-          <p>Your response: {me ? <Badge value={me.rsvp_status} /> : "none yet"}</p>
+          <p>{t("mini.yourResponse")}: {me ? <Badge value={me.rsvp_status} /> : t("mini.noneYet")}</p>
           <div className="row">
             {(["ACCEPTED", "TENTATIVE", "DECLINED"] as const).map((x) => (
               <Button key={x} variant={me?.rsvp_status === x ? "primary" : "secondary"} aria-pressed={me?.rsvp_status === x}
                 busy={rsvp.isPending && rsvp.variables === x} onClick={() => rsvp.mutate(x)}>
-                {x === "ACCEPTED" ? "Going" : x === "TENTATIVE" ? "Maybe" : "Not going"}
+                {x === "ACCEPTED" ? t("mini.going") : x === "TENTATIVE" ? t("mini.maybe") : t("mini.notGoing")}
               </Button>
             ))}
           </div>
@@ -155,10 +188,18 @@ function MiniFood() {
   const { t } = useI18n();
   const [open, setOpen] = useState<FoodSession | null>(null);
   const q = useQuery({ queryKey: ["food", "sessions", "OPEN"], queryFn: () => get<FoodSession[]>("food/sessions", { status: "OPEN" }) });
+  const onBack = useCallback(() => setOpen(null), []);
+  useEffect(() => {
+    if (!open) return;
+    const bb = telegramWebApp()?.BackButton;
+    bb?.show();
+    bb?.onClick(onBack);
+    return () => { bb?.offClick(onBack); bb?.hide(); };
+  }, [open, onBack]);
   if (open) {
     return (
       <div className="stack">
-        <Button variant="ghost" onClick={() => setOpen(null)}>← Back</Button>
+        <Button variant="ghost" onClick={onBack}>← {t("common.back")}</Button>
         <h2>{open.title}</h2>
         <p className="small muted">{t("food.deadline")}: <DateTime iso={open.deadline_at} /></p>
         <MyOrderEditor fs={open} editable={new Date(open.deadline_at) > new Date()} />
@@ -166,7 +207,7 @@ function MiniFood() {
     );
   }
   return (
-    <Card title="Open food orders">
+    <Card title={t("mini.openFood")}>
       <Query q={q} empty={(d) => d.length === 0}>
         {(rows) => (
           <ul className="list">
@@ -182,18 +223,34 @@ function MiniFood() {
 }
 
 function MiniBookings() {
+  const { t } = useI18n();
+  const resources = useQuery({
+    queryKey: ["resources", "mini"],
+    queryFn: () => get<Resource[]>("resources"),
+  });
   const q = useQuery({
     queryKey: ["bookings", "mine", "mini"],
     queryFn: () => get<Page<Booking>>("bookings", { mine: true, from: new Date().toISOString(), limit: 30 }),
   });
+  const byId = new Map((resources.data ?? []).map((r) => [r.id, r]));
   return (
-    <Card title="My bookings">
+    <Card title={t("mini.myBookings")}>
       <Query q={q} empty={(d) => d.items.length === 0}>
         {(d) => (
           <ul className="list">
-            {d.items.map((b) => (
-              <li key={b.id}><TimeRange start={b.starts_at} end={b.ends_at} /> <Badge value={b.status} /><br /><span className="small muted">{b.purpose}</span></li>
-            ))}
+            {d.items.map((b) => {
+              const r = byId.get(b.resource_id);
+              return (
+                <li key={b.id}>
+                  <div className="row between">
+                    <strong>{r ? r.name : t("nav.resources")}{r?.location ? ` (${r.location})` : ""}</strong>
+                    <Badge value={b.status} />
+                  </div>
+                  <div className="small"><TimeRange start={b.starts_at} end={b.ends_at} /></div>
+                  {b.purpose ? <div className="small muted">{b.purpose}</div> : null}
+                </li>
+              );
+            })}
           </ul>
         )}
       </Query>

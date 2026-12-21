@@ -110,6 +110,44 @@ export const put = <T>(path: string, body?: unknown, opts?: RequestOptions) =>
   api<T>("PUT", path, { ...opts, body });
 export const del = <T>(path: string, opts?: RequestOptions) => api<T>("DELETE", path, opts);
 
+/** Authenticated blob download (CSV, ICS, etc.) using session cookies and X-Organization-Id. */
+export async function downloadFile(path: string, filename: string, query?: RequestOptions["query"]): Promise<void> {
+  const url = new URL(`/api/v1/${path.replace(/^\//, "")}`, window.location.origin);
+  for (const [k, v] of Object.entries(query ?? {})) {
+    if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
+  }
+  const headers: Record<string, string> = {};
+  if (currentOrg) headers["X-Organization-Id"] = currentOrg;
+  let res: Response;
+  try {
+    res = await fetch(url, { method: "GET", headers, credentials: "same-origin" });
+  } catch (e) {
+    if ((e as Error).name === "AbortError") throw e;
+    throw new ApiError(0, "network_error", "Network error: the server could not be reached.");
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    let err: { code?: string; message?: string; details?: unknown } | undefined;
+    try {
+      err = (JSON.parse(text) as { error?: { code?: string; message?: string; details?: unknown } })?.error;
+    } catch {
+      err = undefined;
+    }
+    const e = new ApiError(res.status, err?.code ?? "error", err?.message ?? res.statusText, err?.details);
+    if (res.status === 401) listeners.forEach((fn) => fn(e));
+    throw e;
+  }
+  const blob = await res.blob();
+  const objUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(objUrl);
+}
+
 export function errorMessage(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "validation_error" && Array.isArray(e.details)) {

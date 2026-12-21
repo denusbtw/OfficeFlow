@@ -159,7 +159,7 @@ class TelegramMessage(Base):
     __tablename__ = "telegram_messages"
     __table_args__ = (
         CheckConstraint("kind IN ('DIRECT','GROUP','REPLY')", name="kind"),
-        CheckConstraint("status IN ('PENDING','SENT','DEAD')", name="status"),
+        CheckConstraint("status IN ('PENDING','SENT','DEAD','SUPPRESSED')", name="status"),
         UniqueConstraint("source_delivery_id", "chat_id", name="uq_telegram_messages_source"),
         Index("ix_telegram_messages_due", "next_attempt_at", postgresql_where="status = 'PENDING'"),
         {"schema": "integration"},
@@ -409,6 +409,22 @@ def confirm_link(db: Session, user: User, correlation_id: str | None) -> Telegra
         reply_markup=mini_app_markup(),
     )
     return acc
+
+
+def suppress_pending_for_user(db: Session, organization_id: uuid.UUID, user_id: uuid.UUID) -> int:
+    """Suppress queued PENDING Telegram DMs for a deactivated member in an organization."""
+    from sqlalchemy import update as sa_update
+
+    return db.execute(
+        sa_update(TelegramMessage)
+        .where(
+            TelegramMessage.organization_id == organization_id,
+            TelegramMessage.user_id == user_id,
+            TelegramMessage.kind == "DIRECT",
+            TelegramMessage.status == "PENDING",
+        )
+        .values(status="SUPPRESSED")
+    ).rowcount
 
 
 def unlink(

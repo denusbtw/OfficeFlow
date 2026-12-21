@@ -27,6 +27,11 @@ class Settings(BaseSettings):
 
     login_max_failures: int = Field(default=5, ge=1)
     login_lockout_minutes: int = Field(default=15, ge=1)
+    # Per-IP sliding-window limit on auth endpoints (/auth/login, /auth/signup,
+    # /invitations/accept). 0 disables (useful for test suites).
+    auth_rate_limit_per_minute: int = Field(default=60, ge=0)
+    # Comma-separated Python module paths for dynamic plugin discovery.
+    extra_modules: str = ""
 
     invitation_ttl_hours: int = Field(default=7 * 24, ge=1)
     max_request_body_bytes: int = Field(default=1_000_000, ge=1024)

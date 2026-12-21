@@ -10,8 +10,10 @@ permissions, minus administrative ones). Only the SHA-256 of the token is stored
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Annotated
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Header, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB, insert
@@ -22,8 +24,9 @@ from app.core.config import get_settings
 from app.core.context import DbSession, Tenant, TenantContext
 from app.core.db import Base, created_at_col, uuid_pk
 from app.core.errors import Conflict, Forbidden, NotFound, RateLimited, UnprocessableEntity
+from app.core.idempotency import run_idempotent
 from app.core.models import Membership, User
-from app.core.permissions import Perm
+from app.core.permissions import Perm, all_permissions, extra_forbidden_token_scopes
 from app.core.schemas import Strict
 from app.core.security import token_digest
 
@@ -50,6 +53,11 @@ FORBIDDEN_SCOPES = frozenset(
     }
 )
 GRANTABLE_SCOPES = sorted(p.value for p in Perm if p not in FORBIDDEN_SCOPES)
+
+
+def grantable_scopes() -> list[str]:
+    forbidden = {p.value for p in FORBIDDEN_SCOPES} | set(extra_forbidden_token_scopes())
+    return sorted(all_permissions() - forbidden)
 
 
 class ApiToken(Base):
@@ -145,13 +153,13 @@ router = APIRouter(prefix="/api-tokens", tags=["integrations"])
 
 class TokenCreate(Strict):
     name: str = Field(min_length=1, max_length=100)
-    scopes: list[str] = Field(min_length=1, max_length=len(GRANTABLE_SCOPES))
+    scopes: list[str] = Field(min_length=1, max_length=100)
     expires_in_days: int = Field(90, ge=1, le=365)
 
     @field_validator("scopes")
     @classmethod
     def _known(cls, v: list[str]) -> list[str]:
-        bad = sorted(set(v) - set(GRANTABLE_SCOPES))
+        bad = sorted(set(v) - set(grantable_scopes()))
         if bad:
             raise ValueError(f"Scopes not grantable to tokens: {', '.join(bad)}")
         return sorted(set(v))
@@ -208,7 +216,7 @@ def _audit(db, ctx, action, t: ApiToken, data=None):
 @router.get("/scopes", response_model=list[str])
 def scopes(ctx: Tenant):
     _require_person(ctx)
-    return GRANTABLE_SCOPES
+    return grantable_scopes()
 
 
 @router.get("", response_model=list[TokenOut])
@@ -226,7 +234,7 @@ def list_tokens(ctx: Tenant, db: DbSession):
 def create_token(body: TokenCreate, ctx: Tenant, db: DbSession):
     _require_person(ctx)
     # No privilege escalation: the creator must hold every scope organization-wide.
-    missing = [s for s in body.scopes if not ctx.has_org_wide(Perm(s))]
+    missing = [s for s in body.scopes if not ctx.has_org_wide(s)]
     if missing:
         raise UnprocessableEntity(
             "You cannot grant permissions you do not hold",
@@ -288,38 +296,57 @@ def create_token(body: TokenCreate, ctx: Tenant, db: DbSession):
 
 
 @router.post("/{token_id}/rotate", response_model=TokenCreated)
-def rotate_token(token_id: uuid.UUID, ctx: Tenant, db: DbSession, body: TokenRotate | None = None):
+def rotate_token(
+    token_id: uuid.UUID,
+    ctx: Tenant,
+    db: DbSession,
+    body: TokenRotate | None = None,
+    idempotency_key: Annotated[str | None, Header()] = None,
+):
     """New secret for the same service account and scopes; the old secret stays
     valid for `grace_hours` (0 = immediately invalid)."""
     _require_person(ctx)
-    body = body or TokenRotate()
-    t = db.scalar(
-        select(ApiToken)
-        .where(ApiToken.organization_id == ctx.org_id, ApiToken.id == token_id)
-        .with_for_update()
-    )
-    if t is None:
-        raise NotFound("API token not found")
-    now = datetime.now(UTC)
-    if t.revoked_at is not None or t.expires_at <= now:
-        raise Conflict("Only an active token can be rotated", code="api_token_inactive")
-    raw = new_token()
-    if body.grace_hours:
-        t.previous_token_hash = t.token_hash
-        t.previous_expires_at = min(now + timedelta(hours=body.grace_hours), t.expires_at)
-    else:
-        t.previous_token_hash = t.previous_expires_at = None
-    t.token_hash, t.display_prefix = token_digest(raw), raw[:12]
-    t.expires_at = now + timedelta(days=body.expires_in_days)
-    _audit(
+    req_body = body or TokenRotate()
+
+    def _do():
+        t = db.scalar(
+            select(ApiToken)
+            .where(ApiToken.organization_id == ctx.org_id, ApiToken.id == token_id)
+            .with_for_update()
+        )
+        if t is None:
+            raise NotFound("API token not found")
+        now = datetime.now(UTC)
+        if t.revoked_at is not None or t.expires_at <= now:
+            raise Conflict("Only an active token can be rotated", code="api_token_inactive")
+        raw = new_token()
+        if req_body.grace_hours:
+            t.previous_token_hash = t.token_hash
+            t.previous_expires_at = min(now + timedelta(hours=req_body.grace_hours), t.expires_at)
+        else:
+            t.previous_token_hash = t.previous_expires_at = None
+        t.token_hash, t.display_prefix = token_digest(raw), raw[:12]
+        t.expires_at = now + timedelta(days=req_body.expires_in_days)
+        _audit(
+            db,
+            ctx,
+            "api_token.rotated",
+            t,
+            {"grace_hours": req_body.grace_hours, "expires_at": t.expires_at.isoformat()},
+        )
+        return _out(t, TokenCreated, token=raw)
+
+    code, payload, replayed = run_idempotent(
         db,
         ctx,
-        "api_token.rotated",
-        t,
-        {"grace_hours": body.grace_hours, "expires_at": t.expires_at.isoformat()},
+        f"api_tokens.rotate.{token_id}",
+        idempotency_key,
+        req_body.model_dump(mode="json"),
+        _do,
+        status_code=200,
     )
-    db.commit()
-    return _out(t, TokenCreated, token=raw)
+    headers = {"Idempotent-Replayed": "true"} if replayed else None
+    return JSONResponse(payload, status_code=code, headers=headers)
 
 
 @router.delete("/{token_id}", status_code=204)

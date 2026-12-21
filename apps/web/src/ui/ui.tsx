@@ -80,6 +80,9 @@ const TONES: Record<string, string> = {
   ACCEPTED: "ok", DECLINED: "bad", TENTATIVE: "warn", INVITED: "neutral", DONE: "ok",
   AWAITING_CONFIRMATION: "warn", NEEDS_INPUT: "info", EXPIRED: "muted", EXECUTED: "ok",
   INACTIVE: "muted", REVOKED: "muted", READY: "ok", PROCESSING: "info",
+  ENABLED: "ok", DISABLED: "muted", ARCHIVED: "warn", UNINSTALLED: "bad", INSTALLED: "neutral",
+  DEACTIVATED: "muted", WAITLISTED: "warn", PRESENT: "ok", ABSENT: "bad", CHECKED_IN: "ok",
+  ADJUSTMENT: "info", REFUND: "warn",
 };
 
 export function Badge({ value }: { value: string }) {
@@ -158,8 +161,9 @@ export function Pagination({ total, limit, offset, onChange }: { total: number; 
   );
 }
 
-/** Native <dialog>: focus trap, Esc to close and inert background come with it. */
+/** Native <dialog>: focus trap, Esc to close, close button, backdrop click, and inert background. */
 export function Dialog({ open, title, onClose, children, footer }: { open: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+  const { t } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -179,8 +183,12 @@ export function Dialog({ open, title, onClose, children, footer }: { open: boole
   if (!open) return null;
   return (
     <dialog ref={ref} className="dialog" aria-labelledby={titleId}
-      onCancel={(e) => { e.preventDefault(); onClose(); }}>
-      <h2 id={titleId}>{title}</h2>
+      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+      <div className="dialog-head">
+        <h2 id={titleId}>{title}</h2>
+        <button type="button" className="btn btn-ghost dialog-close" aria-label={t("common.close")} onClick={onClose}>×</button>
+      </div>
       <div className="dialog-body">{children}</div>
       {footer ? <div className="dialog-foot">{footer}</div> : null}
     </dialog>
@@ -222,8 +230,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <div className="toasts" role="status" aria-live="polite">
-        {items.map((x) => <div key={x.id} className={`toast toast-${x.tone}`}>{x.text}</div>)}
+      <div className="toasts">
+        {items.map((x) => (
+          <div key={x.id} className={`toast toast-${x.tone}`}
+            role={x.tone === "bad" ? "alert" : "status"}
+            aria-live={x.tone === "bad" ? "assertive" : "polite"}>
+            {x.text}
+          </div>
+        ))}
       </div>
     </ToastCtx.Provider>
   );
@@ -231,15 +245,55 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
 export const useToast = () => useContext(ToastCtx);
 
-export function Tabs<T extends string>({ tabs, value, onChange, label }: { tabs: { id: T; label: string }[]; value: T; onChange: (v: T) => void; label: string }) {
+export function Tabs<T extends string>({ tabs, value, onChange, label, idPrefix }: {
+  tabs: { id: T; label: string }[]; value: T; onChange: (v: T) => void; label: string; idPrefix?: string;
+}) {
+  const autoPrefix = useId();
+  const prefix = idPrefix ?? autoPrefix;
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  function onKeyDown(idx: number, key: string) {
+    if (!tabs.length) return;
+    let next: number | null = null;
+    if (key === "ArrowRight") next = (idx + 1) % tabs.length;
+    else if (key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
+    else if (key === "Home") next = 0;
+    else if (key === "End") next = tabs.length - 1;
+    if (next !== null) {
+      onChange(tabs[next].id);
+      refs.current[next]?.focus();
+    }
+  }
   return (
     <div role="tablist" aria-label={label} className="tabs">
-      {tabs.map((tab) => (
-        <button key={tab.id} type="button" role="tab" aria-selected={value === tab.id}
-          className={value === tab.id ? "tab tab-active" : "tab"} onClick={() => onChange(tab.id)}>
-          {tab.label}
-        </button>
-      ))}
+      {tabs.map((tab, i) => {
+        const active = value === tab.id;
+        return (
+          <button key={tab.id} ref={(el) => { refs.current[i] = el; }} type="button" role="tab"
+            id={`${prefix}-tab-${tab.id}`}
+            aria-selected={active}
+            aria-controls={`${prefix}-panel-${tab.id}`}
+            tabIndex={active ? 0 : -1}
+            className={active ? "tab tab-active" : "tab"}
+            onClick={() => onChange(tab.id)}
+            onKeyDown={(e) => {
+              if (["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) {
+                e.preventDefault();
+                onKeyDown(i, e.key);
+              }
+            }}>
+            {tab.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function TabPanel({ idPrefix, id, active, children }: { idPrefix: string; id: string; active: boolean; children: ReactNode }) {
+  if (!active) return null;
+  return (
+    <div role="tabpanel" id={`${idPrefix}-panel-${id}`} aria-labelledby={`${idPrefix}-tab-${id}`}>
+      {children}
     </div>
   );
 }

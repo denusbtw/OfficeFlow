@@ -30,6 +30,7 @@ KNOWN_TYPES = {
     "n8n-nodes-base.httpRequest",
     "n8n-nodes-base.respondToWebhook",
     "n8n-nodes-base.scheduleTrigger",
+    "n8n-nodes-base.errorTrigger",
     "n8n-nodes-base.emailSend",
 }
 SECRET_PATTERNS = [
@@ -68,7 +69,7 @@ def run_js(code, **spec):
 
 
 def test_there_are_workflows():
-    assert len(WORKFLOWS) == 5
+    assert len(WORKFLOWS) == 6
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.stem)
@@ -83,7 +84,9 @@ def test_structure(path):
         for branch in c["main"]:
             for target in branch:
                 assert target["node"] in names
-    triggers = [n for n in wf["nodes"] if n["type"].endswith(("webhook", "scheduleTrigger"))]
+    triggers = [
+        n for n in wf["nodes"] if n["type"].endswith(("webhook", "scheduleTrigger", "errorTrigger"))
+    ]
     assert len(triggers) == 1
     reachable, todo = set(), [triggers[0]["name"]]
     while todo:
@@ -96,6 +99,7 @@ def test_structure(path):
     assert reachable == set(names), f"unreachable nodes: {set(names) - reachable}"
     assert wf["active"] is False  # activated per environment, after credentials exist
     assert wf["settings"]["saveDataSuccessExecution"] == "none"
+    assert wf["meta"]["officeflow"]["version"] == "1.1.0"
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.stem)
@@ -121,7 +125,7 @@ def test_env_vars_are_documented():
     assert not missing, missing
 
 
-def test_webhook_workflows_use_raw_body_and_verify_first():
+def test_webhook_workflows_use_raw_body_verify_first_and_stay_within_timeout():
     for p in WORKFLOWS:
         wf = load(p)
         hooks = [n for n in wf["nodes"] if n["type"] == "n8n-nodes-base.webhook"]
@@ -131,6 +135,14 @@ def test_webhook_workflows_use_raw_body_and_verify_first():
         assert hooks[0]["parameters"]["responseMode"] == "responseNode"
         first = wf["connections"][hooks[0]["name"]]["main"][0][0]["node"]
         assert first == "Verify signature"
+        # Bad signature must route to an explicit error responder instead of returning 500.
+        assert "Signature valid?" in wf["connections"]
+        assert "Respond error" in {n["name"] for n in wf["nodes"]}
+        # Outbound sync HTTP calls inside webhook handlers must not retry past the 5s timeout.
+        for n in wf["nodes"]:
+            if n["type"] == "n8n-nodes-base.httpRequest":
+                assert n.get("retryOnFail") is False
+                assert n["parameters"]["options"]["timeout"] <= 2500
 
 
 # ------------------------------------------------------------------ Code nodes
@@ -148,53 +160,125 @@ def _signed(secret, body: bytes, ts=None, msg_id="msg_1"):
 
 
 @pytest.fixture
-def verify_code():
+def verify_events_code():
     return code_of(load(ROOT / "workflows" / "event-announcement.json"), "Verify signature")
 
 
+@pytest.fixture
+def verify_food_code():
+    return code_of(load(ROOT / "workflows" / "vendor-order-preparation.json"), "Verify signature")
+
+
 SECRET = "whsec_" + base64.b64encode(b"k" * 32).decode()
+SECRET_NEW = "whsec_" + base64.b64encode(b"n" * 32).decode()
+EVENT_ID = "11111111-1111-4111-8111-111111111111"
+GROUP_ID = "22222222-2222-4222-8222-222222222222"
 BODY = json.dumps(
-    {"data": {"event_id": "e1"}, "id": "msg_1", "type": "events.event_published"},
+    {"data": {"event_id": EVENT_ID}, "id": "msg_1", "type": "events.event_published"},
+    separators=(",", ":"),
+    sort_keys=True,
+).encode()
+FOOD_BODY = json.dumps(
+    {"data": {"group_id": GROUP_ID}, "id": "msg_2", "type": "food.group_submitted"},
     separators=(",", ":"),
     sort_keys=True,
 ).encode()
 
 
-def test_signature_verification_accepts_officeflow_signature(verify_code):
+def test_signature_verification_accepts_officeflow_signature(verify_events_code):
     r = run_js(
-        verify_code,
+        verify_events_code,
         input=[{"headers": _signed(SECRET, BODY)}],
         binary=base64.b64encode(BODY).decode(),
         env={"OFFICEFLOW_WEBHOOK_SECRET": SECRET},
     )
     assert r["ok"], r
-    assert r["out"][0]["json"]["type"] == "events.event_published"
-    assert r["out"][0]["json"]["duplicate"] is False
+    out = r["out"][0]["json"]
+    assert out["valid"] is True
+    assert out["type"] == "events.event_published"
+    assert out["duplicate"] is False
+
+
+def test_per_workflow_secret_and_dual_secret_rotation(verify_events_code, verify_food_code):
+    # Per-workflow secret takes precedence and supports comma-separated dual-secret rotation.
+    r_old = run_js(
+        verify_events_code,
+        input=[{"headers": _signed(SECRET, BODY)}],
+        binary=base64.b64encode(BODY).decode(),
+        env={"OFFICEFLOW_EVENTS_WEBHOOK_SECRET": f"{SECRET_NEW}, {SECRET}"},
+    )
+    assert r_old["ok"] and r_old["out"][0]["json"]["valid"] is True
+
+    r_new = run_js(
+        verify_food_code,
+        input=[{"headers": _signed(SECRET_NEW, FOOD_BODY, msg_id="msg_2")}],
+        binary=base64.b64encode(FOOD_BODY).decode(),
+        env={"OFFICEFLOW_FOOD_WEBHOOK_SECRET": f"{SECRET_NEW},{SECRET}"},
+    )
+    assert r_new["ok"] and r_new["out"][0]["json"]["valid"] is True
 
 
 @pytest.mark.parametrize(
-    "case", ["tampered", "wrong_secret", "stale", "no_secret_env", "missing_headers"]
+    "case",
+    ["tampered", "wrong_secret", "stale", "no_secret_env", "missing_headers", "bad_version_prefix"],
 )
-def test_signature_verification_rejects(verify_code, case):
+def test_signature_verification_rejects_with_401(verify_events_code, case):
     headers = _signed(SECRET, BODY)
     body, env = BODY, {"OFFICEFLOW_WEBHOOK_SECRET": SECRET}
     if case == "tampered":
-        body = BODY.replace(b"e1", b"e2")
+        body = BODY.replace(EVENT_ID.encode(), b"33333333-3333-4333-8333-333333333333")
     elif case == "wrong_secret":
         env = {"OFFICEFLOW_WEBHOOK_SECRET": "whsec_" + base64.b64encode(b"x" * 32).decode()}
     elif case == "stale":
         headers = _signed(SECRET, BODY, ts=int(time.time()) - 3600)
     elif case == "no_secret_env":
         env = {}
+    elif case == "bad_version_prefix":
+        headers["webhook-signature"] = headers["webhook-signature"].replace("v1,", "v2,")
     else:
         headers = {}
     r = run_js(
-        verify_code, input=[{"headers": headers}], binary=base64.b64encode(body).decode(), env=env
+        verify_events_code,
+        input=[{"headers": headers}],
+        binary=base64.b64encode(body).decode(),
+        env=env,
     )
-    assert not r["ok"]
+    assert r["ok"], r
+    out = r["out"][0]["json"]
+    assert out["valid"] is False and out["status"] == 401
 
 
-def test_duplicate_detection(verify_code):
+def test_invalid_uuid_is_rejected_before_api_interpolation(verify_events_code, verify_food_code):
+    bad_ev = json.dumps(
+        {"data": {"event_id": "../admin"}, "id": "m1", "type": "events.event_published"},
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode()
+    r1 = run_js(
+        verify_events_code,
+        input=[{"headers": _signed(SECRET, bad_ev, msg_id="m1")}],
+        binary=base64.b64encode(bad_ev).decode(),
+        env={"OFFICEFLOW_EVENTS_WEBHOOK_SECRET": SECRET},
+    )
+    assert r1["ok"] and r1["out"][0]["json"]["valid"] is False
+    assert r1["out"][0]["json"]["status"] == 400
+
+    bad_grp = json.dumps(
+        {"data": {"group_id": "not-a-uuid"}, "id": "m2", "type": "food.group_submitted"},
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode()
+    r2 = run_js(
+        verify_food_code,
+        input=[{"headers": _signed(SECRET, bad_grp, msg_id="m2")}],
+        binary=base64.b64encode(bad_grp).decode(),
+        env={"OFFICEFLOW_FOOD_WEBHOOK_SECRET": SECRET},
+    )
+    assert r2["ok"] and r2["out"][0]["json"]["valid"] is False
+    assert r2["out"][0]["json"]["status"] == 400
+
+
+def test_duplicate_detection(verify_events_code):
     wf = load(ROOT / "workflows" / "event-announcement.json")
     remember = code_of(wf, "Remember delivery")
     store = {}
@@ -202,53 +286,148 @@ def test_duplicate_detection(verify_code):
     store = r["static"]
     assert store["seenWebhookIds"] == ["msg_1"]
     r = run_js(
-        verify_code,
+        verify_events_code,
         input=[{"headers": _signed(SECRET, BODY)}],
         static=store,
         binary=base64.b64encode(BODY).decode(),
         env={"OFFICEFLOW_WEBHOOK_SECRET": SECRET},
     )
+    assert r["out"][0]["json"]["valid"] is True
     assert r["out"][0]["json"]["duplicate"] is True
 
 
-def test_food_reminder_selects_each_session_once():
-    code = code_of(load(ROOT / "workflows" / "food-deadline-reminder.json"), "Closing soon")
+def test_food_reminder_filters_org_audience_and_remembers_only_after_post():
+    wf = load(ROOT / "workflows" / "food-deadline-reminder.json")
+    closing = code_of(wf, "Closing soon")
+    remember = code_of(wf, "Remember reminded")
     now = time.time()
 
     def iso(s):
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + s))
 
     sessions = [
-        {"id": "a", "title": "Lunch", "status": "OPEN", "deadline_at": iso(1800)},
-        {"id": "b", "title": "Later", "status": "OPEN", "deadline_at": iso(7200)},
-        {"id": "c", "title": "Closed", "status": "LOCKED", "deadline_at": iso(600)},
+        {
+            "id": "a",
+            "title": "Org Lunch",
+            "status": "OPEN",
+            "audience": "ORGANIZATION",
+            "deadline_at": iso(1800),
+        },
+        {
+            "id": "dept1",
+            "title": "R&D Private Lunch",
+            "status": "OPEN",
+            "audience": "DEPARTMENT",
+            "deadline_at": iso(1200),
+        },
+        {
+            "id": "b",
+            "title": "Later",
+            "status": "OPEN",
+            "audience": "ORGANIZATION",
+            "deadline_at": iso(7200),
+        },
+        {
+            "id": "c",
+            "title": "Closed",
+            "status": "LOCKED",
+            "audience": "ORGANIZATION",
+            "deadline_at": iso(600),
+        },
     ]
-    r = run_js(code, input=sessions)
-    assert [o["json"]["id"] for o in r["out"]] == ["a"]
-    r = run_js(code, input=sessions, static=r["static"])
-    assert r["out"] == []
+    r1 = run_js(closing, input=sessions)
+    assert [o["json"]["id"] for o in r1["out"]] == ["a"], "must exclude DEPARTMENT sessions"
+    assert r1["static"].get("remindedSessions") is None, "must NOT mark reminded before Post"
+
+    # Simulate Post reminder succeeding -> Remember reminded records the session id.
+    r_rem = run_js(
+        remember,
+        nodes={"Closing soon": [o["json"] for o in r1["out"]]},
+        static=r1["static"],
+    )
+    assert r_rem["static"]["remindedSessions"] == ["a"]
+
+    # Next poll skips already-reminded session.
+    r2 = run_js(closing, input=sessions, static=r_rem["static"])
+    assert r2["out"] == []
 
 
-def test_approval_reminder_counts_without_amounts():
-    code = code_of(load(ROOT / "workflows" / "approval-reminder.json"), "Count overdue")
+def test_approval_reminder_counts_pending_and_partially_approved():
+    wf = load(ROOT / "workflows" / "approval-reminder.json")
+    code = code_of(wf, "Count overdue")
     old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 2 * 86400))
     new = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
-    page = {"items": [{"submitted_at": old, "amount_minor": 9}, {"submitted_at": new}]}
-    r = run_js(code, input=[page])
-    assert r["out"] == [{"json": {"waiting": 1}}]
-
-
-def test_failure_digest_summarizes_counts_only():
-    code = code_of(load(ROOT / "workflows" / "integration-failure-digest.json"), "Summarize")
     r = run_js(
         code,
         nodes={
-            "Dead outbox deliveries": {
-                "total": 2,
-                "items": [{"event_type": "a.b", "payload": {"secret": "x"}}, {"event_type": "a.b"}],
+            "Pending requests": {
+                "items": [
+                    {"id": "r1", "submitted_at": old, "amount_minor": 9},
+                    {"id": "r2", "submitted_at": new},
+                ]
             },
-            "Open calendar issues": {"total": 1, "items": []},
+            "Partially approved requests": {
+                "items": [
+                    {"id": "r3", "submitted_at": old, "amount_minor": 50000},
+                ]
+            },
         },
     )
-    out = r["out"][0]["json"]
-    assert out["total"] == 3 and "a.b: 2" in out["text"] and "secret" not in out["text"]
+    assert r["out"] == [{"json": {"waiting": 2}}]
+
+
+def test_failure_digest_includes_webhooks_retries_smtp_and_deduplicates():
+    wf = load(ROOT / "workflows" / "integration-failure-digest.json")
+    smtp = next(n for n in wf["nodes"] if n["name"] == "E-mail operations")
+    assert smtp.get("retryOnFail") is True
+    summarize = code_of(wf, "Summarize")
+    remember = code_of(wf, "Remember digest")
+
+    nodes = {
+        "Dead outbox deliveries": {
+            "total": 2,
+            "items": [{"event_type": "a.b", "payload": {"secret": "x"}}, {"event_type": "a.b"}],
+        },
+        "Open calendar issues": {"total": 1, "items": []},
+    }
+    wh_deliveries = [
+        {"total": 3, "items": [{"event_type": "events.event_published"}] * 3},
+    ]
+    r1 = run_js(summarize, input=wh_deliveries, nodes=nodes)
+    out1 = r1["out"][0]["json"]
+    assert out1["total"] == 6
+    assert out1["changed"] is True
+    assert "a.b: 2" in out1["text"]
+    assert "Dead webhook deliveries: 3" in out1["text"]
+    assert "secret" not in out1["text"]
+
+    # Remember digest after SMTP succeeds.
+    rem = run_js(remember, nodes={"Summarize": out1}, static=r1["static"])
+    # Same failure snapshot next hour -> deduplicated (changed == False).
+    r2 = run_js(summarize, input=wh_deliveries, nodes=nodes, static=rem["static"])
+    assert r2["out"][0]["json"]["changed"] is False
+
+
+def test_error_dlq_handler_redacts_secrets():
+    wf = load(ROOT / "workflows" / "error-dlq-handler.json")
+    code = code_of(wf, "Sanitize error")
+    r = run_js(
+        code,
+        input=[
+            {
+                "workflow": {"name": "OfficeFlow - event announcement"},
+                "execution": {
+                    "id": "exec-42",
+                    "lastNodeExecuted": "Get event",
+                    "error": {
+                        "message": "401 Unauthorized Bearer oft_secret12345 whsec_abcd1234=="
+                    },
+                },
+            }
+        ],
+    )
+    assert r["ok"], r
+    text = r["out"][0]["json"]["text"]
+    assert "oft_secret12345" not in text
+    assert "whsec_abcd1234==" not in text
+    assert "[REDACTED]" in text

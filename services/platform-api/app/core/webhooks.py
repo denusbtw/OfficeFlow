@@ -128,7 +128,9 @@ class WebhookDelivery(Base):
 def event_catalog() -> list[str]:
     from app.core import modules
 
-    types = {t for s in modules.registered() for t in s.business_events}
+    types = {"core.member_deactivated"} | {
+        t for s in modules.registered() for t in s.business_events
+    }
     return sorted(types)
 
 
@@ -207,6 +209,8 @@ def check_url(url: str) -> None:
     """
     settings = get_settings()
     parts = urlsplit(url)
+    if parts.scheme not in {"http", "https"}:
+        raise UnprocessableEntity("Webhook URL must use https", code="webhook_url_scheme")
     if (
         parts.hostname
         and parts.port

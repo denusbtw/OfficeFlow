@@ -94,7 +94,7 @@ class BacklogCollector(Collector):
     """Gauges read from the database at scrape time (cluster-wide, not per replica:
     aggregate with max() in queries). A failed read yields no samples, never an error."""
 
-    QUERIES = {
+    CORE_QUERIES: dict[str, tuple[str, str]] = {
         "officeflow_outbox_pending": (
             "Outbox deliveries waiting",
             "SELECT count(*) FROM integration.outbox_deliveries WHERE status = 'PENDING'",
@@ -106,10 +106,6 @@ class BacklogCollector(Collector):
         "officeflow_webhook_dead": (
             "Webhook deliveries given up",
             "SELECT count(*) FROM integration.webhook_deliveries WHERE status = 'DEAD'",
-        ),
-        "officeflow_calendar_sync_issues_open": (
-            "Open calendar synchronization issues",
-            "SELECT count(*) FROM booking.calendar_sync_issues WHERE status = 'OPEN'",
         ),
         "officeflow_jobs_failing": (
             "Scheduled jobs whose last run failed",
@@ -124,22 +120,34 @@ class BacklogCollector(Collector):
         return []
 
     def collect(self):
+        queries = {**self.CORE_QUERIES, **_MODULE_BACKLOG_QUERIES}
         try:
             with self._engine_factory().connect() as conn:
                 conn.execute(text("SET LOCAL statement_timeout = 2000"))
                 rows = {
-                    name: conn.execute(text(sql)).scalar_one()
-                    for name, (_, sql) in self.QUERIES.items()
+                    name: conn.execute(text(sql)).scalar_one() for name, (_, sql) in queries.items()
                 }
         except Exception:  # noqa: BLE001 - metrics must not fail the scrape
             logging.getLogger("officeflow.metrics").warning(
                 "backlog metrics unavailable", exc_info=True
             )
             return
-        for name, (doc, _) in self.QUERIES.items():
+        for name, (doc, _) in queries.items():
             g = GaugeMetricFamily(name, doc)
             g.add_metric([], float(rows[name]))
             yield g
+
+
+_MODULE_BACKLOG_QUERIES: dict[str, tuple[str, str]] = {}
+
+
+def register_backlog_query(name: str, sql: str, doc: str | None = None) -> None:
+    """Allow modules to register database backlog gauges without editing Core."""
+    _MODULE_BACKLOG_QUERIES[name] = (doc or name, sql)
+
+
+def unregister_backlog_query(name: str) -> None:
+    _MODULE_BACKLOG_QUERIES.pop(name, None)
 
 
 _backlog_installed = False

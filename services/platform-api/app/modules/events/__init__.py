@@ -18,8 +18,11 @@ def _on_register():
 
 SPEC = ModuleSpec(
     id="events",
-    version="0.1.0",
-    description="Universal HR & events: templates, lifecycle with approvals, invitations, RSVP",
+    version="1.0.0",
+    description=(
+        "Universal HR & events: templates, lifecycle with approvals, "
+        "invitations, RSVP, waitlists, guests"
+    ),
     router_factory=_router,
     permissions=frozenset(
         {
@@ -33,12 +36,42 @@ SPEC = ModuleSpec(
             Perm.EVENTS_MANAGE_TEMPLATES,
         }
     ),
+    capabilities=(
+        "rsvp",
+        "waitlist",
+        "external_guests",
+        "recurring_series",
+        "attendance",
+        "agenda",
+    ),
     settings_model=EventsSettings,
     business_events=(
         "events.event_published",
         "events.event_cancelled",
         "events.event_reminder",
         "events.event_updated",
+        "events.event_started",
+        "events.event_completed",
+        "events.waitlist_promoted",
+    ),
+    frontend_routes=(
+        {"path": "/events", "label": "Events", "icon": "calendar"},
+        {"path": "/events/templates", "label": "Event Templates", "icon": "template"},
+    ),
+    ai_tools=(
+        {
+            "name": "list_events",
+            "description": "List upcoming organization or department events",
+            "method": "GET",
+            "path": "/api/v1/events",
+        },
+        {
+            "name": "create_event",
+            "description": "Create a new event draft",
+            "method": "POST",
+            "path": "/api/v1/events",
+            "required_permission": Perm.EVENTS_CREATE.value,
+        },
     ),
     on_register=_on_register,
 )

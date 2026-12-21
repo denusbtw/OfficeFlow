@@ -3,6 +3,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Computed,
     DateTime,
@@ -14,10 +15,34 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import TSTZRANGE, ExcludeConstraint
+from sqlalchemy.dialects.postgresql import JSONB, TSTZRANGE, ExcludeConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, created_at_col, uuid_pk
+
+
+class FloorPlan(Base):
+    """Interactive office map / floor plan metadata."""
+
+    __tablename__ = "floor_plans"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "id", name="uq_floor_plans_org_id"),
+        UniqueConstraint("organization_id", "name", name="uq_floor_plans_org_name"),
+        CheckConstraint("width > 0 AND height > 0", name="dimensions"),
+        {"schema": "booking"},
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    floor: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    width: Mapped[int] = mapped_column(Integer, nullable=False, default=1000)
+    height: Mapped[int] = mapped_column(Integer, nullable=False, default=600)
+    layout: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = created_at_col()
 
 
 class Resource(Base):
@@ -25,9 +50,13 @@ class Resource(Base):
     __table_args__ = (
         UniqueConstraint("organization_id", "id", name="uq_resources_org_id"),
         UniqueConstraint("organization_id", "name", name="uq_resources_org_name"),
-        CheckConstraint("resource_type IN ('ROOM','EQUIPMENT','OTHER')", name="type"),
+        CheckConstraint(
+            "resource_type IN ('ROOM','EQUIPMENT','WORKSTATION','PARKING','CUSTOM','OTHER')",
+            name="type",
+        ),
         CheckConstraint("status IN ('ACTIVE','INACTIVE')", name="status"),
         CheckConstraint("capacity IS NULL OR capacity > 0", name="capacity"),
+        CheckConstraint("NOT is_shared_capacity OR capacity IS NOT NULL", name="shared_capacity"),
         CheckConstraint("max_booking_minutes BETWEEN 5 AND 10080", name="max_minutes"),
         CheckConstraint("calendar_mode IN ('INTERNAL','EXTERNAL')", name="calendar_mode"),
         CheckConstraint(
@@ -40,6 +69,12 @@ class Resource(Base):
             ["booking.calendar_connections.organization_id", "booking.calendar_connections.id"],
             name="fk_resources_calendar_connection",
         ),
+        ForeignKeyConstraint(
+            ["organization_id", "floor_plan_id"],
+            ["booking.floor_plans.organization_id", "booking.floor_plans.id"],
+            name="fk_resources_floor_plan",
+            ondelete="SET NULL",
+        ),
         {"schema": "booking"},
     )
 
@@ -48,10 +83,19 @@ class Resource(Base):
         ForeignKey("core.organizations.id"), nullable=False
     )
     resource_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    custom_type: Mapped[str | None] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     location: Mapped[str | None] = mapped_column(String(300))
+    floor: Mapped[str | None] = mapped_column(String(50))
+    zone: Mapped[str | None] = mapped_column(String(100))
+    floor_plan_id: Mapped[uuid.UUID | None] = mapped_column()
+    map_x: Mapped[int | None] = mapped_column(Integer)
+    map_y: Mapped[int | None] = mapped_column(Integer)
     capacity: Mapped[int | None] = mapped_column(Integer)
+    is_shared_capacity: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     max_booking_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=480)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="ACTIVE")
     # INTERNAL: OfficeFlow owns reservations. EXTERNAL: the mapped provider
@@ -72,8 +116,9 @@ ACTIVE_STATUSES = ("CONFIRMED", "PENDING_EXTERNAL", "SYNC_ERROR")
 
 
 class Booking(Base):
-    """CONFIRMED bookings of one resource can never overlap: enforced by a GiST
-    exclusion constraint, so two concurrent requests cannot both succeed.
+    """CONFIRMED bookings of an exclusive resource can never overlap: enforced by
+    a GiST exclusion constraint, so two concurrent requests cannot both succeed.
+    Shared-capacity resources enforce capacity under Resource FOR UPDATE lock.
 
     status is the reservation state; external_sync is whether the provider
     calendar matches it (NULL for internal resources). See ADR-0014."""
@@ -92,7 +137,8 @@ class Booking(Base):
         ),
         CheckConstraint("ends_at > starts_at", name="period"),
         CheckConstraint(
-            "status IN ('PENDING_EXTERNAL','CONFIRMED','REJECTED','SYNC_ERROR','CANCELLED')",
+            "status IN ('PENDING_EXTERNAL','CONFIRMED','REJECTED',"
+            "'SYNC_ERROR','CANCELLED','NO_SHOW')",
             name="status",
         ),
         CheckConstraint("kind IN ('RESERVATION','BLOCK','EXTERNAL')", name="kind"),
@@ -105,7 +151,9 @@ class Booking(Base):
             ("resource_id", "="),
             ("period", "&&"),
             using="gist",
-            where="status IN ('CONFIRMED','PENDING_EXTERNAL','SYNC_ERROR')",
+            where=(
+                "NOT is_shared_capacity AND status IN ('CONFIRMED','PENDING_EXTERNAL','SYNC_ERROR')"
+            ),
             name="ex_bookings_no_overlap",
         ),
         Index(
@@ -124,10 +172,15 @@ class Booking(Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
     resource_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"), nullable=False)
+    booked_for_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("identity.users.id"))
     event_id: Mapped[uuid.UUID | None] = mapped_column()
+    recurrence_group_id: Mapped[uuid.UUID | None] = mapped_column()
     kind: Mapped[str] = mapped_column(String(20), nullable=False, default="RESERVATION")
     purpose: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     attendee_count: Mapped[int | None] = mapped_column(Integer)
+    is_shared_capacity: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     period = mapped_column(
@@ -135,6 +188,7 @@ class Booking(Base):
     )
     timezone: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="CONFIRMED")
+    checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("identity.users.id"))
     cancel_reason: Mapped[str | None] = mapped_column(String(300))
@@ -147,6 +201,39 @@ class Booking(Base):
     created_at: Mapped[datetime] = created_at_col()
 
     __mapper_args__ = {"version_id_col": version}
+
+
+class BookingWaitlist(Base):
+    """FIFO waiting list for busy resources."""
+
+    __tablename__ = "waitlist"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "resource_id"],
+            ["booking.resources.organization_id", "booking.resources.id"],
+            ondelete="CASCADE",
+            name="fk_waitlist_resource",
+        ),
+        CheckConstraint("ends_at > starts_at", name="period"),
+        CheckConstraint("attendee_count IS NULL OR attendee_count > 0", name="attendees"),
+        CheckConstraint("status IN ('WAITING','PROMOTED','CANCELLED','EXPIRED')", name="status"),
+        Index("ix_booking_waitlist_resource_status", "resource_id", "status", "created_at"),
+        {"schema": "booking"},
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    organization_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    resource_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"), nullable=False)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    purpose: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    attendee_count: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="WAITING")
+    promoted_booking_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("booking.bookings.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = created_at_col()
 
 
 class CalendarConnection(Base):

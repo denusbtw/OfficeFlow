@@ -154,8 +154,9 @@ def main() -> int:
         if not start_and_wait():
             return 1
         time.sleep(3)
+        event_id = "11111111-1111-4111-8111-111111111111"
         body = json.dumps(
-            {"data": {"event_id": "e1"}, "id": "m1", "type": "events.event_published"},
+            {"data": {"event_id": event_id}, "id": "m1", "type": "events.event_published"},
             separators=(",", ":"),
             sort_keys=True,
         ).encode()
@@ -169,7 +170,8 @@ def main() -> int:
         time.sleep(1)
         results["duplicate"] = post(body, good)
         bad = dict(good, **{"webhook-signature": "v1," + base64.b64encode(b"x" * 32).decode()})
-        results["bad_signature"] = post(body.replace(b"e1", b"e2"), bad)
+        other_id = b"22222222-2222-4222-8222-222222222222"
+        results["bad_signature"] = post(body.replace(event_id.encode(), other_id), bad)
         time.sleep(1)
         rec = received()
         chats = [r["chat"]["text"] for r in rec if "chat" in r]
@@ -178,7 +180,7 @@ def main() -> int:
         ok = (
             results["valid"] == 204
             and results["duplicate"] == 204
-            and results["bad_signature"] >= 400
+            and results["bad_signature"] == 401
             and chats == ["New event: Summer party (2026-07-01 18:00)"]
             and not any("unauthorized" in r for r in rec)
         )

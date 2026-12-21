@@ -48,7 +48,7 @@ class EmailMessageRow(Base):
     __tablename__ = "email_messages"
     __table_args__ = (
         CheckConstraint("kind IN ('NOTIFICATION','INVITATION')", name="kind"),
-        CheckConstraint("status IN ('PENDING','SENT','DEAD')", name="status"),
+        CheckConstraint("status IN ('PENDING','SENT','DEAD','SUPPRESSED')", name="status"),
         UniqueConstraint("source_delivery_id", "to_address", name="uq_email_messages_source"),
         Index("ix_email_messages_due", "next_attempt_at", postgresql_where="status = 'PENDING'"),
         {"schema": "integration"},
@@ -190,7 +190,7 @@ def queue_invitation(
 ) -> bool:
     if not enabled():
         return False
-    link = f"{get_settings().public_web_url.rstrip('/')}/invitations/accept?token={token}"
+    link = f"{get_settings().public_web_url.rstrip('/')}/invite?token={token}"
     body = (
         f"{inviter_name} invited you to {organization_name} on OfficeFlow.\n\n"
         f"Accept the invitation: {link}\n\n"
@@ -324,6 +324,49 @@ def send_due(
             except Exception:  # noqa: BLE001, S110 - best effort
                 pass
     return stats
+
+
+def suppress_pending_for_user(db: Session, organization_id: uuid.UUID, user_id: uuid.UUID) -> int:
+    """Suppress queued PENDING emails for a deactivated member in an organization."""
+    rows = db.scalars(
+        select(EmailMessageRow)
+        .where(
+            EmailMessageRow.organization_id == organization_id,
+            EmailMessageRow.user_id == user_id,
+            EmailMessageRow.status == "PENDING",
+        )
+        .with_for_update()
+    ).all()
+    for m in rows:
+        m.status = "SUPPRESSED"
+        if m.body_encrypted:
+            m.body, m.body_encrypted = REDACTED, False
+    return len(rows)
+
+
+def reencrypt_pending(db: Session, batch_size: int) -> int:
+    """Re-encrypt PENDING sensitive emails under the active keyring kid."""
+    kid = crypto.active_kid()
+    if kid is None:
+        return 0
+    current = f"{crypto.PREFIX}{kid}:%"
+    rows = db.scalars(
+        select(EmailMessageRow)
+        .where(
+            EmailMessageRow.status == "PENDING",
+            EmailMessageRow.body_encrypted.is_(True),
+            ~EmailMessageRow.body.like(current),
+        )
+        .limit(batch_size)
+        .with_for_update(skip_locked=True)
+    ).all()
+    changed = 0
+    for m in rows:
+        aad = f"email_messages:{m.id}:body"
+        if crypto.needs_reencrypt(m.body):
+            m.body = crypto.encrypt(crypto.decrypt(m.body, aad), aad)
+            changed += 1
+    return changed
 
 
 def cleanup(db: Session, now: datetime) -> dict:

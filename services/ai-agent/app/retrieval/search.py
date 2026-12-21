@@ -10,6 +10,7 @@ PostgreSQL full-text rank. Exact scan, no ANN index: the knowledge base of one
 organization is small; ADR-0017 records the threshold for adding HNSW.
 """
 
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -21,11 +22,15 @@ from sqlalchemy.types import String, Uuid
 
 from app.config import get_settings
 from app.models import Chunk, Document, DocumentVersion
-from app.providers.embeddings import embed_query, embedding_model_id
+from app.providers.embeddings import EmbeddingError, embed_query, embedding_model_id
 from app.security.access import Access
 
+logger = logging.getLogger(__name__)
+
 RRF_K = 60
-_WORD = re.compile(r"[\wʼ']+", re.U)
+# Strictly alphanumeric Latin + Cyrillic tokens: never lets apostrophes (' or ʼ)
+# or tsquery operators (&, |, !, :, (, ), *) enter to_tsquery().
+_TOKEN = re.compile(r"[A-Za-z0-9\u0400-\u04ff]+", re.U)
 STOP = {
     "what",
     "which",
@@ -59,6 +64,12 @@ STOP = {
     "де",
     "who",
     "хто",
+    "rule",
+    "rules",
+    "policy",
+    "policies",
+    "правила",
+    "політика",
 }
 
 
@@ -81,7 +92,7 @@ class Hit:
 
 def query_stems(text: str) -> list[str]:
     seen: list[str] = []
-    for w in (t.lower() for t in _WORD.findall(text)):
+    for w in (t.lower() for t in _TOKEN.findall(text)):
         if len(w) >= 3 and w not in STOP and w[:5] not in seen:
             seen.append(w[:5])
     return seen[:20]
@@ -110,13 +121,81 @@ def visible_documents(stmt: Select, access: Access) -> Select:
     return stmt.where(cond)
 
 
-def search(db: Session, access: Access, query: str, *, top_k: int | None = None) -> list[Hit]:
+def _lexical_fallback(
+    db: Session, access: Access, stems: list[str], top_k: int, candidates: int, reason: str
+) -> tuple[list[Hit], dict]:
+    meta = {
+        "retrieval_mode": "lexical_fallback",
+        "degraded": True,
+        "degraded_reason": reason[:200],
+    }
+    if not stems:
+        return [], meta
+    base = (
+        select(Chunk, Document, DocumentVersion.version_no)
+        .join(Document, Document.id == Chunk.document_id)
+        .join(DocumentVersion, DocumentVersion.id == Chunk.version_id)
+        .where(
+            Document.status == "ACTIVE",
+            Chunk.version_id == Document.active_version_id,
+            DocumentVersion.status == "READY",
+            Chunk.organization_id == access.organization_id,
+        )
+    )
+    base = visible_documents(base, access)
+    tsq = func.to_tsquery("simple", " | ".join(f"{w}:*" for w in stems))
+    rank = func.ts_rank_cd(Chunk.tsv, tsq)
+    rows = db.execute(
+        base.add_columns(rank.label("r"))
+        .where(Chunk.tsv.op("@@")(tsq))
+        .order_by(rank.desc())
+        .limit(candidates)
+    ).all()
+    needed = 0.5 if len(stems) > 2 else 1.0
+    hits: list[Hit] = []
+    for chunk, doc, version_no, r in rows:
+        text_stems = {w.lower()[:5] for w in _TOKEN.findall(chunk.section + " " + chunk.text)}
+        coverage = sum(1 for w in stems if w in text_stems) / len(stems)
+        if coverage < needed:
+            continue
+        bonus = 0.002 if (doc.kind == "POLICY" and doc.approved) else 0.0
+        hits.append(
+            Hit(
+                chunk_id=chunk.id,
+                document_id=doc.id,
+                version_id=chunk.version_id,
+                version_no=version_no,
+                title=doc.title,
+                kind=doc.kind,
+                approved=doc.approved,
+                section=chunk.section,
+                ordinal=chunk.ordinal,
+                text=chunk.text,
+                similarity=0.0,
+                lexical_coverage=round(coverage, 3),
+                score=float(r) + bonus,
+            )
+        )
+    hits.sort(key=lambda h: h.score, reverse=True)
+    return hits[:top_k], meta
+
+
+def search_with_meta(
+    db: Session, access: Access, query: str, *, top_k: int | None = None
+) -> tuple[list[Hit], dict]:
     s = get_settings()
     top_k = top_k or s.retrieval_top_k
-    qvec = embed_query(query)
     stems = query_stems(query)
-    model, dim = embedding_model_id(), s.embedding_dimension
+    try:
+        qvec = embed_query(query)
+    except EmbeddingError as exc:
+        logger.warning(
+            "Embedding provider failed; falling back to PostgreSQL FTS",
+            extra={"degraded": True, "error": str(exc)},
+        )
+        return _lexical_fallback(db, access, stems, top_k, s.retrieval_candidates, str(exc))
 
+    model, dim = embedding_model_id(), s.embedding_dimension
     base = (
         select(Chunk, Document, DocumentVersion.version_no)
         .join(Document, Document.id == Chunk.document_id)
@@ -149,21 +228,29 @@ def search(db: Session, access: Access, query: str, *, top_k: int | None = None)
 
     fused: dict[uuid.UUID, dict] = {}
     for rank_no, row in enumerate(vec_rows):
-        e = fused.setdefault(row[0].id, {"row": row, "score": 0.0})
+        e = fused.setdefault(row[0].id, {"row": row, "score": 0.0, "fts": False})
         e["score"] += 1.0 / (RRF_K + rank_no + 1)
     for rank_no, row in enumerate(fts_rows):
-        e = fused.setdefault(row[0].id, {"row": row, "score": 0.0})
+        e = fused.setdefault(row[0].id, {"row": row, "score": 0.0, "fts": False})
         e["score"] += 1.0 / (RRF_K + rank_no + 1)
+        e["fts"] = True
 
+    # Real dense models (e.g. mxbai-embed-large) have higher baseline cosine scores than
+    # the sparse hashing test embedder, so calibrate the semantic-only threshold accordingly.
+    sim_gate = (
+        max(s.min_vector_similarity, 0.58)
+        if s.embedding_provider != "fake"
+        else s.min_vector_similarity
+    )
     hits: list[Hit] = []
     for e in fused.values():
         chunk, doc, version_no, d = e["row"][:4]
         sim = 1.0 - float(d)
-        text_stems = {w.lower()[:5] for w in _WORD.findall(chunk.section + " " + chunk.text)}
+        text_stems = {w.lower()[:5] for w in _TOKEN.findall(chunk.section + " " + chunk.text)}
         coverage = (sum(1 for w in stems if w in text_stems) / len(stems)) if stems else 0.0
         # Evidence gate: a chunk must be lexically or semantically close enough.
         needed = 0.5 if len(stems) > 2 else 1.0
-        if coverage < needed and sim < s.min_vector_similarity:
+        if coverage < needed and sim < sim_gate:
             continue
         bonus = 0.002 if (doc.kind == "POLICY" and doc.approved) else 0.0
         hits.append(
@@ -184,4 +271,9 @@ def search(db: Session, access: Access, query: str, *, top_k: int | None = None)
             )
         )
     hits.sort(key=lambda h: h.score, reverse=True)
-    return hits[:top_k]
+    return hits[:top_k], {"retrieval_mode": "hybrid", "degraded": False}
+
+
+def search(db: Session, access: Access, query: str, *, top_k: int | None = None) -> list[Hit]:
+    hits, _ = search_with_meta(db, access, query, top_k=top_k)
+    return hits

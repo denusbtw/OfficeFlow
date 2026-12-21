@@ -1,0 +1,160 @@
+{
+  "schema_version": "1.0",
+  "recorded_at_utc": "2026-12-21T18:00:00Z",
+  "branch": "reengineering/v1-production-readiness",
+  "baseline_commit": "cb59e7813165b5b5b93f422aae2f6a71c83a42c8",
+  "environment": {
+    "os": "Windows",
+    "database": {
+      "image": "pgvector/pgvector:pg16",
+      "endpoint": "postgresql://<user>:<password>@127.0.0.1:55433/postgres"
+    },
+    "ollama": {
+      "endpoint": "http://127.0.0.1:11434",
+      "installed_models": [
+        "qwen3:4b-instruct",
+        "mxbai-embed-large:latest"
+      ],
+      "used_in_baseline_tests": false
+    }
+  },
+  "summary": {
+    "all_baseline_checks_passed": true,
+    "total_automated_tests_executed": 338,
+    "total_passed": 338,
+    "total_failed": 0,
+    "total_skipped": 0,
+    "production_readiness_verdict": "NOT_PRODUCTION_READY"
+  },
+  "runs": [
+    {
+      "id": "platform-api-pytest",
+      "component": "services/platform-api",
+      "category": "unit_and_integration",
+      "command": "pytest",
+      "exit_code": 0,
+      "passed": 221,
+      "failed": 0,
+      "skipped": 0,
+      "notes": "Executed against PostgreSQL 16 + pgvector at 127.0.0.1:55433. Uses mock Google Calendar, mock Telegram, and in-memory/local SMTP."
+    },
+    {
+      "id": "platform-api-ruff",
+      "component": "services/platform-api",
+      "category": "lint",
+      "command": "ruff check .",
+      "exit_code": 0,
+      "notes": "Zero ruff lint errors."
+    },
+    {
+      "id": "platform-api-mypy",
+      "component": "services/platform-api",
+      "category": "typecheck",
+      "command": "mypy",
+      "exit_code": 0,
+      "caveat": "24 core and module files have ignore_errors = true in services/platform-api/pyproject.toml (lines 61-87)."
+    },
+    {
+      "id": "platform-api-openapi",
+      "component": "services/platform-api",
+      "category": "contract",
+      "command": "openapi contract check",
+      "exit_code": 0,
+      "notes": "Committed OpenAPI schema matches generated FastAPI schema."
+    },
+    {
+      "id": "ai-agent-pytest",
+      "component": "services/ai-agent",
+      "category": "unit_and_integration",
+      "command": "pytest",
+      "exit_code": 0,
+      "passed": 40,
+      "failed": 0,
+      "skipped": 0,
+      "caveat": "Executed with LLM_PROVIDER=fake and EMBEDDING_PROVIDER=fake (DeterministicTestChatModel + HashingTestEmbeddings), not real Ollama."
+    },
+    {
+      "id": "ai-agent-eval",
+      "component": "services/ai-agent",
+      "category": "evaluation",
+      "command": "LLM_PROVIDER=fake EMBEDDING_PROVIDER=fake python -m app.evaluations.run",
+      "exit_code": 0,
+      "passed": 19,
+      "failed": 0,
+      "total_cases": 19,
+      "pass_rate": 1.0,
+      "warnings": [
+        "psycopg_pool background thread shutdown warning on process exit because ConnectionPool in services/ai-agent/app/checkpoints/saver.py is never explicitly closed."
+      ],
+      "caveat": "Deterministic fake LLM/embeddings only; real local Ollama (qwen3:4b-instruct + mxbai-embed-large:latest) not evaluated in baseline."
+    },
+    {
+      "id": "ai-agent-ruff",
+      "component": "services/ai-agent",
+      "category": "lint",
+      "command": "ruff check .",
+      "exit_code": 0,
+      "notes": "Zero ruff lint errors."
+    },
+    {
+      "id": "ai-agent-mypy",
+      "component": "services/ai-agent",
+      "category": "typecheck",
+      "command": "mypy",
+      "exit_code": 0,
+      "caveat": "12 core AI modules have ignore_errors = true in services/ai-agent/pyproject.toml (lines 67-81)."
+    },
+    {
+      "id": "ai-agent-openapi",
+      "component": "services/ai-agent",
+      "category": "contract",
+      "command": "openapi contract check",
+      "exit_code": 0,
+      "notes": "Committed AI OpenAPI schema matches generated FastAPI schema."
+    },
+    {
+      "id": "automation-n8n-pytest",
+      "component": "automation/n8n",
+      "category": "workflow_validation",
+      "command": "pytest",
+      "exit_code": 0,
+      "passed": 23,
+      "failed": 0,
+      "skipped": 0,
+      "caveat": "Static JSON validation and JS harness tests against mock_officeflow.py; live n8n timeout contradiction (5s webhook timeout vs 68s sync retry chain) is not covered by baseline tests."
+    },
+    {
+      "id": "apps-web-vitest",
+      "component": "apps/web",
+      "category": "frontend_unit_component",
+      "command": "vitest run",
+      "exit_code": 0,
+      "passed": 35,
+      "failed": 0,
+      "test_files": 3,
+      "notes": "Covers app.test.tsx, features.test.tsx, mini.test.tsx with MSW mock server."
+    },
+    {
+      "id": "apps-web-eslint",
+      "component": "apps/web",
+      "category": "lint",
+      "command": "npm run lint",
+      "exit_code": 0
+    },
+    {
+      "id": "apps-web-typecheck",
+      "component": "apps/web",
+      "category": "typecheck",
+      "command": "tsc --noEmit",
+      "exit_code": 0
+    }
+  ],
+  "critical_caveats": [
+    "AI test suite (40 tests) and AI evaluation harness (19/19) ran exclusively with LLM_PROVIDER=fake and EMBEDDING_PROVIDER=fake; zero baseline verification against real Ollama models.",
+    "36 Python modules (24 in services/platform-api, 12 in services/ai-agent) are excluded from mypy type checking via ignore_errors = true.",
+    "Playwright E2E suite (tests/e2e, 11 scenarios A-K) is not wired into GitHub Actions CI workflows (.github/workflows/*.yml).",
+    "psycopg_pool warning observed on AI evaluation exit due to unclosed ConnectionPool in services/ai-agent/app/checkpoints/saver.py.",
+    "Helm chart validated only via helm lint/template/kubeconform; never installed on a live Kubernetes cluster.",
+    "Real external integrations (Google Calendar API, Telegram Bot API, production SMTP) were not exercised in baseline tests."
+  ]
+}

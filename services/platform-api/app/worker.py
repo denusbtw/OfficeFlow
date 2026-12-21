@@ -46,6 +46,32 @@ def record_jobs(out: dict) -> None:
         JOB_RUNS.labels(job=name, result="failed" if failed else "ok").inc()
 
 
+def run_iteration(sessions, *, scheduler_enabled: bool = True) -> bool:
+    """Execute one resilient worker pass. Returns True if any work was done."""
+    if scheduler_enabled:
+        try:
+            record_jobs(run_due(sessions))
+        except Exception:  # noqa: BLE001 - e.g. DB unavailable; retried next loop
+            log.exception("scheduler pass failed")
+
+    did_work = False
+    for name, fn, counter, labels in (
+        ("outbox.dispatch_once", dispatch_once, OUTBOX_DELIVERIES, {}),
+        ("webhooks.send_due", send_due, WEBHOOK_DELIVERIES, {}),
+        ("telegram.send_due", telegram.send_due, NOTIFICATION_SENDS, {"channel": "telegram"}),
+        ("mailer.send_due", mailer.send_due, NOTIFICATION_SENDS, {"channel": "email"}),
+    ):
+        try:
+            stats = fn(sessions)
+        except Exception:  # noqa: BLE001 - isolate transient DB/network errors per stage
+            log.exception("%s pass failed", name)
+            continue
+        record(stats, counter, **labels)
+        if any(stats.values()):
+            did_work = True
+    return did_work
+
+
 def main(poll_seconds: float = 2.0) -> None:
     create_app()  # registers modules, consumers and notification builders
     sessions = session_factory()
@@ -60,20 +86,8 @@ def main(poll_seconds: float = 2.0) -> None:
         start_http_server(settings.worker_metrics_port, registry=REGISTRY)
     log.info("worker started (scheduler %s)", "on" if scheduler_enabled else "off")
     while _running:
-        if scheduler_enabled:
-            try:
-                record_jobs(run_due(sessions))
-            except Exception:  # noqa: BLE001 - e.g. DB unavailable; retried next loop
-                log.exception("scheduler pass failed")
-        stats = dispatch_once(sessions)
-        sent = send_due(sessions)
-        tg = telegram.send_due(sessions)
-        mail = mailer.send_due(sessions)
-        record(stats, OUTBOX_DELIVERIES)
-        record(sent, WEBHOOK_DELIVERIES)
-        record(tg, NOTIFICATION_SENDS, channel="telegram")
-        record(mail, NOTIFICATION_SENDS, channel="email")
-        if not any(v for d in (stats, sent, tg, mail) for v in d.values()):
+        did_work = run_iteration(sessions, scheduler_enabled=scheduler_enabled)
+        if not did_work:
             time.sleep(poll_seconds)
     log.info("worker stopped")
 

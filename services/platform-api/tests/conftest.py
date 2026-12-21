@@ -25,6 +25,7 @@ TEST_URL = f"{_base}/{TEST_DB}".replace("postgresql://", "postgresql+psycopg://"
 
 os.environ["OFFICEFLOW_DATABASE_URL"] = TEST_URL
 os.environ["OFFICEFLOW_COOKIE_SECURE"] = "false"
+os.environ.setdefault("OFFICEFLOW_AUTH_RATE_LIMIT_PER_MINUTE", "0")
 # Stored secrets are encrypted in tests too (ADR-0012); random key per run.
 os.environ.setdefault(
     "OFFICEFLOW_SECRETS_KEYS", "t1:" + __import__("base64").b64encode(os.urandom(32)).decode()
@@ -42,6 +43,8 @@ TABLES = [
     "food.sessions",
     "food.menu_items",
     "food.vendors",
+    "finance.tax_rules",
+    "finance.expense_adjustments",
     "finance.expense_records",
     "finance.approval_steps",
     "finance.expense_requests",
@@ -57,11 +60,14 @@ TABLES = [
     "integration.outbox_events",
     "integration.scheduled_jobs",
     "events.event_reminders",
+    "events.event_guests",
+    "booking.waitlist",
     "booking.calendar_sync_issues",
     "booking.mock_calendar_events",
     "booking.mock_calendars",
     "booking.bookings",
     "booking.resources",
+    "booking.floor_plans",
     "booking.calendar_connections",
     "events.event_participants",
     "events.events",

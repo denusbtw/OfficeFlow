@@ -7,19 +7,19 @@ Request lifecycle (all transitions explicit):
   PENDING_APPROVAL | PARTIALLY_APPROVED --reject--> REJECTED --revise--> DRAFT
   APPROVED --complete (>=1 expense record)--> COMPLETED
   DRAFT | PENDING_APPROVAL | PARTIALLY_APPROVED | APPROVED(no records) --cancel--> CANCELLED
-
-The spec's SUBMITTED state is not modelled: submission selects the policy and
-creates the approval steps in the same transaction, so it would never be
-observable.
 """
 
+import csv
+import io
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import String, and_, case, cast, exists, false, func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.core import audit, domain_events, modules, outbox
 from app.core.context import TenantContext
@@ -32,7 +32,7 @@ from app.core.errors import (
     UnprocessableEntity,
 )
 from app.core.models import Department, Membership, RoleAssignment
-from app.core.permissions import ROLE_PERMISSIONS, Perm, Role
+from app.core.permissions import Perm, Role, role_permissions
 from app.modules.finance.models import (
     ApprovalPolicy,
     ApprovalPolicyStep,
@@ -40,11 +40,15 @@ from app.modules.finance.models import (
     Budget,
     Category,
     Delegation,
+    ExpenseAdjustment,
     ExpenseRecord,
     ExpenseRequest,
+    TaxRule,
 )
 from app.modules.finance.schemas import (
+    AdjustmentCreate,
     BudgetCreate,
+    BudgetUpdate,
     CategoryCreate,
     CategoryUpdate,
     DelegationCreate,
@@ -52,8 +56,11 @@ from app.modules.finance.schemas import (
     FinanceSettings,
     PolicyCreate,
     PolicyUpdate,
+    ReassignIn,
     RequestCreate,
     RequestUpdate,
+    TaxCalculateIn,
+    TaxRuleCreate,
 )
 
 MODULE_ID = "finance"
@@ -66,12 +73,15 @@ EV_SUBMITTED = "finance.request_submitted"
 EV_STEP_PENDING = "finance.approval_step_pending"
 EV_APPROVED = "finance.request_approved"
 EV_REJECTED = "finance.request_rejected"
+EV_CANCELLED = "finance.request_cancelled"
+EV_DEADLOCKED = "finance.approval_deadlocked"
 # In-process, same transaction: lets other modules react to final decisions.
 DECIDED = "finance.request_decided"
+CANCELLED_EVENT = "finance.request_cancelled"
 
 
-def _settings(db, ctx) -> FinanceSettings:
-    return modules.module_settings(db, ctx.org_id, MODULE_ID)  # type: ignore[return-value]
+def _settings(db, org_id: uuid.UUID) -> FinanceSettings:
+    return modules.module_settings(db, org_id, MODULE_ID)  # type: ignore[return-value]
 
 
 def _audit(db, ctx, action, entity_type, entity_id, data=None):
@@ -95,6 +105,176 @@ def _emit(db, ctx, event_type, payload):
         payload=payload,
         correlation_id=ctx.correlation_id,
     )
+
+
+# ------------------------------------------------------------------ public cross-module API
+
+
+def get_active_category(db: Session, org_id: uuid.UUID, category_id: uuid.UUID) -> Category:
+    """Public contract for other modules validating a finance category."""
+    c = db.scalar(
+        select(Category).where(Category.organization_id == org_id, Category.id == category_id)
+    )
+    if c is None or c.archived:
+        raise UnprocessableEntity("Unknown category", code="unknown_category")
+    return c
+
+
+def cancel_linked_request(
+    db: Session,
+    org_id: uuid.UUID,
+    request_id: uuid.UUID,
+    reason: str,
+    *,
+    actor_user_id: uuid.UUID | None = None,
+    correlation_id: str | None = None,
+) -> bool:
+    """Public contract for sibling modules (e.g. food) cancelling a linked request."""
+    r = db.scalar(
+        select(ExpenseRequest)
+        .where(ExpenseRequest.organization_id == org_id, ExpenseRequest.id == request_id)
+        .with_for_update()
+    )
+    if r is None or not _cancel(db, r, reason):
+        return False
+    db.flush()
+    audit.record(
+        db,
+        action="finance.request_cancelled",
+        entity_type="finance_request",
+        entity_id=r.id,
+        organization_id=org_id,
+        actor_user_id=actor_user_id,
+        correlation_id=correlation_id,
+        data={"reason": reason},
+    )
+    outbox.emit(
+        db,
+        organization_id=org_id,
+        event_type=EV_CANCELLED,
+        payload={"request_id": str(r.id), "reason": reason},
+        correlation_id=correlation_id,
+    )
+    domain_events.publish(
+        db,
+        CANCELLED_EVENT,
+        {"organization_id": org_id, "request_id": r.id, "reason": reason},
+    )
+    return True
+
+
+def record_linked_expense(
+    db: Session,
+    org_id: uuid.UUID,
+    request_id: uuid.UUID,
+    *,
+    amount_minor: int,
+    currency: str,
+    incurred_on: date,
+    note: str,
+    external_ref: str | None,
+    actor_user_id: uuid.UUID,
+    correlation_id: str | None = None,
+    auto_complete: bool = False,
+) -> ExpenseRecord | None:
+    """Public contract for sibling modules recording actual spend on a linked request."""
+    if amount_minor <= 0:
+        return None
+    r = db.scalar(
+        select(ExpenseRequest)
+        .where(ExpenseRequest.organization_id == org_id, ExpenseRequest.id == request_id)
+        .with_for_update()
+    )
+    if r is None or r.status != "APPROVED" or r.currency != currency:
+        return None
+    rec = ExpenseRecord(
+        organization_id=org_id,
+        request_id=r.id,
+        amount_minor=amount_minor,
+        currency=currency,
+        incurred_on=incurred_on,
+        note=note[:500],
+        external_ref=external_ref,
+        recorded_by_user_id=actor_user_id,
+    )
+    db.add(rec)
+    db.flush()
+    audit.record(
+        db,
+        action="finance.expense_recorded",
+        entity_type="finance_request",
+        entity_id=r.id,
+        organization_id=org_id,
+        actor_user_id=actor_user_id,
+        correlation_id=correlation_id,
+        data={"amount_minor": rec.amount_minor, "external_ref": rec.external_ref},
+    )
+    if auto_complete:
+        r.status = "COMPLETED"
+        db.flush()
+        audit.record(
+            db,
+            action="finance.request_completed",
+            entity_type="finance_request",
+            entity_id=r.id,
+            organization_id=org_id,
+            actor_user_id=actor_user_id,
+            correlation_id=correlation_id,
+            data={"actual_minor": actual_amount(db, r.id)},
+        )
+    return rec
+
+
+def record_linked_adjustment(
+    db: Session,
+    org_id: uuid.UUID,
+    request_id: uuid.UUID,
+    *,
+    kind: str,
+    amount_minor: int,
+    currency: str,
+    reason: str,
+    actor_user_id: uuid.UUID,
+    correlation_id: str | None = None,
+) -> ExpenseAdjustment | None:
+    """Public contract for sibling modules recording a refund/adjustment on a linked request."""
+    if amount_minor == 0:
+        return None
+    r = db.scalar(
+        select(ExpenseRequest)
+        .where(ExpenseRequest.organization_id == org_id, ExpenseRequest.id == request_id)
+        .with_for_update()
+    )
+    if r is None or r.status not in ("APPROVED", "COMPLETED") or r.currency != currency:
+        return None
+    signed = -abs(amount_minor) if kind == "REFUND" else amount_minor
+    cur = actual_amount(db, r.id)
+    if cur + signed < 0:
+        signed = -cur
+    if signed == 0:
+        return None
+    adj = ExpenseAdjustment(
+        organization_id=org_id,
+        request_id=r.id,
+        kind=kind,
+        amount_minor=signed,
+        currency=currency,
+        reason=reason[:500],
+        recorded_by_user_id=actor_user_id,
+    )
+    db.add(adj)
+    db.flush()
+    audit.record(
+        db,
+        action="finance.expense_adjusted",
+        entity_type="finance_request",
+        entity_id=r.id,
+        organization_id=org_id,
+        actor_user_id=actor_user_id,
+        correlation_id=correlation_id,
+        data={"kind": kind, "amount_minor": signed, "reason": reason},
+    )
+    return adj
 
 
 # ------------------------------------------------------------------ configuration
@@ -166,6 +346,19 @@ def policy_steps(db, policy_id) -> list[ApprovalPolicyStep]:
     ).all()
 
 
+def policy_steps_map(db, policy_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[ApprovalPolicyStep]]:
+    out: dict[uuid.UUID, list[ApprovalPolicyStep]] = {pid: [] for pid in policy_ids}
+    if not policy_ids:
+        return out
+    for s in db.scalars(
+        select(ApprovalPolicyStep)
+        .where(ApprovalPolicyStep.policy_id.in_(policy_ids))
+        .order_by(ApprovalPolicyStep.policy_id, ApprovalPolicyStep.position)
+    ):
+        out[s.policy_id].append(s)
+    return out
+
+
 def list_policies(db, ctx):
     return db.scalars(
         select(ApprovalPolicy)
@@ -180,7 +373,7 @@ def create_policy(db, ctx, body: PolicyCreate) -> ApprovalPolicy:
         _category(db, ctx, body.category_id)
     _department(db, ctx, body.department_id)
     for s in body.steps:
-        if Perm.FINANCE_APPROVE not in ROLE_PERMISSIONS[s.role]:
+        if Perm.FINANCE_APPROVE.value not in role_permissions(s.role):
             raise UnprocessableEntity(
                 f"Role {s.role} cannot approve finance requests", code="role_cannot_approve"
             )
@@ -228,6 +421,24 @@ def update_policy(db, ctx, policy_id, body: PolicyUpdate) -> ApprovalPolicy:
     return p
 
 
+# ------------------------------------------------------------------ budgets
+
+
+def list_budgets(db, ctx, on: date | None = None) -> list[Budget]:
+    if not (ctx.has_any_scope(Perm.FINANCE_VIEW_REPORTS) or ctx.has(Perm.FINANCE_MANAGE_POLICIES)):
+        raise Forbidden("Missing permission: finance.view_reports", code="permission_denied")
+    stmt = select(Budget).where(Budget.organization_id == ctx.org_id)
+    if not (
+        ctx.has_org_wide(Perm.FINANCE_VIEW_REPORTS)
+        or ctx.has_org_wide(Perm.FINANCE_MANAGE_POLICIES)
+    ):
+        scoped = ctx.scoped_departments(Perm.FINANCE_VIEW_REPORTS)
+        stmt = stmt.where(Budget.department_id.in_(scoped))
+    if on:
+        stmt = stmt.where(Budget.period_start <= on, Budget.period_end > on)
+    return list(db.scalars(stmt.order_by(Budget.period_start, Budget.name)))
+
+
 def create_budget(db, ctx, body: BudgetCreate) -> Budget:
     ctx.require(Perm.FINANCE_MANAGE_POLICIES)
     if body.category_id:
@@ -244,6 +455,49 @@ def create_budget(db, ctx, body: BudgetCreate) -> Budget:
         ) from None
     _audit(db, ctx, "finance.budget_created", "finance_budget", b.id, body.model_dump(mode="json"))
     return b
+
+
+def update_budget(db, ctx, budget_id: uuid.UUID, body: BudgetUpdate) -> Budget:
+    ctx.require(Perm.FINANCE_MANAGE_POLICIES)
+    b = db.scalar(
+        select(Budget)
+        .where(Budget.organization_id == ctx.org_id, Budget.id == budget_id)
+        .with_for_update()
+    )
+    if b is None:
+        raise NotFound("Budget not found")
+    changes = body.model_dump(exclude_unset=True)
+    for k, v in changes.items():
+        if v is None:
+            raise UnprocessableEntity(f"{k} cannot be null")
+        setattr(b, k, v)
+    if b.period_end <= b.period_start:
+        raise UnprocessableEntity("period_end must be after period_start")
+    db.flush()
+    _audit(
+        db,
+        ctx,
+        "finance.budget_updated",
+        "finance_budget",
+        b.id,
+        {k: str(v) for k, v in changes.items()},
+    )
+    return b
+
+
+def delete_budget(db, ctx, budget_id: uuid.UUID) -> None:
+    ctx.require(Perm.FINANCE_MANAGE_POLICIES)
+    b = db.scalar(
+        select(Budget)
+        .where(Budget.organization_id == ctx.org_id, Budget.id == budget_id)
+        .with_for_update()
+    )
+    if b is None:
+        raise NotFound("Budget not found")
+    name = b.name
+    db.delete(b)
+    db.flush()
+    _audit(db, ctx, "finance.budget_deleted", "finance_budget", budget_id, {"name": name})
 
 
 # ------------------------------------------------------------------ authority
@@ -331,8 +585,9 @@ def pick_authority(
 def eligible_users(
     db: Session, org_id: uuid.UUID, req: ExpenseRequest, step: ApprovalStep
 ) -> set[uuid.UUID]:
-    """Users who could act on `step` right now (holders and their active delegates),
-    excluding the requester. Used for notifications and for the submit sanity check."""
+    """Users who could act on `step` right now (holders and their active delegates).
+    FN5: respects `allow_self_approval` setting."""
+    settings = _settings(db, org_id)
     scope_ok = RoleAssignment.department_id.is_(None)
     if step.scope == "REQUEST_DEPARTMENT" and req.department_id is not None:
         scope_ok = or_(scope_ok, RoleAssignment.department_id == req.department_id)
@@ -343,14 +598,16 @@ def eligible_users(
             .where(
                 Membership.organization_id == org_id,
                 Membership.status == "ACTIVE",
+                Membership.kind == "MEMBER",
                 RoleAssignment.role == step.role,
                 scope_ok,
             )
         )
     )
     now = datetime.now(UTC)
-    delegates = set()
-    if holders:
+    delegators = holders if settings.allow_self_approval else (holders - {req.requester_user_id})
+    delegates: set[uuid.UUID] = set()
+    if delegators:
         delegates = set(
             db.scalars(
                 select(Delegation.delegate_user_id)
@@ -363,15 +620,19 @@ def eligible_users(
                 )
                 .where(
                     Delegation.organization_id == org_id,
-                    Delegation.delegator_user_id.in_(holders - {req.requester_user_id}),
+                    Delegation.delegator_user_id.in_(delegators),
                     Delegation.revoked_at.is_(None),
                     Delegation.starts_at <= now,
                     Delegation.ends_at > now,
                     Membership.status == "ACTIVE",
+                    Membership.kind == "MEMBER",
                 )
             )
         )
-    return (holders | delegates) - {req.requester_user_id}
+    users = holders | delegates
+    if not settings.allow_self_approval:
+        users -= {req.requester_user_id}
+    return users
 
 
 def create_delegation(db, ctx, body: DelegationCreate) -> Delegation:
@@ -379,12 +640,14 @@ def create_delegation(db, ctx, body: DelegationCreate) -> Delegation:
         raise Forbidden("Only approvers can delegate approval authority", code="permission_denied")
     if body.delegate_user_id == ctx.user_id:
         raise UnprocessableEntity("Cannot delegate to yourself", code="self_delegation")
+    # FN9: reject delegating to SERVICE accounts.
     if (
         db.scalar(
             select(Membership.id).where(
                 Membership.organization_id == ctx.org_id,
                 Membership.user_id == body.delegate_user_id,
                 Membership.status == "ACTIVE",
+                Membership.kind == "MEMBER",
             )
         )
         is None
@@ -499,14 +762,45 @@ def steps_of(db, req: ExpenseRequest) -> list[ApprovalStep]:
 
 
 def actual_amount(db, request_id) -> int:
-    # SUM(bigint) is NUMERIC in PostgreSQL; money stays an exact integer.
-    return int(
+    """Net actual amount = sum(expense_records) + sum(expense_adjustments)."""
+    rec_sum = int(
         db.scalar(
             select(func.coalesce(func.sum(ExpenseRecord.amount_minor), 0)).where(
                 ExpenseRecord.request_id == request_id
             )
         )
     )
+    adj_sum = int(
+        db.scalar(
+            select(func.coalesce(func.sum(ExpenseAdjustment.amount_minor), 0)).where(
+                ExpenseAdjustment.request_id == request_id
+            )
+        )
+    )
+    return rec_sum + adj_sum
+
+
+def actual_amounts_map(db, request_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """Batch-load net actual amounts to avoid N+1 queries on list endpoints."""
+    out: dict[uuid.UUID, int] = {rid: 0 for rid in request_ids}
+    if not request_ids:
+        return out
+    for rid, amt in db.execute(
+        select(ExpenseRecord.request_id, func.coalesce(func.sum(ExpenseRecord.amount_minor), 0))
+        .where(ExpenseRecord.request_id.in_(request_ids))
+        .group_by(ExpenseRecord.request_id)
+    ):
+        out[rid] += int(amt)
+    for rid, amt in db.execute(
+        select(
+            ExpenseAdjustment.request_id,
+            func.coalesce(func.sum(ExpenseAdjustment.amount_minor), 0),
+        )
+        .where(ExpenseAdjustment.request_id.in_(request_ids))
+        .group_by(ExpenseAdjustment.request_id)
+    ):
+        out[rid] += int(amt)
+    return out
 
 
 def list_requests(
@@ -529,7 +823,7 @@ def list_requests(
         stmt = stmt.where(ExpenseRequest.event_id == event_id)
     if awaiting_my_approval:
         # Exact rules (self-approval, distinct approvers) are evaluated in Python.
-        settings = _settings(db, ctx)
+        settings = _settings(db, ctx.org_id)
         rows = db.scalars(
             stmt.where(ExpenseRequest.status.in_(OPEN)).order_by(
                 ExpenseRequest.submitted_at, ExpenseRequest.id
@@ -621,12 +915,18 @@ def update_request(db, ctx, request_id, body: RequestUpdate, version: int) -> Ex
         raise InvalidState(f"Request in status {r.status} cannot be edited")
     changes = body.model_dump(exclude_unset=True)
     if "category_id" in changes:
+        if body.category_id is None:
+            raise UnprocessableEntity("category_id cannot be null")
         _category(db, ctx, body.category_id)
+    # FN4: guard all NOT NULL fields (including description) and catch StaleDataError.
     for k, v in changes.items():
-        if v is None and k != "description":
+        if v is None:
             raise UnprocessableEntity(f"{k} cannot be null")
         setattr(r, k, v)
-    db.flush()
+    try:
+        db.flush()
+    except StaleDataError:
+        raise PreconditionFailed("Request was modified by someone else") from None
     _audit(
         db,
         ctx,
@@ -703,12 +1003,14 @@ def submit(db, ctx, request_id) -> ExpenseRequest:
     ]
     db.add_all(steps)
     db.flush()
-    if not eligible_users(db, ctx.org_id, r, steps[0]):
-        raise Conflict(
-            "Nobody is able to approve this request under the current policy",
-            code="no_eligible_approver",
-            details={"role": steps[0].role},
-        )
+    # FN6: validate ALL policy steps at submit, not only step 1.
+    for st in steps:
+        if not eligible_users(db, ctx.org_id, r, st):
+            raise Conflict(
+                "Nobody is able to approve this request under the current policy",
+                code="no_eligible_approver",
+                details={"role": st.role, "position": st.position},
+            )
     r.policy_id = policy.id if policy else None
     r.status, r.status_reason = "PENDING_APPROVAL", None
     r.submitted_at, r.decided_at = datetime.now(UTC), None
@@ -736,7 +1038,7 @@ def _decide(db, ctx, request_id, comment) -> tuple[ExpenseRequest, ApprovalStep,
     step = current_step(db, r)
     if step is None:  # pragma: no cover - invariant: open requests have a pending step
         raise InvalidState("No pending approval step")
-    auth, reason = pick_authority(db, ctx, r, step, _settings(db, ctx))
+    auth, reason = pick_authority(db, ctx, r, step, _settings(db, ctx.org_id))
     if auth is None:
         raise Forbidden(
             "You cannot decide this approval step",
@@ -750,11 +1052,13 @@ def _decide(db, ctx, request_id, comment) -> tuple[ExpenseRequest, ApprovalStep,
     return r, step, auth
 
 
-def _budget_check(db, ctx, r: ExpenseRequest) -> None:
+def _budget_check(db, org_id: uuid.UUID, r: ExpenseRequest, additional_minor: int) -> None:
+    if additional_minor <= 0:
+        return
     budgets = db.scalars(
         select(Budget)
         .where(
-            Budget.organization_id == ctx.org_id,
+            Budget.organization_id == org_id,
             Budget.currency == r.currency,
             Budget.period_start <= r.expected_on,
             Budget.period_end > r.expected_on,
@@ -762,24 +1066,26 @@ def _budget_check(db, ctx, r: ExpenseRequest) -> None:
             or_(Budget.category_id.is_(None), Budget.category_id == r.category_id),
         )
         .order_by(Budget.id)
-        .with_for_update()  # serialises concurrent final approvals
+        .with_for_update()  # serialises concurrent final approvals & expense recordings
     ).all()
     for b in budgets:
         used = budget_usage(db, b)["used_minor"]
-        if used + r.estimated_amount_minor > b.limit_minor:
+        if used + additional_minor > b.limit_minor:
             raise Conflict(
-                "Approving this request would exceed a budget",
+                "This action would exceed a budget",
                 code="budget_exceeded",
                 details={
                     "budget_id": str(b.id),
                     "limit_minor": b.limit_minor,
                     "used_minor": used,
-                    "requested_minor": r.estimated_amount_minor,
+                    "requested_minor": additional_minor,
                 },
             )
 
 
-def approve(db, ctx, request_id, comment=None) -> ExpenseRequest:
+def approve(
+    db, ctx, request_id, comment=None, *, approved_amount_minor: int | None = None
+) -> ExpenseRequest:
     r, step, auth = _decide(db, ctx, request_id, comment)
     step.status = "APPROVED"
     nxt = db.scalar(
@@ -793,15 +1099,29 @@ def approve(db, ctx, request_id, comment=None) -> ExpenseRequest:
         .limit(1)
     )
     if nxt is not None:
+        if approved_amount_minor is not None:
+            raise UnprocessableEntity(
+                "approved_amount_minor can only be set on the final approval step",
+                code="not_final_step",
+            )
         nxt.status = "PENDING"
         r.status = "PARTIALLY_APPROVED"
         db.flush()
         _emit(db, ctx, EV_STEP_PENDING, {"request_id": str(r.id), "step_id": str(nxt.id)})
     else:
-        if _settings(db, ctx).enforce_budgets:
-            _budget_check(db, ctx, r)
+        # FN11: allow approving a reduced amount <= estimated_amount_minor.
+        final_amount = r.estimated_amount_minor
+        if approved_amount_minor is not None:
+            if approved_amount_minor > r.estimated_amount_minor:
+                raise UnprocessableEntity(
+                    "approved_amount_minor cannot exceed estimated_amount_minor",
+                    code="approved_exceeds_estimated",
+                )
+            final_amount = approved_amount_minor
+        if _settings(db, ctx.org_id).enforce_budgets:
+            _budget_check(db, ctx.org_id, r, final_amount)
         r.status = "APPROVED"
-        r.approved_amount_minor = r.estimated_amount_minor
+        r.approved_amount_minor = final_amount
         r.decided_at = datetime.now(UTC)
         db.flush()
         _emit(db, ctx, EV_APPROVED, {"request_id": str(r.id)})
@@ -818,10 +1138,53 @@ def approve(db, ctx, request_id, comment=None) -> ExpenseRequest:
             "step": step.position,
             "role": step.role,
             "comment": comment,
+            "approved_amount_minor": r.approved_amount_minor,
             "on_behalf_of": str(auth.on_behalf_of) if auth.on_behalf_of else None,
             "status": r.status,
         },
     )
+    return r
+
+
+def reassign_step(db, ctx, request_id, body: ReassignIn) -> ExpenseRequest:
+    """Allow ORG_ADMIN (organization.manage) to reassign a deadlocked pending step."""
+    ctx.require(Perm.ORGANIZATION_MANAGE)
+    if Perm.FINANCE_APPROVE.value not in role_permissions(body.role):
+        raise UnprocessableEntity(
+            f"Role {body.role} cannot approve finance requests", code="role_cannot_approve"
+        )
+    r = get_visible(db, ctx, request_id, lock=True)
+    if r.status not in OPEN:
+        raise InvalidState(f"Request in status {r.status} is not awaiting approval")
+    step = current_step(db, r)
+    if step is None:
+        raise InvalidState("No pending approval step")
+    old_role, old_scope = step.role, step.scope
+    step.role = body.role.value
+    step.scope = body.scope.value
+    db.flush()
+    if not eligible_users(db, ctx.org_id, r, step):
+        raise Conflict(
+            "No eligible approvers exist for the reassigned role/scope",
+            code="no_eligible_approver",
+            details={"role": step.role},
+        )
+    _audit(
+        db,
+        ctx,
+        "finance.step_reassigned",
+        "finance_request",
+        r.id,
+        {
+            "step": step.position,
+            "from_role": old_role,
+            "from_scope": old_scope,
+            "to_role": step.role,
+            "to_scope": step.scope,
+            "reason": body.reason,
+        },
+    )
+    _emit(db, ctx, EV_STEP_PENDING, {"request_id": str(r.id), "step_id": str(step.id)})
     return r
 
 
@@ -895,6 +1258,13 @@ def cancel(db, ctx, request_id, reason=None) -> ExpenseRequest:
         )
     db.flush()
     _audit(db, ctx, "finance.request_cancelled", "finance_request", r.id, {"reason": reason})
+    # FN3: emit outbox & domain event so linked modules (food) react cleanly.
+    _emit(db, ctx, EV_CANCELLED, {"request_id": str(r.id), "reason": reason})
+    domain_events.publish(
+        db,
+        CANCELLED_EVENT,
+        {"organization_id": ctx.org_id, "request_id": r.id, "reason": reason},
+    )
     return r
 
 
@@ -915,9 +1285,11 @@ def record_expense(db, ctx, request_id, body: ExpenseRecordIn) -> ExpenseRecord:
             "Expense currency must match the request currency; no conversion is performed",
             code="currency_mismatch",
         )
-    tol = _settings(db, ctx).overspend_tolerance_percent
+    settings = _settings(db, ctx.org_id)
+    tol = settings.overspend_tolerance_percent
     ceiling = r.approved_amount_minor * (100 + tol) // 100
-    total = actual_amount(db, r.id) + body.amount_minor
+    current = actual_amount(db, r.id)
+    total = current + body.amount_minor
     if total > ceiling:
         raise Conflict(
             "Recorded expenses would exceed the approved amount",
@@ -928,6 +1300,12 @@ def record_expense(db, ctx, request_id, body: ExpenseRecordIn) -> ExpenseRecord:
                 "total_minor": total,
             },
         )
+    # FN1: enforce Budget.limit_minor under row lock if actuals push past reserved commitment.
+    if settings.enforce_budgets:
+        already_counted = max(r.approved_amount_minor, current)
+        delta = max(0, total - already_counted)
+        if delta > 0:
+            _budget_check(db, ctx.org_id, r, delta)
     rec = ExpenseRecord(
         organization_id=ctx.org_id,
         request_id=r.id,
@@ -948,9 +1326,92 @@ def record_expense(db, ctx, request_id, body: ExpenseRecordIn) -> ExpenseRecord:
         "finance.expense_recorded",
         "finance_request",
         r.id,
-        {"amount_minor": rec.amount_minor, "external_ref": rec.external_ref},
+        {
+            "amount_minor": rec.amount_minor,
+            "external_ref": rec.external_ref,
+            "receipt_ref": rec.receipt_ref,
+        },
     )
     return rec
+
+
+def list_adjustments(db, ctx, request_id) -> list[ExpenseAdjustment]:
+    r = get_visible(db, ctx, request_id)
+    return list(
+        db.scalars(
+            select(ExpenseAdjustment)
+            .where(ExpenseAdjustment.request_id == r.id)
+            .order_by(ExpenseAdjustment.created_at)
+        )
+    )
+
+
+def record_adjustment(db, ctx, request_id, body: AdjustmentCreate) -> ExpenseAdjustment:
+    """Record a corrective ADJUSTMENT or REFUND while leaving original ExpenseRecord immutable."""
+    r = get_visible(db, ctx, request_id, lock=True)
+    if not _can_record(ctx, r):
+        raise Forbidden(
+            "Only the requester or finance can record adjustments", code="permission_denied"
+        )
+    if r.status not in ("APPROVED", "COMPLETED"):
+        raise InvalidState(f"Cannot record adjustments for a request in status {r.status}")
+    if body.currency != r.currency:
+        raise UnprocessableEntity(
+            "Adjustment currency must match the request currency", code="currency_mismatch"
+        )
+    if body.expense_record_id is not None:
+        rec = db.scalar(
+            select(ExpenseRecord.id).where(
+                ExpenseRecord.id == body.expense_record_id, ExpenseRecord.request_id == r.id
+            )
+        )
+        if rec is None:
+            raise UnprocessableEntity("Unknown expense_record_id for this request")
+    signed = -abs(body.amount_minor) if body.kind == "REFUND" else body.amount_minor
+    current = actual_amount(db, r.id)
+    new_total = current + signed
+    if new_total < 0:
+        raise UnprocessableEntity(
+            "Adjustment/refund cannot reduce net actual spending below zero",
+            code="negative_actual_amount",
+            details={"current_minor": current, "adjustment_minor": signed},
+        )
+    settings = _settings(db, ctx.org_id)
+    if signed > 0:
+        ceiling = r.approved_amount_minor * (100 + settings.overspend_tolerance_percent) // 100
+        if new_total > ceiling:
+            raise Conflict(
+                "Adjustment would exceed approved amount tolerance",
+                code="overspend",
+                details={"ceiling_minor": ceiling, "total_minor": new_total},
+            )
+        if settings.enforce_budgets:
+            already = max(r.approved_amount_minor, current) if r.status == "APPROVED" else current
+            delta = max(0, new_total - already)
+            if delta > 0:
+                _budget_check(db, ctx.org_id, r, delta)
+    adj = ExpenseAdjustment(
+        organization_id=ctx.org_id,
+        request_id=r.id,
+        expense_record_id=body.expense_record_id,
+        kind=body.kind,
+        amount_minor=signed,
+        currency=body.currency,
+        reason=body.reason,
+        external_ref=body.external_ref,
+        recorded_by_user_id=ctx.user_id,
+    )
+    db.add(adj)
+    db.flush()
+    _audit(
+        db,
+        ctx,
+        "finance.expense_adjusted",
+        "finance_request",
+        r.id,
+        {"kind": adj.kind, "amount_minor": adj.amount_minor, "reason": adj.reason},
+    )
+    return adj
 
 
 def complete(db, ctx, request_id) -> ExpenseRequest:
@@ -988,21 +1449,33 @@ def expense_records(db, r) -> list[ExpenseRecord]:
 
 # ------------------------------------------------------------------ reports
 
-_ACTUAL = (
+_REC_SUM = (
     select(ExpenseRecord.request_id, func.sum(ExpenseRecord.amount_minor).label("amt"))
     .group_by(ExpenseRecord.request_id)
     .subquery()
 )
+_ADJ_SUM = (
+    select(ExpenseAdjustment.request_id, func.sum(ExpenseAdjustment.amount_minor).label("amt"))
+    .group_by(ExpenseAdjustment.request_id)
+    .subquery()
+)
+
+
+def _net_actual_expr():
+    return func.coalesce(_REC_SUM.c.amt, 0) + func.coalesce(_ADJ_SUM.c.amt, 0)
 
 
 def budget_usage(db, b: Budget) -> dict[str, int]:
-    actual = func.coalesce(_ACTUAL.c.amt, 0)
+    actual = _net_actual_expr()
     row = db.execute(
         select(
             func.coalesce(
                 func.sum(
                     case(
-                        (ExpenseRequest.status == "APPROVED", ExpenseRequest.approved_amount_minor),
+                        (
+                            ExpenseRequest.status == "APPROVED",
+                            func.greatest(ExpenseRequest.approved_amount_minor, actual),
+                        ),
                         else_=0,
                     )
                 ),
@@ -1014,7 +1487,8 @@ def budget_usage(db, b: Budget) -> dict[str, int]:
             func.coalesce(func.sum(actual), 0),
         )
         .select_from(ExpenseRequest)
-        .outerjoin(_ACTUAL, _ACTUAL.c.request_id == ExpenseRequest.id)
+        .outerjoin(_REC_SUM, _REC_SUM.c.request_id == ExpenseRequest.id)
+        .outerjoin(_ADJ_SUM, _ADJ_SUM.c.request_id == ExpenseRequest.id)
         .where(
             ExpenseRequest.organization_id == b.organization_id,
             ExpenseRequest.currency == b.currency,
@@ -1026,7 +1500,6 @@ def budget_usage(db, b: Budget) -> dict[str, int]:
         )
     ).one()
     committed, completed_actual, actual_all = (int(x) for x in row)
-    # An approved request with partial actuals still reserves its whole approved amount.
     return {
         "committed_minor": committed,
         "actual_minor": actual_all,
@@ -1043,20 +1516,27 @@ def summary(db, ctx, *, group_by: str, starts: date | None, ends: date | None):
         "status": ExpenseRequest.status,
         "event": cast(ExpenseRequest.event_id, String),
     }[group_by]
-    actual = func.coalesce(_ACTUAL.c.amt, 0)
+    actual = _net_actual_expr()
+    active_req = ExpenseRequest.status.not_in(("CANCELLED", "REJECTED"))
+    # FN2: exclude CANCELLED and REJECTED from estimated_minor and approved_minor.
     stmt = (
         select(
             key.label("key"),
             ExpenseRequest.currency,
             func.count(),
-            func.sum(ExpenseRequest.estimated_amount_minor),
-            func.coalesce(func.sum(ExpenseRequest.approved_amount_minor), 0),
+            func.coalesce(
+                func.sum(case((active_req, ExpenseRequest.estimated_amount_minor), else_=0)), 0
+            ),
+            func.coalesce(
+                func.sum(case((active_req, ExpenseRequest.approved_amount_minor), else_=0)), 0
+            ),
             func.sum(actual),
         )
         .select_from(ExpenseRequest)
         .join(Category, Category.id == ExpenseRequest.category_id)
         .outerjoin(Department, Department.id == ExpenseRequest.department_id)
-        .outerjoin(_ACTUAL, _ACTUAL.c.request_id == ExpenseRequest.id)
+        .outerjoin(_REC_SUM, _REC_SUM.c.request_id == ExpenseRequest.id)
+        .outerjoin(_ADJ_SUM, _ADJ_SUM.c.request_id == ExpenseRequest.id)
         .where(ExpenseRequest.organization_id == ctx.org_id, ExpenseRequest.status != "DRAFT")
     )
     if not ctx.has_org_wide(Perm.FINANCE_VIEW_REPORTS):
@@ -1082,12 +1562,18 @@ def summary(db, ctx, *, group_by: str, starts: date | None, ends: date | None):
 
 
 def approval_stats(db, ctx, starts: date | None, ends: date | None) -> dict:
-    ctx.require(Perm.FINANCE_VIEW_REPORTS)
+    # FN10: allow department-scoped FINANCE_VIEW_REPORTS.
+    if not ctx.has_any_scope(Perm.FINANCE_VIEW_REPORTS):
+        raise Forbidden("Missing permission: finance.view_reports", code="permission_denied")
     stmt = select(
         ExpenseRequest.status,
         func.count(),
         func.avg(func.extract("epoch", ExpenseRequest.decided_at - ExpenseRequest.submitted_at)),
     ).where(ExpenseRequest.organization_id == ctx.org_id, ExpenseRequest.submitted_at.isnot(None))
+    if not ctx.has_org_wide(Perm.FINANCE_VIEW_REPORTS):
+        stmt = stmt.where(
+            ExpenseRequest.department_id.in_(ctx.scoped_departments(Perm.FINANCE_VIEW_REPORTS))
+        )
     if starts:
         stmt = stmt.where(ExpenseRequest.submitted_at >= starts)
     if ends:
@@ -1106,6 +1592,259 @@ def approval_stats(db, ctx, starts: date | None, ends: date | None) -> dict:
         "rejected": rows.get("REJECTED", (0, None))[0],
         "cancelled": rows.get("CANCELLED", (0, None))[0],
         "avg_hours_to_decision": round(avg_h, 2) if avg_h is not None else None,
+    }
+
+
+def variance_report(db, ctx, starts: date | None = None, ends: date | None = None) -> list[dict]:
+    if not ctx.has_any_scope(Perm.FINANCE_VIEW_REPORTS):
+        raise Forbidden("Missing permission: finance.view_reports", code="permission_denied")
+    actual = _net_actual_expr()
+    stmt = (
+        select(
+            ExpenseRequest.id,
+            ExpenseRequest.title,
+            ExpenseRequest.currency,
+            ExpenseRequest.status,
+            ExpenseRequest.estimated_amount_minor,
+            func.coalesce(ExpenseRequest.approved_amount_minor, 0),
+            actual,
+        )
+        .select_from(ExpenseRequest)
+        .outerjoin(_REC_SUM, _REC_SUM.c.request_id == ExpenseRequest.id)
+        .outerjoin(_ADJ_SUM, _ADJ_SUM.c.request_id == ExpenseRequest.id)
+        .where(
+            ExpenseRequest.organization_id == ctx.org_id,
+            ExpenseRequest.status.in_(("APPROVED", "COMPLETED")),
+        )
+    )
+    if not ctx.has_org_wide(Perm.FINANCE_VIEW_REPORTS):
+        stmt = stmt.where(
+            ExpenseRequest.department_id.in_(ctx.scoped_departments(Perm.FINANCE_VIEW_REPORTS))
+        )
+    if starts:
+        stmt = stmt.where(ExpenseRequest.expected_on >= starts)
+    if ends:
+        stmt = stmt.where(ExpenseRequest.expected_on < ends)
+    out = []
+    for rid, title, cur, status, est, app_amt, act in db.execute(
+        stmt.order_by(ExpenseRequest.expected_on, ExpenseRequest.id)
+    ):
+        app_i, act_i = int(app_amt), int(act)
+        var = act_i - app_i
+        pct = round(100.0 * var / app_i, 2) if app_i else 0.0
+        out.append(
+            {
+                "request_id": rid,
+                "title": title,
+                "currency": cur,
+                "status": status,
+                "estimated_minor": int(est),
+                "approved_minor": app_i,
+                "actual_minor": act_i,
+                "variance_minor": var,
+                "variance_percent": pct,
+            }
+        )
+    return out
+
+
+def _csv_safe(val: str | None) -> str:
+    s = "" if val is None else str(val)
+    if s[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
+def export_accounting_csv(db, ctx, starts: date | None = None, ends: date | None = None) -> str:
+    if not ctx.has_any_scope(Perm.FINANCE_VIEW_REPORTS):
+        raise Forbidden("Missing permission: finance.view_reports", code="permission_denied")
+    stmt = (
+        select(ExpenseRecord, ExpenseRequest, Category.name, Department.name)
+        .join(ExpenseRequest, ExpenseRequest.id == ExpenseRecord.request_id)
+        .join(Category, Category.id == ExpenseRequest.category_id)
+        .outerjoin(Department, Department.id == ExpenseRequest.department_id)
+        .where(ExpenseRecord.organization_id == ctx.org_id)
+    )
+    adj_stmt = (
+        select(ExpenseAdjustment, ExpenseRequest, Category.name, Department.name)
+        .join(ExpenseRequest, ExpenseRequest.id == ExpenseAdjustment.request_id)
+        .join(Category, Category.id == ExpenseRequest.category_id)
+        .outerjoin(Department, Department.id == ExpenseRequest.department_id)
+        .where(ExpenseAdjustment.organization_id == ctx.org_id)
+    )
+    if not ctx.has_org_wide(Perm.FINANCE_VIEW_REPORTS):
+        scoped = ctx.scoped_departments(Perm.FINANCE_VIEW_REPORTS)
+        stmt = stmt.where(ExpenseRequest.department_id.in_(scoped))
+        adj_stmt = adj_stmt.where(ExpenseRequest.department_id.in_(scoped))
+    if starts:
+        stmt = stmt.where(ExpenseRecord.incurred_on >= starts)
+        adj_stmt = adj_stmt.where(ExpenseRequest.expected_on >= starts)
+    if ends:
+        stmt = stmt.where(ExpenseRecord.incurred_on < ends)
+        adj_stmt = adj_stmt.where(ExpenseRequest.expected_on < ends)
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(
+        [
+            "entry_type",
+            "entry_id",
+            "request_id",
+            "request_title",
+            "category",
+            "department",
+            "date",
+            "currency",
+            "amount_minor",
+            "external_ref",
+            "receipt_ref",
+            "note",
+        ]
+    )
+    for rec, req, cat_name, dept_name in db.execute(
+        stmt.order_by(ExpenseRecord.incurred_on, ExpenseRecord.created_at)
+    ):
+        w.writerow(
+            [
+                "EXPENSE",
+                str(rec.id),
+                str(req.id),
+                _csv_safe(req.title),
+                _csv_safe(cat_name),
+                _csv_safe(dept_name or ""),
+                rec.incurred_on.isoformat(),
+                rec.currency,
+                rec.amount_minor,
+                _csv_safe(rec.external_ref or ""),
+                _csv_safe(rec.receipt_ref or ""),
+                _csv_safe(rec.note),
+            ]
+        )
+    for adj, req, cat_name, dept_name in db.execute(
+        adj_stmt.order_by(ExpenseAdjustment.created_at)
+    ):
+        w.writerow(
+            [
+                adj.kind,
+                str(adj.id),
+                str(req.id),
+                _csv_safe(req.title),
+                _csv_safe(cat_name),
+                _csv_safe(dept_name or ""),
+                adj.created_at.date().isoformat(),
+                adj.currency,
+                adj.amount_minor,
+                _csv_safe(adj.external_ref or ""),
+                "",
+                _csv_safe(adj.reason),
+            ]
+        )
+    return buf.getvalue()
+
+
+# ------------------------------------------------------------------ tax adapters
+
+
+def list_tax_rules(db, ctx, country_code: str | None = None, regime: str | None = None):
+    stmt = select(TaxRule).where(TaxRule.organization_id == ctx.org_id)
+    if country_code:
+        stmt = stmt.where(TaxRule.country_code == country_code.upper())
+    if regime:
+        stmt = stmt.where(TaxRule.regime == regime)
+    return list(
+        db.scalars(
+            stmt.order_by(
+                TaxRule.country_code,
+                TaxRule.regime,
+                TaxRule.effective_from.desc(),
+                TaxRule.version.desc(),
+            )
+        )
+    )
+
+
+def create_tax_rule(db, ctx, body: TaxRuleCreate) -> TaxRule:
+    ctx.require(Perm.FINANCE_MANAGE_POLICIES)
+    max_ver = db.scalar(
+        select(func.coalesce(func.max(TaxRule.version), 0)).where(
+            TaxRule.organization_id == ctx.org_id,
+            TaxRule.country_code == body.country_code,
+            TaxRule.regime == body.regime,
+        )
+    )
+    rule = TaxRule(
+        organization_id=ctx.org_id,
+        version=int(max_ver) + 1,
+        created_by_user_id=ctx.user_id,
+        **body.model_dump(),
+    )
+    db.add(rule)
+    db.flush()
+    _audit(
+        db,
+        ctx,
+        "finance.tax_rule_created",
+        "finance_tax_rule",
+        rule.id,
+        {
+            "country_code": rule.country_code,
+            "regime": rule.regime,
+            "version": rule.version,
+            "rate_percent": str(rule.rate_percent),
+            "is_verified_legal": rule.is_verified_legal,
+        },
+    )
+    return rule
+
+
+def calculate_tax(db, ctx, body: TaxCalculateIn) -> dict:
+    rule = db.scalar(
+        select(TaxRule)
+        .where(
+            TaxRule.organization_id == ctx.org_id,
+            TaxRule.country_code == body.country_code,
+            TaxRule.regime == body.regime,
+            TaxRule.currency == body.currency,
+            TaxRule.active.is_(True),
+            TaxRule.effective_from <= body.on_date,
+            or_(TaxRule.effective_to.is_(None), TaxRule.effective_to > body.on_date),
+        )
+        .order_by(TaxRule.effective_from.desc(), TaxRule.version.desc())
+        .limit(1)
+    )
+    if rule is None:
+        raise NotFound("No active tax rule matches the given country, regime, currency, and date")
+    if body.official_filing and not rule.is_verified_legal:
+        raise Forbidden(
+            "Unverified tax rule cannot be used for official filing",
+            code="unverified_tax_rule",
+            details={"rule_id": str(rule.id), "version": rule.version},
+        )
+    # Exact Decimal arithmetic with ROUND_HALF_UP (never binary float!).
+    pct_tax = (
+        Decimal(body.amount_minor) * Decimal(str(rule.rate_percent)) / Decimal("100")
+    ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    tax_minor = int(pct_tax) + rule.fixed_fee_minor
+    warning = (
+        None
+        if rule.is_verified_legal
+        else "WARNING: This tax rule is NOT legally verified; for internal estimation only."
+    )
+    return {
+        "rule_id": rule.id,
+        "version": rule.version,
+        "country_code": rule.country_code,
+        "regime": rule.regime,
+        "effective_from": rule.effective_from,
+        "effective_to": rule.effective_to,
+        "rate_percent": str(rule.rate_percent),
+        "fixed_fee_minor": rule.fixed_fee_minor,
+        "taxable_minor": body.amount_minor,
+        "tax_minor": tax_minor,
+        "total_minor": body.amount_minor + tax_minor,
+        "currency": rule.currency,
+        "is_verified_legal": rule.is_verified_legal,
+        "unverified_warning": warning,
     }
 
 
@@ -1133,5 +1872,49 @@ def on_event_cancelled(db: Session, payload: dict) -> None:
                 actor_user_id=payload["actor_user_id"],
                 correlation_id=payload.get("correlation_id"),
                 data={"reason": "event cancelled"},
+            )
+    db.flush()
+
+
+def on_member_deactivated(db: Session, payload: dict) -> None:
+    """Offboarding: revoke active delegations and alert ORG_ADMINs on deadlocked approvals."""
+    now = datetime.now(UTC)
+    org_id = payload["organization_id"]
+    uid = payload["user_id"]
+    revoked = db.execute(
+        update(Delegation)
+        .where(
+            Delegation.organization_id == org_id,
+            Delegation.revoked_at.is_(None),
+            or_(Delegation.delegator_user_id == uid, Delegation.delegate_user_id == uid),
+        )
+        .values(revoked_at=now)
+    ).rowcount
+    if revoked:
+        audit.record(
+            db,
+            action="finance.delegations_revoked_offboarding",
+            entity_type="finance_delegation",
+            entity_id=None,
+            organization_id=org_id,
+            actor_user_id=payload.get("actor_user_id"),
+            correlation_id=payload.get("correlation_id"),
+            data={"user_id": str(uid), "revoked": revoked},
+        )
+    # Check if any open request now has a deadlocked pending step.
+    open_reqs = db.scalars(
+        select(ExpenseRequest).where(
+            ExpenseRequest.organization_id == org_id, ExpenseRequest.status.in_(OPEN)
+        )
+    ).all()
+    for req in open_reqs:
+        step = current_step(db, req)
+        if step is not None and not eligible_users(db, org_id, req, step):
+            outbox.emit(
+                db,
+                organization_id=org_id,
+                event_type=EV_DEADLOCKED,
+                payload={"request_id": str(req.id), "step_id": str(step.id)},
+                correlation_id=payload.get("correlation_id"),
             )
     db.flush()

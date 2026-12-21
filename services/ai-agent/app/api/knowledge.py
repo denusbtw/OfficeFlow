@@ -6,12 +6,14 @@ from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.config import get_settings
 from app.db import get_db
 from app.errors import ApiError, Forbidden, NotFound, Unprocessable
 from app.ingestion import pipeline
 from app.ingestion.extract import RejectedFile
+from app.ingestion.storage import STORE
 from app.models import Document, DocumentVersion
 from app.providers.embeddings import embedding_model_id
 from app.retrieval.search import visible_documents
@@ -118,7 +120,7 @@ def _can_edit(caller: Caller, doc: Document) -> None:
     a = caller.access
     if a.has_org_wide("knowledge.manage_acl"):
         return
-    if a.has("knowledge.upload") and doc.created_by == a.user_id:
+    if a.has("knowledge.upload", a.department_id) and doc.created_by == a.user_id:
         return
     raise Forbidden("Only the uploader or a knowledge administrator can change this document")
 
@@ -147,7 +149,7 @@ async def upload(
     department_ids: Annotated[str, Form(max_length=2000)] = "",
     approved: Annotated[bool, Form()] = False,
 ):
-    require(caller, "knowledge.upload")
+    require(caller, "knowledge.upload", caller.access.department_id)
     a = caller.access
     if approved and not a.has_org_wide("knowledge.manage_acl"):
         raise Forbidden("Only a knowledge administrator can mark a document approved")
@@ -157,6 +159,12 @@ async def upload(
     except ValueError:
         raise Unprocessable("department_ids must be UUIDs") from None
     _acl(visibility, roles, depts)
+    if visibility == "ORGANIZATION":
+        roles, depts = [], []
+    elif visibility == "ROLES":
+        depts = []
+    elif visibility == "DEPARTMENTS":
+        roles = []
     data = await _read(file)
     doc = Document(
         organization_id=a.organization_id,
@@ -171,7 +179,9 @@ async def upload(
     db.add(doc)
     db.flush()
     try:
-        version = pipeline.add_version(db, doc, file.filename or "", data, a.user_id)
+        version = await run_in_threadpool(
+            pipeline.add_version, db, doc, file.filename or "", data, a.user_id
+        )
     except RejectedFile as exc:
         db.rollback()
         raise _rejected(exc) from None
@@ -203,7 +213,9 @@ async def new_version(
     _can_edit(caller, doc)
     data = await _read(file)
     try:
-        version = pipeline.add_version(db, doc, file.filename or "", data, caller.access.user_id)
+        version = await run_in_threadpool(
+            pipeline.add_version, db, doc, file.filename or "", data, caller.access.user_id
+        )
     except RejectedFile as exc:
         db.rollback()
         raise _rejected(exc) from None
@@ -234,6 +246,14 @@ def update_document(document_id: uuid.UUID, body: DocumentUpdate, caller: Who, d
         if v is None:
             raise Unprocessable(f"{k} cannot be null")
         setattr(doc, k, v)
+    # Clear stale ACL arrays when visibility broadens or switches scope.
+    if doc.visibility == "ORGANIZATION":
+        doc.allowed_roles = []
+        doc.department_ids = []
+    elif doc.visibility == "ROLES":
+        doc.department_ids = []
+    elif doc.visibility == "DEPARTMENTS":
+        doc.allowed_roles = []
     _acl(doc.visibility, doc.allowed_roles, doc.department_ids)
     doc.updated_at = datetime.now(UTC)
     db.commit()
@@ -245,6 +265,10 @@ def delete_document(document_id: uuid.UUID, caller: Who, db: Db):
     if not caller.access.has_org_wide("knowledge.manage_acl"):
         raise Forbidden("Missing permission knowledge.manage_acl")
     doc = _visible(db, caller, document_id)
+    for ver in db.scalars(
+        select(DocumentVersion).where(DocumentVersion.document_id == doc.id)
+    ).all():
+        STORE.delete(ver)
     db.execute(delete(Document).where(Document.id == doc.id))  # versions, chunks cascade
     db.commit()
     return Response(status_code=204)
@@ -256,7 +280,7 @@ def reindex_document(document_id: uuid.UUID, caller: Who, db: Db):
     _can_edit(caller, doc)
     version, ok = pipeline.reindex(db, doc)
     if version is None:
-        raise Unprocessable("The document has no indexed version", code="nothing_to_index")
+        raise Unprocessable("The document has no active indexed version", code="nothing_to_index")
     db.commit()
     if not ok:
         raise Unprocessable(version.error or "Re-indexing failed", code="reindex_failed")
@@ -266,7 +290,7 @@ def reindex_document(document_id: uuid.UUID, caller: Who, db: Db):
 @router.post("/reindex")
 def reindex_stale(caller: Who, db: Db):
     """Controlled re-indexing after an embedding-model or chunking change: only
-    documents whose active version was indexed differently are processed."""
+    active documents whose active version was indexed differently are processed."""
     if not caller.access.has_org_wide("knowledge.manage_acl"):
         raise Forbidden("Missing permission knowledge.manage_acl")
     s = get_settings()
@@ -276,6 +300,7 @@ def reindex_stale(caller: Who, db: Db):
         .join(DocumentVersion, DocumentVersion.id == Document.active_version_id)
         .where(
             Document.organization_id == caller.access.organization_id,
+            Document.status == "ACTIVE",
             (DocumentVersion.embedding_model != model)
             | (DocumentVersion.embedding_dimension != s.embedding_dimension)
             | (DocumentVersion.chunking_version != s.chunking_version),

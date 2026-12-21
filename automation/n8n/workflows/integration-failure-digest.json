@@ -103,14 +103,115 @@
     },
     {
       "parameters": {
-        "jsCode": "// Counts only: the digest goes to an ops mailbox, payloads stay in OfficeFlow.\nconst dead = $('Dead outbox deliveries').first().json;\nconst issues = $('Open calendar issues').first().json;\nconst byType = {};\nfor (const d of dead.items || []) byType[d.event_type] = (byType[d.event_type] || 0) + 1;\nconst total = (dead.total || 0) + (issues.total || 0);\nconst lines = Object.entries(byType).map(([t, n]) => `  ${t}: ${n}`);\nreturn [{ json: { total, text: `Dead outbox deliveries: ${dead.total || 0}\\n${lines.join('\\n')}\\nOpen calendar sync issues: ${issues.total || 0}\\n\\nReview and replay them in OfficeFlow (Integrations).` } }];\n"
+        "url": "={{ $env.OFFICEFLOW_API_URL }}/webhooks",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "7f63a210-1b2b-41a8-8b2a-22a0cc4d2101",
+      "name": "Webhook subscriptions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "officeflow-api",
+          "name": "OfficeFlow API token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "6f294d51-e1f4-4d04-9532-279b9fb00001",
+              "leftValue": "={{ Boolean($json.id) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8e106a14-b1c1-443a-9222-3e1a9d8d2102",
+      "name": "Has subscriptions?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.OFFICEFLOW_API_URL }}/webhooks/{{ $json.id }}/deliveries",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "status",
+              "value": "DEAD"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "4b88d820-9a14-4d5e-b5ef-52a0331e2103",
+      "name": "Dead webhook deliveries",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        220
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "officeflow-api",
+          "name": "OfficeFlow API token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Counts only: payloads stay in OfficeFlow. Summarizes dead outbox deliveries,\n// dead webhook deliveries across subscriptions, and open calendar sync issues,\n// and deduplicates identical consecutive digests via staticData hash.\nconst crypto = require('crypto');\nconst dead = $('Dead outbox deliveries').first().json || {};\nconst issues = $('Open calendar issues').first().json || {};\nconst byType = {};\nconst deadItems = dead.items || [];\nfor (const d of deadItems) byType[d.event_type] = (byType[d.event_type] || 0) + 1;\nconst deadOutboxTotal = dead.total || 0;\nconst outboxCapped = deadOutboxTotal > deadItems.length;\n\nlet deadWebhooksTotal = 0;\nconst whByType = {};\nlet whCapped = false;\nfor (const item of $input.all()) {\n  const j = item.json || {};\n  if (typeof j.total === 'number' || Array.isArray(j.items)) {\n    const items = j.items || [];\n    const t = typeof j.total === 'number' ? j.total : items.length;\n    deadWebhooksTotal += t;\n    if (t > items.length) whCapped = true;\n    for (const d of items) whByType[d.event_type] = (whByType[d.event_type] || 0) + 1;\n  }\n}\n\nconst calTotal = issues.total || 0;\nconst total = deadOutboxTotal + deadWebhooksTotal + calTotal;\nconst outboxLines = Object.entries(byType).sort().map(([t, n]) => `  ${t}: ${n}`);\nconst whLines = Object.entries(whByType).sort().map(([t, n]) => `  ${t}: ${n}`);\nconst parts = [\n  `Dead outbox deliveries: ${deadOutboxTotal}${outboxCapped ? ` (showing first ${deadItems.length})` : ''}`,\n  ...outboxLines,\n  `Dead webhook deliveries: ${deadWebhooksTotal}${whCapped ? ' (truncated to 100/subscription)' : ''}`,\n  ...whLines,\n  `Open calendar sync issues: ${calTotal}`,\n  '',\n  'Review and replay them in OfficeFlow (Integrations).',\n];\nconst text = parts.join('\\n');\nconst store = $getWorkflowStaticData('global');\nconst digestHash = crypto.createHash('sha256').update(text).digest('hex');\nif (total === 0) {\n  store.lastDigestHash = null;\n}\nconst changed = total > 0 && store.lastDigestHash !== digestHash;\nreturn [{ json: { total, changed, digest_hash: digestHash, text } }];\n"
       },
       "id": "3df28dfc-16c9-525c-92c1-d9ac64253f20",
       "name": "Summarize",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        660,
+        1320,
         300
       ]
     },
@@ -125,11 +226,12 @@
           "conditions": [
             {
               "id": "b89df4ff-1149-52a7-8a31-20cc2a83e089",
-              "leftValue": "={{ $json.total }}",
-              "rightValue": 0,
+              "leftValue": "={{ $json.total > 0 && $json.changed === true }}",
+              "rightValue": "",
               "operator": {
-                "type": "number",
-                "operation": "gt"
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
               }
             }
           ],
@@ -142,7 +244,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [
-        880,
+        1540,
         300
       ]
     },
@@ -160,7 +262,7 @@
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,
       "position": [
-        1100,
+        1760,
         300
       ],
       "credentials": {
@@ -168,7 +270,23 @@
           "id": "officeflow-smtp",
           "name": "OfficeFlow SMTP"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Persist digest hash ONLY after the operations email succeeded.\nconst store = $getWorkflowStaticData('global');\nconst hash = $('Summarize').first().json.digest_hash;\nif (hash) store.lastDigestHash = hash;\nreturn [{ json: { remembered_hash: hash } }];\n"
+      },
+      "id": "e6c32211-8b9a-4f13-8e4c-00c11b7e2104",
+      "name": "Remember digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        300
+      ]
     }
   ],
   "connections": {
@@ -195,6 +313,46 @@
       ]
     },
     "Open calendar issues": {
+      "main": [
+        [
+          {
+            "node": "Webhook subscriptions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook subscriptions": {
+      "main": [
+        [
+          {
+            "node": "Has subscriptions?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has subscriptions?": {
+      "main": [
+        [
+          {
+            "node": "Dead webhook deliveries",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Summarize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dead webhook deliveries": {
       "main": [
         [
           {
@@ -227,6 +385,17 @@
         ],
         []
       ]
+    },
+    "E-mail operations": {
+      "main": [
+        [
+          {
+            "node": "Remember digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
@@ -239,8 +408,9 @@
   "pinData": {},
   "meta": {
     "officeflow": {
-      "description": "Hourly: dead outbox deliveries and open calendar sync issues -> ops e-mail (counts only).",
-      "contract": "ADR-0016"
+      "description": "Hourly: dead outbox deliveries, dead webhook deliveries, and open calendar sync issues -> deduplicated ops e-mail (counts only).",
+      "contract": "ADR-0016",
+      "version": "1.1.0"
     }
   },
   "tags": [],

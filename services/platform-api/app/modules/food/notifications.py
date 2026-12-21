@@ -19,6 +19,7 @@ def _locked(db: Session, ev: OutboxEvent) -> list[Message]:
     s = db.get(FoodSession, uuid.UUID(ev.payload["session_id"]))
     if s is None:
         return []
+    from app.modules.finance.notifications import format_minor
     from app.modules.food.service import _fees, compute, participant_costs
 
     costs = participant_costs(s, compute(db, s, fees=_fees(db, s)))
@@ -26,8 +27,8 @@ def _locked(db: Session, ev: OutboxEvent) -> list[Message]:
         Message(
             c["user_id"],
             f"Food order locked: {s.title}",
-            f"Your share: {c['employee_pays_minor'] / 100:.2f} {s.currency} "
-            f"(company pays {c['company_pays_minor'] / 100:.2f})",
+            f"Your share: {format_minor(c['employee_pays_minor'], s.currency)} "
+            f"(company pays {format_minor(c['company_pays_minor'], s.currency)})",
             {"session_id": str(s.id)},
         )
         for c in costs

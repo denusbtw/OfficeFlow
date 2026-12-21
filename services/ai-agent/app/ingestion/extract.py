@@ -48,7 +48,7 @@ def validate(filename: str, data: bytes) -> Validated:
         raise RejectedFile(
             f"The file exceeds {s.max_upload_bytes} bytes",
         )
-    if ext == ".pdf" and not data.startswith(b"%PDF-"):
+    if ext == ".pdf" and not data.lstrip().startswith(b"%PDF-"):
         raise RejectedFile("The content is not a PDF")
     if ext == ".docx":
         if not data.startswith(b"PK\x03\x04"):
@@ -61,12 +61,19 @@ def validate(filename: str, data: bytes) -> Validated:
                     or sum(i.file_size for i in infos) > MAX_DOCX_UNCOMPRESSED
                 ):
                     raise RejectedFile("The DOCX archive is too large when unpacked")
-                if "word/document.xml" not in z.namelist():
+                names = [i.filename for i in infos]
+                if "word/document.xml" not in names:
                     raise RejectedFile("The content is not a DOCX document")
-                if any(
-                    n.lower().endswith(".bin") and "vbaproject" in n.lower() for n in z.namelist()
-                ):
+                if any(n.lower().endswith(".bin") and "vbaproject" in n.lower() for n in names):
                     raise RejectedFile("Documents with macros are not accepted")
+                # Streaming decompressed byte cap: ZIP header file_size can be forged.
+                total_read = 0
+                for info in infos:
+                    with z.open(info, "r") as member:
+                        while chunk := member.read(65536):
+                            total_read += len(chunk)
+                            if total_read > MAX_DOCX_UNCOMPRESSED:
+                                raise RejectedFile("The DOCX archive is too large when unpacked")
         except zipfile.BadZipFile:
             raise RejectedFile("The content is not a DOCX document") from None
     if ext in (".txt", ".md", ".markdown"):
@@ -116,23 +123,33 @@ def _pdf(data: bytes, max_pages: int) -> str:
 
 def _docx(data: bytes) -> str:
     import docx
+    from docx.oxml.table import CT_Tbl
+    from docx.oxml.text.paragraph import CT_P
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
 
     try:
         d = docx.Document(io.BytesIO(data))
     except Exception as exc:  # python-docx raises a variety of parser errors
         raise ExtractionError(f"Could not read the DOCX: {type(exc).__name__}") from exc
-    lines = []
-    for p in d.paragraphs:
-        text = p.text.strip()
-        if not text:
-            continue
-        style = (p.style.name if p.style is not None else "") or ""
-        if style.lower().startswith("heading"):
-            level = "".join(ch for ch in style if ch.isdigit()) or "1"
-            lines.append("#" * min(int(level), 6) + " " + text)
-        else:
-            lines.append(text)
-    for table in d.tables:
-        for row in table.rows:
-            lines.append(" | ".join(c.text.strip() for c in row.cells))
+    lines: list[str] = []
+    # Iterate body children in document order so tables stay under their real section headings.
+    for child in d.element.body.iterchildren():
+        if isinstance(child, CT_P):
+            p = Paragraph(child, d)
+            text = p.text.strip()
+            if not text:
+                continue
+            style = (p.style.name if p.style is not None else "") or ""
+            if style.lower().startswith("heading"):
+                level = "".join(ch for ch in style if ch.isdigit()) or "1"
+                lines.append("#" * min(int(level), 6) + " " + text)
+            else:
+                lines.append(text)
+        elif isinstance(child, CT_Tbl):
+            table = Table(child, d)
+            for row in table.rows:
+                row_text = " | ".join(c.text.strip() for c in row.cells)
+                if row_text.strip(" |"):
+                    lines.append(row_text)
     return "\n\n".join(lines)

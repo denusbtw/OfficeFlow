@@ -3,6 +3,7 @@ of different currencies are never added together."""
 
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     BigInteger,
@@ -14,6 +15,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -304,7 +306,84 @@ class ExpenseRecord(Base):
     # Invoice/receipt number: unique per organization, so a re-sent integration
     # message cannot record the same expense twice.
     external_ref: Mapped[str | None] = mapped_column(String(120))
+    receipt_ref: Mapped[str | None] = mapped_column(String(300))
+    receipt_hash: Mapped[str | None] = mapped_column(String(128))
     recorded_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id"), nullable=False
+    )
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class ExpenseAdjustment(Base):
+    """Corrective adjustment or refund against an expense request while keeping
+    original ExpenseRecord rows immutable."""
+
+    __tablename__ = "expense_adjustments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "request_id"],
+            ["finance.expense_requests.organization_id", "finance.expense_requests.id"],
+            name="fk_expense_adjustments_request",
+        ),
+        CheckConstraint("kind IN ('ADJUSTMENT','REFUND')", name="kind"),
+        CheckConstraint("amount_minor <> 0", name="nonzero_amount"),
+        CheckConstraint("kind <> 'REFUND' OR amount_minor < 0", name="refund_negative"),
+        CheckConstraint(CURRENCY_CHECK, name="currency"),
+        Index("ix_expense_adjustments_request", "organization_id", "request_id"),
+        {"schema": "finance"},
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    organization_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    request_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    expense_record_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("finance.expense_records.id")
+    )
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    external_ref: Mapped[str | None] = mapped_column(String(120))
+    recorded_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id"), nullable=False
+    )
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class TaxRule(Base):
+    """Versioned, effective-dated tax rule adapter with exact Decimal rates."""
+
+    __tablename__ = "tax_rules"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id", "country_code", "regime", "version", name="uq_tax_rules_version"
+        ),
+        CheckConstraint("country_code ~ '^[A-Z]{2}$'", name="country_code"),
+        CheckConstraint(CURRENCY_CHECK, name="currency"),
+        CheckConstraint("rate_percent >= 0 AND rate_percent <= 100", name="rate_percent"),
+        CheckConstraint("fixed_fee_minor >= 0", name="fixed_fee"),
+        CheckConstraint("effective_to IS NULL OR effective_to > effective_from", name="period"),
+        Index("ix_tax_rules_lookup", "organization_id", "country_code", "regime", "effective_from"),
+        {"schema": "finance"},
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
+    country_code: Mapped[str] = mapped_column(String(2), nullable=False)
+    regime: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    effective_from: Mapped[date] = mapped_column(Date, nullable=False)
+    effective_to: Mapped[date | None] = mapped_column(Date)
+    rate_percent: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False)
+    fixed_fee_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    is_verified_legal: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    legal_source: Mapped[str | None] = mapped_column(String(500))
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("identity.users.id"), nullable=False
     )
     created_at: Mapped[datetime] = created_at_col()

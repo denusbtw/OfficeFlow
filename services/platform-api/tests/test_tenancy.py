@@ -103,7 +103,7 @@ def test_deactivated_member_loses_access(admin):
         admin.patch(f"organizations/current/members/{mid}", {"status": "DEACTIVATED"}).status_code
         == 200
     )
-    assert emp.get("organizations/current").status_code == 404
+    assert emp.get("organizations/current").status_code == 401
 
 
 def test_roles_catalog(admin):

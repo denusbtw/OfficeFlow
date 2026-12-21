@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link, Navigate, Route, Routes } from "react-router";
+import { Link, Navigate, Route, Routes, useLocation } from "react-router";
 import { SessionProvider, useAuthState, useSession } from "./app/session";
 import { useI18n } from "./i18n";
 import { AppShell } from "./layout/AppShell";
@@ -56,6 +56,12 @@ function ModuleRoute({ module, children }: { module: string; children: ReactNode
   return <>{children}</>;
 }
 
+function AuthRedirect() {
+  const { search } = useLocation();
+  const token = new URLSearchParams(search).get("token");
+  return <Navigate to={token ? `/invite?token=${encodeURIComponent(token)}` : "/"} replace />;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -74,7 +80,8 @@ export function AppRoutes() {
       <Route path="/integrations" element={<Integrations />} />
       <Route path="/account" element={<Account />} />
       <Route path="/invite" element={<AcceptInvitation />} />
-      <Route path="/login" element={<Navigate to="/" replace />} />
+      <Route path="/login" element={<AuthRedirect />} />
+      <Route path="/signup" element={<AuthRedirect />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );

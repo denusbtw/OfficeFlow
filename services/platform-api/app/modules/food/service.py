@@ -5,21 +5,23 @@ Session lifecycle:
   OPEN --close--> LOCKED --finalize--> PENDING_APPROVAL (company money + finance
   category) --finance approved--> READY_FOR_SUBMISSION ; or LOCKED --finalize-->
   READY_FOR_SUBMISSION directly. READY --submit a group--> SUBMITTED --all
-  remaining groups delivered/failed--> COMPLETED. CANCELLED from OPEN, LOCKED,
-  PENDING_APPROVAL, READY_FOR_SUBMISSION. Finance rejection returns to LOCKED.
+  remaining groups delivered/failed--> COMPLETED (or CANCELLED if all fail).
+  CANCELLED from OPEN, LOCKED, PENDING_APPROVAL, READY_FOR_SUBMISSION.
+  Finance rejection or cancellation returns to LOCKED.
 
 Group lifecycle (one per vendor):
   PENDING | INELIGIBLE --drop--> DROPPED (affected people are notified)
   INELIGIBLE --keep--> PENDING (explicit organizer override, audited)
-  PENDING --submit--> SUBMITTED --confirm--> CONFIRMED --deliver--> DELIVERED
+  PENDING --submit--> SUBMITTED --confirm--> CONFIRMED --deliver--> DELIVERED | PARTIALLY_DELIVERED
   SUBMITTED | CONFIRMED --fail--> FAILED
+  DELIVERED | PARTIALLY_DELIVERED | FAILED --refund--> REFUNDED (if full refund)
 """
 
 import hashlib
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -28,6 +30,7 @@ from sqlalchemy.orm import Session
 from app.core import audit, modules, outbox
 from app.core.errors import Conflict, Forbidden, InvalidState, NotFound, UnprocessableEntity
 from app.core.models import Membership
+from app.core.org_service import require_department
 from app.core.permissions import Perm
 from app.modules.food.allocation import allocate
 from app.modules.food.models import (
@@ -41,11 +44,15 @@ from app.modules.food.models import (
     Vendor,
 )
 from app.modules.food.schemas import (
+    FoodSettings,
     MenuItemCreate,
     MenuItemUpdate,
     MyOrderIn,
+    PartialDeliverIn,
+    RefundIn,
     SessionCreate,
     SharedItemCreate,
+    SubstituteIn,
     VendorCreate,
     VendorUpdate,
 )
@@ -55,6 +62,10 @@ EV_LOCKED = "food.session_locked"
 EV_GROUP_DROPPED = "food.group_dropped"
 EV_GROUP_SUBMITTED = "food.group_submitted"
 CANCELLABLE = ("OPEN", "LOCKED", "PENDING_APPROVAL", "READY_FOR_SUBMISSION")
+
+
+def _settings(db, org_id: uuid.UUID) -> FoodSettings:
+    return modules.module_settings(db, org_id, MODULE_ID)  # type: ignore[return-value]
 
 
 def _audit(db, ctx, action, entity_type, entity_id, data=None):
@@ -115,12 +126,17 @@ def create_vendor(db, ctx, body: VendorCreate) -> Vendor:
 def update_vendor(db, ctx, vendor_id, body: VendorUpdate) -> Vendor:
     ctx.require(Perm.FOOD_MANAGE_VENDORS)
     v = get_vendor(db, ctx, vendor_id)
-    for k, val in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    for k, val in changes.items():
         if val is None:
             raise UnprocessableEntity(f"{k} cannot be null")
         setattr(v, k, val)
-    db.flush()
-    _audit(db, ctx, "food.vendor_updated", "food_vendor", v.id, body.model_dump(exclude_unset=True))
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise Conflict("Vendor already exists", code="vendor_exists") from None
+    _audit(db, ctx, "food.vendor_updated", "food_vendor", v.id, changes)
     return v
 
 
@@ -164,19 +180,17 @@ def update_menu_item(db, ctx, item_id, body: MenuItemUpdate) -> MenuItem:
     )
     if m is None:
         raise NotFound("Menu item not found")
-    for k, val in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    for k, val in changes.items():
         if val is None:
             raise UnprocessableEntity(f"{k} cannot be null")
         setattr(m, k, val)
-    db.flush()
-    _audit(
-        db,
-        ctx,
-        "food.menu_item_updated",
-        "food_menu_item",
-        m.id,
-        body.model_dump(exclude_unset=True),
-    )
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise Conflict("Menu item already exists", code="menu_item_exists") from None
+    _audit(db, ctx, "food.menu_item_updated", "food_menu_item", m.id, changes)
     return m
 
 
@@ -223,9 +237,13 @@ def _require_manage(ctx, s):
 
 
 def create_session(db, ctx, body: SessionCreate) -> FoodSession:
-    ctx.require(Perm.FOOD_CREATE_SESSION)
+    ctx.require(Perm.FOOD_CREATE_SESSION, body.department_id)
     if body.deadline_at <= datetime.now(UTC):
         raise UnprocessableEntity("deadline_at must be in the future", code="deadline_in_past")
+    if body.delivery_at is not None and body.delivery_at < body.deadline_at:
+        raise UnprocessableEntity(
+            "delivery_at must not be before deadline_at", code="invalid_delivery_time"
+        )
     vendors = [get_vendor(db, ctx, v) for v in dict.fromkeys(body.vendor_ids)]
     currency = ctx.organization.currency
     for v in vendors:
@@ -236,17 +254,23 @@ def create_session(db, ctx, body: SessionCreate) -> FoodSession:
                 "All vendors must use the organization currency", code="currency_mismatch"
             )
     if body.department_id is not None:
-        from app.core.api_org import _department
-
-        _department(db, ctx, body.department_id)
+        require_department(db, ctx.org_id, body.department_id)
+        if not (
+            body.department_id == ctx.membership.department_id
+            or ctx.has_org_wide(Perm.FOOD_MANAGE_SESSION)
+            or ctx.has(Perm.FOOD_CREATE_SESSION, body.department_id)
+        ):
+            raise Forbidden(
+                "Cannot create food sessions for another department", code="permission_denied"
+            )
     if body.event_id:
         _check_event(db, ctx, body.event_id)
     if body.finance_category_id:
         if not modules.is_enabled(db, ctx.org_id, "finance"):
             raise UnprocessableEntity("Finance module is disabled", code="module_disabled")
-        from app.modules.finance.service import _category
+        from app.modules.finance import service as fin
 
-        _category(db, ctx, body.finance_category_id)
+        fin.get_active_category(db, ctx.org_id, body.finance_category_id)
     s = FoodSession(
         organization_id=ctx.org_id,
         organizer_user_id=ctx.user_id,
@@ -327,16 +351,86 @@ def _item_for(db, ctx, s, item_id) -> MenuItem:
     return m
 
 
+def _monthly_company_spend(
+    db: Session, org_id: uuid.UUID, user_id: uuid.UUID, month_ref: datetime, exclude_session_id=None
+) -> int:
+    """Sum company-paid food spend for `user_id` in the calendar month of `month_ref`."""
+    start = month_ref.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    if start.month == 12:
+        end = start.replace(year=start.year + 1, month=1)
+    else:
+        end = start.replace(month=start.month + 1)
+    sessions = db.scalars(
+        select(FoodSession).where(
+            FoodSession.organization_id == org_id,
+            FoodSession.status != "CANCELLED",
+            FoodSession.funding.in_(("COMPANY", "MIXED")),
+            FoodSession.deadline_at >= start,
+            FoodSession.deadline_at < end,
+        )
+    ).all()
+    total = 0
+    for sess in sessions:
+        if exclude_session_id is not None and sess.id == exclude_session_id:
+            continue
+        b = compute(db, sess, excluded_vendors=_dropped(db, sess), fees=_fees(db, sess))
+        if user_id in b.user_items:
+            costs = participant_costs(sess, b)
+            for c in costs:
+                if c["user_id"] == user_id:
+                    total += c["company_pays_minor"]
+    return total
+
+
+def _check_subsidy_limit(db: Session, s: FoodSession, user_ids: list[uuid.UUID]) -> None:
+    if s.funding == "EMPLOYEE":
+        return
+    limit = _settings(db, s.organization_id).monthly_subsidy_limit_minor
+    if limit is None:
+        return
+    b = compute(db, s, excluded_vendors=_dropped(db, s), fees=_fees(db, s))
+    costs = {c["user_id"]: c["company_pays_minor"] for c in participant_costs(s, b)}
+    for uid in user_ids:
+        this_session = costs.get(uid, 0)
+        if this_session == 0:
+            continue
+        prior = _monthly_company_spend(
+            db, s.organization_id, uid, s.deadline_at, exclude_session_id=s.id
+        )
+        if prior + this_session > limit:
+            raise Conflict(
+                "Monthly employee food subsidy limit exceeded",
+                code="subsidy_limit_exceeded",
+                details={
+                    "limit_minor": limit,
+                    "used_minor": prior,
+                    "projected_minor": prior + this_session,
+                },
+            )
+
+
 def set_my_order(db, ctx, session_id, body: MyOrderIn):
     s = get_session(db, ctx, session_id, lock=True)
     _require_open(s)
     if not _in_audience(db, ctx, s, ctx.user_id):
         raise Forbidden("You are not in this session's audience", code="not_in_audience")
+    # F2: preserve existing snapshotted unit_price_minor for items already in the user's order.
+    existing_prices = {
+        ln.menu_item_id: ln.unit_price_minor
+        for ln in db.scalars(
+            select(OrderLine).where(
+                OrderLine.session_id == s.id,
+                OrderLine.user_id == ctx.user_id,
+                OrderLine.status == "ACTIVE",
+            )
+        )
+    }
     items = [(_item_for(db, ctx, s, ln.menu_item_id), ln) for ln in body.lines]
     db.execute(
         delete(OrderLine).where(OrderLine.session_id == s.id, OrderLine.user_id == ctx.user_id)
     )
     for m, ln in items:
+        price = existing_prices.get(m.id, m.price_minor)
         db.add(
             OrderLine(
                 organization_id=ctx.org_id,
@@ -345,11 +439,12 @@ def set_my_order(db, ctx, session_id, body: MyOrderIn):
                 menu_item_id=m.id,
                 vendor_id=m.vendor_id,
                 quantity=ln.quantity,
-                unit_price_minor=m.price_minor,
+                unit_price_minor=price,
                 note=ln.note,
             )
         )
     db.flush()
+    _check_subsidy_limit(db, s, [ctx.user_id])
     _audit(db, ctx, "food.order_set", "food_session", s.id, {"lines": len(items)})
     return s
 
@@ -393,6 +488,7 @@ def add_shared_item(db, ctx, session_id, body: SharedItemCreate) -> SharedItem:
             )
         )
     db.flush()
+    _check_subsidy_limit(db, s, users)
     _audit(
         db,
         ctx,
@@ -463,6 +559,8 @@ def compute(
             db.scalars(select(SharedItemShare).where(SharedItemShare.shared_item_id == si.id)),
             key=lambda x: str(x.user_id),
         )
+        if not shares:
+            continue
         parts = allocate(si.quantity * si.unit_price_minor, [x.weight for x in shares])
         shared.append((si, [(x.user_id, x.weight, p) for x, p in zip(shares, parts, strict=True)]))
     b = Breakdown(lines=lines, shared=shared)
@@ -492,8 +590,19 @@ def compute(
     return b
 
 
-def _fees(db, s, vendor_list=None) -> dict[uuid.UUID, int]:
+def _fees(db, s: FoodSession, vendor_list=None) -> dict[uuid.UUID, int]:
+    """F1: Once a session is LOCKED or later, ALWAYS use the snapshotted
+    FulfillmentGroup.delivery_fee_minor, NEVER live Vendor.delivery_fee_minor."""
+    if s.status != "OPEN":
+        snap = {
+            g.vendor_id: g.delivery_fee_minor
+            for g in db.scalars(select(FulfillmentGroup).where(FulfillmentGroup.session_id == s.id))
+        }
+        if snap:
+            return snap
     ids = vendor_list or vendor_ids(db, s)
+    if not ids:
+        return {}
     rows = db.scalars(select(Vendor).where(Vendor.id.in_(ids)))
     return {v.id: v.delivery_fee_minor for v in rows}
 
@@ -578,6 +687,17 @@ def _dropped(db, s) -> set[uuid.UUID]:
     )
 
 
+def _excluded_for_actual(db, s) -> set[uuid.UUID]:
+    return set(
+        db.scalars(
+            select(FulfillmentGroup.vendor_id).where(
+                FulfillmentGroup.session_id == s.id,
+                FulfillmentGroup.status.in_(("DROPPED", "FAILED")),
+            )
+        )
+    )
+
+
 def summary(db, ctx, session_id) -> dict:
     s = get_session(db, ctx, session_id)
     _require_manage(ctx, s)
@@ -601,8 +721,8 @@ def summary(db, ctx, session_id) -> dict:
         for si, _ in b.shared:
             if si.vendor_id == vid:
                 agg[(si.menu_item_id, si.unit_price_minor)] += si.quantity
-        sub = b.vendor_subtotal.get(vid, 0)
-        fee = b.vendor_fee.get(vid, 0)
+        sub = g.subtotal_minor if g and g.status != "DROPPED" else b.vendor_subtotal.get(vid, 0)
+        fee = g.delivery_fee_minor if g and g.status != "DROPPED" else b.vendor_fee.get(vid, 0)
         out_groups.append(
             {
                 "id": g.id if g else None,
@@ -614,6 +734,9 @@ def summary(db, ctx, session_id) -> dict:
                 "subtotal_minor": sub,
                 "delivery_fee_minor": fee,
                 "total_minor": sub + fee,
+                "delivered_amount_minor": g.delivered_amount_minor if g else None,
+                "refund_minor": g.refund_minor if g else 0,
+                "adjustments": g.adjustments if g else [],
                 "external_ref": g.external_ref if g else None,
                 "lines": [
                     {
@@ -649,16 +772,6 @@ def session_out(db, s) -> dict:
 
 
 def close(db, ctx, session_id) -> FoodSession:
-    """Lock ordering and build one fulfillment group per vendor.
-
-    Vendor eligibility (only when threshold_percent is set):
-      denominator = number of distinct people with at least one item in the session;
-      numerator   = number of those people with at least one item from the vendor;
-      eligible if numerator * 100 >= threshold_percent * denominator.
-    A vendor below its min_order_minor is also ineligible. Ineligible groups are
-    NOT removed: the organizer must explicitly drop them (people are notified) or
-    keep them. If no vendor qualifies, every group waits for that decision.
-    """
     s = get_session(db, ctx, session_id, lock=True)
     _require_manage(ctx, s)
     if s.status != "OPEN":
@@ -799,14 +912,36 @@ def finalize(db, ctx, session_id) -> FoodSession:
         from app.modules.finance import service as fin
         from app.modules.finance.schemas import RequestCreate
 
-        day = (s.delivery_at or s.deadline_at).date()
+        # F5: clamp expected_on to today+, pass event_id & department_id when permitted.
+        day = max((s.delivery_at or s.deadline_at).date(), date.today())
+        link_event_id = None
+        if s.event_id and modules.is_enabled(db, ctx.org_id, "events"):
+            from app.modules.events import service as events
+
+            try:
+                ev = events.get_visible(db, ctx, s.event_id)
+                if "finance" in ev.capabilities and ev.status not in (
+                    "CANCELLED",
+                    "COMPLETED",
+                    "REJECTED",
+                ):
+                    link_event_id = s.event_id
+            except NotFound:
+                link_event_id = None
+        link_dept_id = None
+        if s.department_id and (
+            s.department_id == ctx.membership.department_id
+            or ctx.has(Perm.FINANCE_MANAGE_POLICIES, s.department_id)
+        ):
+            link_dept_id = s.department_id
         req = fin.create_request(
             db,
             ctx,
             RequestCreate(
                 title=f"Food: {s.title}"[:200],
                 category_id=s.finance_category_id,
-                event_id=None,
+                department_id=link_dept_id,
+                event_id=link_event_id,
                 estimated_amount_minor=company,
                 expected_on=day,
                 description=f"Company share of food session {s.id}",
@@ -850,7 +985,9 @@ def _set_group(db, ctx, group_id, allowed, to, note=None, ref=None):
         g.status_note = note
     if ref:
         g.external_ref = ref
-    _maybe_complete(db, s)
+    if to == "DELIVERED":
+        g.delivered_amount_minor = g.subtotal_minor + g.delivery_fee_minor
+    _maybe_complete(db, s, actor_user_id=ctx.user_id, correlation_id=ctx.correlation_id)
     db.flush()
     _audit(
         db,
@@ -863,17 +1000,86 @@ def _set_group(db, ctx, group_id, allowed, to, note=None, ref=None):
     return g
 
 
-def _maybe_complete(db, s):
-    st = [
-        g.status
-        for g in db.scalars(
+def _actual_company_share(db: Session, s: FoodSession, groups: list[FulfillmentGroup]) -> int:
+    """Compute final company spend across delivered/partially-delivered groups."""
+    b = compute(db, s, excluded_vendors=_excluded_for_actual(db, s), fees=_fees(db, s))
+    planned_company = sum(c["company_pays_minor"] for c in participant_costs(s, b))
+    planned_total = sum(c["total_minor"] for c in participant_costs(s, b))
+    if planned_company == 0 or planned_total == 0:
+        return 0
+    delivered_groups = [
+        g for g in groups if g.status in ("DELIVERED", "PARTIALLY_DELIVERED", "REFUNDED")
+    ]
+    actual_total = sum(
+        max(
+            0,
+            (
+                g.delivered_amount_minor
+                if g.delivered_amount_minor is not None
+                else g.subtotal_minor + g.delivery_fee_minor
+            )
+            - g.refund_minor,
+        )
+        for g in delivered_groups
+    )
+    if actual_total == planned_total:
+        return planned_company
+    if s.funding == "COMPANY":
+        return actual_total
+    return min(planned_company, actual_total)
+
+
+def _maybe_complete(
+    db: Session, s: FoodSession, *, actor_user_id=None, correlation_id: str | None = None
+) -> None:
+    groups = list(
+        db.scalars(
             select(FulfillmentGroup).where(
                 FulfillmentGroup.session_id == s.id, FulfillmentGroup.status != "DROPPED"
             )
         )
-    ]
-    if st and all(x in ("DELIVERED", "FAILED") for x in st) and "DELIVERED" in st:
-        s.status = "COMPLETED"
+    )
+    if not groups:
+        return
+    terminal = ("DELIVERED", "PARTIALLY_DELIVERED", "FAILED", "REFUNDED")
+    if not all(g.status in terminal for g in groups):
+        return
+    # F4: if ALL non-dropped groups failed, cancel session and linked finance request.
+    if all(g.status == "FAILED" for g in groups):
+        s.status = "CANCELLED"
+        s.status_reason = "all vendor groups failed"
+        if s.finance_request_id and modules.is_enabled(db, s.organization_id, "finance"):
+            from app.modules.finance import service as fin
+
+            fin.cancel_linked_request(
+                db,
+                s.organization_id,
+                s.finance_request_id,
+                "all vendor groups failed",
+                actor_user_id=actor_user_id,
+                correlation_id=correlation_id,
+            )
+        return
+    # F3: at least one group succeeded -> COMPLETE session and auto-record ExpenseRecord in finance.
+    s.status = "COMPLETED"
+    if s.finance_request_id and modules.is_enabled(db, s.organization_id, "finance"):
+        actual_company = _actual_company_share(db, s, groups)
+        from app.modules.finance import service as fin
+
+        if actual_company > 0:
+            fin.record_linked_expense(
+                db,
+                s.organization_id,
+                s.finance_request_id,
+                amount_minor=actual_company,
+                currency=s.currency,
+                incurred_on=date.today(),
+                note=f"Completed food session: {s.title}",
+                external_ref=f"food-session-{s.id}",
+                actor_user_id=actor_user_id or s.organizer_user_id,
+                correlation_id=correlation_id,
+                auto_complete=True,
+            )
 
 
 def confirm_group(db, ctx, gid, ref=None, note=None):
@@ -888,24 +1094,165 @@ def fail_group(db, ctx, gid, note=None):
     return _set_group(db, ctx, gid, ("SUBMITTED", "CONFIRMED"), "FAILED", note)
 
 
-def _cancel(db, s, reason) -> bool:
+def substitute_group(db, ctx, group_id, body: SubstituteIn) -> FulfillmentGroup:
+    g, s = _group(db, ctx, group_id)
+    if g.status not in ("SUBMITTED", "CONFIRMED"):
+        raise InvalidState("Substitutions are only allowed for SUBMITTED or CONFIRMED groups")
+    new_subtotal = g.subtotal_minor + body.price_delta_minor
+    if new_subtotal < 0:
+        raise UnprocessableEntity("Substitution price delta would make subtotal negative")
+    g.subtotal_minor = new_subtotal
+    g.adjustments = [
+        *(g.adjustments or []),
+        {
+            "kind": "SUBSTITUTION",
+            "original_menu_item_id": str(body.original_menu_item_id),
+            "substitute_name": body.substitute_name,
+            "price_delta_minor": body.price_delta_minor,
+            "note": body.note,
+            "at": datetime.now(UTC).isoformat(),
+        },
+    ]
+    g.updated_at = datetime.now(UTC)
+    db.flush()
+    _audit(
+        db,
+        ctx,
+        "food.group_substituted",
+        "food_session",
+        s.id,
+        {
+            "group_id": str(g.id),
+            "substitute_name": body.substitute_name,
+            "price_delta_minor": body.price_delta_minor,
+        },
+    )
+    return g
+
+
+def partial_deliver_group(db, ctx, group_id, body: PartialDeliverIn) -> FulfillmentGroup:
+    g, s = _group(db, ctx, group_id)
+    if g.status != "CONFIRMED":
+        raise InvalidState("Only CONFIRMED groups can be partially delivered")
+    planned_total = g.subtotal_minor + g.delivery_fee_minor
+    if body.delivered_amount_minor > planned_total:
+        raise UnprocessableEntity(
+            "delivered_amount_minor cannot exceed planned group total",
+            code="delivered_exceeds_total",
+        )
+    g.status = "PARTIALLY_DELIVERED"
+    g.delivered_amount_minor = body.delivered_amount_minor
+    if body.note:
+        g.status_note = body.note
+    g.adjustments = [
+        *(g.adjustments or []),
+        {
+            "kind": "PARTIAL_DELIVERY",
+            "delivered_amount_minor": body.delivered_amount_minor,
+            "note": body.note,
+            "at": datetime.now(UTC).isoformat(),
+        },
+    ]
+    g.updated_at = datetime.now(UTC)
+    _maybe_complete(db, s, actor_user_id=ctx.user_id, correlation_id=ctx.correlation_id)
+    db.flush()
+    _audit(
+        db,
+        ctx,
+        "food.group_partially_delivered",
+        "food_session",
+        s.id,
+        {
+            "group_id": str(g.id),
+            "delivered_amount_minor": body.delivered_amount_minor,
+            "note": body.note,
+        },
+    )
+    return g
+
+
+def refund_group(db, ctx, group_id, body: RefundIn) -> FulfillmentGroup:
+    g, s = _group(db, ctx, group_id)
+    if g.status not in ("DELIVERED", "PARTIALLY_DELIVERED", "FAILED"):
+        raise InvalidState(
+            "Refunds can only be recorded on DELIVERED, PARTIALLY_DELIVERED, or FAILED groups"
+        )
+    base_total = (
+        g.delivered_amount_minor
+        if g.delivered_amount_minor is not None
+        else (g.subtotal_minor + g.delivery_fee_minor)
+    )
+    if g.refund_minor + body.refund_minor > base_total:
+        raise UnprocessableEntity(
+            "Total refunds cannot exceed delivered amount", code="refund_exceeds_total"
+        )
+    g.refund_minor += body.refund_minor
+    if g.refund_minor == base_total:
+        g.status = "REFUNDED"
+    g.adjustments = [
+        *(g.adjustments or []),
+        {
+            "kind": "REFUND",
+            "refund_minor": body.refund_minor,
+            "note": body.note,
+            "at": datetime.now(UTC).isoformat(),
+        },
+    ]
+    g.updated_at = datetime.now(UTC)
+    if s.finance_request_id and modules.is_enabled(db, ctx.org_id, "finance"):
+        from app.modules.finance import service as fin
+
+        fin.record_linked_adjustment(
+            db,
+            ctx.org_id,
+            s.finance_request_id,
+            kind="REFUND",
+            amount_minor=body.refund_minor,
+            currency=s.currency,
+            reason=body.note or f"Food vendor refund for group {g.id}",
+            actor_user_id=ctx.user_id,
+            correlation_id=ctx.correlation_id,
+        )
+    db.flush()
+    _audit(
+        db,
+        ctx,
+        "food.group_refunded",
+        "food_session",
+        s.id,
+        {"group_id": str(g.id), "refund_minor": body.refund_minor, "note": body.note},
+    )
+    return g
+
+
+def _cancel(db, s, reason, *, actor_user_id=None, correlation_id=None) -> bool:
     if s.status not in CANCELLABLE:
         return False
     s.status, s.status_reason = "CANCELLED", reason
-    if s.finance_request_id:
-        from app.modules.finance.models import ExpenseRequest
-        from app.modules.finance.service import _cancel as cancel_request
+    if s.finance_request_id and modules.is_enabled(db, s.organization_id, "finance"):
+        from app.modules.finance import service as fin
 
-        r = db.get(ExpenseRequest, s.finance_request_id, with_for_update=True)
-        if r is not None:
-            cancel_request(db, r, "food session cancelled")
+        fin.cancel_linked_request(
+            db,
+            s.organization_id,
+            s.finance_request_id,
+            "food session cancelled",
+            actor_user_id=actor_user_id,
+            correlation_id=correlation_id,
+        )
     return True
 
 
 def cancel(db, ctx, session_id, reason=None) -> FoodSession:
     s = get_session(db, ctx, session_id, lock=True)
     _require_manage(ctx, s)
-    if not _cancel(db, s, reason or "cancelled"):
+    if not _cancel(
+        db,
+        s,
+        reason or "cancelled",
+        actor_user_id=ctx.user_id,
+        correlation_id=ctx.correlation_id,
+    ):
         raise InvalidState(f"Session in status {s.status} cannot be cancelled")
     db.flush()
     _audit(db, ctx, "food.session_cancelled", "food_session", s.id, {"reason": reason})
@@ -949,7 +1296,13 @@ def on_event_cancelled(db: Session, payload: dict) -> None:
         )
         .with_for_update()
     ):
-        if _cancel(db, s, "event cancelled"):
+        if _cancel(
+            db,
+            s,
+            "event cancelled",
+            actor_user_id=payload.get("actor_user_id"),
+            correlation_id=payload.get("correlation_id"),
+        ):
             audit.record(
                 db,
                 action="food.session_cancelled",
@@ -981,6 +1334,90 @@ def on_finance_decided(db: Session, payload: dict) -> None:
         s.status = "LOCKED"
         s.status_reason = f"finance request {payload['status'].lower()}"
         s.finance_request_id = None
+    db.flush()
+
+
+def on_finance_cancelled(db: Session, payload: dict) -> None:
+    """FN3/F6: when an approved/pending finance request is cancelled, revert session to LOCKED."""
+    s = db.scalar(
+        select(FoodSession)
+        .where(
+            FoodSession.organization_id == payload["organization_id"],
+            FoodSession.finance_request_id == payload["request_id"],
+            FoodSession.status.in_(("PENDING_APPROVAL", "READY_FOR_SUBMISSION")),
+        )
+        .with_for_update()
+    )
+    if s is None:
+        return
+    s.status = "LOCKED"
+    s.status_reason = "finance request cancelled"
+    s.finance_request_id = None
+    db.flush()
+
+
+def on_member_deactivated(db: Session, payload: dict) -> None:
+    """Offboarding: remove user's open unpaid order lines in OPEN sessions before deadline."""
+    now = datetime.now(UTC)
+    org_id = payload["organization_id"]
+    uid = payload["user_id"]
+    open_session_ids = list(
+        db.scalars(
+            select(FoodSession.id).where(
+                FoodSession.organization_id == org_id,
+                FoodSession.status == "OPEN",
+                FoodSession.deadline_at > now,
+            )
+        )
+    )
+    if not open_session_ids:
+        return
+    removed_lines = db.execute(
+        delete(OrderLine).where(
+            OrderLine.session_id.in_(open_session_ids),
+            OrderLine.user_id == uid,
+            OrderLine.status == "ACTIVE",
+        )
+    ).rowcount
+    # Remove their share from shared items in open sessions; drop shared items left with <2 sharers.
+    shared_ids = list(
+        db.scalars(
+            select(SharedItemShare.shared_item_id)
+            .join(SharedItem, SharedItem.id == SharedItemShare.shared_item_id)
+            .where(
+                SharedItem.session_id.in_(open_session_ids),
+                SharedItemShare.user_id == uid,
+            )
+        )
+    )
+    if shared_ids:
+        db.execute(
+            delete(SharedItemShare).where(
+                SharedItemShare.shared_item_id.in_(shared_ids),
+                SharedItemShare.user_id == uid,
+            )
+        )
+        for sid in shared_ids:
+            rem = db.scalars(
+                select(SharedItemShare.user_id).where(SharedItemShare.shared_item_id == sid)
+            ).all()
+            if len(rem) < 2:
+                db.execute(delete(SharedItem).where(SharedItem.id == sid))
+    if removed_lines or shared_ids:
+        audit.record(
+            db,
+            action="food.offboarding_orders_removed",
+            entity_type="food_session",
+            entity_id=None,
+            organization_id=org_id,
+            actor_user_id=payload.get("actor_user_id"),
+            correlation_id=payload.get("correlation_id"),
+            data={
+                "user_id": str(uid),
+                "lines_removed": removed_lines,
+                "shares_removed": len(shared_ids),
+            },
+        )
     db.flush()
 
 

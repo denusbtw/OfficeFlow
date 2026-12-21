@@ -1,10 +1,12 @@
-"""Static permission and role catalog.
+"""Static + module-extensible permission and role catalog.
 
-Roles and their permissions are code, reviewed and versioned like code. Only
-role *assignments* live in the database. A future need for tenant-defined
-custom roles would move ROLE_PERMISSIONS into tables (see ADR-0004).
+Built-in roles and core permissions are code, reviewed and versioned like code.
+External/plugin modules can register additional string permissions and default
+role grants via `register_module_permissions()` without modifying Core.
+Only role *assignments* live in the database (see ADR-0004).
 """
 
+from collections.abc import Iterable
 from enum import StrEnum
 
 
@@ -55,6 +57,8 @@ class Role(StrEnum):
 
 # Roles that are meaningful only with a department scope.
 DEPARTMENT_SCOPED_ROLES = {Role.DEPARTMENT_MANAGER}
+# Roles that must NEVER carry a department scope.
+ORG_WIDE_ROLES = frozenset(Role) - DEPARTMENT_SCOPED_ROLES
 
 _EMPLOYEE = {
     Perm.EVENTS_CREATE,
@@ -104,3 +108,65 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Perm]] = {
     ),
     Role.EMPLOYEE: frozenset(_EMPLOYEE),
 }
+
+# Dynamic registries populated by registered modules (no edits to Perm needed).
+_MODULE_PERMISSIONS: dict[str, frozenset[str]] = {}
+_MODULE_ROLE_GRANTS: dict[str, dict[Role, frozenset[str]]] = {}
+_MODULE_FORBIDDEN_TOKEN_SCOPES: dict[str, frozenset[str]] = {}
+
+
+def perm_name(perm: Perm | str) -> str:
+    return perm.value if isinstance(perm, Perm) else str(perm)
+
+
+def register_module_permissions(
+    module_id: str,
+    permissions: Iterable[Perm | str],
+    default_role_grants: dict[Role, frozenset[str]] | None = None,
+    forbidden_token_scopes: Iterable[Perm | str] | None = None,
+) -> None:
+    perms = frozenset(perm_name(p) for p in permissions)
+    _MODULE_PERMISSIONS[module_id] = perms
+    if default_role_grants:
+        _MODULE_ROLE_GRANTS[module_id] = {
+            role: frozenset(perm_name(p) for p in ps) for role, ps in default_role_grants.items()
+        }
+    else:
+        _MODULE_ROLE_GRANTS.pop(module_id, None)
+    if forbidden_token_scopes:
+        _MODULE_FORBIDDEN_TOKEN_SCOPES[module_id] = frozenset(
+            perm_name(p) for p in forbidden_token_scopes
+        )
+    else:
+        _MODULE_FORBIDDEN_TOKEN_SCOPES.pop(module_id, None)
+
+
+def unregister_module_permissions(module_id: str) -> None:
+    _MODULE_PERMISSIONS.pop(module_id, None)
+    _MODULE_ROLE_GRANTS.pop(module_id, None)
+    _MODULE_FORBIDDEN_TOKEN_SCOPES.pop(module_id, None)
+
+
+def all_permissions() -> frozenset[str]:
+    base = {p.value for p in Perm}
+    for perms in _MODULE_PERMISSIONS.values():
+        base |= perms
+    return frozenset(base)
+
+
+def role_permissions(role: Role) -> frozenset[str]:
+    perms = {p.value for p in ROLE_PERMISSIONS[role]}
+    if role == Role.ORG_ADMIN:
+        for mod_perms in _MODULE_PERMISSIONS.values():
+            perms |= mod_perms
+    for grants in _MODULE_ROLE_GRANTS.values():
+        if role in grants:
+            perms |= grants[role]
+    return frozenset(perms)
+
+
+def extra_forbidden_token_scopes() -> frozenset[str]:
+    out: set[str] = set()
+    for scopes in _MODULE_FORBIDDEN_TOKEN_SCOPES.values():
+        out |= scopes
+    return frozenset(out)

@@ -18,12 +18,21 @@ def _on_register():
     notifications.register()
 
 
+def _on_member_deactivated(db, payload: dict) -> None:
+    from app.modules.finance.service import on_member_deactivated
+
+    on_member_deactivated(db, payload)
+
+
 # Finance works without Events; linking a request to an event additionally
 # requires the events module to be enabled.
 SPEC = ModuleSpec(
     id="finance",
-    version="0.1.0",
-    description="Internal spending: expense requests, multi-stage approvals, budgets, reports",
+    version="1.0.0",
+    description=(
+        "Internal spending: expense requests, multi-stage approvals, "
+        "budgets, adjustments, tax adapters, reports"
+    ),
     router_factory=_router,
     permissions=frozenset(
         {
@@ -33,12 +42,50 @@ SPEC = ModuleSpec(
             Perm.FINANCE_MANAGE_POLICIES,
         }
     ),
+    capabilities=(
+        "expense_requests",
+        "multi_stage_approvals",
+        "delegations",
+        "budgets",
+        "adjustments_refunds",
+        "tax_adapters",
+        "accounting_export",
+    ),
     settings_model=FinanceSettings,
     business_events=(
         "finance.request_submitted",
         "finance.approval_step_pending",
         "finance.request_approved",
         "finance.request_rejected",
+        "finance.request_cancelled",
+        "finance.approval_deadlocked",
     ),
+    frontend_routes=(
+        {"path": "/finance", "label": "Finance", "icon": "wallet"},
+        {"path": "/finance/budgets", "label": "Budgets", "icon": "chart"},
+        {"path": "/finance/tax", "label": "Tax Rules", "icon": "scale"},
+    ),
+    ai_tools=(
+        {
+            "name": "list_finance_requests",
+            "description": "List expense requests visible to the user",
+            "method": "GET",
+            "path": "/api/v1/finance/requests",
+        },
+        {
+            "name": "create_expense_request",
+            "description": "Create a draft expense request",
+            "method": "POST",
+            "path": "/api/v1/finance/requests",
+            "required_permission": Perm.FINANCE_CREATE_REQUEST.value,
+        },
+        {
+            "name": "calculate_tax",
+            "description": "Calculate tax using effective-dated decimal tax rules",
+            "method": "POST",
+            "path": "/api/v1/finance/tax/calculate",
+        },
+    ),
+    on_member_deactivated=_on_member_deactivated,
     on_register=_on_register,
 )

@@ -452,8 +452,61 @@ def publish_series(db, ctx, series_id) -> EventSeries:
     return s
 
 
-def invite_series(db, ctx, series_id, body: InviteIn) -> int:
+def submit_series(db, ctx, series_id) -> EventSeries:
     s = get_series(db, ctx, series_id, lock=True)
+    if s.status != "ACTIVE":
+        raise InvalidState("Series has ended")
+    now = datetime.now(UTC)
+    submitted = 0
+    for ev in _future_mutable(db, s, now):
+        if ev.status == S.DRAFT:
+            service.transition(db, ctx, ev.id, "submit")
+            submitted += 1
+    _audit(
+        db,
+        s,
+        "event_series.submitted",
+        ctx.user_id,
+        ctx.correlation_id,
+        {"submitted": submitted},
+    )
+    db.flush()
+    return s
+
+
+def invite_series(db, ctx, series_id, body: InviteIn) -> int:
+    from app.core.models import Department
+
+    s = get_series(db, ctx, series_id, lock=True)
+    # E6: always validate user_ids and department_ids even if no future invitable occurrences exist.
+    if body.user_ids:
+        found = set(
+            db.scalars(
+                select(Membership.user_id).where(
+                    Membership.organization_id == ctx.org_id,
+                    Membership.status == "ACTIVE",
+                    Membership.kind == "MEMBER",
+                    Membership.user_id.in_(body.user_ids),
+                )
+            )
+        )
+        unknown = set(body.user_ids) - found
+        if unknown:
+            raise UnprocessableEntity(
+                "Some users are not members of this organization",
+                code="unknown_users",
+                details={"user_ids": sorted(map(str, unknown))},
+            )
+    if body.department_ids:
+        depts = set(
+            db.scalars(
+                select(Department.id).where(
+                    Department.organization_id == ctx.org_id, Department.id.in_(body.department_ids)
+                )
+            )
+        )
+        if depts != set(body.department_ids):
+            raise UnprocessableEntity("Unknown department", code="unknown_department")
     now = datetime.now(UTC)
     targets = [e for e in _occurrences(db, s) if e.starts_at > now and S(e.status) in INVITABLE]
     invited = 0
@@ -479,8 +532,9 @@ def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int)
     if s.status != "ACTIVE":
         raise InvalidState("Series has ended")
     changes = body.model_dump(exclude_unset=True, mode="json")
-    if "title" in changes and changes["title"] is None:
-        raise UnprocessableEntity("title cannot be null")
+    for non_null in ("title", "description", "location_mode", "duration_minutes", "start_time"):
+        if non_null in changes and changes[non_null] is None:
+            raise UnprocessableEntity(f"{non_null} cannot be null")
     if "count" in changes and "until" in changes and body.count and body.until:
         raise UnprocessableEntity("count and until are mutually exclusive")
     now = datetime.now(UTC)

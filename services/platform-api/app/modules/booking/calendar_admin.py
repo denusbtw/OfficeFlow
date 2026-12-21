@@ -210,6 +210,17 @@ def set_resource_calendar(db, ctx, resource_id, body: ResourceCalendarIn) -> Res
                 )
                 .execution_options(synchronize_session=False)
             )
+            # B3: clear external_sync on local bookings so cancel/edit skips unlinked calendar.
+            db.execute(
+                update(Booking)
+                .where(
+                    Booking.resource_id == r.id,
+                    Booking.kind != "EXTERNAL",
+                    Booking.external_sync.is_not(None),
+                )
+                .values(external_sync=None)
+                .execution_options(synchronize_session=False)
+            )
         r.calendar_mode, r.calendar_connection_id = "INTERNAL", None
         r.external_calendar_id, r.sync_token, r.last_pulled_at = None, None, None
     db.flush()
@@ -284,10 +295,39 @@ def resolve_issue(db, ctx, issue_id) -> CalendarSyncIssue:
 
 
 def _mock(db, ctx, connection_id) -> providers.MockCalendarProvider:
+    from app.core.config import get_settings
+
+    if get_settings().environment not in ("development", "test"):
+        raise NotFound("Mock calendar controls are disabled in this environment")
     c = get_connection(db, ctx, connection_id)
     if c.provider != "MOCK":
         raise InvalidState("Only mock connections can be driven directly", code="not_mock")
     return providers.MockCalendarProvider(db, c)
+
+
+def reencrypt_connections(db, batch_size: int) -> int:
+    """Re-encrypt stored calendar connection credentials under the active keyring kid."""
+    kid = crypto.active_kid()
+    if kid is None:
+        return 0
+    current = f"{crypto.PREFIX}{kid}:%"
+    rows = db.scalars(
+        select(CalendarConnection)
+        .where(
+            CalendarConnection.credentials.is_not(None),
+            ~CalendarConnection.credentials.like(current),
+        )
+        .limit(batch_size)
+        .with_for_update(skip_locked=True)
+    ).all()
+    changed = 0
+    for c in rows:
+        aad = providers.credentials_aad(c.id)
+        if crypto.needs_reencrypt(c.credentials):
+            plain = crypto.decrypt(c.credentials, aad)
+            c.credentials = crypto.encrypt(plain, aad)
+            changed += 1
+    return changed
 
 
 def mock_list(db, ctx, connection_id, calendar_id: str):

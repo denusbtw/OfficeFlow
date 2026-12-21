@@ -1,0 +1,97 @@
+{
+  "name": "OfficeFlow - error DLQ handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "c1a9f102-3d91-4d3e-b8d0-001122334401",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Sanitize failed execution metadata for ops DLQ alerting; never leak secrets or raw payloads.\nconst payload = ($input.first() || {}).json || {};\nconst wfName = (payload.workflow && payload.workflow.name) || 'unknown';\nconst execId = (payload.execution && payload.execution.id) || 'unknown';\nconst failedNode = (payload.execution && payload.execution.lastNodeExecuted) || 'unknown';\nconst rawErr = (payload.execution && payload.execution.error && payload.execution.error.message) || 'Unknown error';\nconst safeErr = String(rawErr)\n  .replace(/Bearer\\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')\n  .replace(/oft_[A-Za-z0-9]+/g, '[REDACTED_TOKEN]')\n  .replace(/whsec_[A-Za-z0-9+/=]+/g, '[REDACTED_SECRET]')\n  .slice(0, 400);\nconst text = [\n  `Workflow failed: ${wfName}`,\n  `Execution ID: ${execId}`,\n  `Failed node: ${failedNode}`,\n  `Error: ${safeErr}`,\n  '',\n  'Inspect execution details in n8n and replay dead deliveries in OfficeFlow if needed.',\n].join('\\n');\nreturn [{ json: { workflow: wfName, execution_id: execId, node: failedNode, error: safeErr, text } }];\n"
+      },
+      "id": "c1a9f102-3d91-4d3e-b8d0-001122334402",
+      "name": "Sanitize error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.OFFICEFLOW_AUTOMATION_FROM_EMAIL }}",
+        "toEmail": "={{ $env.OFFICEFLOW_OPS_EMAIL }}",
+        "subject": "=OfficeFlow n8n DLQ alert: {{ $json.workflow }} failed",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {}
+      },
+      "id": "c1a9f102-3d91-4d3e-b8d0-001122334403",
+      "name": "E-mail DLQ alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "officeflow-smtp",
+          "name": "OfficeFlow SMTP"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Sanitize error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sanitize error": {
+      "main": [
+        [
+          {
+            "node": "E-mail DLQ alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "officeflow": {
+      "description": "Central n8n error trigger / DLQ alerter -> strips secrets and e-mails ops on workflow failure.",
+      "contract": "ADR-0016",
+      "version": "1.1.0"
+    }
+  },
+  "tags": [],
+  "id": "7a8b9c0d1e2f3a4b"
+}

@@ -50,9 +50,18 @@ class FakePlatform:
         self.fail_once: dict[str, Exception | int] = {}
 
     # ------------------------------------------------------------------ setup
-    def user(self, perms, *, roles=None, department_id=None, org_id=None) -> tuple[str, str, str]:
+    def user(
+        self,
+        perms,
+        *,
+        roles=None,
+        department_id=None,
+        department_permissions=None,
+        enabled_modules=None,
+        org_id=None,
+    ) -> tuple[str, str, str]:
         token, csrf, uid = uuid.uuid4().hex, uuid.uuid4().hex, str(uuid.uuid4())
-        self.sessions[token] = {
+        prof = {
             "user_id": uid,
             "organization_id": org_id or self.org_id,
             "timezone": "Europe/Kyiv",
@@ -61,9 +70,12 @@ class FakePlatform:
             "department_id": department_id,
             "roles": roles or [{"role": "employee", "department_id": None}],
             "organization_permissions": sorted(perms),
-            "department_permissions": [],
+            "department_permissions": department_permissions or [],
             "is_token": False,
         }
+        if enabled_modules is not None:
+            prof["enabled_modules"] = sorted(enabled_modules)
+        self.sessions[token] = prof
         self.csrf[token] = csrf
         return token, csrf, uid
 

@@ -14,9 +14,12 @@ from app.core.schemas import Page, PageParams, page_params
 from app.modules.finance import service
 from app.modules.finance.models import REQUEST_STATUSES, ExpenseRequest
 from app.modules.finance.schemas import (
+    AdjustmentCreate,
+    AdjustmentOut,
     ApprovalStats,
     BudgetCreate,
     BudgetOut,
+    BudgetUpdate,
     BudgetUtilizationOut,
     CategoryCreate,
     CategoryOut,
@@ -30,12 +33,18 @@ from app.modules.finance.schemas import (
     PolicyOut,
     PolicyStepOut,
     PolicyUpdate,
+    ReassignIn,
     RejectIn,
     RequestCreate,
     RequestOut,
     RequestUpdate,
     StepOut,
     SummaryRow,
+    TaxCalculateIn,
+    TaxCalculateOut,
+    TaxRuleCreate,
+    TaxRuleOut,
+    VarianceRow,
 )
 
 Ctx = Annotated[TenantContext, Depends(require_enabled(service.MODULE_ID))]
@@ -45,7 +54,9 @@ Paging = Annotated[PageParams, Depends(page_params)]
 def build_router() -> APIRouter:
     r = APIRouter(prefix="/finance", tags=["finance"])
 
-    def req_out(db, x: ExpenseRequest, with_steps=True) -> RequestOut:
+    def req_out(
+        db, x: ExpenseRequest, with_steps=True, *, actual_override: int | None = None
+    ) -> RequestOut:
         data = {
             c: getattr(x, c)
             for c in RequestOut.model_fields
@@ -53,13 +64,16 @@ def build_router() -> APIRouter:
         }
         return RequestOut(
             **data,
-            actual_amount_minor=service.actual_amount(db, x.id),
+            actual_amount_minor=(
+                actual_override if actual_override is not None else service.actual_amount(db, x.id)
+            ),
             steps=[StepOut.model_validate(s) for s in service.steps_of(db, x)]
             if with_steps
             else [],
         )
 
-    def policy_out(db, p) -> PolicyOut:
+    def policy_out(db, p, *, steps_override=None) -> PolicyOut:
+        steps = steps_override if steps_override is not None else service.policy_steps(db, p.id)
         return PolicyOut(
             id=p.id,
             name=p.name,
@@ -71,10 +85,7 @@ def build_router() -> APIRouter:
             department_id=p.department_id,
             active=p.active,
             version=p.version,
-            steps=[
-                PolicyStepOut(position=s.position, role=s.role, scope=s.scope)
-                for s in service.policy_steps(db, p.id)
-            ],
+            steps=[PolicyStepOut(position=s.position, role=s.role, scope=s.scope) for s in steps],
         )
 
     # ---------------------------------------------------------- configuration
@@ -98,7 +109,9 @@ def build_router() -> APIRouter:
     @r.get("/policies", response_model=list[PolicyOut])
     def list_policies(ctx: Ctx, db: DbSession):
         ctx.require(Perm.FINANCE_MANAGE_POLICIES)
-        return [policy_out(db, p) for p in service.list_policies(db, ctx)]
+        policies = service.list_policies(db, ctx)
+        smap = service.policy_steps_map(db, [p.id for p in policies])
+        return [policy_out(db, p, steps_override=smap[p.id]) for p in policies]
 
     @r.post("/policies", status_code=201, response_model=PolicyOut)
     def create_policy(body: PolicyCreate, ctx: Ctx, db: DbSession):
@@ -112,11 +125,27 @@ def build_router() -> APIRouter:
         db.commit()
         return policy_out(db, p)
 
+    @r.get("/budgets", response_model=list[BudgetOut])
+    def list_budgets(ctx: Ctx, db: DbSession, on: date | None = None):
+        return service.list_budgets(db, ctx, on=on)
+
     @r.post("/budgets", status_code=201, response_model=BudgetOut)
     def create_budget(body: BudgetCreate, ctx: Ctx, db: DbSession):
         b = service.create_budget(db, ctx, body)
         db.commit()
         return b
+
+    @r.patch("/budgets/{budget_id}", response_model=BudgetOut)
+    def update_budget(budget_id: uuid.UUID, body: BudgetUpdate, ctx: Ctx, db: DbSession):
+        b = service.update_budget(db, ctx, budget_id, body)
+        db.commit()
+        return b
+
+    @r.delete("/budgets/{budget_id}", status_code=204)
+    def delete_budget(budget_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        service.delete_budget(db, ctx, budget_id)
+        db.commit()
+        return Response(status_code=204)
 
     @r.get("/delegations", response_model=list[DelegationOut])
     def list_delegations(ctx: Ctx, db: DbSession):
@@ -158,8 +187,9 @@ def build_router() -> APIRouter:
             limit=paging.limit,
             offset=paging.offset,
         )
+        amap = service.actual_amounts_map(db, [x.id for x in items])
         return Page(
-            items=[req_out(db, x, with_steps=False) for x in items],
+            items=[req_out(db, x, with_steps=False, actual_override=amap[x.id]) for x in items],
             total=total,
             limit=paging.limit,
             offset=paging.offset,
@@ -219,7 +249,19 @@ def build_router() -> APIRouter:
 
     @r.post("/requests/{request_id}/approve", response_model=RequestOut)
     def approve(request_id: uuid.UUID, ctx: Ctx, db: DbSession, body: DecisionIn | None = None):
-        x = service.approve(db, ctx, request_id, body.comment if body else None)
+        x = service.approve(
+            db,
+            ctx,
+            request_id,
+            body.comment if body else None,
+            approved_amount_minor=body.approved_amount_minor if body else None,
+        )
+        db.commit()
+        return req_out(db, x)
+
+    @r.post("/requests/{request_id}/reassign", response_model=RequestOut)
+    def reassign(request_id: uuid.UUID, body: ReassignIn, ctx: Ctx, db: DbSession):
+        x = service.reassign_step(db, ctx, request_id, body)
         db.commit()
         return req_out(db, x)
 
@@ -273,6 +315,39 @@ def build_router() -> APIRouter:
             payload, status_code=code, headers={"Idempotent-Replayed": "true"} if replayed else None
         )
 
+    @r.get("/requests/{request_id}/adjustments", response_model=list[AdjustmentOut])
+    def list_adjustments(request_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return service.list_adjustments(db, ctx, request_id)
+
+    @r.post("/requests/{request_id}/adjustments", status_code=201, response_model=AdjustmentOut)
+    def record_adjustment(
+        request_id: uuid.UUID,
+        body: AdjustmentCreate,
+        ctx: Ctx,
+        db: DbSession,
+    ):
+        adj = service.record_adjustment(db, ctx, request_id, body)
+        db.commit()
+        return adj
+
+    # ---------------------------------------------------------- tax adapters
+
+    @r.get("/tax-rules", response_model=list[TaxRuleOut])
+    def list_tax_rules(
+        ctx: Ctx, db: DbSession, country_code: str | None = None, regime: str | None = None
+    ):
+        return service.list_tax_rules(db, ctx, country_code=country_code, regime=regime)
+
+    @r.post("/tax-rules", status_code=201, response_model=TaxRuleOut)
+    def create_tax_rule(body: TaxRuleCreate, ctx: Ctx, db: DbSession):
+        rule = service.create_tax_rule(db, ctx, body)
+        db.commit()
+        return rule
+
+    @r.post("/tax/calculate", response_model=TaxCalculateOut)
+    def calculate_tax(body: TaxCalculateIn, ctx: Ctx, db: DbSession):
+        return service.calculate_tax(db, ctx, body)
+
     # ---------------------------------------------------------- reports
 
     @r.get("/reports/summary", response_model=list[SummaryRow])
@@ -287,16 +362,9 @@ def build_router() -> APIRouter:
 
     @r.get("/reports/budgets", response_model=list[BudgetUtilizationOut])
     def report_budgets(ctx: Ctx, db: DbSession, on: date | None = None):
-        ctx.require(Perm.FINANCE_VIEW_REPORTS)
-        from sqlalchemy import select
-
-        from app.modules.finance.models import Budget
-
-        stmt = select(Budget).where(Budget.organization_id == ctx.org_id)
-        if on:
-            stmt = stmt.where(Budget.period_start <= on, Budget.period_end > on)
+        budgets = service.list_budgets(db, ctx, on=on)
         out = []
-        for b in db.scalars(stmt.order_by(Budget.period_start, Budget.name)):
+        for b in budgets:
             u = service.budget_usage(db, b)
             out.append(
                 BudgetUtilizationOut(
@@ -316,5 +384,27 @@ def build_router() -> APIRouter:
         ends: Annotated[date | None, Query(alias="to")] = None,
     ):
         return service.approval_stats(db, ctx, starts, ends)
+
+    @r.get("/reports/variance", response_model=list[VarianceRow])
+    def report_variance(
+        ctx: Ctx,
+        db: DbSession,
+        starts: Annotated[date | None, Query(alias="from")] = None,
+        ends: Annotated[date | None, Query(alias="to")] = None,
+    ):
+        return service.variance_report(db, ctx, starts=starts, ends=ends)
+
+    @r.get("/reports/export.csv", response_class=Response)
+    def export_csv(
+        ctx: Ctx,
+        db: DbSession,
+        starts: Annotated[date | None, Query(alias="from")] = None,
+        ends: Annotated[date | None, Query(alias="to")] = None,
+    ):
+        return Response(
+            service.export_accounting_csv(db, ctx, starts=starts, ends=ends),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="finance-export.csv"'},
+        )
 
     return r

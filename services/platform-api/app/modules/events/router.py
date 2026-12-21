@@ -16,6 +16,8 @@ from app.modules.events.schemas import (
     EventCreate,
     EventOut,
     EventUpdate,
+    GuestCreate,
+    GuestOut,
     InviteIn,
     InviteOut,
     ParticipantOut,
@@ -176,7 +178,7 @@ def build_router() -> APIRouter:
 
     @r.post("/events/{event_id}/rsvp", response_model=ParticipantOut)
     def rsvp(event_id: uuid.UUID, body: RsvpIn, ctx: Ctx, db: DbSession):
-        p = service.rsvp(db, ctx, event_id, body.status)
+        p = service.rsvp(db, ctx, event_id, body.status, waitlist=body.waitlist)
         db.commit()
         return ParticipantOut(
             user_id=p.user_id,
@@ -185,6 +187,40 @@ def build_router() -> APIRouter:
             source=p.source,
             responded_at=p.responded_at,
         )
+
+    @r.post("/events/{event_id}/waitlist", response_model=ParticipantOut)
+    def join_waitlist(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        p = service.join_waitlist(db, ctx, event_id)
+        db.commit()
+        return ParticipantOut(
+            user_id=p.user_id,
+            full_name=ctx.user.full_name,
+            rsvp_status=p.rsvp_status,
+            source=p.source,
+            responded_at=p.responded_at,
+        )
+
+    @r.delete("/events/{event_id}/participants/{user_id}", status_code=204)
+    def remove_participant(event_id: uuid.UUID, user_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        service.remove_participant(db, ctx, event_id, user_id)
+        db.commit()
+        return Response(status_code=204)
+
+    @r.get("/events/{event_id}/guests", response_model=list[GuestOut])
+    def list_guests(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return service.list_guests(db, ctx, event_id)
+
+    @r.post("/events/{event_id}/guests", status_code=201, response_model=GuestOut)
+    def add_guest(event_id: uuid.UUID, body: GuestCreate, ctx: Ctx, db: DbSession):
+        g = service.add_guest(db, ctx, event_id, body)
+        db.commit()
+        return g
+
+    @r.post("/events/{event_id}/guests/{guest_id}/check-in", response_model=GuestOut)
+    def check_in_guest(event_id: uuid.UUID, guest_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        g = service.check_in_guest(db, ctx, event_id, guest_id)
+        db.commit()
+        return g
 
     @r.get("/events/{event_id}/participants", response_model=ParticipantsPage)
     def participants(
@@ -252,6 +288,12 @@ def build_router() -> APIRouter:
         s = series.update_series(db, ctx, series_id, body, _version(if_match))
         db.commit()
         _etag(response, s.version)
+        return series.out(db, s)
+
+    @r.post("/event-series/{series_id}/submit", response_model=series.SeriesOut)
+    def submit_series(series_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        s = series.submit_series(db, ctx, series_id)
+        db.commit()
         return series.out(db, s)
 
     @r.post("/event-series/{series_id}/publish", response_model=series.SeriesOut)

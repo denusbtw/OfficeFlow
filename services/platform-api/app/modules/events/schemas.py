@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, model_validator
+from pydantic import AwareDatetime, BaseModel, EmailStr, Field, HttpUrl, model_validator
 
 from app.core.schemas import Out, Page, Strict, TimeZoneName
 
@@ -174,6 +174,24 @@ class InviteOut(BaseModel):
 
 class RsvpIn(Strict):
     status: RsvpChoice
+    waitlist: bool = False
+
+
+class GuestCreate(Strict):
+    full_name: str = Field(min_length=1, max_length=200)
+    email: EmailStr | None = None
+    company: str | None = Field(None, max_length=200)
+
+
+class GuestOut(Out):
+    id: uuid.UUID
+    event_id: uuid.UUID
+    full_name: str
+    email: str | None
+    company: str | None
+    status: str
+    checked_in_at: datetime | None
+    created_at: datetime
 
 
 class ParticipantOut(Out):

@@ -1,0 +1,87 @@
+name: e2e
+
+# Full-stack Docker Compose E2E gate: runs manually, weekly, or on PRs carrying the `run-e2e` label.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1"
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose-e2e:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-e2e')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      COMPOSE_FILE: infrastructure/compose/docker-compose.yml
+      POSTGRES_USER: officeflow
+      POSTGRES_PASSWORD: ci-e2e-postgres-password
+      AI_DB_PASSWORD: ci-e2e-ai-password
+      OFFICEFLOW_COOKIE_SECURE: "false"
+      LLM_PROVIDER: fake
+      EMBEDDING_PROVIDER: fake
+      EMBEDDING_DIMENSION: "256"
+      BASE_URL: http://127.0.0.1:5173
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22.23"
+          cache: npm
+          cache-dependency-path: tests/e2e/package-lock.json
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Start Compose stack
+        run: |
+          docker compose -f "$COMPOSE_FILE" up -d --build postgres migrate platform-api outbox-worker ai-migrate ai-agent web
+
+      - name: Wait for services to become healthy
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/readyz >/dev/null && \
+               curl -fsS http://127.0.0.1:8100/readyz >/dev/null && \
+               curl -fsS http://127.0.0.1:5173/ >/dev/null; then
+              echo "All services ready after $((i * 2))s"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose -f "$COMPOSE_FILE" ps
+          docker compose -f "$COMPOSE_FILE" logs --tail=100
+          exit 1
+
+      - name: Install Playwright and run E2E suite
+        working-directory: tests/e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
+
+      - name: Run automated DR backup/restore verification
+        run: |
+          cd services/platform-api && uv sync --frozen
+          cd ../ai-agent && uv sync --frozen
+          cd ../..
+          PG_CID="$(docker compose -f "$COMPOSE_FILE" ps -q postgres)"
+          DR_PG_CONTAINER="$PG_CID" DR_PG_PORT=5432 DR_PG_USER="$POSTGRES_USER" DR_PG_PASSWORD="$POSTGRES_PASSWORD" \
+            uv run --project services/platform-api python scripts/dr_verify.py
+
+      - name: Collect Compose logs on failure
+        if: failure()
+        run: docker compose -f "$COMPOSE_FILE" logs --tail=200
+
+      - name: Tear down Compose stack
+        if: always()
+        run: docker compose -f "$COMPOSE_FILE" down -v --remove-orphans

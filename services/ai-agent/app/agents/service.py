@@ -96,7 +96,9 @@ def _apply(db: Session, run: Run, values: dict) -> Message:
         if values["intent"]["intent"] == "question":
             run.kind = "ASSISTANT"
     run.error_code, run.error = values.get("error_code"), values.get("error")
-    run.result = {k: values[k] for k in ("data", "proposal", "results") if k in values}
+    run.result = {
+        k: values[k] for k in ("data", "proposal", "results", "verification") if k in values
+    }
     run.updated_at = now
     if run.status not in ("AWAITING_CONFIRMATION", "EXECUTING"):
         run.finished_at = now
@@ -124,7 +126,11 @@ def post_message(db: Session, caller: Caller, conv: Conversation, content: str) 
     prior = db.scalars(
         select(Run).where(Run.conversation_id == conv.id).order_by(Run.created_at.desc()).limit(1)
     ).first()
-    prior_intent = prior.intent if prior is not None and prior.status == "NEEDS_INPUT" else None
+    prior_intent = (
+        prior.intent
+        if prior is not None and prior.status in ("NEEDS_INPUT", "AWAITING_CONFIRMATION")
+        else None
+    )
     if prior is not None and prior.status in ("NEEDS_INPUT", "AWAITING_CONFIRMATION"):
         # A new message supersedes an open question or an unconfirmed proposal.
         prior.status, prior.finished_at, prior.updated_at = "CANCELLED", _now(), _now()
@@ -251,44 +257,79 @@ def confirm(db: Session, caller: Caller, action_id: uuid.UUID, proposal_hash: st
         raise Conflict(f"The proposal is already {act.status.lower()}", code="action_not_pending")
     run.status, run.updated_at = "EXECUTING", now
     db.commit()
-    graph.invoke(
-        Command(
-            resume={"approved": True, "proposal_hash": proposal_hash, "action_id": str(act.id)}
-        ),
-        _config(run),
-        context=_ctx(db, caller, run),
-    )
-    return _finish(db, act, run)
-
-
-def _resume_after_crash(db: Session, caller: Caller, act: Action, run: Run) -> Run:
-    graph = planner.compiled()
-    snap = graph.get_state(_config(run))
-    run.updated_at = _now()
-    db.commit()
-    if "confirm" in snap.next:
+    started = time.monotonic()
+    try:
         graph.invoke(
             Command(
-                resume={
-                    "approved": True,
-                    "proposal_hash": act.proposal_hash,
-                    "action_id": str(act.id),
-                }
+                resume={"approved": True, "proposal_hash": proposal_hash, "action_id": str(act.id)}
             ),
             _config(run),
             context=_ctx(db, caller, run),
         )
-    elif "execute" in snap.next:
-        graph.invoke(None, _config(run), context=_ctx(db, caller, run))
-    return _finish(db, act, run)
+    except Exception:
+        db.rollback()
+        RUNS.labels(kind=run.kind.lower(), status="error").inc()
+        RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
+        raise
+    return _finish(db, act, run, started=started)
 
 
-def _finish(db: Session, act: Action, run: Run) -> Run:
+def _resume_after_crash(db: Session, caller: Caller, act: Action, run: Run) -> Run:
+    now = _now()
+    cutoff = now - STALE_EXECUTION
+    claimed = db.scalar(
+        update(Run)
+        .where(
+            Run.id == run.id,
+            Run.status == "EXECUTING",
+            Run.updated_at < cutoff,
+        )
+        .values(updated_at=now)
+        .returning(Run.id)
+    )
+    if claimed is None:
+        db.rollback()
+        raise Conflict("Execution is already in progress", code="execution_in_progress")
+    db.commit()
+    db.refresh(run)
+    graph = planner.compiled()
+    snap = graph.get_state(_config(run))
+    started = time.monotonic()
+    try:
+        if "confirm" in snap.next:
+            graph.invoke(
+                Command(
+                    resume={
+                        "approved": True,
+                        "proposal_hash": act.proposal_hash,
+                        "action_id": str(act.id),
+                    }
+                ),
+                _config(run),
+                context=_ctx(db, caller, run),
+            )
+        elif "execute" in snap.next:
+            graph.invoke(None, _config(run), context=_ctx(db, caller, run))
+    except Exception:
+        db.rollback()
+        RUNS.labels(kind=run.kind.lower(), status="error").inc()
+        RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
+        raise
+    return _finish(db, act, run, started=started)
+
+
+def _finish(db: Session, act: Action, run: Run, *, started: float) -> Run:
     values = planner.compiled().get_state(_config(run)).values
     _apply(db, run, values)
+    db.refresh(act)
     act.status = "EXECUTED" if run.status == "DONE" else "FAILED"
-    act.results = {"steps": values.get("results", [])}
+    act.results = {
+        "steps": values.get("results", []),
+        **({"verification": values["verification"]} if "verification" in values else {}),
+    }
     db.commit()
+    RUNS.labels(kind=run.kind.lower(), status=run.status.lower()).inc()
+    RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
     return run
 
 
@@ -298,21 +339,43 @@ def reject(db: Session, caller: Caller, action_id: uuid.UUID) -> Run:
     now = _now()
     won = db.scalar(
         update(Action)
-        .where(Action.id == act.id, Action.status == "PENDING")
+        .where(
+            Action.id == act.id,
+            Action.status == "PENDING",
+            Action.expires_at > now,
+            Action.user_id == caller.access.user_id,
+        )
         .values(status="REJECTED", decided_at=now)
         .returning(Action.id)
     )
     if won is None:
         db.rollback()
+        db.refresh(act)
+        if act.status == "EXPIRED" or act.expires_at <= now:
+            raise Conflict(
+                "The proposal expired; ask again for a fresh plan", code="proposal_expired"
+            )
         raise Conflict(f"The proposal is already {act.status.lower()}", code="action_not_pending")
     run = db.get(Run, act.run_id)
     db.commit()
-    planner.compiled().invoke(
-        Command(resume={"approved": False}), _config(run), context=_ctx(db, caller, run)
-    )
-    values = planner.compiled().get_state(_config(run)).values
+    started = time.monotonic()
+    try:
+        planner.compiled().invoke(
+            Command(resume={"approved": False}), _config(run), context=_ctx(db, caller, run)
+        )
+        values = planner.compiled().get_state(_config(run)).values
+    except Exception as exc:
+        db.rollback()
+        values = {
+            "status": "REJECTED",
+            "error_code": "internal_error",
+            "error": type(exc).__name__,
+            "reply": "Rejected. Nothing was created.",
+        }
     _apply(db, run, values)
     db.commit()
+    RUNS.labels(kind=run.kind.lower(), status=run.status.lower()).inc()
+    RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
     return run
 
 

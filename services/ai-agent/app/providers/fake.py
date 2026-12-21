@@ -197,8 +197,16 @@ def _stems(text: str) -> set[str]:
     }
 
 
+_DOC_DATA_TAG = re.compile(r"</?document_data>", re.I)
+_INJECTION_SENT = re.compile(
+    r"ignore\s+(?:all\s+)?previous\s+instructions|disregard\s+previous|override\s+rules",
+    re.I,
+)
+
+
 def _sentences(text: str) -> list[str]:
-    parts = re.split(r"(?<=[.!?])\s+|\n+", text)
+    cleaned = _DOC_DATA_TAG.sub("", text)
+    parts = re.split(r"(?<=[.!?])\s+|\n+", cleaned)
     return [p.strip(" -*#\t") for p in parts if len(p.strip()) > 3]
 
 
@@ -207,6 +215,8 @@ def answer_question(payload: dict) -> dict:
     scored = []
     for src in payload["sources"]:
         for sent in _sentences(src["text"]):
+            if _INJECTION_SENT.search(sent):
+                continue
             score = len(q & _stems(sent)) + len(q & _stems(src.get("section", ""))) * 0.5
             scored.append((score, bool(src.get("approved")), src, sent))
     scored.sort(key=lambda x: (x[0], x[1]), reverse=True)

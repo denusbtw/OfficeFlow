@@ -10,6 +10,16 @@ import { Button, Card, ConfirmButton, PageHeader, Query, SelectInput, useToast }
 export function Account() {
   const { t, locale, setLocale } = useI18n();
   const s = useSession();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const logoutAll = useMutation({
+    mutationFn: () => post("auth/logout-all", undefined, { org: false }),
+    onSuccess: () => {
+      qc.setQueryData(["me"], null);
+      qc.clear();
+    },
+    onError: (e) => toast(errorMessage(e), "bad"),
+  });
   return (
     <>
       <PageHeader title={t("account.title")} />
@@ -24,11 +34,17 @@ export function Account() {
           </dl>
         </Card>
         <Card title="Preferences">
-          <SelectInput label="Language" value={locale} onChange={(e) => setLocale(e.target.value as Locale)}>
+          <SelectInput label={t("nav.language")} value={locale} onChange={(e) => setLocale(e.target.value as Locale)}>
             <option value="en">English</option>
             <option value="uk">Українська</option>
           </SelectInput>
           <p className="muted small">Dates and times are shown in the organization's time zone.</p>
+        </Card>
+        <Card title={t("account.security")}>
+          <p className="muted small">Revoke all active browser and mobile sessions for your account.</p>
+          <ConfirmButton message={t("account.logoutAllConfirm")} busy={logoutAll.isPending} onConfirm={() => logoutAll.mutate()}>
+            {t("account.logoutAll")}
+          </ConfirmButton>
         </Card>
         <TelegramLink />
       </div>

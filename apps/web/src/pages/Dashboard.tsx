@@ -177,7 +177,7 @@ function Approvals() {
       <Query q={q} empty={(d) => d.items.length === 0}>
         {(d) => (
           <ul className="list">{d.items.map((r) => (
-            <li key={r.id} className="row between"><Link to={`/finance/requests/${r.id}`}>{r.title}</Link><Money minor={r.estimated_amount_minor} currency={r.currency} /></li>
+            <li key={r.id} className="row between"><Link to={`/finance/${r.id}`}>{r.title}</Link><Money minor={r.estimated_amount_minor} currency={r.currency} /></li>
           ))}</ul>
         )}
       </Query>
@@ -229,10 +229,20 @@ function SpendSummary() {
 function AdminHealth() {
   const { t } = useI18n();
   const s = useSession();
-  const hooks = useQuery({ queryKey: ["webhooks"], queryFn: () => get<Subscription[]>("webhooks"), enabled: s.can("integrations.manage_webhooks") });
-  const dead = useQuery({ queryKey: ["outbox", "DEAD"], queryFn: () => get<Page<OutboxDelivery>>("outbox/deliveries", { status: "DEAD", limit: 1 }), enabled: s.can("outbox.operate") });
-  const issues = useQuery({ queryKey: ["calendar", "issues", "OPEN"], queryFn: () => get<Page<SyncIssue>>("calendar-sync-issues", { status: "OPEN", limit: 1 }), enabled: s.can("integrations.manage_calendars") });
-  const jobs = useQuery({ queryKey: ["jobs"], queryFn: () => get<Job[]>("platform/jobs"), enabled: s.can("outbox.operate") });
+  const canHooks = s.can("integrations.manage_webhooks");
+  const canOutbox = s.can("outbox.operate");
+  const canCal = s.can("integrations.manage_calendars");
+  const hooks = useQuery({ queryKey: ["webhooks"], queryFn: () => get<Subscription[]>("webhooks"), enabled: canHooks });
+  const dead = useQuery({ queryKey: ["outbox", "DEAD"], queryFn: () => get<Page<OutboxDelivery>>("outbox/deliveries", { status: "DEAD", limit: 1 }), enabled: canOutbox });
+  const issues = useQuery({ queryKey: ["calendar", "issues", "OPEN"], queryFn: () => get<Page<SyncIssue>>("calendar-sync-issues", { status: "OPEN", limit: 1 }), enabled: canCal });
+  const jobs = useQuery({ queryKey: ["jobs"], queryFn: () => get<Job[]>("platform/jobs"), enabled: canOutbox });
+  const enabledQueries = [
+    ...(canHooks ? [hooks] : []),
+    ...(canOutbox ? [dead, jobs] : []),
+    ...(canCal ? [issues] : []),
+  ];
+  const anyInitialPending = enabledQueries.some((q) => q.isPending);
+  const firstError = enabledQueries.find((q) => q.error)?.error;
   return (
     <>
       <Card title={t("dash.modules")} actions={<Link to="/admin">Configure</Link>}>
@@ -245,9 +255,13 @@ function AdminHealth() {
           {issues.data ? <Stat label="Open calendar sync issues" value={issues.data.total} /> : null}
           {jobs.data ? <Stat label="Failing background jobs" value={jobs.data.filter((j) => j.last_status === "FAILED").length} /> : null}
         </div>
-        {[hooks, dead, issues, jobs].some((q) => q.isFetching) ? <Loading /> : null}
-        {!["integrations.manage_webhooks", "outbox.operate", "integrations.manage_calendars"].some(s.can)
-          ? <Empty>No integration permissions.</Empty> : null}
+        {anyInitialPending && !firstError ? <Loading /> : null}
+        {firstError ? (
+          <div className="notice bad" role="alert">
+            {t("state.error")}
+          </div>
+        ) : null}
+        {enabledQueries.length === 0 ? <Empty>No integration permissions.</Empty> : null}
       </Card>
     </>
   );

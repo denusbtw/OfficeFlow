@@ -183,6 +183,58 @@
         }
       }
     },
+    "/api/v1/ai/conversations/{conversation_id}/messages/stream": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "Stream Message",
+        "description": "Server-Sent Events endpoint for progressive message delivery while keeping\nPOST /messages 100% compatible.",
+        "operationId": "stream_message_api_v1_ai_conversations__conversation_id__messages_stream_post",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ai/runs/{run_id}": {
       "get": {
         "tags": [
@@ -683,7 +735,7 @@
           "knowledge"
         ],
         "summary": "Reindex Stale",
-        "description": "Controlled re-indexing after an embedding-model or chunking change: only\ndocuments whose active version was indexed differently are processed.",
+        "description": "Controlled re-indexing after an embedding-model or chunking change: only\nactive documents whose active version was indexed differently are processed.",
         "operationId": "reindex_stale_api_v1_knowledge_reindex_post",
         "responses": {
           "200": {

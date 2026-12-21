@@ -10,28 +10,76 @@ from app.core.schemas import Out, Strict, TimeZoneName
 class ResourceType(StrEnum):
     ROOM = "ROOM"
     EQUIPMENT = "EQUIPMENT"
+    WORKSTATION = "WORKSTATION"
+    PARKING = "PARKING"
+    CUSTOM = "CUSTOM"
     OTHER = "OTHER"
 
 
 class BookingSettings(BaseModel):
     model_config = {"extra": "forbid"}
     max_days_ahead: int = Field(90, ge=1, le=730)
+    max_active_bookings_per_user: int | None = Field(None, ge=1, le=500)
+    require_checkin: bool = False
+    checkin_grace_minutes: int = Field(15, ge=1, le=120)
+
+
+class FloorPlanCreate(Strict):
+    name: str = Field(min_length=1, max_length=200)
+    floor: str = Field("", max_length=50)
+    description: str = Field("", max_length=5000)
+    width: int = Field(1000, ge=100, le=20_000)
+    height: int = Field(600, ge=100, le=20_000)
+    layout: dict = Field(default_factory=dict)
+
+
+class FloorPlanOut(Out):
+    id: uuid.UUID
+    name: str
+    floor: str
+    description: str
+    width: int
+    height: int
+    layout: dict
+    created_at: datetime
 
 
 class ResourceCreate(Strict):
     resource_type: ResourceType
+    custom_type: str | None = Field(None, min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=200)
     description: str = Field("", max_length=5000)
     location: str | None = Field(None, max_length=300)
+    floor: str | None = Field(None, max_length=50)
+    zone: str | None = Field(None, max_length=100)
+    floor_plan_id: uuid.UUID | None = None
+    map_x: int | None = Field(None, ge=0, le=20_000)
+    map_y: int | None = Field(None, ge=0, le=20_000)
     capacity: int | None = Field(None, ge=1, le=10_000)
+    is_shared_capacity: bool = False
     max_booking_minutes: int = Field(480, ge=5, le=10080)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.is_shared_capacity and self.capacity is None:
+            raise ValueError("is_shared_capacity requires capacity to be set")
+        if self.resource_type == ResourceType.CUSTOM and not self.custom_type:
+            raise ValueError("custom_type is required when resource_type is CUSTOM")
+        return self
 
 
 class ResourceUpdate(Strict):
     name: str | None = Field(None, min_length=1, max_length=200)
+    custom_type: str | None = Field(None, min_length=1, max_length=64)
     description: str | None = Field(None, max_length=5000)
     location: str | None = Field(None, max_length=300)
+    floor: str | None = Field(None, max_length=50)
+    zone: str | None = Field(None, max_length=100)
+    floor_plan_id: uuid.UUID | None = None
+    map_x: int | None = Field(None, ge=0, le=20_000)
+    map_y: int | None = Field(None, ge=0, le=20_000)
     capacity: int | None = Field(None, ge=1, le=10_000)
+    is_shared_capacity: bool | None = None
     max_booking_minutes: int | None = Field(None, ge=5, le=10080)
     status: str | None = Field(None, pattern="^(ACTIVE|INACTIVE)$")
 
@@ -39,10 +87,17 @@ class ResourceUpdate(Strict):
 class ResourceOut(Out):
     id: uuid.UUID
     resource_type: str
+    custom_type: str | None = None
     name: str
     description: str
     location: str | None
+    floor: str | None = None
+    zone: str | None = None
+    floor_plan_id: uuid.UUID | None = None
+    map_x: int | None = None
+    map_y: int | None = None
     capacity: int | None
+    is_shared_capacity: bool = False
     max_booking_minutes: int
     status: str
     calendar_mode: str
@@ -54,6 +109,7 @@ class ResourceOut(Out):
 class AvailabilityOut(BaseModel):
     resource: ResourceOut
     available: bool
+    remaining_capacity: int | None = None
 
 
 class _Period(Strict):
@@ -72,7 +128,37 @@ class BookingCreate(_Period):
     purpose: str = Field("", max_length=300)
     attendee_count: int | None = Field(None, ge=1, le=10_000)
     event_id: uuid.UUID | None = None
+    booked_for_user_id: uuid.UUID | None = None
     timezone: TimeZoneName | None = None
+
+
+class RecurringBookingCreate(_Period):
+    resource_id: uuid.UUID
+    purpose: str = Field("", max_length=300)
+    attendee_count: int | None = Field(None, ge=1, le=10_000)
+    booked_for_user_id: uuid.UUID | None = None
+    timezone: TimeZoneName | None = None
+    freq: str = Field(pattern="^(DAILY|WEEKLY)$")
+    interval: int = Field(1, ge=1, le=12)
+    count: int = Field(ge=1, le=52)
+
+
+class WaitlistCreate(_Period):
+    purpose: str = Field("", max_length=300)
+    attendee_count: int | None = Field(None, ge=1, le=10_000)
+
+
+class WaitlistOut(Out):
+    id: uuid.UUID
+    resource_id: uuid.UUID
+    user_id: uuid.UUID
+    starts_at: datetime
+    ends_at: datetime
+    purpose: str
+    attendee_count: int | None
+    status: str
+    promoted_booking_id: uuid.UUID | None
+    created_at: datetime
 
 
 class BlockCreate(_Period):
@@ -92,7 +178,9 @@ class BookingOut(Out):
     id: uuid.UUID
     resource_id: uuid.UUID
     user_id: uuid.UUID
+    booked_for_user_id: uuid.UUID | None = None
     event_id: uuid.UUID | None
+    recurrence_group_id: uuid.UUID | None = None
     kind: str
     purpose: str
     attendee_count: int | None
@@ -100,6 +188,7 @@ class BookingOut(Out):
     ends_at: datetime
     timezone: str
     status: str
+    checked_in_at: datetime | None = None
     cancelled_at: datetime | None
     cancel_reason: str | None
     external_sync: str | None

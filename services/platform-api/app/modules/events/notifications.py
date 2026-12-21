@@ -31,13 +31,34 @@ def _participants(title: str, statuses=("INVITED", "ACCEPTED", "TENTATIVE")):
     return build
 
 
+def _waitlist_promoted(db: Session, ev: OutboxEvent) -> list[Message]:
+    event = db.get(Event, uuid.UUID(ev.payload["event_id"]))
+    if event is None:
+        return []
+    uid = uuid.UUID(ev.payload["user_id"])
+    return [
+        Message(
+            uid,
+            f"Spot available: {event.title}",
+            f"You have been promoted from the waitlist for {event.title} "
+            f"({event.starts_at.isoformat()}).",
+            {"event_id": str(event.id)},
+        )
+    ]
+
+
 def register() -> None:
     from app.core.notifications import register_builder
     from app.modules.events.jobs import OUTBOX_REMINDER
-    from app.modules.events.service import OUTBOX_CANCELLED, OUTBOX_PUBLISHED
+    from app.modules.events.service import (
+        OUTBOX_CANCELLED,
+        OUTBOX_PUBLISHED,
+        OUTBOX_WAITLIST_PROMOTED,
+    )
 
     register_builder(OUTBOX_PUBLISHED, _participants("Event published"))
     register_builder(OUTBOX_CANCELLED, _participants("Event cancelled"))
+    register_builder(OUTBOX_WAITLIST_PROMOTED, _waitlist_promoted)
     from app.modules.events.series import OUTBOX_UPDATED
 
     register_builder(OUTBOX_UPDATED, _participants("Event changed"))
