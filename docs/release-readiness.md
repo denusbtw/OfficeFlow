@@ -103,7 +103,7 @@ verified only in part. **Not verified** = built, never run against the real depe
 | Docker Compose environment works | Verified | one `docker compose up` with all profiles: 10 services healthy; seed and the 11 E2E scenarios passed against it (`docs/implementation-status.md`) |
 | Migrations run | Verified | test suites build schemas from migrations; roundtrips recorded |
 | Synthetic data seeded | Verified | `make seed`, idempotent (slice 15) |
-| Unit and integration tests run | Verified | platform 296, AI 73, n8n 32, web 115 (2026-12-21) |
+| Unit and integration tests run | Verified | platform 297, AI 73, n8n 32, web 115 (2026-12-21) |
 | E2E tests run | Verified locally | 11 of 11 against local processes (2026-12-21); workflow `e2e.yml` runs them on Compose |
 | Helm templates validate | Verified | helm lint, template, kubeconform for three profiles; **no cluster install** |
 | Observability operational | Verified locally | Prometheus and Grafana runs in slice 15; no Alertmanager routing, no tracing |

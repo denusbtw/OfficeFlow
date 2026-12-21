@@ -4,7 +4,7 @@
 
 | Layer | Where | Runs against | Count (2026-12-21) |
 |---|---|---|---|
-| Platform unit and integration | `services/platform-api/tests` | real PostgreSQL; schema built by the Alembic migrations on every run | 296 |
+| Platform unit and integration | `services/platform-api/tests` | real PostgreSQL; schema built by the Alembic migrations on every run | 297 |
 | AI service unit and integration | `services/ai-agent/tests` | real PostgreSQL with pgvector, deterministic test model | 73 |
 | AI evaluation (retrieval and agent) | `services/ai-agent/evals`, `make eval-ai` | scratch database, test model | 2 suites, pass rate 1.0 |
 | n8n workflow checks | `automation/n8n/tests` | workflow JSON and a signed-webhook receiver | 32 |

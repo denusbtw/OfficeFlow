@@ -78,3 +78,14 @@ def test_openapi_documents_the_real_error_body(app):
     assert set(doc["components"]["securitySchemes"]) == {"session", "api_token"}
     assert doc["paths"]["/api/v1/events"]["get"]["security"]
     assert "security" not in doc["paths"]["/api/v1/auth/login"]["post"]
+
+
+def test_moving_a_department_to_a_taken_name_is_a_conflict(admin):
+    ids = [
+        admin.post("/api/v1/departments", json={"name": n}).json()["id"] for n in ("A", "B", "C")
+    ]
+    r = admin.patch(f"/api/v1/departments/{ids[2]}", json={"name": "A", "parent_id": ids[1]})
+    assert r.status_code == 409
+    assert _is_envelope(r.json(), "department_exists")
+    ok = admin.patch(f"/api/v1/departments/{ids[2]}", json={"name": "D", "parent_id": ids[1]})
+    assert (ok.status_code, ok.json()["name"], ok.json()["parent_id"]) == (200, "D", ids[1])

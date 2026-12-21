@@ -297,7 +297,6 @@ def update_department(department_id: uuid.UUID, body: DepartmentUpdate, ctx: Ten
     if "name" in changes:
         if body.name is None:
             raise UnprocessableEntity("name cannot be null")
-        d.name = body.name
     if "parent_id" in changes:
         new_parent = body.parent_id
         if new_parent is not None:
@@ -321,6 +320,10 @@ def update_department(department_id: uuid.UUID, body: DepartmentUpdate, ctx: Ten
                     )
                 )
         d.parent_id = new_parent
+    # Set last: the parent checks above query, and their autoflush would send a taken name
+    # to the database outside the handler below.
+    if body.name is not None:
+        d.name = body.name
     try:
         db.flush()
     except IntegrityError:
