@@ -84,8 +84,9 @@ export interface paths {
         put?: never;
         /**
          * Stream Message
-         * @description Server-Sent Events endpoint for progressive message delivery while keeping
-         *     POST /messages 100% compatible.
+         * @description Server-Sent Events delivery of the same reply as POST /messages. The answer is
+         *     produced and checked completely first, then sent in chunks; this is not
+         *     token-by-token model streaming.
          */
         post: operations["stream_message_api_v1_ai_conversations__conversation_id__messages_stream_post"];
         delete?: never;
@@ -139,6 +140,26 @@ export interface paths {
         put?: never;
         /** Confirm Action */
         post: operations["confirm_action_api_v1_ai_actions__action_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/actions/{action_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Action
+         * @description Continue a confirmed execution that was interrupted (no duplicates).
+         */
+        post: operations["resume_action_api_v1_ai_actions__action_id__resume_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -810,6 +831,37 @@ export interface operations {
                 "application/json": components["schemas"]["ConfirmIn"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_action_api_v1_ai_actions__action_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

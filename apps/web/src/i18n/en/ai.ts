@@ -23,6 +23,7 @@ export const ai = {
   "ai.abstained": "No approved source answers this question, so the assistant did not guess.",
   "ai.conflict": "Sources disagree; check with the policy owner.",
   "ai.notApproved": "not approved",
+  "ai.resume": "Check and finish",
   "ai.cancelRun": "Cancel run",
   "ai.cancelled": "The run was cancelled.",
   "ai.proposal": "Proposal",

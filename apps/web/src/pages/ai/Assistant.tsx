@@ -209,10 +209,19 @@ function RunPanel({ runId }: { runId: string }) {
     },
     onError: (e) => toast(aiError(e), "bad"),
   });
+  const resume = useMutation({
+    mutationFn: (actionId: string) => post<AiRun>(`ai/actions/${actionId}/resume`),
+    onSuccess: (u) => {
+      qc.setQueryData(["ai", "run", runId], u);
+      void qc.invalidateQueries({ queryKey: ["ai", "conversation"] });
+    },
+    onError: (e) => toast(aiError(e), "bad"),
+  });
   if (q.isPending) return <Loading />;
   if (q.error) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   if (!q.data) return null;
   const run = q.data;
+  const interrupted = run.action?.status === "EXECUTING" && run.error_code ? run.action : null;
   return (
     <div className="run">
       {run.action?.status === "PENDING" && run.status === "AWAITING_CONFIRMATION"
@@ -229,6 +238,8 @@ function RunPanel({ runId }: { runId: string }) {
         </ul>
       ) : null}
       {run.error ? <div className="error-text small">{aiCodeText(run.error_code) ?? run.error}</div> : null}
+      {interrupted
+        ? <Button busy={resume.isPending} onClick={() => resume.mutate(interrupted.id)}>{t("ai.resume")}</Button> : null}
       {run.status === "NEEDS_INPUT" || run.status === "AWAITING_CONFIRMATION"
         ? <Button variant="ghost" busy={cancel.isPending} onClick={() => cancel.mutate()}>{t("ai.cancelRun")}</Button> : null}
       {run.tool_calls?.length ? (

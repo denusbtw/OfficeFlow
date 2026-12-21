@@ -25,6 +25,7 @@ export const ai: Record<keyof typeof source, string> = {
   "ai.abstained": "Жодне погоджене джерело не відповідає на це питання, тому асистент не вгадував.",
   "ai.conflict": "Джерела суперечать одне одному; уточніть у власника політики.",
   "ai.notApproved": "не погоджено",
+  "ai.resume": "Перевірити та завершити",
   "ai.cancelRun": "Скасувати запуск",
   "ai.cancelled": "Запуск скасовано.",
   "ai.proposal": "Пропозиція",
