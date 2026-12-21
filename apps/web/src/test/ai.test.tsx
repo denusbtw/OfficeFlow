@@ -1,0 +1,56 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { streamMessage } from "../pages/ai/stream";
+import { ADMIN, USER_ID, signedIn } from "./fixtures";
+import { renderApp } from "./render";
+import { mockServer } from "./server";
+
+const sse = (chunks: string[]) =>
+  new Response(new ReadableStream({
+    start(c) {
+      chunks.forEach((x) => c.enqueue(new TextEncoder().encode(x)));
+      c.close();
+    },
+  }), { status: 200 });
+
+describe("AI message stream", () => {
+  it("accumulates deltas split across network chunks and returns the final reply", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => sse([
+      'event: status\ndata: {"status":"RUNNING"}\n\nevent: delta\ndata: {"te', 'xt":"Hel"}\n\n',
+      'event: delta\ndata: {"text":"lo"}\n\nevent: done\ndata: {"message":null,"run":{"id":"r1"}}\n\n',
+    ])));
+    const seen: string[] = [];
+    const reply = await streamMessage("c1", "hi", (t) => seen.push(t), new AbortController().signal);
+    expect(seen).toEqual(["Hel", "Hello"]);
+    expect(reply.run.id).toBe("r1");
+  });
+
+  it("reports a stream that ends without a result", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => sse(['event: delta\ndata: {"text":"Hel"}\n\n'])));
+    await expect(streamMessage("c1", "hi", () => {}, new AbortController().signal)).rejects.toMatchObject({ code: "stream_interrupted" });
+  });
+});
+
+describe("knowledge documents", () => {
+  it("deletes a document after confirmation", async () => {
+    const doc = {
+      id: "d1", title: "Travel policy", kind: "POLICY", approved: true, status: "ACTIVE", visibility: "ORGANIZATION",
+      allowed_roles: [], department_ids: [], active_version_id: null, created_by: USER_ID,
+      created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", versions: [],
+    };
+    const server = signedIn(mockServer(), [...ADMIN, "knowledge.upload", "knowledge.manage_acl"], { roles: ["org_admin"] })
+      .on("GET /ai/status", { model: { provider: "ollama", model: "m" }, embedding: {}, can_use_tools: true })
+      .on("GET /ai/conversations", [])
+      .on("GET /knowledge/documents", [doc])
+      .on("GET /knowledge/documents/d1", doc)
+      .on("DELETE /knowledge/documents/d1", { status: 204 });
+    renderApp("/assistant");
+    await userEvent.click(await screen.findByRole("tab", { name: "Knowledge base" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Manage Travel policy" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Delete document" }));
+    const buttons = screen.getAllByRole("button", { name: "Delete document" });
+    await userEvent.click(buttons[buttons.length - 1]);
+    await waitFor(() => expect(server.called("DELETE", "/knowledge/documents/d1")).toHaveLength(1));
+  });
+});

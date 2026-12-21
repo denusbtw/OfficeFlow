@@ -98,7 +98,10 @@ export function Signup() {
   );
 }
 
-const TIMEZONES = ["Europe/Kyiv", "Europe/Warsaw", "Europe/Berlin", "Europe/London", "UTC", "America/New_York"];
+const zoneList = (): string[] => {
+  const all = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+  return all.includes("Europe/Kyiv") ? all : ["Europe/Kyiv", "UTC", ...all];
+};
 
 export function OrgSetup() {
   const { t } = useI18n();
@@ -109,6 +112,16 @@ export function OrgSetup() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const slugOk = /^[a-z0-9][a-z0-9-]{1,62}$/.test(form.slug); // same rule as the API
+
+  // A signed-in person without an organization has no shell, so this is their only way out.
+  async function signOut() {
+    try {
+      await post("auth/logout", undefined, { org: false });
+    } finally {
+      qc.setQueryData(["me"], null);
+      qc.clear();
+    }
+  }
 
   async function create(e: FormEvent) {
     e.preventDefault();
@@ -150,12 +163,12 @@ export function OrgSetup() {
                 slug: form.slug || e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
               })} />
             <TextInput label={t("org.slug")} required value={form.slug}
-              error={form.slug && !slugOk ? "Lowercase letters, digits and dashes" : null}
+              error={form.slug && !slugOk ? t("org.slugRule") : null}
               onChange={(e) => setForm({ ...form, slug: e.target.value })} />
             <div className="row">
               <label className="field">{t("org.timezone")}
                 <select value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })}>
-                  {TIMEZONES.map((z) => <option key={z}>{z}</option>)}
+                  {zoneList().map((z) => <option key={z}>{z}</option>)}
                 </select>
               </label>
               <label className="field">{t("org.currency")}
@@ -174,6 +187,7 @@ export function OrgSetup() {
           </form>
         </Card>
         {error ? <p className="error-text" role="alert">{error}</p> : null}
+        <Button variant="ghost" onClick={() => void signOut()}>{t("auth.signOut")}</Button>
       </div>
     </div>
   );

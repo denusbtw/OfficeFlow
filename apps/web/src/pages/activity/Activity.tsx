@@ -6,6 +6,7 @@ import type { Notification, Page } from "../../api/types";
 import { useI18n } from "../../i18n";
 import { DateTime } from "../../ui/format";
 import { Button, Card, PageHeader, Pagination, Query, useToast } from "../../ui/ui";
+import { Approvals } from "./Approvals";
 
 const LIMIT = 25;
 
@@ -35,14 +36,15 @@ export function Activity() {
   });
   const readAll = useMutation({
     mutationFn: () => post("notifications/read-all"),
-    onSuccess: () => { toast("All marked as read"); void qc.invalidateQueries({ queryKey: ["notifications"] }); },
+    onSuccess: () => { toast(t("activity.allMarked")); void qc.invalidateQueries({ queryKey: ["notifications"] }); },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   return (
     <>
-      <PageHeader title={t("activity.title")} actions={<Button busy={readAll.isPending} onClick={() => readAll.mutate()}>Mark all as read</Button>} />
+      <PageHeader title={t("activity.title")} actions={<Button busy={readAll.isPending} onClick={() => readAll.mutate()}>{t("activity.markAll")}</Button>} />
+      <Approvals />
       <Card>
-        <label className="check"><input type="checkbox" checked={unread} onChange={(e) => { setUnread(e.target.checked); setOffset(0); }} /> Unread only</label>
+        <label className="check"><input type="checkbox" checked={unread} onChange={(e) => { setUnread(e.target.checked); setOffset(0); }} /> {t("activity.unreadOnly")}</label>
         <Query q={q} empty={(d) => d.items.length === 0}>
           {(d) => (
             <>
@@ -56,7 +58,7 @@ export function Activity() {
                         <span className="muted small"><DateTime iso={n.created_at} /></span>
                       </div>
                       {n.body ? <div className="small">{n.body}</div> : null}
-                      {!n.read_at ? <Button variant="ghost" onClick={() => read.mutate(n.id)}>Mark as read</Button> : null}
+                      {!n.read_at ? <Button variant="ghost" onClick={() => read.mutate(n.id)}>{t("activity.markRead")}</Button> : null}
                     </li>
                   );
                 })}

@@ -1,0 +1,119 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { errorMessage, get, patch, post, put } from "../../api/client";
+import type { Department, Member, Page } from "../../api/types";
+import { useSession } from "../../app/session";
+import { roleLabel, useI18n } from "../../i18n";
+import { Badge, Button, Card, ConfirmDialog, DataTable, Dialog, Pagination, Query, SelectInput, TextInput, useToast } from "../../ui/ui";
+import { RoleFields, scopeError } from "./roleFields";
+
+const LIMIT = 25;
+
+export function Members() {
+  const { t, locale } = useI18n();
+  const [query, setQuery] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [editing, setEditing] = useState<Member | null>(null);
+  const depts = useQuery({ queryKey: ["departments"], queryFn: () => get<Department[]>("departments") });
+  const q = useQuery({
+    queryKey: ["members", query, offset],
+    queryFn: () => get<Page<Member>>("organizations/current/members", { q: query || undefined, limit: LIMIT, offset }),
+  });
+  const dept = (id: string | null) => depts.data?.find((d) => d.id === id)?.name ?? "—";
+  return (
+    <Card>
+      <TextInput label={t("common.search")} type="search" value={query} onChange={(e) => { setQuery(e.target.value); setOffset(0); }} />
+      <Query q={q} empty={(d) => d.items.length === 0}>
+        {(d) => (
+          <>
+            <DataTable caption={t("admin.members")} rows={d.items} rowKey={(m) => m.membership_id} columns={[
+              { header: t("admin.fullName"), cell: (m) => m.full_name },
+              { header: t("admin.email"), cell: (m) => m.email },
+              { header: t("admin.department"), cell: (m) => dept(m.department_id) },
+              { header: t("admin.rolesCol"), cell: (m) => <span className="small">{m.roles.map((r) => `${roleLabel(r.role, locale)}${r.department_id ? ` (${dept(r.department_id)})` : ""}`).join(", ")}</span> },
+              { header: t("common.status"), cell: (m) => <Badge value={m.status} /> },
+              { header: t("common.actions"), cell: (m) => <Button aria-label={t("admin.editNamed", { name: m.full_name })} onClick={() => setEditing(m)}>{t("common.edit")}</Button> },
+            ]} />
+            <Pagination total={d.total} limit={LIMIT} offset={offset} onChange={setOffset} />
+          </>
+        )}
+      </Query>
+      {editing ? <EditMember m={editing} departments={depts.data ?? []} onClose={() => setEditing(null)} /> : null}
+    </Card>
+  );
+}
+
+function EditMember({ m, departments, onClose }: { m: Member; departments: Department[]; onClose: () => void }) {
+  const { t } = useI18n();
+  const s = useSession();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [deptId, setDeptId] = useState(m.department_id ?? "");
+  const [roles, setRoles] = useState(m.roles.map((r) => ({ role: r.role, department_id: r.department_id ?? "" })));
+  const [confirming, setConfirming] = useState(false);
+  const done = (message: string) => { toast(message); void qc.invalidateQueries({ queryKey: ["members"] }); onClose(); };
+  const fail = (e: unknown) => toast(errorMessage(e), "bad");
+  const save = useMutation({
+    mutationFn: async () => {
+      if (deptId !== (m.department_id ?? "")) {
+        await patch(`organizations/current/members/${m.membership_id}`, { department_id: deptId || null });
+      }
+      if (s.can("users.assign_roles")) {
+        await put(`organizations/current/members/${m.membership_id}/roles`, {
+          assignments: roles.map((r) => ({ role: r.role, department_id: r.department_id || null })),
+        });
+      }
+    },
+    onSuccess: () => done(t("admin.memberUpdated")),
+    onError: fail,
+  });
+  const status = useMutation({
+    mutationFn: (st: string) => patch(`organizations/current/members/${m.membership_id}`, { status: st }),
+    onSuccess: () => done(t("admin.statusChanged")),
+    onError: fail,
+    onSettled: () => setConfirming(false),
+  });
+  const sessions = useMutation({
+    mutationFn: () => post(`organizations/current/members/${m.membership_id}/revoke-sessions`),
+    onSuccess: () => toast(t("admin.sessionsRevoked")),
+    onError: fail,
+  });
+  const other = m.user_id !== s.me.user.id;
+  return (
+    <>
+      <Dialog open={!confirming} title={m.full_name} onClose={onClose} footer={
+        <>
+          {other ? (
+            m.status === "ACTIVE"
+              ? <Button variant="danger" onClick={() => setConfirming(true)}>{t("admin.deactivate")}</Button>
+              : <Button busy={status.isPending} onClick={() => status.mutate("ACTIVE")}>{t("admin.reactivate")}</Button>
+          ) : null}
+          {other && s.can("users.assign_roles") ? <Button busy={sessions.isPending} onClick={() => sessions.mutate()}>{t("admin.revokeSessions")}</Button> : null}
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
+          <Button variant="primary" disabled={!roles.length || roles.some((r) => scopeError(r.role, r.department_id))} busy={save.isPending} onClick={() => save.mutate()}>{t("common.save")}</Button>
+        </>
+      }>
+        <SelectInput label={t("admin.department")} value={deptId} onChange={(e) => setDeptId(e.target.value)}>
+          <option value="">—</option>
+          {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </SelectInput>
+        {s.can("users.assign_roles") ? (
+          <fieldset>
+            <legend>{t("admin.rolesCol")}</legend>
+            {roles.map((r, i) => (
+              <div key={i} className="row">
+                <RoleFields role={r.role} departmentId={r.department_id} departments={departments}
+                  onChange={(role, department_id) => setRoles(roles.map((x, j) => (j === i ? { role, department_id } : x)))} />
+                <Button variant="ghost" aria-label={t("admin.removeRole")} onClick={() => setRoles(roles.filter((_, j) => j !== i))}>✕</Button>
+              </div>
+            ))}
+            <Button variant="ghost" onClick={() => setRoles([...roles, { role: "employee", department_id: "" }])}>{t("admin.addRole")}</Button>
+          </fieldset>
+        ) : null}
+      </Dialog>
+      <ConfirmDialog open={confirming} title={t("admin.deactivateTitle", { name: m.full_name })} message={t("admin.deactivateConfirm")}
+        confirmLabel={t("admin.deactivate")} busy={status.isPending}
+        onConfirm={() => status.mutate("DEACTIVATED")} onClose={() => setConfirming(false)} />
+    </>
+  );
+}

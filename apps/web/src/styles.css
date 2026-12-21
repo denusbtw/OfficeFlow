@@ -219,3 +219,18 @@ fieldset { border: 1px solid var(--line); border-radius: var(--radius); margin: 
 .notice.ok { background: var(--ok-soft); border-color: var(--ok); }
 .field:has(> :required) > label::after { content: " *" / ""; color: var(--bad); }
 th.right, td.right { text-align: right; }
+
+/* events (F1) */
+.month td { vertical-align: top; min-width: 7rem; height: 5rem; }
+
+/* booking (F2) */
+.office-map .map-floor { fill: var(--surface); stroke: var(--line); stroke-width: 2; }
+.office-map .map-node rect { stroke-width: 1.5; }
+.office-map .map-node text { fill: var(--text); }
+.office-map .map-free rect { fill: var(--ok-soft); stroke: var(--ok); }
+.office-map .map-busy rect { fill: var(--bad-soft); stroke: var(--bad); }
+.office-map .map-inactive rect, .office-map .map-unknown rect { fill: var(--surface-2); stroke: var(--control-line); }
+.office-map .map-unknown rect { stroke-dasharray: 6 4; }
+.office-map .map-selected rect { stroke: var(--brand); stroke-width: 3; }
+.map-dot.inactive, .map-dot.unknown { background: var(--muted); }
+.map-dot.unknown { opacity: .5; }

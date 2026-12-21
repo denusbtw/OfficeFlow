@@ -6,7 +6,8 @@ import type {
   Page, ParticipantsPage, Resource, Subscription, SummaryRow, SyncIssue,
 } from "../api/types";
 import { useSession } from "../app/session";
-import { useI18n } from "../i18n";
+import { formatNumber, useI18n } from "../i18n";
+import { moduleName } from "./admin/moduleName";
 import { DateTime, Money, TimeRange } from "../ui/format";
 import { Badge, Card, Empty, Loading, PageHeader, Query, Stat } from "../ui/ui";
 
@@ -20,7 +21,7 @@ function UpcomingEvents() {
     queryFn: () => get<Page<EventT>>("events", { from: now(), limit: 5 }),
   });
   return (
-    <Card title={t("dash.upcoming")} actions={<Link to="/events">All</Link>}>
+    <Card title={t("dash.upcoming")} actions={<Link to="/events">{t("dash.all")}</Link>}>
       <Query q={q} empty={(d) => d.items.length === 0}>
         {(d) => (
           <ul className="list">
@@ -38,12 +39,13 @@ function UpcomingEvents() {
 }
 
 function Notifications({ title, filter }: { title: string; filter?: (n: Notification) => boolean }) {
+  const { t } = useI18n();
   const q = useQuery({
     queryKey: ["notifications", "unread"],
     queryFn: () => get<Page<Notification>>("notifications", { unread_only: true, limit: 20 }),
   });
   return (
-    <Card title={title} actions={<Link to="/activity">Open</Link>}>
+    <Card title={title} actions={<Link to="/activity">{t("dash.open")}</Link>}>
       <Query q={q}>
         {(d) => {
           const items = filter ? d.items.filter(filter) : d.items;
@@ -64,13 +66,13 @@ function OpenFood() {
   const { t } = useI18n();
   const q = useQuery({ queryKey: ["food", "sessions", "OPEN"], queryFn: () => get<FoodSession[]>("food/sessions", { status: "OPEN" }) });
   return (
-    <Card title={t("dash.food")} actions={<Link to="/food">All</Link>}>
+    <Card title={t("dash.food")} actions={<Link to="/food">{t("dash.all")}</Link>}>
       <Query q={q} empty={(d) => d.length === 0}>
         {(d) => (
           <ul className="list">
             {d.slice(0, 5).map((s) => (
               <li key={s.id}><Link to={`/food/${s.id}`}>{s.title}</Link><br />
-                <span className="muted small">{t("food.deadline")} <DateTime iso={s.deadline_at} /></span></li>
+                <span className="muted small">{t("dash.deadline")} <DateTime iso={s.deadline_at} /></span></li>
             ))}
           </ul>
         )}
@@ -85,7 +87,7 @@ function MyBookings() {
   const rq = useQuery({ queryKey: ["resources"], queryFn: () => get<Resource[]>("resources") });
   const name = (id: string) => rq.data?.find((r) => r.id === id)?.name ?? "…";
   return (
-    <Card title={t("dash.bookings")} actions={<Link to="/resources">Book</Link>}>
+    <Card title={t("dash.bookings")} actions={<Link to="/resources">{t("dash.book")}</Link>}>
       <Query q={q} empty={(d) => d.items.length === 0}>
         {(d) => (
           <ul className="list">
@@ -128,7 +130,7 @@ function AttendanceSummaries() {
     <Card title={t("dash.attendance")}>
       <Query q={q} empty={(d) => d.length === 0}>
         {(d) => (
-          <table><thead><tr><th>Event</th><th>Accepted</th><th>Declined</th><th>No answer</th></tr></thead>
+          <table><thead><tr><th>{t("dash.event")}</th><th>{t("dash.accepted")}</th><th>{t("dash.declined")}</th><th>{t("dash.noAnswer")}</th></tr></thead>
             <tbody>{d.map(({ e, s }) => (
               <tr key={e.id}><td><Link to={`/events/${e.id}`}>{e.title}</Link></td>
                 <td className="num">{s.ACCEPTED ?? 0}</td><td className="num">{s.DECLINED ?? 0}</td>
@@ -141,14 +143,19 @@ function AttendanceSummaries() {
 }
 
 function ResourceUse() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const q = useQuery({
     queryKey: ["bookings", "week"],
     queryFn: async () => {
-      const [res, bk] = await Promise.all([
-        get<Resource[]>("resources"),
-        get<Page<Booking>>("bookings", { from: now(), to: inDays(7), status: "CONFIRMED", limit: 200 }),
-      ]);
+      const window = { from: now(), to: inDays(7), status: "CONFIRMED", limit: 200 };
+      const [res, first] = await Promise.all([get<Resource[]>("resources"), get<Page<Booking>>("bookings", window)]);
+      const items = [...first.items];
+      while (items.length < first.total && items.length < 2000) {
+        const page = await get<Page<Booking>>("bookings", { ...window, offset: items.length });
+        if (!page.items.length) break;
+        items.push(...page.items);
+      }
+      const bk = { items };
       return res.map((r) => ({
         r,
         hours: bk.items.filter((b) => b.resource_id === r.id)
@@ -158,11 +165,11 @@ function ResourceUse() {
     },
   });
   return (
-    <Card title={t("dash.resources")} actions={<Link to="/resources">Resources</Link>}>
+    <Card title={t("dash.resources")} actions={<Link to="/resources">{t("dash.resourcesLink")}</Link>}>
       <Query q={q} empty={(d) => d.length === 0}>
         {(d) => (
-          <table><thead><tr><th>Resource</th><th>Bookings</th><th>Hours booked</th></tr></thead>
-            <tbody>{d.map((x) => <tr key={x.r.id}><td>{x.r.name}</td><td className="num">{x.count}</td><td className="num">{x.hours.toFixed(1)}</td></tr>)}</tbody></table>
+          <table><thead><tr><th>{t("dash.resource")}</th><th>{t("dash.bookingCount")}</th><th>{t("dash.hours")}</th></tr></thead>
+            <tbody>{d.map((x) => <tr key={x.r.id}><td>{x.r.name}</td><td className="num">{x.count}</td><td className="num">{formatNumber(x.hours, locale, { maximumFractionDigits: 1 })}</td></tr>)}</tbody></table>
         )}
       </Query>
     </Card>
@@ -173,7 +180,7 @@ function Approvals() {
   const { t } = useI18n();
   const q = useQuery({ queryKey: ["finance", "inbox"], queryFn: () => get<Page<FinanceRequest>>("finance/requests", { awaiting_my_approval: true, limit: 10 }) });
   return (
-    <Card title={t("dash.approvals")} actions={<Link to="/finance?tab=inbox">Inbox</Link>}>
+    <Card title={t("dash.approvals")} actions={<Link to="/finance?tab=inbox">{t("dash.inbox")}</Link>}>
       <Query q={q} empty={(d) => d.items.length === 0}>
         {(d) => (
           <ul className="list">{d.items.map((r) => (
@@ -196,7 +203,7 @@ export function BudgetBars() {
             <li key={b.id}>
               <div className="row between"><span>{b.name}</span><span className="small"><Money minor={b.used_minor} currency={b.currency} /> / <Money minor={b.limit_minor} currency={b.currency} /></span></div>
               <div className={`bar ${b.utilization_percent > 100 ? "over" : ""}`} role="meter" aria-valuemin={0} aria-valuemax={100}
-                aria-valuenow={Math.round(b.utilization_percent)} aria-label={`${b.name} utilization`}>
+                aria-valuenow={Math.round(b.utilization_percent)} aria-label={t("dash.usage", { name: b.name })}>
                 <span style={{ width: `${Math.min(100, b.utilization_percent)}%` }} />
               </div>
             </li>
@@ -214,7 +221,7 @@ function SpendSummary() {
     <Card title={t("dash.spend")}>
       <Query q={q} empty={(d) => d.length === 0}>
         {(d) => (
-          <table><thead><tr><th>Status</th><th>Requests</th><th>Estimated</th><th>Approved</th><th>Actual</th></tr></thead>
+          <table><thead><tr><th>{t("common.status")}</th><th>{t("dash.requests")}</th><th>{t("dash.estimated")}</th><th>{t("dash.approved")}</th><th>{t("dash.actual")}</th></tr></thead>
             <tbody>{d.map((r) => (
               <tr key={`${r.key}-${r.currency}`}><td>{r.key ? <Badge value={r.key} /> : "—"}</td><td className="num">{r.requests}</td>
                 <td><Money minor={r.estimated_minor} currency={r.currency} /></td><td><Money minor={r.approved_minor} currency={r.currency} /></td>
@@ -227,7 +234,7 @@ function SpendSummary() {
 }
 
 function AdminHealth() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const s = useSession();
   const canHooks = s.can("integrations.manage_webhooks");
   const canOutbox = s.can("outbox.operate");
@@ -245,15 +252,15 @@ function AdminHealth() {
   const firstError = enabledQueries.find((q) => q.error)?.error;
   return (
     <>
-      <Card title={t("dash.modules")} actions={<Link to="/admin">Configure</Link>}>
-        <ul className="list">{s.modules.map((m) => <li key={m.id} className="row between"><span>{m.id}</span><Badge value={m.enabled ? "ACTIVE" : "INACTIVE"} /></li>)}</ul>
+      <Card title={t("dash.modules")} actions={<Link to="/admin">{t("dash.configure")}</Link>}>
+        <ul className="list">{s.modules.map((m) => <li key={m.id} className="row between"><span>{moduleName(m.id, locale)}</span><Badge value={m.enabled ? "ACTIVE" : "INACTIVE"} /></li>)}</ul>
       </Card>
-      <Card title={t("dash.integrations")} actions={<Link to="/integrations">Details</Link>}>
+      <Card title={t("dash.integrations")} actions={<Link to="/integrations">{t("dash.details")}</Link>}>
         <div className="stats">
-          {hooks.data ? <Stat label="Active webhooks" value={hooks.data.filter((h) => h.active).length} /> : null}
-          {dead.data ? <Stat label="Dead outbox deliveries" value={dead.data.total} /> : null}
-          {issues.data ? <Stat label="Open calendar sync issues" value={issues.data.total} /> : null}
-          {jobs.data ? <Stat label="Failing background jobs" value={jobs.data.filter((j) => j.last_status === "FAILED").length} /> : null}
+          {hooks.data ? <Stat label={t("dash.hooks")} value={hooks.data.filter((h) => h.active).length} /> : null}
+          {dead.data ? <Stat label={t("dash.dead")} value={dead.data.total} /> : null}
+          {issues.data ? <Stat label={t("dash.issues")} value={issues.data.total} /> : null}
+          {jobs.data ? <Stat label={t("dash.failingJobs")} value={jobs.data.filter((j) => j.last_status === "FAILED").length} /> : null}
         </div>
         {anyInitialPending && !firstError ? <Loading /> : null}
         {firstError ? (
@@ -261,7 +268,7 @@ function AdminHealth() {
             {t("state.error")}
           </div>
         ) : null}
-        {enabledQueries.length === 0 ? <Empty>No integration permissions.</Empty> : null}
+        {enabledQueries.length === 0 ? <Empty>{t("dash.noIntegrationPerms")}</Empty> : null}
       </Card>
     </>
   );
