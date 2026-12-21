@@ -130,12 +130,14 @@ function AttendanceSummaries() {
     <Card title={t("dash.attendance")}>
       <Query q={q} empty={(d) => d.length === 0}>
         {(d) => (
+          <div className="table-wrap" role="region" aria-label={t("dash.event")} tabIndex={0}>
           <table><thead><tr><th>{t("dash.event")}</th><th>{t("dash.accepted")}</th><th>{t("dash.declined")}</th><th>{t("dash.noAnswer")}</th></tr></thead>
             <tbody>{d.map(({ e, s }) => (
               <tr key={e.id}><td><Link to={`/events/${e.id}`}>{e.title}</Link></td>
                 <td className="num">{s.ACCEPTED ?? 0}</td><td className="num">{s.DECLINED ?? 0}</td>
                 <td className="num">{(s.INVITED ?? 0) + (s.TENTATIVE ?? 0)}</td></tr>
             ))}</tbody></table>
+          </div>
         )}
       </Query>
     </Card>
@@ -168,8 +170,10 @@ function ResourceUse() {
     <Card title={t("dash.resources")} actions={<Link to="/resources">{t("dash.resourcesLink")}</Link>}>
       <Query q={q} empty={(d) => d.length === 0}>
         {(d) => (
+          <div className="table-wrap" role="region" aria-label={t("dash.resource")} tabIndex={0}>
           <table><thead><tr><th>{t("dash.resource")}</th><th>{t("dash.bookingCount")}</th><th>{t("dash.hours")}</th></tr></thead>
             <tbody>{d.map((x) => <tr key={x.r.id}><td>{x.r.name}</td><td className="num">{x.count}</td><td className="num">{formatNumber(x.hours, locale, { maximumFractionDigits: 1 })}</td></tr>)}</tbody></table>
+          </div>
         )}
       </Query>
     </Card>
@@ -221,12 +225,14 @@ function SpendSummary() {
     <Card title={t("dash.spend")}>
       <Query q={q} empty={(d) => d.length === 0}>
         {(d) => (
+          <div className="table-wrap" role="region" aria-label={t("dash.requests")} tabIndex={0}>
           <table><thead><tr><th>{t("common.status")}</th><th>{t("dash.requests")}</th><th>{t("dash.estimated")}</th><th>{t("dash.approved")}</th><th>{t("dash.actual")}</th></tr></thead>
             <tbody>{d.map((r) => (
               <tr key={`${r.key}-${r.currency}`}><td>{r.key ? <Badge value={r.key} /> : "—"}</td><td className="num">{r.requests}</td>
                 <td><Money minor={r.estimated_minor} currency={r.currency} /></td><td><Money minor={r.approved_minor} currency={r.currency} /></td>
                 <td><Money minor={r.actual_minor} currency={r.currency} /></td></tr>
             ))}</tbody></table>
+          </div>
         )}
       </Query>
     </Card>

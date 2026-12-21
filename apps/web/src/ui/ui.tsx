@@ -345,7 +345,7 @@ export function DataTable<T>({ caption, columns, rows, rowKey, empty }: {
 }) {
   if (!rows.length) return <Empty>{empty}</Empty>;
   return (
-    <div className="table-wrap">
+    <div className="table-wrap" role="region" aria-label={caption} tabIndex={0}>
       <table>
         <caption className="sr-only">{caption}</caption>
         <thead>

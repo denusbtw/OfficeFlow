@@ -234,3 +234,12 @@ th.right, td.right { text-align: right; }
 .office-map .map-selected rect { stroke: var(--brand); stroke-width: 3; }
 .map-dot.inactive, .map-dot.unknown { background: var(--muted); }
 .map-dot.unknown { opacity: .5; }
+
+/* Narrow screens: wide content scrolls inside its card instead of widening the page. */
+@media (max-width: 860px) {
+  .main, .main * { min-width: 0; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); }
+  .grid-2, .dl { grid-template-columns: minmax(0, 1fr); }
+  .card { overflow-x: auto; max-width: 100%; }
+  .tabs { flex-wrap: wrap; }
+}
