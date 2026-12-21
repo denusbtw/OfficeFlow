@@ -1,13 +1,17 @@
+import threading
+import time
+from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 
 from app.core import audit
 from app.core.config import get_settings
 from app.core.context import CurrentPrincipal, DbSession
-from app.core.errors import AppError, Conflict, Unauthenticated
+from app.core.errors import AppError, Conflict, RateLimited, Unauthenticated
 from app.core.models import Membership, Organization, RoleAssignment, User, UserSession
 from app.core.schemas import (
     LoginIn,
@@ -28,6 +32,34 @@ from app.core.security import (
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+_RATE_LOCK = threading.Lock()
+_RATE_BUCKETS: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+_WINDOW_SECONDS = 60.0
+
+
+def reset_auth_rate_limits() -> None:
+    with _RATE_LOCK:
+        _RATE_BUCKETS.clear()
+
+
+def check_auth_rate_limit(request: Request, bucket: str) -> None:
+    limit = get_settings().auth_rate_limit_per_minute
+    if limit <= 0:
+        return
+    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (
+        request.client.host if request.client else "unknown"
+    )
+    now = time.monotonic()
+    cutoff = now - _WINDOW_SECONDS
+    with _RATE_LOCK:
+        dq = _RATE_BUCKETS[(bucket, ip)]
+        while dq and dq[0] <= cutoff:
+            dq.popleft()
+        if len(dq) >= limit:
+            retry = max(1, int(_WINDOW_SECONDS - (now - dq[0])) + 1)
+            raise RateLimited("Too many requests; please slow down", retry_after=retry)
+        dq.append(now)
+
 
 class TooManyAttempts(AppError):
     status_code = 429
@@ -36,6 +68,7 @@ class TooManyAttempts(AppError):
 
 @router.post("/signup", status_code=201, response_model=UserOut)
 def signup(body: SignupIn, db: DbSession, request: Request):
+    check_auth_rate_limit(request, "signup")
     if db.scalar(select(User.id).where(User.email == body.email)) is not None:
         # Account enumeration via signup is accepted for now; see docs/security.
         raise Conflict("Email is already registered", code="email_taken")
@@ -43,7 +76,11 @@ def signup(body: SignupIn, db: DbSession, request: Request):
         email=body.email, full_name=body.full_name, password_hash=hash_password(body.password)
     )
     db.add(user)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise Conflict("Email is already registered", code="email_taken") from None
     audit.record(
         db,
         action="user.signup",
@@ -82,6 +119,7 @@ def _set_cookies(response: Response, token: str, csrf: str, max_age: int) -> Non
 
 @router.post("/login", response_model=LoginOut)
 def login(body: LoginIn, db: DbSession, request: Request, response: Response):
+    check_auth_rate_limit(request, "login")
     s = get_settings()
     now = datetime.now(UTC)
     user = db.scalar(select(User).where(User.email == body.email).with_for_update())

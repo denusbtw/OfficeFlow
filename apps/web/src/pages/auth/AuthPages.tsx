@@ -1,14 +1,21 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { errorMessage, post, setOrganization } from "../../api/client";
 import type { Organization } from "../../api/types";
 import { useI18n } from "../../i18n";
 import { Button, Card, TextInput } from "../../ui/ui";
 
+function tokenSearch(search: string): string {
+  const token = new URLSearchParams(search).get("token");
+  return token ? `?token=${encodeURIComponent(token)}` : "";
+}
+
 export function Login({ expired }: { expired?: boolean }) {
   const { t } = useI18n();
   const qc = useQueryClient();
+  const location = useLocation();
+  const preserved = tokenSearch(location.search);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -38,7 +45,7 @@ export function Login({ expired }: { expired?: boolean }) {
           {error ? <p className="error-text" role="alert">{error}</p> : null}
           <Button type="submit" variant="primary" busy={busy} disabled={!email || !password}>{t("auth.signin")}</Button>
         </form>
-        <p className="small">{t("auth.noAccount")} <Link to="/signup">{t("auth.signup")}</Link></p>
+        <p className="small">{t("auth.noAccount")} <Link to={`/signup${preserved}`}>{t("auth.signup")}</Link></p>
       </Card>
     </div>
   );
@@ -48,6 +55,8 @@ export function Signup() {
   const { t } = useI18n();
   const qc = useQueryClient();
   const nav = useNavigate();
+  const location = useLocation();
+  const preserved = tokenSearch(location.search);
   const [form, setForm] = useState({ full_name: "", email: "", password: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -61,7 +70,7 @@ export function Signup() {
       await post("auth/signup", form, { org: false });
       await post("auth/login", { email: form.email, password: form.password }, { org: false });
       await qc.invalidateQueries({ queryKey: ["me"] });
-      nav("/");
+      nav(preserved ? `/invite${preserved}` : "/");
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -83,7 +92,7 @@ export function Signup() {
           <Button type="submit" variant="primary" busy={busy}
             disabled={!form.full_name || !form.email || form.password.length < 12}>{t("auth.signup")}</Button>
         </form>
-        <p className="small">{t("auth.haveAccount")} <Link to="/">{t("auth.signin")}</Link></p>
+        <p className="small">{t("auth.haveAccount")} <Link to={`/login${preserved}`}>{t("auth.signin")}</Link></p>
       </Card>
     </div>
   );

@@ -28,24 +28,26 @@ class Settings(BaseSettings):
     # Generation model. "fake" is a deterministic TEST implementation, not an LLM.
     llm_provider: Literal["ollama", "openai_compatible", "fake"] = "ollama"
     llm_base_url: str = "http://localhost:11434"
-    llm_model: str = "qwen2.5:3b-instruct"
+    llm_model: str = "qwen3:4b-instruct"
     llm_api_key: str | None = None
     llm_timeout: float = 60.0
     llm_max_concurrent_requests: int = Field(1, ge=1, le=16)
     llm_temperature: float = 0.0
+    llm_num_ctx: int = Field(4096, ge=512, le=32768)
+    llm_num_predict: int = Field(1024, ge=64, le=8192)
 
     # Embedding model, independent from the generation model.
     embedding_provider: Literal["ollama", "fake"] = "ollama"
     embedding_base_url: str = "http://localhost:11434"
-    embedding_model: str = "nomic-embed-text"
-    embedding_dimension: int = Field(768, ge=8, le=4096)
+    embedding_model: str = "mxbai-embed-large"
+    embedding_dimension: int = Field(1024, ge=8, le=4096)
 
     # Knowledge limits.
     max_upload_bytes: int = 2 * 1024 * 1024
     max_pdf_pages: int = 200
     max_extracted_chars: int = 400_000
-    chunk_size: int = 1200
-    chunk_overlap: int = 150
+    chunk_size: int = 750
+    chunk_overlap: int = 100
     chunking_version: str = "md-paragraph-v1"
     retrieval_top_k: int = 6
     retrieval_candidates: int = 30

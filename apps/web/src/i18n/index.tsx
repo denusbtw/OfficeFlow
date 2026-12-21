@@ -1,9 +1,9 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { en, type MessageKey } from "./en";
 import { uk } from "./uk";
 
 export type Locale = "en" | "uk";
-const DICTS: Record<Locale, Partial<Record<MessageKey, string>>> = { en, uk };
+const DICTS: Record<Locale, Record<MessageKey, string>> = { en, uk };
 const KEY = "officeflow.locale";
 
 interface I18n {
@@ -24,6 +24,9 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(
     () => (localStorage.getItem(KEY) as Locale | null) ?? "en",
   );
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
   const setLocale = useCallback((l: Locale) => {
     localStorage.setItem(KEY, l);
     document.documentElement.lang = l;

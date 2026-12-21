@@ -3,7 +3,7 @@ AI := services/ai-agent
 WEB := apps/web
 COMPOSE := docker compose -f infrastructure/compose/docker-compose.yml
 
-.PHONY: setup seed obs-up e2e perf contracts contracts-check install test test-n8n e2e-n8n test-ai eval-ai e2e-ai test-web build-web run-web lint migrate run up down
+.PHONY: setup seed obs-up e2e perf contracts contracts-check install test test-n8n e2e-n8n test-ai eval-ai e2e-ai test-web build-web run-web lint migrate run up down backup restore dr-verify license-check
 
 # First-time local setup: dependencies + platform schema.
 setup: install migrate
@@ -58,8 +58,8 @@ perf:
 
 # Same checks as CI (.github/workflows), minus tests.
 lint:
-	cd $(API) && uv run ruff check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py
-	cd $(API) && uv run ruff format --check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py
+	cd $(API) && uv run ruff check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py ../../scripts/dr_verify.py ../../scripts/rotate_secrets.py
+	cd $(API) && uv run ruff format --check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py ../../scripts/dr_verify.py ../../scripts/rotate_secrets.py
 	cd $(API) && uv run mypy
 	cd $(AI) && uv run ruff check app tests migrations scripts
 	cd $(AI) && uv run ruff format --check app tests migrations scripts
@@ -96,3 +96,23 @@ obs-up:
 
 down:
 	$(COMPOSE) down
+
+# Dump PostgreSQL databases + non-secret config manifests with SHA-256 manifest.json.
+backup:
+	bash scripts/backup.sh $(BACKUP_ROOT)
+
+# Validate SHA-256 manifest and restore databases (pass BACKUP_DIR=...; optional ARGS=--clean).
+restore:
+	@test -n "$(BACKUP_DIR)" || (echo "Usage: make restore BACKUP_DIR=backups/officeflow-backup-..." >&2; exit 2)
+	bash scripts/restore.sh "$(BACKUP_DIR)" $(ARGS)
+
+# Automated end-to-end Disaster Recovery drill against PostgreSQL+pgvector container.
+dr-verify:
+	uv run --project $(API) python scripts/dr_verify.py $(ARGS)
+
+# Audit Python and npm dependencies against OSI-approved licenses (+ n8n SUL notice).
+license-check:
+	@echo "NOTICE: Optional automation runtime n8nio/n8n uses Sustainable Use License (SUL, non-OSI)."
+	cd $(API) && uv run python -c "import importlib.metadata as m, re, sys; A={'MIT','MIT-0','MIT LICENSE','APACHE-2.0','APACHE 2.0','APACHE LICENSE, VERSION 2.0','BSD-2-CLAUSE','BSD-3-CLAUSE','BSD LICENSE','ISC','PSF-2.0','PYTHON-2.0','MPL-2.0','LGPL-3.0-ONLY','LGPL-3.0-OR-LATER','LGPL-2.1-ONLY','LGPL-2.1-OR-LATER','UNLICENSE','0BSD','CC0-1.0','CNRI-PYTHON','ZLIB','HPND'}; bad=[(d.metadata['Name'], (d.metadata.get('License-Expression') or d.metadata.get('License') or 'UNKNOWN').splitlines()[0]) for d in m.distributions() if d.metadata['Name']!='officeflow-platform-api' and not (all(t.strip(' ()') in A for t in re.split(r'\b(?:AND|OR)\b', (d.metadata.get('License-Expression') or d.metadata.get('License') or '').splitlines()[0].upper()) if t.strip(' ()')) if (d.metadata.get('License-Expression') or d.metadata.get('License') or '').strip() else any('OSI Approved' in c for c in (d.metadata.get_all('Classifier') or [])))]; sys.exit(print('FAIL platform-api:', bad) or 1) if bad else print('OK: platform-api licenses')"
+	cd $(AI) && uv run python -c "import importlib.metadata as m, re, sys; A={'MIT','MIT-0','MIT LICENSE','APACHE-2.0','APACHE 2.0','APACHE LICENSE, VERSION 2.0','BSD-2-CLAUSE','BSD-3-CLAUSE','BSD LICENSE','ISC','PSF-2.0','PYTHON-2.0','MPL-2.0','LGPL-3.0-ONLY','LGPL-3.0-OR-LATER','LGPL-2.1-ONLY','LGPL-2.1-OR-LATER','UNLICENSE','0BSD','CC0-1.0','CNRI-PYTHON','ZLIB','HPND'}; bad=[(d.metadata['Name'], (d.metadata.get('License-Expression') or d.metadata.get('License') or 'UNKNOWN').splitlines()[0]) for d in m.distributions() if d.metadata['Name']!='officeflow-ai-agent' and not (all(t.strip(' ()') in A for t in re.split(r'\b(?:AND|OR)\b', (d.metadata.get('License-Expression') or d.metadata.get('License') or '').splitlines()[0].upper()) if t.strip(' ()')) if (d.metadata.get('License-Expression') or d.metadata.get('License') or '').strip() else any('OSI Approved' in c for c in (d.metadata.get_all('Classifier') or [])))]; sys.exit(print('FAIL ai-agent:', bad) or 1) if bad else print('OK: ai-agent licenses')"
+	cd $(WEB) && node -e "const lock=require('./package-lock.json');const A=new Set(['MIT','ISC','Apache-2.0','BSD-2-Clause','BSD-3-Clause','MPL-2.0','Python-2.0','0BSD','Unlicense','CC0-1.0','BlueOak-1.0.0','CC-BY-4.0','Zlib']);const bad=Object.entries(lock.packages||{}).filter(([k,v])=>k&&!((v.license||'').includes(' OR ')?(v.license||'').replace(/[()]/g,' ').split(/\b(?:OR|AND)\b/i).some(t=>A.has(t.trim())):(v.license||'').replace(/[()]/g,' ').split(/\b(?:OR|AND)\b/i).filter(t=>t.trim()).every(t=>A.has(t.trim()))));if(bad.length){console.error('FAIL web:',bad);process.exit(1)}console.log('OK: web licenses')"

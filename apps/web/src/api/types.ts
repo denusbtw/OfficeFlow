@@ -18,6 +18,10 @@ export type EventCreate = PS["EventCreate"];
 export type Template = PS["TemplateOut"];
 export type Participant = PS["ParticipantOut"];
 export type ParticipantsPage = PS["ParticipantsPage"];
+export type AttendanceReport = PS["AttendanceReport"];
+export type AttendanceOut = PS["AttendanceOut"];
+export type EventSession = PS["app__modules__events__extras__SessionOut"];
+export type EventGuest = PS["GuestOut"];
 export type Resource = PS["ResourceOut"];
 export type Availability = PS["AvailabilityOut"];
 export type Booking = PS["BookingOut"];
@@ -27,8 +31,15 @@ export type MenuItem = PS["MenuItemOut"];
 export type MyOrder = PS["MyOrderOut"];
 export type FoodSummary = PS["SummaryOut"];
 export type FinanceRequest = PS["RequestOut"];
+export type Adjustment = PS["AdjustmentOut"];
 export type Category = PS["CategoryOut"];
+export type Budget = PS["BudgetOut"];
 export type BudgetUtilization = PS["BudgetUtilizationOut"];
+export type Policy = PS["PolicyOut"];
+export type Delegation = PS["DelegationOut"];
+export type VarianceRow = PS["VarianceRow"];
+export type TaxRule = PS["TaxRuleOut"];
+export type TaxCalculateOut = PS["TaxCalculateOut"];
 export type SummaryRow = PS["SummaryRow"];
 export type Subscription = PS["SubscriptionOut"];
 export type WebhookDelivery = PS["app__core__api_webhooks__DeliveryOut"];
@@ -40,6 +51,10 @@ export type TelegramDestination = PS["DestinationOut"];
 export type TelegramStatus = PS["TelegramStatusOut"];
 export type Job = PS["JobOut"];
 export type Role = PS["Role"];
+export interface RolePermissions {
+  role: Role;
+  permissions: string[];
+}
 
 type AS = A["schemas"];
 export type Conversation = AS["ConversationOut"];

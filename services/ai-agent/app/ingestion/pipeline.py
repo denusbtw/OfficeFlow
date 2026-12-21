@@ -26,6 +26,8 @@ def add_version(
     """Validation errors propagate (nothing stored); processing errors are recorded
     on the version as FAILED."""
     v: Validated = validate(filename, data)
+    # Lock parent Document row to serialize concurrent version uploads.
+    db.execute(select(Document.id).where(Document.id == doc.id).with_for_update())
     last = (
         db.scalar(
             select(func.max(DocumentVersion.version_no)).where(
@@ -99,17 +101,23 @@ def index_version(
     version.indexed_at = datetime.now(UTC)
     doc.active_version_id = version.id
     doc.updated_at = datetime.now(UTC)
+    # Prune chunks of superseded versions so they never bloat the DB or GIN index.
+    db.execute(delete(Chunk).where(Chunk.document_id == doc.id, Chunk.version_id != version.id))
     db.flush()
 
 
 def reindex(db: Session, doc: Document) -> tuple[DocumentVersion | None, bool]:
-    """Re-chunk and re-embed the active version with the current models. On failure
-    the version keeps its previous status and chunks; the error is recorded."""
-    if doc.active_version_id is None:
+    """Re-extract (when original content is stored), re-chunk and re-embed the active
+    version with the current models. Skips INACTIVE documents. On failure the version
+    keeps its previous status and chunks; the error is recorded."""
+    if doc.status != "ACTIVE" or doc.active_version_id is None:
         return None, False
     version = db.get(DocumentVersion, doc.active_version_id)
+    if version is None:
+        return None, False
     before = version.status
-    index_version(db, doc, version, extracted=version.extracted_text)
+    extracted = None if STORE.get(version) is not None else version.extracted_text
+    index_version(db, doc, version, extracted=extracted)
     if version.status == "FAILED":
         version.status = before
         db.flush()

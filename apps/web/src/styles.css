@@ -60,7 +60,7 @@ th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--
 th { font-size: .8rem; text-transform: uppercase; letter-spacing: .02em; color: var(--muted); }
 .table-wrap { overflow-x: auto; }
 
-.btn { display: inline-flex; align-items: center; gap: .4rem; border: 1px solid var(--line); background: #fff; color: var(--text); padding: .45rem .9rem; border-radius: 6px; font: inherit; cursor: pointer; min-height: 36px; }
+.btn { display: inline-flex; align-items: center; gap: .4rem; border: 1px solid var(--line); background: #fff; color: var(--text); padding: .45rem .9rem; border-radius: 6px; font: inherit; cursor: pointer; min-height: 40px; }
 .btn:disabled { opacity: .55; cursor: not-allowed; }
 .btn-primary { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
 .btn-danger { background: var(--bad); border-color: var(--bad); color: #fff; }
@@ -71,8 +71,12 @@ th { font-size: .8rem; text-transform: uppercase; letter-spacing: .02em; color: 
 
 .field { display: flex; flex-direction: column; gap: .25rem; margin-bottom: .75rem; }
 .field label { font-weight: 600; font-size: .9rem; }
-input, select, textarea { font: inherit; padding: .45rem .6rem; border: 1px solid #c4cbd4; border-radius: 6px; background: #fff; color: inherit; min-height: 36px; }
+input, select, textarea { font: inherit; padding: .45rem .6rem; border: 1px solid #c4cbd4; border-radius: 6px; background: #fff; color: inherit; min-height: 40px; }
+input[type="checkbox"], input[type="radio"] { min-height: auto; width: 18px; height: 18px; }
 textarea { min-height: 80px; }
+@media (pointer: coarse), (max-width: 860px) {
+  .btn, input:not([type="checkbox"]):not([type="radio"]), select, textarea, .tab { min-height: 44px; }
+}
 .field-invalid input, .field-invalid select, .field-invalid textarea { border-color: var(--bad); }
 fieldset { border: 1px solid var(--line); border-radius: var(--radius); padding: .75rem 1rem; margin: 0 0 .75rem; }
 legend { font-weight: 600; padding: 0 .25rem; }
@@ -105,9 +109,11 @@ legend { font-weight: 600; padding: 0 .25rem; }
 .bar.over > span { background: var(--bad); }
 
 .pagination { display: flex; gap: .75rem; align-items: center; justify-content: flex-end; margin-top: .75rem; }
-.dialog { border: 1px solid var(--line); border-radius: 10px; padding: 1.25rem; max-width: 520px; width: calc(100% - 2rem); box-shadow: 0 20px 40px rgb(0 0 0 / 20%); }
+.dialog { border: 1px solid var(--line); border-radius: 10px; padding: 1.25rem; max-width: 560px; width: calc(100% - 2rem); box-shadow: 0 20px 40px rgb(0 0 0 / 20%); }
 .dialog::backdrop { background: rgb(16 24 40 / 45%); }
-.dialog-foot { display: flex; gap: .5rem; justify-content: flex-end; margin-top: 1rem; }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
+.dialog-close { padding: .2rem .55rem; font-size: 1.25rem; line-height: 1; }
+.dialog-foot { display: flex; gap: .5rem; justify-content: flex-end; margin-top: 1rem; flex-wrap: wrap; }
 .toasts { position: fixed; right: 1rem; bottom: 1rem; display: flex; flex-direction: column; gap: .5rem; z-index: 20; }
 .toast { padding: .6rem 1rem; border-radius: 6px; background: #101828; color: #fff; box-shadow: var(--shadow); max-width: 360px; }
 .toast-bad { background: var(--bad); }
@@ -160,3 +166,15 @@ body.mini { background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-te
 fieldset { border: 1px solid var(--line); border-radius: var(--radius); margin: .5rem 0; }
 @media (max-width: 800px) { .chat { grid-template-columns: 1fr; } .dl { grid-template-columns: 1fr; } }
 .sidebar select { color: #101828; background: #fff; }
+.map-wrap { border: 1px solid var(--line); border-radius: var(--radius); background: #f8fafc; overflow-x: auto; padding: .5rem; }
+.office-map { width: 100%; max-height: 440px; display: block; }
+.office-map .map-node { cursor: pointer; transition: opacity .15s ease; }
+.office-map .map-node:hover { opacity: .88; }
+.map-legend { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; margin-bottom: .5rem; font-size: .85rem; }
+.map-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: .35rem; }
+.map-dot.free { background: var(--ok); }
+.map-dot.busy { background: var(--bad); }
+.map-dot.inactive { background: #98a2b3; }
+.matrix-table th, .matrix-table td { text-align: center; font-size: .82rem; padding: .35rem .45rem; }
+.matrix-table th:first-child, .matrix-table td:first-child { text-align: left; }
+.notice.ok { background: var(--ok-soft); border-color: #a6e3b9; }

@@ -85,7 +85,7 @@ def test_invitation_email_is_encrypted_at_rest_and_wiped_after_send(admin, smtp)
     assert msg["To"] == "new.hire@example.com"
     assert msg["Subject"].startswith("Invitation to ")
     assert msg["Auto-Submitted"] == "auto-generated"
-    assert f"https://app.example.com/invitations/accept?token={token}" in msg.get_content()
+    assert f"https://app.example.com/invite?token={token}" in msg.get_content()
     ((body, status),) = _rows("select body, status from integration.email_messages")
     assert status == "SENT" and body == mailer.REDACTED
 

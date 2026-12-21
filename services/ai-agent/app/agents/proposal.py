@@ -13,6 +13,21 @@ from app.agents.intent import Intent
 
 DEFAULT_TITLE = "Team building"
 CATEGORY_HINT = re.compile(r"event|team|захід|заход|корпоратив|тімбілд|поді", re.I)
+GENERIC_FOOD_WORDS = frozenset(
+    {
+        "food",
+        "pizza",
+        "lunch",
+        "catering",
+        "meal",
+        "meals",
+        "snacks",
+        "dinner",
+        "їжа",
+        "піца",
+        "обід",
+    }
+)
 
 
 @dataclass
@@ -103,7 +118,11 @@ def build(
     wanted = intent.room or _name_in(message, room_names)
     if wanted:
         match = next((r for r in all_rooms if r["name"].lower() == wanted.lower()), None)
-        free = [r["name"] for r in all_rooms if r["available"] and r["status"] == "ACTIVE"]
+        free = [
+            r["name"]
+            for r in all_rooms
+            if r["available"] and r["status"] == "ACTIVE" and (r["capacity"] or 0) >= attendees
+        ]
         if match is None:
             return Outcome(
                 questions=[
@@ -112,6 +131,23 @@ def build(
                     f"{', '.join(free) or 'none'}."
                 ],
                 problem_code="unknown_room",
+            )
+        if match["status"] != "ACTIVE":
+            return Outcome(
+                questions=[
+                    f"{match['name']} is not active. Free rooms for {attendees}: "
+                    f"{', '.join(free) or 'none'}."
+                ],
+                problem_code="room_inactive",
+            )
+        if (match["capacity"] or 0) < attendees:
+            return Outcome(
+                questions=[
+                    f"{match['name']} holds at most {match['capacity'] or 0} people, "
+                    f"which is too small for {attendees}. Free rooms that fit: "
+                    f"{', '.join(free) or 'none'}."
+                ],
+                problem_code="room_too_small",
             )
         if not match["available"]:
             return Outcome(
@@ -153,7 +189,10 @@ def build(
                 problem_code="permission_denied",
             )
         active = [v for v in vendors if v["status"] == "ACTIVE" and v["currency"] == currency]
-        wanted_v = intent.vendor or _name_in(message, [v["name"] for v in active])
+        raw_vendor = intent.vendor.strip() if intent.vendor else None
+        if raw_vendor and raw_vendor.lower() in GENERIC_FOOD_WORDS:
+            raw_vendor = None
+        wanted_v = raw_vendor or _name_in(message, [v["name"] for v in active])
         if wanted_v:
             vendor = next((v for v in active if v["name"].lower() == wanted_v.lower()), None)
             if vendor is None:

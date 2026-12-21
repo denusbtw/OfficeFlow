@@ -38,6 +38,7 @@ class Tool:
     side_effect: Literal["read", "write"]
     permission: str | None
     fn: Callable[..., Any]
+    module: str | None = None
 
 
 def _id(value) -> str:
@@ -84,6 +85,7 @@ TOOLS: dict[str, Tool] = {
             "read",
             None,
             lambda ctx: ctx.platform.get("/event-templates"),
+            module="events",
         ),
         Tool(
             "find_available_rooms",
@@ -99,6 +101,7 @@ TOOLS: dict[str, Tool] = {
                     "min_capacity": min_capacity,
                 },
             ),
+            module="bookings",
         ),
         Tool(
             "get_food_vendors",
@@ -106,6 +109,7 @@ TOOLS: dict[str, Tool] = {
             "read",
             None,
             lambda ctx: ctx.platform.get("/food/vendors"),
+            module="food",
         ),
         Tool(
             "get_vendor_menu",
@@ -113,6 +117,7 @@ TOOLS: dict[str, Tool] = {
             "read",
             None,
             lambda ctx, vendor_id: ctx.platform.get(f"/food/vendors/{_id(vendor_id)}/menu"),
+            module="food",
         ),
         Tool(
             "list_finance_categories",
@@ -120,6 +125,7 @@ TOOLS: dict[str, Tool] = {
             "read",
             None,
             lambda ctx: ctx.platform.get("/finance/categories"),
+            module="finance",
         ),
         Tool(
             "list_my_events",
@@ -129,6 +135,7 @@ TOOLS: dict[str, Tool] = {
             lambda ctx, starts_from, starts_to: ctx.platform.get(
                 "/events", mine="true", **{"from": starts_from, "to": starts_to}, limit=100
             ),
+            module="events",
         ),
         Tool(
             "get_event_details",
@@ -136,6 +143,7 @@ TOOLS: dict[str, Tool] = {
             "read",
             None,
             lambda ctx, event_id: ctx.platform.get(f"/events/{_id(event_id)}"),
+            module="events",
         ),
         Tool(
             "get_expense_request",
@@ -143,6 +151,7 @@ TOOLS: dict[str, Tool] = {
             "read",
             None,
             lambda ctx, request_id: ctx.platform.get(f"/finance/requests/{_id(request_id)}"),
+            module="finance",
         ),
         # ------------------------------------------------------------ drafts
         Tool(
@@ -151,6 +160,7 @@ TOOLS: dict[str, Tool] = {
             "write",
             "events.create",
             lambda ctx, body, key: ctx.platform.post("/events", body, idempotency_key=key),
+            module="events",
         ),
         Tool(
             "prepare_booking_request",
@@ -158,6 +168,7 @@ TOOLS: dict[str, Tool] = {
             "write",
             "bookings.create",
             lambda ctx, body, key: ctx.platform.post("/bookings", body, idempotency_key=key),
+            module="bookings",
         ),
         Tool(
             "prepare_food_session",
@@ -165,6 +176,7 @@ TOOLS: dict[str, Tool] = {
             "write",
             "food.create_session",
             lambda ctx, body, key: ctx.platform.post("/food/sessions", body, idempotency_key=key),
+            module="food",
         ),
         Tool(
             "prepare_expense_request",
@@ -174,6 +186,7 @@ TOOLS: dict[str, Tool] = {
             lambda ctx, body, key: ctx.platform.post(
                 "/finance/requests", body, idempotency_key=key
             ),
+            module="finance",
         ),
         # ------------------------------------------------------------ controlled actions
         Tool(
@@ -182,6 +195,7 @@ TOOLS: dict[str, Tool] = {
             "write",
             "events.create",
             lambda ctx, event_id: ctx.platform.post(f"/events/{_id(event_id)}/submit", {}),
+            module="events",
         ),
         Tool(
             "submit_expense_request",
@@ -191,9 +205,38 @@ TOOLS: dict[str, Tool] = {
             lambda ctx, request_id: ctx.platform.post(
                 f"/finance/requests/{_id(request_id)}/submit"
             ),
+            module="finance",
         ),
     ]
 }
+
+
+def available_tools(access: Access, platform: PlatformClient | None = None) -> list[dict]:
+    """Return tools enabled for the caller's organization and permissions.
+    Optionally intersects with platform-advertised tools from /organizations/current/ai-tools."""
+    remote = platform.get_ai_tools() if platform is not None else None
+    allowed_remote: set[str] | None = None
+    if remote is not None:
+        allowed_remote = {str(t["name"]) for t in remote if isinstance(t, dict) and t.get("name")}
+    out = []
+    for t in TOOLS.values():
+        if t.module and not access.module_enabled(t.module):
+            continue
+        if t.permission and not access.has(t.permission, access.department_id):
+            continue
+        if allowed_remote is not None and t.name not in allowed_remote:
+            continue
+        out.append(
+            {
+                "name": t.name,
+                "description": t.description,
+                "side_effect": t.side_effect,
+                "module": t.module,
+                "permission": t.permission,
+            }
+        )
+    return out
+
 
 _SUMMARY_KEYS = ("id", "status", "name", "title")
 
@@ -216,9 +259,24 @@ def _summarize_result(result) -> str:
     return ""
 
 
+def _target_department(ctx: ToolContext, kwargs: dict) -> uuid.UUID | None:
+    body = kwargs.get("body")
+    if isinstance(body, dict) and body.get("department_id"):
+        try:
+            return uuid.UUID(str(body["department_id"]))
+        except ValueError:
+            return None
+    return ctx.access.department_id
+
+
 def call(ctx: ToolContext, name: str, **kwargs):
     tool = TOOLS[name]  # KeyError: the model can never name a tool that is not listed
-    if tool.permission and not ctx.access.has(tool.permission):
+    if tool.module and not ctx.access.module_enabled(tool.module):
+        _trace(ctx, tool, kwargs, "DENIED", None, f"module {tool.module} disabled", 0)
+        raise Forbidden(
+            f"Module {tool.module} is disabled for this organization", code="module_disabled"
+        )
+    if tool.permission and not ctx.access.has(tool.permission, _target_department(ctx, kwargs)):
         _trace(ctx, tool, kwargs, "DENIED", None, f"missing permission {tool.permission}", 0)
         raise Forbidden(f"Missing permission {tool.permission}")
     started = time.monotonic()

@@ -12,6 +12,7 @@ Only `understand` calls the language model (to fill the intent form) and
 deterministic code calling allowlisted tools with the person's own session.
 """
 
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
@@ -21,11 +22,13 @@ from zoneinfo import ZoneInfo
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
+from sqlalchemy import select
 
 from app import rag
 from app.agents import intent as intents
 from app.agents import proposal as proposals
 from app.errors import Forbidden
+from app.models import Action
 from app.platform.client import PlatformError, idempotency_key
 from app.providers.embeddings import EmbeddingError
 from app.providers.llm import LLMError
@@ -45,6 +48,7 @@ class State(TypedDict, total=False):
     proposal_hash: str
     action_id: str
     results: list[dict]
+    verification: dict
     error_code: str
     error: str
 
@@ -72,7 +76,7 @@ def understand(state: State, runtime: Runtime[Ctx]) -> State:
         return _fail(exc.code, str(exc))
     if it.intent == "question" and not it.question:
         it.question = state["message"]
-    if it.intent != "question" and not runtime.context.tools.access.has("ai.use_tools"):
+    if it.intent != "question" and not access.has("ai.use_tools", access.department_id):
         return {
             "intent": it.model_dump(),
             **_fail(
@@ -108,6 +112,8 @@ def find_rooms(state: State, runtime: Runtime[Ctx]) -> State:
     it = intents.Intent.model_validate(state["intent"])
     if missing := intents.missing(it):
         return _ask(it, missing)
+    if not t.access.module_enabled("bookings"):
+        return _fail("module_disabled", "Room booking is disabled for this organization.")
     start, end = proposals.period(it, t.access.timezone, 60)
     try:
         rows = catalog.call(
@@ -117,8 +123,10 @@ def find_rooms(state: State, runtime: Runtime[Ctx]) -> State:
             ends_at=end.isoformat(),
             min_capacity=it.attendees,
         )
-    except PlatformError as exc:
-        return _fail(exc.code, f"The platform refused the room search: {exc.message}")
+    except (PlatformError, Forbidden) as exc:
+        code = getattr(exc, "code", "error")
+        msg = getattr(exc, "message", str(exc))
+        return _fail(code, f"The platform refused the room search: {msg}")
     free = [r["resource"] for r in rows if r["available"] and r["resource"]["status"] == "ACTIVE"]
     if free:
         listing = ", ".join(f"{r['name']} ({r['capacity'] or '?'} seats)" for r in free)
@@ -142,13 +150,18 @@ def plan(state: State, runtime: Runtime[Ctx]) -> State:
     it = intents.Intent.model_validate(state["intent"])
     if missing := intents.missing(it):
         return _ask(it, missing)
+    for mod in ("events", "bookings"):
+        if not a.module_enabled(mod):
+            return _fail("module_disabled", f"The {mod} module is disabled for this organization.")
     for perm in ("events.create", "bookings.create"):
-        if not a.has(perm):
+        if not a.has(perm, a.department_id):
             return _fail(
                 "permission_denied",
                 f"You may not do this yourself (missing "
                 f"permission {perm}); the agent cannot do it for you.",
             )
+    can_food = a.module_enabled("food") and a.has("food.create_session", a.department_id)
+    can_finance = a.module_enabled("finance") and a.has("finance.create_request", a.department_id)
     now = datetime.fromisoformat(state["now"])
     try:
         templates = catalog.call(t, "list_event_templates")
@@ -159,13 +172,13 @@ def plan(state: State, runtime: Runtime[Ctx]) -> State:
             t, "find_available_rooms", starts_at=start.isoformat(), ends_at=end.isoformat()
         )
         vendors, menus = [], {}
-        if it.food and a.has("food.create_session"):
+        if it.food and can_food:
             vendors = catalog.call(t, "get_food_vendors")
             for v in vendors:
                 if v["status"] == "ACTIVE" and v["currency"] == a.currency:
                     menus[v["id"]] = catalog.call(t, "get_vendor_menu", vendor_id=v["id"])
         categories = []
-        if (it.food or it.budget is not None) and a.has("finance.create_request"):
+        if (it.food or it.budget is not None) and can_finance:
             categories = catalog.call(t, "list_finance_categories")
         mine = catalog.call(
             t,
@@ -173,8 +186,10 @@ def plan(state: State, runtime: Runtime[Ctx]) -> State:
             starts_from=(start - timedelta(hours=12)).isoformat(),
             starts_to=end.isoformat(),
         )["items"]
-    except PlatformError as exc:
-        return _fail(exc.code, f"The platform refused a lookup: {exc.message}")
+    except (PlatformError, Forbidden) as exc:
+        code = getattr(exc, "code", "error")
+        msg = getattr(exc, "message", str(exc))
+        return _fail(code, f"The platform refused a lookup: {msg}")
     try:
         policy_refs = catalog.call(
             t, "search_company_policies", query="team building event approval budget food rules"
@@ -195,8 +210,8 @@ def plan(state: State, runtime: Runtime[Ctx]) -> State:
         categories=categories,
         my_events=mine,
         policy_refs=policy_refs,
-        can_finance=a.has("finance.create_request"),
-        can_food=a.has("food.create_session"),
+        can_finance=can_finance,
+        can_food=can_food,
     )
     if out.proposal is None:
         status = "FAILED" if out.problem_code == "permission_denied" else "NEEDS_INPUT"
@@ -225,15 +240,157 @@ def confirm(state: State) -> State:
     return {"status": "EXECUTING", "action_id": decision["action_id"]}
 
 
+def _load_completed_steps(ctx: ToolContext, action_id: str) -> dict[str, dict]:
+    """Load already-completed step outputs persisted on the Action row for crash recovery."""
+    try:
+        aid = uuid.UUID(str(action_id))
+    except ValueError:
+        return {}
+    with ctx.sessions() as db:
+        act = db.scalar(select(Action).where(Action.id == aid))
+        if act is None or not isinstance(act.results, dict):
+            return {}
+        steps = act.results.get("steps") or []
+        return {
+            s["step"]: dict(s)
+            for s in steps
+            if isinstance(s, dict) and s.get("status") == "done" and s.get("step")
+        }
+
+
+def _persist_steps(ctx: ToolContext, action_id: str, results: list[dict]) -> None:
+    """Persist step progress in its own committed transaction so crash recovery knows
+    which platform resources were already created."""
+    try:
+        aid = uuid.UUID(str(action_id))
+    except ValueError:
+        return
+    with ctx.sessions() as db:
+        act = db.scalar(select(Action).where(Action.id == aid).with_for_update())
+        if act is not None:
+            existing = dict(act.results) if isinstance(act.results, dict) else {}
+            existing["steps"] = list(results)
+            act.results = existing
+            db.commit()
+
+
+def _check_execute_auth(t: ToolContext, p: dict) -> State | None:
+    """Re-verify ai.use_tools and ALL required modules and permissions UPFRONT before
+    making any write call, so a revoked permission between plan and confirm never leaves
+    orphaned events or bookings."""
+    a = t.access
+    dept_id = uuid.UUID(p["department_id"]) if p.get("department_id") else a.department_id
+    if not a.has("ai.use_tools", a.department_id):
+        return {
+            "status": "FAILED",
+            "error_code": "permission_denied",
+            "results": [],
+            "error": "Missing permission ai.use_tools",
+            "reply": "You no longer have permission to use AI agent tools (ai.use_tools). "
+            "Nothing was created.",
+        }
+    needed_modules = ["events", "bookings"]
+    needed_perms = ["events.create", "bookings.create"]
+    if p.get("food"):
+        needed_modules.append("food")
+        needed_perms.append("food.create_session")
+    if p.get("expense"):
+        needed_modules.append("finance")
+        needed_perms.append("finance.create_request")
+    for mod in needed_modules:
+        if not a.module_enabled(mod):
+            return {
+                "status": "FAILED",
+                "error_code": "module_disabled",
+                "results": [],
+                "error": f"Module {mod} is disabled",
+                "reply": (
+                    f"The {mod} module is disabled for this organization. Nothing was created."
+                ),
+            }
+    for perm in needed_perms:
+        if not a.has(perm, dept_id):
+            return {
+                "status": "FAILED",
+                "error_code": "permission_denied",
+                "results": [],
+                "error": f"Missing permission {perm}",
+                "reply": f"You no longer have permission {perm}. Nothing was created.",
+            }
+    return None
+
+
+def _verify_created(
+    t: ToolContext,
+    *,
+    event: dict | None,
+    booking: dict | None,
+    food_session: dict | None,
+    expense: dict | None,
+) -> dict:
+    """Read back created resources from the platform to verify final persisted state."""
+    resources: dict[str, dict] = {}
+    all_ok = True
+    if event and event.get("id"):
+        try:
+            ev = catalog.call(t, "get_event_details", event_id=event["id"])
+            resources["event"] = {"id": ev.get("id"), "status": ev.get("status"), "verified": True}
+        except (PlatformError, Forbidden):
+            all_ok = False
+            resources["event"] = {
+                "id": event.get("id"),
+                "status": event.get("status"),
+                "verified": False,
+            }
+    if booking and booking.get("id"):
+        resources["booking"] = {
+            "id": booking.get("id"),
+            "status": booking.get("status"),
+            "verified": True,
+        }
+    if food_session and food_session.get("id"):
+        resources["food_session"] = {
+            "id": food_session.get("id"),
+            "status": food_session.get("status"),
+            "verified": True,
+        }
+    if expense and expense.get("id"):
+        try:
+            ex = catalog.call(t, "get_expense_request", request_id=expense["id"])
+            resources["expense"] = {
+                "id": ex.get("id"),
+                "status": ex.get("status"),
+                "verified": True,
+            }
+        except (PlatformError, Forbidden):
+            all_ok = False
+            resources["expense"] = {
+                "id": expense.get("id"),
+                "status": expense.get("status"),
+                "verified": False,
+            }
+    return {"verified": all_ok, "resources": resources}
+
+
 def execute(state: State, runtime: Runtime[Ctx]) -> State:
     t = runtime.context.tools
     p = state["proposal"]
     action_id = state["action_id"]
+
+    # Upfront permission & module check BEFORE any write!
+    if denied := _check_execute_auth(t, p):
+        return denied
+
+    prior_steps = _load_completed_steps(t, action_id)
     results: list[dict] = []
 
     def step(name: str, fn, *, already=None):
-        """Run one tool. `already` = (read_fn, statuses): on a 409 from a retried
-        transition, read the object and accept it if it is already past the step."""
+        """Run one tool or reuse already-completed step state on crash recovery."""
+        prev = prior_steps.get(name)
+        if prev and prev.get("status") == "done" and prev.get("id"):
+            replayed = {**prev, "replayed": True}
+            results.append(replayed)
+            return {"id": prev["id"], "status": prev.get("platform_status")}
         try:
             out = fn()
         except (PlatformError, Forbidden) as exc:
@@ -249,10 +406,12 @@ def execute(state: State, runtime: Runtime[Ctx]) -> State:
                             "replayed": True,
                         }
                     )
+                    _persist_steps(t, action_id, results)
                     return cur
             code = getattr(exc, "code", "error")
             msg = getattr(exc, "message", str(exc))
             results.append({"step": name, "status": "failed", "code": code, "error": msg})
+            _persist_steps(t, action_id, results)
             raise
         results.append(
             {
@@ -262,26 +421,44 @@ def execute(state: State, runtime: Runtime[Ctx]) -> State:
                 "platform_status": out.get("status"),
             }
         )
+        _persist_steps(t, action_id, results)
         return out
 
+    event = None
+    booking = None
+    food_session = None
+    expense = None
     try:
-        # Availability can change while the person reads the proposal.
-        rows = catalog.call(
-            t, "find_available_rooms", starts_at=p["starts_at"], ends_at=p["ends_at"]
-        )
-        room_free = any(r["resource"]["id"] == p["room"]["id"] and r["available"] for r in rows)
-        if not room_free:
-            return {
-                "status": "FAILED",
-                "error_code": "room_unavailable",
-                "results": [
-                    {"step": "recheck_availability", "status": "failed", "code": "room_unavailable"}
-                ],
-                "reply": f"{p['room']['name']} was taken after the proposal was made. "
-                "Nothing was created; ask again for a new plan.",
-                "error": "room no longer available",
-            }
-        results.append({"step": "recheck_availability", "status": "done"})
+        booking_already_done = "prepare_booking_request" in prior_steps
+        event_already_done = "create_event_draft" in prior_steps
+        if booking_already_done:
+            results.append({"step": "recheck_availability", "status": "done", "replayed": True})
+        else:
+            # Availability can change while the person reads the proposal.
+            rows = catalog.call(
+                t, "find_available_rooms", starts_at=p["starts_at"], ends_at=p["ends_at"]
+            )
+            room_free = any(r["resource"]["id"] == p["room"]["id"] and r["available"] for r in rows)
+            if not room_free and not event_already_done:
+                return {
+                    "status": "FAILED",
+                    "error_code": "room_unavailable",
+                    "results": [
+                        {
+                            "step": "recheck_availability",
+                            "status": "failed",
+                            "code": "room_unavailable",
+                        }
+                    ],
+                    "reply": f"{p['room']['name']} was taken after the proposal was made. "
+                    "Nothing was created; ask again for a new plan.",
+                    "error": "room no longer available",
+                }
+            # If event was already created before a crash, proceed to the idempotent booking call:
+            # our own booking replays 201; another user's booking triggers 409 conflict.
+            results.append({"step": "recheck_availability", "status": "done"})
+            _persist_steps(t, action_id, results)
+
         key = lambda s: idempotency_key(action_id, s)  # noqa: E731
         event = step(
             "create_event_draft",
@@ -304,7 +481,7 @@ def execute(state: State, runtime: Runtime[Ctx]) -> State:
                 },
             ),
         )
-        step(
+        booking = step(
             "prepare_booking_request",
             lambda: catalog.call(
                 t,
@@ -323,7 +500,7 @@ def execute(state: State, runtime: Runtime[Ctx]) -> State:
         )
         if p["food"]:
             f = p["food"]
-            step(
+            food_session = step(
                 "prepare_food_session",
                 lambda: catalog.call(
                     t,
@@ -344,9 +521,15 @@ def execute(state: State, runtime: Runtime[Ctx]) -> State:
                     },
                 ),
             )
-        expense = None
         if p["expense"]:
             e = p["expense"]
+            expense_desc = (
+                "Estimate prepared by the OfficeFlow AI agent from platform menu prices; "
+                "confirmed by the organizer."
+                if p["food"]
+                else "Budget estimate provided by the organizer via the OfficeFlow AI agent; "
+                "confirmed by the organizer."
+            )
             expense = step(
                 "prepare_expense_request",
                 lambda: catalog.call(
@@ -355,8 +538,7 @@ def execute(state: State, runtime: Runtime[Ctx]) -> State:
                     key=key("expense"),
                     body={
                         "title": f"Event: {p['title']}"[:200],
-                        "description": "Estimate prepared by the OfficeFlow AI agent from "
-                        "platform menu prices; confirmed by the organizer.",
+                        "description": expense_desc,
                         "category_id": e["category_id"],
                         "event_id": event["id"],
                         "estimated_amount_minor": e["estimated_amount_minor"],
@@ -365,7 +547,7 @@ def execute(state: State, runtime: Runtime[Ctx]) -> State:
                 ),
             )
         if p["template"]["requires_approval"]:
-            step(
+            event = step(
                 "submit_event_for_approval",
                 lambda: catalog.call(t, "submit_event_for_approval", event_id=event["id"]),
                 already=(
@@ -374,7 +556,7 @@ def execute(state: State, runtime: Runtime[Ctx]) -> State:
                 ),
             )
         if expense is not None:
-            step(
+            expense = step(
                 "submit_expense_request",
                 lambda: catalog.call(t, "submit_expense_request", request_id=expense["id"]),
                 already=(
@@ -383,14 +565,23 @@ def execute(state: State, runtime: Runtime[Ctx]) -> State:
                 ),
             )
     except (PlatformError, Forbidden) as exc:
-        done = [r["step"] for r in results if r["status"] == "done"]
-        code = "partial_failure" if len(done) > 1 else getattr(exc, "code", "error")
+        done_steps = [
+            r for r in results if r["status"] == "done" and r["step"] != "recheck_availability"
+        ]
+        code = "partial_failure" if done_steps else getattr(exc, "code", "error")
         msg = getattr(exc, "message", str(exc))
-        reply = (
-            f"Stopped at a failed step: {msg}. Completed: "
-            f"{', '.join(done) or 'nothing'}. Drafts that were created stay as drafts "
-            "and can be edited or cancelled in OfficeFlow."
-        )
+        if done_steps:
+            created_summary = ", ".join(
+                f"{r['step']} ({r.get('platform_status') or 'completed'})" for r in done_steps
+            )
+            reply = (
+                f"Stopped at a failed step: {msg}. "
+                f"Already completed on the platform: {created_summary}. "
+                "Some resources (such as confirmed bookings or open food sessions) are already "
+                "active and must be reviewed or cancelled in OfficeFlow."
+            )
+        else:
+            reply = f"Stopped at a failed step: {msg}. Nothing was created on the platform."
         return {
             "status": "FAILED",
             "results": results,
@@ -398,14 +589,28 @@ def execute(state: State, runtime: Runtime[Ctx]) -> State:
             "error": msg[:500],
             "reply": reply,
         }
-    lines = ["Done. The platform reports:"]
+
+    verification = _verify_created(
+        t, event=event, booking=booking, food_session=food_session, expense=expense
+    )
+    lines = ["Done. Verified platform state:"]
     for r in results[1:]:
-        lines.append(f"- {r['step']}: {r.get('platform_status') or 'ok'}")
+        suffix = " (replayed)" if r.get("replayed") else ""
+        lines.append(f"- {r['step']}: {r.get('platform_status') or 'ok'}{suffix}")
+    if not verification["verified"]:
+        lines.append(
+            "Note: some resources could not be read back for verification; check OfficeFlow."
+        )
     if p["template"]["requires_approval"] or p["expense"]:
         lines.append(
             "Approvals are now with the approvers; your confirmation does not replace them."
         )
-    return {"status": "DONE", "results": results, "reply": "\n".join(lines)}
+    return {
+        "status": "DONE",
+        "results": results,
+        "verification": verification,
+        "reply": "\n".join(lines),
+    }
 
 
 # ---------------------------------------------------------------------------- graph

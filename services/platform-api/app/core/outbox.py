@@ -65,7 +65,7 @@ class OutboxDelivery(Base):
     __tablename__ = "outbox_deliveries"
     __table_args__ = (
         UniqueConstraint("event_id", "consumer", name="uq_outbox_deliveries_event_consumer"),
-        CheckConstraint("status IN ('PENDING','DELIVERED','DEAD')", name="status"),
+        CheckConstraint("status IN ('PENDING','DELIVERED','DEAD','DISCARDED')", name="status"),
         Index("ix_outbox_deliveries_due", "status", "next_attempt_at"),
         Index("ix_outbox_deliveries_org", "organization_id", "status"),
         {"schema": "integration"},

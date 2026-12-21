@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { NavLink } from "react-router";
 import { useSession } from "../app/session";
 import { useI18n, type Locale } from "../i18n";
@@ -28,6 +28,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   const s = useSession();
   const { t, locale, setLocale } = useI18n();
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
   const items = useNavItems().filter((i) => i.show);
   return (
     <>
@@ -35,7 +43,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="topbar">
         <strong>{t("app.name")}</strong>
         <button type="button" className="btn btn-ghost" aria-expanded={open} aria-controls="sidebar"
-          onClick={() => setOpen((o) => !o)}>☰ Menu</button>
+          onClick={() => setOpen((o) => !o)}>☰ {t("nav.menu")}</button>
       </div>
       <div className="shell">
         <aside id="sidebar" className={`sidebar ${open ? "open" : ""}`}>
@@ -61,7 +69,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </nav>
           <div className="small">{s.me.user.full_name}<br /><span className="muted">{s.me.user.email}</span></div>
           <label className="small">
-            Language
+            {t("nav.language")}
             <select value={locale} onChange={(e) => setLocale(e.target.value as Locale)}>
               <option value="en">English</option>
               <option value="uk">Українська</option>

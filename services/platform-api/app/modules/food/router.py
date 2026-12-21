@@ -15,9 +15,12 @@ from app.modules.food.schemas import (
     MenuItemUpdate,
     MyOrderIn,
     MyOrderOut,
+    PartialDeliverIn,
+    RefundIn,
     SessionCreate,
     SessionOut,
     SharedItemCreate,
+    SubstituteIn,
     SummaryOut,
     VendorCreate,
     VendorOut,
@@ -99,10 +102,28 @@ def build_router() -> APIRouter:
         return service.my_order(db, ctx, session_id)
 
     @r.post("/sessions/{session_id}/shared-items", status_code=201, response_model=MyOrderOut)
-    def add_shared(session_id: uuid.UUID, body: SharedItemCreate, ctx: Ctx, db: DbSession):
-        service.add_shared_item(db, ctx, session_id, body)
-        db.commit()
-        return service.my_order(db, ctx, session_id)
+    def add_shared(
+        session_id: uuid.UUID,
+        body: SharedItemCreate,
+        ctx: Ctx,
+        db: DbSession,
+        idempotency_key: Annotated[str | None, Header()] = None,
+    ):
+        def _do():
+            service.add_shared_item(db, ctx, session_id, body)
+            return service.my_order(db, ctx, session_id)
+
+        code, payload, replayed = run_idempotent(
+            db,
+            ctx,
+            f"food.shared_items.{session_id}",
+            idempotency_key,
+            body.model_dump(mode="json"),
+            _do,
+            status_code=201,
+        )
+        headers = {"Idempotent-Replayed": "true"} if replayed else None
+        return JSONResponse(payload, status_code=code, headers=headers)
 
     @r.delete("/shared-items/{shared_item_id}", status_code=204)
     def remove_shared(shared_item_id: uuid.UUID, ctx: Ctx, db: DbSession):
@@ -154,6 +175,24 @@ def build_router() -> APIRouter:
 
     for a in ("drop", "keep", "submit", "confirm", "deliver", "fail"):
         _group_action(a)
+
+    @r.post("/groups/{group_id}/substitute", status_code=204)
+    def substitute_group(group_id: uuid.UUID, body: SubstituteIn, ctx: Ctx, db: DbSession):
+        service.substitute_group(db, ctx, group_id, body)
+        db.commit()
+        return Response(status_code=204)
+
+    @r.post("/groups/{group_id}/partial-deliver", status_code=204)
+    def partial_deliver_group(group_id: uuid.UUID, body: PartialDeliverIn, ctx: Ctx, db: DbSession):
+        service.partial_deliver_group(db, ctx, group_id, body)
+        db.commit()
+        return Response(status_code=204)
+
+    @r.post("/groups/{group_id}/refund", status_code=204)
+    def refund_group(group_id: uuid.UUID, body: RefundIn, ctx: Ctx, db: DbSession):
+        service.refund_group(db, ctx, group_id, body)
+        db.commit()
+        return Response(status_code=204)
 
     @r.get("/groups/{group_id}/export.csv", response_class=Response)
     def export(group_id: uuid.UUID, ctx: Ctx, db: DbSession):

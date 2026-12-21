@@ -22,6 +22,12 @@ def subscribe(event_name: str, handler: Handler) -> None:
         _subscribers[event_name].append(handler)
 
 
+def unsubscribe(event_name: str, handler: Handler) -> None:
+    handlers = _subscribers.get(event_name)
+    if handlers and handler in handlers:
+        handlers.remove(handler)
+
+
 def publish(db: Session, event_name: str, payload: dict[str, Any]) -> None:
-    for handler in _subscribers.get(event_name, []):
+    for handler in list(_subscribers.get(event_name, [])):
         handler(db, payload)

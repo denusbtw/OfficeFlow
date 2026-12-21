@@ -26,7 +26,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: platform-api
-          image: {{ include "of.image" (dict "root" . "repository" $v.repository) }}
+          image: {{ include "of.image" (dict "root" . "repository" $v.repository "digest" $v.imageDigest) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "{{ $v.port }}", "--proxy-headers"]
           {{- include "of.platformEnv" (dict "root" .) | nindent 10 }}

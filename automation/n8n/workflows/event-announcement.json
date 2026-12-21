@@ -22,7 +22,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Verify the OfficeFlow webhook (Standard Webhooks, ADR-0010) on the RAW body.\n// Needs NODE_FUNCTION_ALLOW_BUILTIN=crypto and the env var OFFICEFLOW_WEBHOOK_SECRET.\nconst crypto = require('crypto');\nconst item = $input.first();\nconst h = item.json.headers || {};\nconst id = h['webhook-id'];\nconst ts = h['webhook-timestamp'];\nconst sigHeader = h['webhook-signature'] || '';\nconst secret = $env.OFFICEFLOW_WEBHOOK_SECRET;\nif (!secret) throw new Error('OFFICEFLOW_WEBHOOK_SECRET is not set');\nif (!id || !ts) throw new Error('missing webhook-id / webhook-timestamp');\nconst now = Math.floor(Date.now() / 1000);\nif (!/^\\d+$/.test(ts) || Math.abs(now - Number(ts)) > 300) throw new Error('stale or invalid webhook timestamp');\nconst raw = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');\nconst expected = crypto.createHmac('sha256', key).update(`${id}.${ts}.`).update(raw).digest('base64');\nconst ok = sigHeader.split(' ').some((s) => {\n  const v = Buffer.from(s.split(',')[1] || '');\n  const e = Buffer.from(expected);\n  return v.length === e.length && crypto.timingSafeEqual(v, e);\n});\nif (!ok) throw new Error('invalid webhook signature');\nconst body = JSON.parse(raw.toString('utf8'));\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nreturn [{ json: { ...body, webhook_id: id, duplicate: seen.includes(id) } }];\n"
+        "jsCode": "// Verify OfficeFlow webhook (Standard Webhooks, ADR-0010) on the RAW body.\n// Supports per-workflow secret OFFICEFLOW_EVENTS_WEBHOOK_SECRET (fallback OFFICEFLOW_WEBHOOK_SECRET)\n// and comma-separated dual-secret rotation. Returns valid:false (HTTP 401/400) instead of throwing 500.\nconst crypto = require('crypto');\nconst UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst item = $input.first();\nconst h = item.json.headers || {};\nconst id = h['webhook-id'];\nconst ts = h['webhook-timestamp'];\nconst sigHeader = h['webhook-signature'] || '';\nconst secretRaw = $env.OFFICEFLOW_EVENTS_WEBHOOK_SECRET || $env.OFFICEFLOW_WEBHOOK_SECRET || '';\nconst secrets = secretRaw.split(',').map((s) => s.trim()).filter(Boolean);\nif (!secrets.length) return [{ json: { valid: false, status: 401, reason: 'webhook_secret_missing' } }];\nif (!id || !ts || !sigHeader) return [{ json: { valid: false, status: 401, reason: 'missing_signature_headers' } }];\nconst now = Math.floor(Date.now() / 1000);\nif (!/^\\d+$/.test(ts) || Math.abs(now - Number(ts)) > 300) {\n  return [{ json: { valid: false, status: 401, reason: 'stale_or_invalid_timestamp' } }];\n}\nconst raw = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst expectedList = secrets.map((sec) => {\n  const key = Buffer.from(sec.replace(/^whsec_/, ''), 'base64');\n  return crypto.createHmac('sha256', key).update(`${id}.${ts}.`).update(raw).digest('base64');\n});\nconst ok = sigHeader.split(' ').some((entry) => {\n  if (!entry.startsWith('v1,')) return false;\n  const sig = entry.slice(3);\n  if (!sig) return false;\n  const v = Buffer.from(sig);\n  return expectedList.some((exp) => {\n    const e = Buffer.from(exp);\n    return v.length === e.length && crypto.timingSafeEqual(v, e);\n  });\n});\nif (!ok) return [{ json: { valid: false, status: 401, reason: 'invalid_signature' } }];\nlet body;\ntry {\n  body = JSON.parse(raw.toString('utf8'));\n} catch {\n  return [{ json: { valid: false, status: 400, reason: 'invalid_json' } }];\n}\nif (body.type === 'events.event_published') {\n  const eventId = body.data && body.data.event_id;\n  if (typeof eventId !== 'string' || !UUID_RE.test(eventId)) {\n    return [{ json: { valid: false, status: 400, reason: 'invalid_event_id' } }];\n  }\n}\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nreturn [{ json: { ...body, valid: true, webhook_id: id, duplicate: seen.includes(id) } }];\n"
       },
       "id": "87557775-767e-5ba6-b42e-2edff08b17c2",
       "name": "Verify signature",
@@ -31,6 +31,56 @@
       "position": [
         220,
         300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "84980c20-b669-4138-a5a6-9b96f6a0b4a1",
+              "leftValue": "={{ $json.valid === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b03cb10a-b07a-4983-b03a-c094f56b8e01",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: $json.reason || 'unauthorized' }) }}",
+        "options": {
+          "responseCode": "={{ $json.status || 401 }}"
+        }
+      },
+      "id": "f191d118-0d98-404c-8d95-82bb7b14b6a1",
+      "name": "Respond error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        500
       ]
     },
     {
@@ -62,8 +112,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [
-        440,
-        300
+        660,
+        240
       ]
     },
     {
@@ -72,7 +122,7 @@
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
-          "timeout": 10000
+          "timeout": 2000
         }
       },
       "id": "81d71908-186f-54e1-a5a1-87ff48dc47ee",
@@ -80,8 +130,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        660,
-        200
+        880,
+        160
       ],
       "credentials": {
         "httpHeaderAuth": {
@@ -89,9 +139,7 @@
           "name": "OfficeFlow API token"
         }
       },
-      "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 2000
+      "retryOnFail": false
     },
     {
       "parameters": {
@@ -121,8 +169,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [
-        880,
-        200
+        1100,
+        160
       ]
     },
     {
@@ -133,7 +181,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ text: 'New event: ' + $json.title + ' (' + DateTime.fromISO($json.starts_at).setZone($env.OFFICEFLOW_TIMEZONE || 'UTC').toFormat('yyyy-LL-dd HH:mm') + ')' }) }}",
         "options": {
-          "timeout": 10000
+          "timeout": 2000
         }
       },
       "id": "3402d3ce-c791-53be-8075-f1497624e60e",
@@ -141,16 +189,14 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1100,
-        200
+        1320,
+        160
       ],
-      "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 2000
+      "retryOnFail": false
     },
     {
       "parameters": {
-        "jsCode": "// Remember processed webhook ids (OfficeFlow retries until it gets a 2xx).\n// Runs after the work succeeded, so a failed run is retried, not skipped.\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nconst id = $('Verify signature').first().json.webhook_id;\nif (!seen.includes(id)) seen.push(id);\nstore.seenWebhookIds = seen.slice(-1000);\nreturn [{ json: { remembered: id } }];\n"
+        "jsCode": "// Remember processed webhook ids (OfficeFlow retries until it gets a 2xx).\n// Runs after the work succeeded, so a failed run is retried, not skipped.\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nconst id = $('Verify signature').first().json.webhook_id;\nif (id && !seen.includes(id)) seen.push(id);\nstore.seenWebhookIds = seen.slice(-1000);\nreturn [{ json: { remembered: id } }];\n"
       },
       "id": "cc954c99-7862-51fc-a011-d9b6e9ef5d94",
       "name": "Remember delivery",
@@ -158,7 +204,7 @@
       "typeVersion": 2,
       "position": [
         1540,
-        300
+        240
       ]
     },
     {
@@ -174,7 +220,7 @@
       "typeVersion": 1.1,
       "position": [
         1760,
-        300
+        240
       ]
     }
   ],
@@ -194,7 +240,25 @@
       "main": [
         [
           {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
             "node": "Handle this event?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond error",
             "type": "main",
             "index": 0
           }
@@ -282,7 +346,8 @@
   "meta": {
     "officeflow": {
       "description": "events.event_published webhook -> fetch the event with the API token -> post title and time to a chat webhook, only for organization-wide events.",
-      "contract": "ADR-0016"
+      "contract": "ADR-0016",
+      "version": "1.1.0"
     }
   },
   "tags": [],

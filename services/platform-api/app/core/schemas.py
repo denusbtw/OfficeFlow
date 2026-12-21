@@ -111,6 +111,11 @@ class OrganizationUpdate(Strict):
     locale: str | None = Field(None, pattern=r"^[a-z]{2}(-[A-Z]{2})?$")
 
 
+class OrganizationStatusUpdate(Strict):
+    status: str = Field(pattern=r"^(ACTIVE|SUSPENDED)$")
+    reason: str | None = Field(None, max_length=500)
+
+
 class OrganizationOut(Out):
     id: uuid.UUID
     name: str
@@ -124,6 +129,11 @@ class OrganizationOut(Out):
 
 class DepartmentCreate(Strict):
     name: str = Field(min_length=1, max_length=200)
+    parent_id: uuid.UUID | None = None
+
+
+class DepartmentUpdate(Strict):
+    name: str | None = Field(None, min_length=1, max_length=200)
     parent_id: uuid.UUID | None = None
 
 
@@ -175,8 +185,9 @@ class InvitationOut(BaseModel):
     email: str
     status: str
     expires_at: datetime
-    # Returned exactly once, at creation. Email delivery is not implemented yet;
-    # the inviter passes the link on through a channel of their choice.
+    department_id: uuid.UUID | None = None
+    created_at: datetime | None = None
+    # Returned exactly once, at creation.
     token: str | None = None
 
 
@@ -189,15 +200,29 @@ class ModuleOut(BaseModel):
     version: str
     description: str
     enabled: bool
+    lifecycle_state: str
     depends_on: list[str]
+    capabilities: list[str] = []
     permissions: list[str]
     settings: dict
+    settings_schema: dict = {}
     business_events: list[str]
+    frontend_routes: list[dict] = []
+    ai_tools: list[dict] = []
 
 
 class ModuleUpdate(Strict):
     enabled: bool | None = None
+    lifecycle_state: str | None = Field(
+        None, pattern=r"^(INSTALLED|ENABLED|DISABLED|ARCHIVED|UNINSTALLED)$"
+    )
+    confirm: bool = False
     settings: dict | None = None
+
+
+class ModuleLifecycleIn(Strict):
+    lifecycle_state: str = Field(pattern=r"^(INSTALLED|ENABLED|DISABLED|ARCHIVED|UNINSTALLED)$")
+    confirm: bool = False
 
 
 class AuditEventOut(Out):
@@ -230,4 +255,5 @@ class MyAccessOut(Out):
     roles: list[RoleAssignmentOut]
     organization_permissions: list[str]
     department_permissions: list[DepartmentPermissionsOut]
+    enabled_modules: list[str] = []
     is_token: bool

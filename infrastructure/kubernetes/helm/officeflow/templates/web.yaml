@@ -23,7 +23,7 @@ spec:
       {{- include "of.podSecurity" (dict "root" . "uid" $v.uid) | nindent 6 }}
       containers:
         - name: web
-          image: {{ include "of.image" (dict "root" . "repository" $v.repository) }}
+          image: {{ include "of.image" (dict "root" . "repository" $v.repository "digest" $v.imageDigest) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}

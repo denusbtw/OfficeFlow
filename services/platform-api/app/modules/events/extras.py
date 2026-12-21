@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
-from app.core.errors import Forbidden, InvalidState, NotFound, UnprocessableEntity
+from app.core.errors import Conflict, Forbidden, InvalidState, NotFound, UnprocessableEntity
 from app.core.models import Membership, User
 from app.core.schemas import Strict
 from app.modules.events import service
@@ -85,6 +85,8 @@ def check_in(db, ctx, event_id) -> str:
     )
     if p is not None and p.rsvp_status in ("DECLINED", "CANCELLED"):
         raise Forbidden("You declined or were removed from this event", code="not_attending")
+    if p is not None and p.rsvp_status == "WAITLISTED":
+        raise Conflict("You are currently on the waitlist for this event", code="waitlisted")
     if p is None and ev.visibility == "INVITE_ONLY":
         raise Forbidden("This event is invitation-only", code="not_invited")
     existing = db.scalar(
@@ -94,6 +96,9 @@ def check_in(db, ctx, event_id) -> str:
     )
     if existing is not None:
         return existing.status
+    if ev.capacity is not None and (p is None or p.rsvp_status != "ACCEPTED"):
+        if service._accepted_count(db, ev.id) >= ev.capacity:
+            raise Conflict("Event is at capacity", code="capacity_reached")
     status = "LATE" if now > ev.starts_at + LATE_AFTER else "PRESENT"
     _record(db, ev, ctx.user_id, status, "SELF_CHECK_IN", ctx.user_id, now)
     service._audit(db, ctx, "event.check_in", ev.id, {"status": status})
@@ -111,6 +116,7 @@ def record_attendance(db, ctx, event_id, body: AttendanceIn) -> int:
         db.scalars(
             select(Membership.user_id).where(
                 Membership.organization_id == ctx.org_id,
+                Membership.status == "ACTIVE",
                 Membership.kind == "MEMBER",
                 Membership.user_id.in_(ids),
             )

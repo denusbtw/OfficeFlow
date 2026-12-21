@@ -9,26 +9,88 @@ def _router():
     return build_router()
 
 
+def _reencrypt_calendar_connections(db, batch_size: int) -> int:
+    from app.modules.booking.calendar_admin import reencrypt_connections
+
+    return reencrypt_connections(db, batch_size)
+
+
+def _on_member_deactivated(db, payload: dict) -> None:
+    from app.modules.booking.service import on_member_deactivated
+
+    on_member_deactivated(db, payload)
+
+
 def _subscribe():
+    from datetime import timedelta
+
     from app.core import domain_events
-    from app.modules.booking.service import on_event_cancelled
+    from app.core.scheduler import Job, register_job
+    from app.modules.booking import sync
+    from app.modules.booking.service import noshow_release_job, on_event_cancelled
 
     domain_events.subscribe("events.event_cancelled", on_event_cancelled)
-    from app.modules.booking import sync
-
     sync.register()
+    register_job(Job("booking.noshow", timedelta(minutes=1), noshow_release_job))
 
 
 # Booking works without Events (ordinary room reservations); linking a booking to
 # an event additionally requires the events module to be enabled.
 SPEC = ModuleSpec(
     id="booking",
-    version="0.2.0",
-    description="Workplace booking: rooms and equipment with collision-safe reservations",
+    version="1.0.0",
+    description=(
+        "Workplace booking: rooms, desks, parking, equipment, floor plans, waitlists, calendar sync"
+    ),
     router_factory=_router,
     permissions=frozenset(
         {Perm.BOOKINGS_CREATE, Perm.BOOKINGS_MANAGE_RESOURCES, Perm.CALENDARS_MANAGE}
     ),
+    capabilities=(
+        "exclusive_booking",
+        "shared_capacity",
+        "floor_plans",
+        "checkin_noshow",
+        "waitlist",
+        "recurring_bookings",
+        "calendar_sync",
+    ),
     settings_model=BookingSettings,
+    business_events=(
+        "booking.external_confirmed",
+        "booking.external_rejected",
+        "booking.sync_failed",
+        "booking.changed_externally",
+        "booking.waitlist_promoted",
+        "booking.no_show_released",
+    ),
+    backlog_queries=(
+        (
+            "officeflow_calendar_sync_issues_open",
+            "Open calendar synchronization issues",
+            "SELECT count(*) FROM booking.calendar_sync_issues WHERE status = 'OPEN'",
+        ),
+    ),
+    secret_reencryptors=(_reencrypt_calendar_connections,),
+    frontend_routes=(
+        {"path": "/booking", "label": "Bookings", "icon": "door"},
+        {"path": "/booking/floor-plans", "label": "Office Map", "icon": "map"},
+    ),
+    ai_tools=(
+        {
+            "name": "check_resource_availability",
+            "description": "Find available rooms, desks, parking, or equipment for a time range",
+            "method": "GET",
+            "path": "/api/v1/resources/availability",
+        },
+        {
+            "name": "create_booking",
+            "description": "Reserve an available resource",
+            "method": "POST",
+            "path": "/api/v1/bookings",
+            "required_permission": Perm.BOOKINGS_CREATE.value,
+        },
+    ),
+    on_member_deactivated=_on_member_deactivated,
     on_register=_subscribe,
 )

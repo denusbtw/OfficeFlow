@@ -11,7 +11,7 @@ global:
 image:
   registry: ghcr.io/example        # change to your registry; CI does not push (see .github/README.md)
   pullPolicy: IfNotPresent
-  # Tag defaults to .Chart.AppVersion. A digest, when set, wins over the tag.
+  # Tag defaults to .Chart.AppVersion. Per-component <component>.imageDigest, when set, wins over tag.
   tag: ""
 
 # Public entry point. Only the app and the API are exposed: /metrics, /healthz and /readyz of the
@@ -50,16 +50,18 @@ networkPolicy:
 web:
   enabled: true
   repository: officeflow-web
+  imageDigest: ""                   # optional sha256:... digest; overrides image.tag for web
   replicas: 2
   port: 8080
   uid: 101                          # nginx user in nginx:alpine
   resources:
     requests: {cpu: 20m, memory: 32Mi}
-    limits: {memory: 64Mi}
+    limits: {cpu: 200m, memory: 64Mi}
   pdb: {enabled: true, minAvailable: 1}
 
 platformApi:
   repository: officeflow-platform-api
+  imageDigest: ""                   # optional sha256:... digest; overrides image.tag for platform-api & worker
   replicas: 2
   port: 8000
   uid: 10001
@@ -84,7 +86,7 @@ platformApi:
   forwardedAllowIps: "*"
   resources:
     requests: {cpu: 100m, memory: 192Mi}
-    limits: {memory: 512Mi}
+    limits: {cpu: 500m, memory: 512Mi}
   pdb: {enabled: true, minAvailable: 1}
 
 worker:
@@ -94,11 +96,12 @@ worker:
   metricsPort: 9101
   resources:
     requests: {cpu: 50m, memory: 160Mi}
-    limits: {memory: 384Mi}
+    limits: {cpu: 500m, memory: 384Mi}
 
 aiAgent:
   enabled: true
   repository: officeflow-ai-agent
+  imageDigest: ""                   # optional sha256:... digest; overrides image.tag for ai-agent
   replicas: 1
   port: 8100
   uid: 10001
@@ -110,16 +113,16 @@ aiAgent:
     AI_LOG_FORMAT: json
     LLM_PROVIDER: ollama            # ollama | openai_compatible | fake (fake is for tests only)
     LLM_BASE_URL: http://ollama.llm.svc.cluster.local:11434
-    LLM_MODEL: qwen2.5:3b-instruct
+    LLM_MODEL: qwen3:4b-instruct
     LLM_TIMEOUT: "60"
     LLM_MAX_CONCURRENT_REQUESTS: "2"
     EMBEDDING_PROVIDER: ollama
     EMBEDDING_BASE_URL: http://ollama.llm.svc.cluster.local:11434
-    EMBEDDING_MODEL: nomic-embed-text
-    EMBEDDING_DIMENSION: "768"
+    EMBEDDING_MODEL: mxbai-embed-large
+    EMBEDDING_DIMENSION: "1024"
   resources:
     requests: {cpu: 100m, memory: 256Mi}
-    limits: {memory: 768Mi}
+    limits: {cpu: 1000m, memory: 768Mi}
   pdb: {enabled: false, minAvailable: 1}
 
 migrations:
@@ -143,13 +146,15 @@ n8n:
     DB_POSTGRESDB_USER: n8n
     N8N_DIAGNOSTICS_ENABLED: "false"
     N8N_PERSONALIZATION_ENABLED: "false"
+    N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
+    N8N_RESTRICT_FILE_ACCESS_TO: /workflows
     NODE_FUNCTION_ALLOW_BUILTIN: crypto
   persistence:
     size: 1Gi
     storageClass: ""
   resources:
     requests: {cpu: 50m, memory: 256Mi}
-    limits: {memory: 768Mi}
+    limits: {cpu: 500m, memory: 768Mi}
 
 # Local clusters only: let the chart create the three Secrets from these values.
 # Rendering fails if this is enabled with global.environment=production.

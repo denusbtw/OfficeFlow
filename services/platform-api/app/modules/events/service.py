@@ -21,11 +21,18 @@ from app.core.errors import (
 )
 from app.core.models import Department, Membership, User
 from app.core.permissions import Perm
-from app.modules.events.models import Event, EventParticipant, EventTemplate
+from app.modules.events.models import (
+    Event,
+    EventGuest,
+    EventParticipant,
+    EventSession,
+    EventTemplate,
+)
 from app.modules.events.schemas import (
     EventCreate,
     EventsSettings,
     EventUpdate,
+    GuestCreate,
     InviteIn,
     RsvpChoice,
     TemplateCreate,
@@ -37,6 +44,8 @@ MODULE_ID = "events"
 EVENT_CANCELLED = "events.event_cancelled"
 OUTBOX_PUBLISHED = "events.event_published"
 OUTBOX_CANCELLED = "events.event_cancelled"
+OUTBOX_UPDATED = "events.event_updated"
+OUTBOX_WAITLIST_PROMOTED = "events.waitlist_promoted"
 
 
 def _audit(db, ctx: TenantContext, action: str, entity_id, data=None):
@@ -304,6 +313,7 @@ def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) ->
     for k in ("title", "visibility", "location_mode", "starts_at", "ends_at", "timezone"):
         if k in changes and changes[k] is None:
             raise UnprocessableEntity(f"{k} cannot be null")
+    old_starts, old_ends = ev.starts_at, ev.ends_at
     if "department_id" in changes and body.department_id != ev.department_id:
         _check_department(db, ctx, body.department_id)
     for k in changes:
@@ -312,6 +322,22 @@ def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) ->
     if ev.series_id is not None and changes:
         ev.is_exception = True  # series-level edits no longer override this occurrence
     _validate(ev, _settings(db, ctx))
+    # E3: check or shift EventSession agenda items on reschedule.
+    if ev.starts_at != old_starts or ev.ends_at != old_ends:
+        sessions = db.scalars(
+            select(EventSession).where(EventSession.event_id == ev.id).with_for_update()
+        ).all()
+        if sessions:
+            delta = ev.starts_at - old_starts
+            for sess in sessions:
+                new_s = sess.starts_at + delta
+                new_e = sess.ends_at + delta
+                if new_s < ev.starts_at or new_e > ev.ends_at:
+                    raise UnprocessableEntity(
+                        "Agenda sessions would fall outside the rescheduled event period",
+                        code="session_outside_event",
+                    )
+                sess.starts_at, sess.ends_at = new_s, new_e
     if ev.capacity is not None:
         accepted = _accepted_count(db, ev.id)
         if ev.capacity < accepted:
@@ -325,6 +351,14 @@ def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) ->
     except StaleDataError:
         raise PreconditionFailed("Event was modified by someone else") from None
     _audit(db, ctx, "event.updated", ev.id, changes)
+    if changes:
+        outbox.emit(
+            db,
+            organization_id=ctx.org_id,
+            event_type=OUTBOX_UPDATED,
+            payload={"event_id": str(ev.id)},
+            correlation_id=ctx.correlation_id,
+        )
     return ev
 
 
@@ -485,6 +519,7 @@ def invite(db, ctx, event_id, body: InviteIn) -> tuple[int, int]:
                 select(Membership.user_id).where(
                     Membership.organization_id == ctx.org_id,
                     Membership.status == "ACTIVE",
+                    Membership.kind == "MEMBER",
                     Membership.department_id.in_(depts),
                 )
             )
@@ -515,7 +550,38 @@ def invite(db, ctx, event_id, body: InviteIn) -> tuple[int, int]:
     return invited, len(user_ids) - invited
 
 
-def rsvp(db, ctx, event_id, choice: RsvpChoice) -> EventParticipant:
+def _promote_waitlist(db: Session, ctx: TenantContext, ev: Event) -> EventParticipant | None:
+    """Promote the earliest WAITLISTED participant if capacity allows."""
+    if ev.capacity is not None and _accepted_count(db, ev.id) >= ev.capacity:
+        return None
+    nxt = db.scalar(
+        select(EventParticipant)
+        .where(EventParticipant.event_id == ev.id, EventParticipant.rsvp_status == "WAITLISTED")
+        .order_by(
+            EventParticipant.responded_at.asc().nulls_last(),
+            EventParticipant.created_at.asc(),
+            EventParticipant.id.asc(),
+        )
+        .limit(1)
+        .with_for_update()
+    )
+    if nxt is None:
+        return None
+    nxt.rsvp_status = "ACCEPTED"
+    nxt.responded_at = datetime.now(UTC)
+    db.flush()
+    _audit(db, ctx, "event.waitlist_promoted", ev.id, {"user_id": str(nxt.user_id)})
+    outbox.emit(
+        db,
+        organization_id=ctx.org_id,
+        event_type=OUTBOX_WAITLIST_PROMOTED,
+        payload={"event_id": str(ev.id), "user_id": str(nxt.user_id)},
+        correlation_id=ctx.correlation_id,
+    )
+    return nxt
+
+
+def rsvp(db, ctx, event_id, choice: RsvpChoice, *, waitlist: bool = False) -> EventParticipant:
     # Row lock on the event serialises concurrent RSVPs, so capacity cannot be oversold.
     ev = get_visible(db, ctx, event_id, lock=True)
     if "rsvp" not in ev.capabilities:
@@ -536,27 +602,110 @@ def rsvp(db, ctx, event_id, choice: RsvpChoice) -> EventParticipant:
         raise Forbidden(
             "Your participation was cancelled by the organizer", code="participation_cancelled"
         )
-    if (
-        choice == RsvpChoice.ACCEPTED
-        and ev.capacity is not None
-        and (p is None or p.rsvp_status != "ACCEPTED")
-    ):
+    was_accepted = p is not None and p.rsvp_status == "ACCEPTED"
+    target_status = choice.value
+    if choice == RsvpChoice.ACCEPTED and ev.capacity is not None and not was_accepted:
         if _accepted_count(db, ev.id) >= ev.capacity:
-            raise Conflict("Event is at capacity", code="capacity_reached")
+            if waitlist:
+                target_status = "WAITLISTED"
+            else:
+                raise Conflict("Event is at capacity", code="capacity_reached")
     if p is None:
         p = EventParticipant(
             organization_id=ctx.org_id,
             event_id=ev.id,
             user_id=ctx.user_id,
             source="SELF_REGISTRATION",
-            rsvp_status=choice.value,
+            rsvp_status=target_status,
         )
         db.add(p)
-    p.rsvp_status = choice.value
+    p.rsvp_status = target_status
     p.responded_at = now
     db.flush()
-    _audit(db, ctx, "event.rsvp", ev.id, {"status": choice.value})
+    _audit(db, ctx, "event.rsvp", ev.id, {"status": target_status})
+    if was_accepted and target_status != "ACCEPTED":
+        _promote_waitlist(db, ctx, ev)
     return p
+
+
+def join_waitlist(db, ctx, event_id) -> EventParticipant:
+    return rsvp(db, ctx, event_id, RsvpChoice.ACCEPTED, waitlist=True)
+
+
+def remove_participant(db, ctx, event_id, user_id: uuid.UUID) -> EventParticipant:
+    ev = get_visible(db, ctx, event_id, lock=True)
+    if not _can_manage(ctx, ev):
+        raise Forbidden("Only the organizer can remove participants", code="permission_denied")
+    p = db.scalar(
+        select(EventParticipant).where(
+            EventParticipant.event_id == ev.id, EventParticipant.user_id == user_id
+        )
+    )
+    if p is None:
+        raise NotFound("Participant not found")
+    was_accepted = p.rsvp_status == "ACCEPTED"
+    p.rsvp_status = "CANCELLED"
+    p.responded_at = datetime.now(UTC)
+    db.flush()
+    _audit(db, ctx, "event.participant_removed", ev.id, {"user_id": str(user_id)})
+    if was_accepted:
+        _promote_waitlist(db, ctx, ev)
+    return p
+
+
+def list_guests(db, ctx, event_id) -> list[EventGuest]:
+    ev = get_visible(db, ctx, event_id)
+    return list(
+        db.scalars(
+            select(EventGuest)
+            .where(EventGuest.event_id == ev.id)
+            .order_by(EventGuest.created_at, EventGuest.id)
+        )
+    )
+
+
+def add_guest(db, ctx, event_id, body: GuestCreate) -> EventGuest:
+    ev = get_visible(db, ctx, event_id, lock=True)
+    if not _can_manage(ctx, ev):
+        raise Forbidden("Only the organizer can invite external guests", code="permission_denied")
+    if S(ev.status) not in INVITABLE:
+        raise InvalidState(f"Cannot invite guests to an event in status {ev.status}")
+    g = EventGuest(
+        organization_id=ctx.org_id,
+        event_id=ev.id,
+        full_name=body.full_name,
+        email=str(body.email) if body.email else None,
+        company=body.company,
+        status="INVITED",
+        invited_by_user_id=ctx.user_id,
+    )
+    db.add(g)
+    db.flush()
+    _audit(db, ctx, "event.guest_added", ev.id, {"guest_id": str(g.id), "full_name": g.full_name})
+    return g
+
+
+def check_in_guest(db, ctx, event_id, guest_id: uuid.UUID) -> EventGuest:
+    ev = get_visible(db, ctx, event_id, lock=True)
+    if not _can_manage(ctx, ev):
+        raise Forbidden("Only the organizer can check in external guests", code="permission_denied")
+    if S(ev.status) not in (S.SCHEDULED, S.ACTIVE):
+        raise InvalidState("Guest check-in is only allowed for scheduled or active events")
+    g = db.scalar(
+        select(EventGuest)
+        .where(EventGuest.event_id == ev.id, EventGuest.id == guest_id)
+        .with_for_update()
+    )
+    if g is None:
+        raise NotFound("Guest not found")
+    if g.status == "CANCELLED":
+        raise InvalidState("Guest invitation was cancelled")
+    if g.status != "CHECKED_IN":
+        g.status = "CHECKED_IN"
+        g.checked_in_at = datetime.now(UTC)
+        db.flush()
+        _audit(db, ctx, "event.guest_checked_in", ev.id, {"guest_id": str(g.id)})
+    return g
 
 
 def participants(db, ctx, event_id, *, rsvp_status=None, limit=50, offset=0):

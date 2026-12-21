@@ -83,8 +83,18 @@ INDEXING = Counter(
 )
 
 
+def _has_ollama_model(tags: list[str], want: str) -> bool:
+    if want in tags:
+        return True
+    if ":" not in want:
+        if f"{want}:latest" in tags:
+            return True
+        return any(t.split(":", 1)[0] == want for t in tags)
+    return False
+
+
 def llm_probe(timeout: float = 2.0) -> tuple[bool, str]:
-    """Is the configured language model reachable? Cheap listing call, no generation."""
+    """Is the configured language model (and embedding model, for Ollama) reachable and present?"""
     from app.config import get_settings
 
     s = get_settings()
@@ -93,9 +103,30 @@ def llm_probe(timeout: float = 2.0) -> tuple[bool, str]:
     try:
         if s.llm_provider == "ollama":
             r = httpx.get(f"{s.llm_base_url.rstrip('/')}/api/tags", timeout=timeout)
-        else:
-            headers = {"Authorization": f"Bearer {s.llm_api_key}"} if s.llm_api_key else {}
-            r = httpx.get(f"{s.llm_base_url.rstrip('/')}/models", headers=headers, timeout=timeout)
+            if r.status_code != 200:
+                return False, f"HTTP {r.status_code}"
+            try:
+                models = [m.get("name", "") for m in r.json().get("models", [])]
+            except ValueError:
+                return False, "invalid tags payload"
+            if not _has_ollama_model(models, s.llm_model):
+                return False, f"model {s.llm_model} not found"
+            if s.embedding_provider == "ollama":
+                if s.embedding_base_url.rstrip("/") == s.llm_base_url.rstrip("/"):
+                    emb_models = models
+                else:
+                    er = httpx.get(f"{s.embedding_base_url.rstrip('/')}/api/tags", timeout=timeout)
+                    if er.status_code != 200:
+                        return False, f"embedding HTTP {er.status_code}"
+                    try:
+                        emb_models = [m.get("name", "") for m in er.json().get("models", [])]
+                    except ValueError:
+                        return False, "invalid embedding tags payload"
+                if not _has_ollama_model(emb_models, s.embedding_model):
+                    return False, f"embedding model {s.embedding_model} not found"
+            return True, "ok"
+        headers = {"Authorization": f"Bearer {s.llm_api_key}"} if s.llm_api_key else {}
+        r = httpx.get(f"{s.llm_base_url.rstrip('/')}/models", headers=headers, timeout=timeout)
         return r.status_code == 200, f"HTTP {r.status_code}"
     except httpx.HTTPError as e:
         return False, type(e).__name__

@@ -1,8 +1,10 @@
+import json
 import uuid
 from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,6 +15,7 @@ from app.db import get_db
 from app.models import Conversation, Message
 from app.providers.llm import model_info
 from app.security.access import Caller, get_caller
+from app.tools import catalog
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 Db = Annotated[Session, Depends(get_db)]
@@ -67,7 +70,13 @@ def status(caller: Who):
             "model": s.embedding_model,
             "dimension": s.embedding_dimension,
         },
-        "can_use_tools": caller.access.has("ai.use_tools"),
+        "can_use_tools": caller.access.has("ai.use_tools", caller.access.department_id),
+        "enabled_modules": (
+            sorted(caller.access.enabled_modules)
+            if caller.access.enabled_modules is not None
+            else None
+        ),
+        "tools": [t["name"] for t in catalog.available_tools(caller.access)],
     }
 
 
@@ -124,6 +133,40 @@ def post_message(conversation_id: uuid.UUID, body: MessageCreate, caller: Who, d
         "message": MessageOut.model_validate(reply) if reply else None,
         "run": service.run_view(db, run, with_trace=False),
     }
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, default=str, ensure_ascii=False)}\n\n"
+
+
+@router.post("/conversations/{conversation_id}/messages/stream")
+def stream_message(conversation_id: uuid.UUID, body: MessageCreate, caller: Who, db: Db):
+    """Server-Sent Events endpoint for progressive message delivery while keeping
+    POST /messages 100% compatible."""
+    c = service.own_conversation(db, caller, conversation_id)
+
+    def _events():
+        yield _sse("status", {"status": "RUNNING"})
+        run = service.post_message(db, caller, c, body.content)
+        reply = db.scalars(
+            select(Message).where(Message.run_id == run.id, Message.role == "assistant")
+        ).first()
+        if reply and reply.content:
+            text = reply.content
+            step = 120
+            for i in range(0, len(text), step):
+                yield _sse("delta", {"text": text[i : i + step]})
+        payload = {
+            "message": MessageOut.model_validate(reply).model_dump(mode="json") if reply else None,
+            "run": service.run_view(db, run, with_trace=False),
+        }
+        yield _sse("done", payload)
+
+    return StreamingResponse(
+        _events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/runs/{run_id}")

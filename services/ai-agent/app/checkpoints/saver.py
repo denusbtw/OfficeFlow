@@ -35,3 +35,14 @@ def get_checkpointer() -> PostgresSaver:
 def setup() -> None:
     """Creates/migrates the checkpoint tables (idempotent). Run with migrations."""
     get_checkpointer().setup()
+
+
+def close_pool() -> None:
+    """Close the psycopg connection pool cleanly (avoids exit-time thread warnings)."""
+    if get_pool.cache_info().currsize > 0:
+        get_pool().close()
+        get_pool.cache_clear()
+        get_checkpointer.cache_clear()
+        from app.graphs import planner
+
+        planner.compiled.cache_clear()

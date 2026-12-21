@@ -30,21 +30,18 @@ from app.core.observability import (
 API_PREFIX = "/api/v1"
 
 
-def _register_builtin_modules() -> None:
-    from app.modules import booking, events, finance, food
+def _register_modules() -> None:
+    from app.modules import registry
 
     jobs.register()
-
-    for spec in (events.SPEC, booking.SPEC, finance.SPEC, food.SPEC):
-        if spec.id not in {s.id for s in modules.registered()}:
-            modules.register(spec)
+    registry.load_all()
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_format, settings.log_level)
     install_backlog_metrics(get_engine)
-    _register_builtin_modules()
+    _register_modules()
     webhooks.register()  # after modules: subscribes to their business events
     app = FastAPI(
         title="OfficeFlow Platform API",

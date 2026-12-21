@@ -18,7 +18,7 @@ from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import Forbidden, NotFound, Unauthenticated
 from app.core.models import Membership, Organization, RoleAssignment, User, UserSession
-from app.core.permissions import ROLE_PERMISSIONS, Perm, Role
+from app.core.permissions import Perm, Role, perm_name, role_permissions
 from app.core.security import digest_equals, token_digest
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -44,7 +44,7 @@ class TenantContext:
     correlation_id: str | None = None
     # API-token callers: permissions are exactly these scopes, organization-wide;
     # role assignments are ignored. None for people.
-    token_scopes: frozenset[Perm] | None = None
+    token_scopes: frozenset[str] | None = None
 
     @property
     def org_id(self) -> uuid.UUID:
@@ -54,37 +54,42 @@ class TenantContext:
     def user_id(self) -> uuid.UUID:
         return self.user.id
 
-    def has(self, perm: Perm, department_id: uuid.UUID | None = None) -> bool:
+    def has(self, perm: Perm | str, department_id: uuid.UUID | None = None) -> bool:
         """True if an org-wide assignment grants `perm`, or a department-scoped one
         grants it for exactly `department_id`."""
+        p = perm_name(perm)
         if self.token_scopes is not None:
-            return perm in self.token_scopes
+            return p in self.token_scopes
         for role, scope in self.assignments:
-            if perm in ROLE_PERMISSIONS[role] and (scope is None or scope == department_id):
+            if p in role_permissions(role) and (scope is None or scope == department_id):
                 return True
         return False
 
-    def has_org_wide(self, perm: Perm) -> bool:
+    def has_org_wide(self, perm: Perm | str) -> bool:
+        p = perm_name(perm)
         if self.token_scopes is not None:
-            return perm in self.token_scopes
-        return any(perm in ROLE_PERMISSIONS[r] and s is None for r, s in self.assignments)
+            return p in self.token_scopes
+        return any(p in role_permissions(r) and s is None for r, s in self.assignments)
 
-    def scoped_departments(self, perm: Perm) -> set[uuid.UUID]:
+    def scoped_departments(self, perm: Perm | str) -> set[uuid.UUID]:
+        p = perm_name(perm)
         if self.token_scopes is not None:
             return set()
-        return {s for r, s in self.assignments if s is not None and perm in ROLE_PERMISSIONS[r]}
+        return {s for r, s in self.assignments if s is not None and p in role_permissions(r)}
 
-    def has_any_scope(self, perm: Perm) -> bool:
+    def has_any_scope(self, perm: Perm | str) -> bool:
+        p = perm_name(perm)
         if self.token_scopes is not None:
-            return perm in self.token_scopes
-        return any(perm in ROLE_PERMISSIONS[r] for r, _ in self.assignments)
+            return p in self.token_scopes
+        return any(p in role_permissions(r) for r, _ in self.assignments)
 
-    def require(self, perm: Perm, department_id: uuid.UUID | None = None) -> None:
+    def require(self, perm: Perm | str, department_id: uuid.UUID | None = None) -> None:
         if not self.has(perm, department_id):
+            p = perm_name(perm)
             raise Forbidden(
-                f"Missing permission: {perm.value}",
+                f"Missing permission: {p}",
                 code="permission_denied",
-                details={"permission": perm.value},
+                details={"permission": p},
             )
 
 
@@ -191,7 +196,7 @@ def get_tenant(
             membership=membership,
             assignments=[],
             correlation_id=getattr(request.state, "correlation_id", None),
-            token_scopes=frozenset(Perm(s) for s in token.scopes),
+            token_scopes=frozenset(str(s) for s in token.scopes),
         )
     assignments = [
         (Role(r), d)

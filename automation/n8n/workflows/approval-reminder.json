@@ -63,14 +63,54 @@
     },
     {
       "parameters": {
-        "jsCode": "// Count only. Amounts and requesters never go to a chat (spec 6.3, 20.4).\nconst page = $input.first().json;\nconst cutoff = Date.now() - 24 * 3600 * 1000;\nconst waiting = (page.items || []).filter((r) => r.submitted_at && Date.parse(r.submitted_at) < cutoff).length;\nreturn [{ json: { waiting } }];\n"
+        "url": "={{ $env.OFFICEFLOW_API_URL }}/finance/requests",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "status",
+              "value": "PARTIALLY_APPROVED"
+            },
+            {
+              "name": "limit",
+              "value": "200"
+            }
+          ]
+        }
+      },
+      "id": "c9f15a66-92ad-44ef-b8bb-506154e2c101",
+      "name": "Partially approved requests",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "officeflow-api",
+          "name": "OfficeFlow API token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Count only across BOTH PENDING_APPROVAL and PARTIALLY_APPROVED requests.\n// Amounts and requesters never go to a chat (spec 6.3, 20.4).\nconst pendingPage = ($('Pending requests').first() || {}).json || {};\nconst partialPage = ($('Partially approved requests').first() || {}).json || {};\nconst combined = [...(pendingPage.items || []), ...(partialPage.items || [])];\nconst seen = new Set();\nconst unique = [];\nfor (const r of combined) {\n  if (r.id) {\n    if (seen.has(r.id)) continue;\n    seen.add(r.id);\n  }\n  unique.push(r);\n}\nconst cutoff = Date.now() - 24 * 3600 * 1000;\nconst waiting = unique.filter((r) => r.submitted_at && Date.parse(r.submitted_at) < cutoff).length;\nreturn [{ json: { waiting } }];\n"
       },
       "id": "5e33fdc9-c537-5783-b47c-060199395319",
       "name": "Count overdue",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        440,
+        660,
         300
       ]
     },
@@ -102,7 +142,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [
-        660,
+        880,
         300
       ]
     },
@@ -122,7 +162,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        880,
+        1100,
         300
       ],
       "retryOnFail": true,
@@ -143,6 +183,17 @@
       ]
     },
     "Pending requests": {
+      "main": [
+        [
+          {
+            "node": "Partially approved requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Partially approved requests": {
       "main": [
         [
           {
@@ -187,8 +238,9 @@
   "pinData": {},
   "meta": {
     "officeflow": {
-      "description": "Weekdays 09:00: count finance requests pending > 24 h -> chat reminder without amounts.",
-      "contract": "ADR-0016"
+      "description": "Weekdays 09:00: count finance requests in PENDING_APPROVAL or PARTIALLY_APPROVED > 24 h -> chat reminder without amounts.",
+      "contract": "ADR-0016",
+      "version": "1.1.0"
     }
   },
   "tags": [],

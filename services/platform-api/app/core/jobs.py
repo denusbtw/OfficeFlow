@@ -77,25 +77,37 @@ def cleanup(db: Session, ctx: JobContext) -> dict:
     usage = db.execute(
         delete(ApiTokenUsage).where(ApiTokenUsage.window_start < ctx.now - timedelta(hours=1))
     ).rowcount
+    from sqlalchemy import update
+
     from app.core import mailer, telegram
+    from app.core.models import Invitation
+
+    expired_invites = db.execute(
+        update(Invitation)
+        .where(Invitation.status == "PENDING", Invitation.expires_at <= ctx.now)
+        .values(status="EXPIRED")
+    ).rowcount
 
     return {
         "sessions": sessions,
         "idempotency_records": idem,
         "webhook_deliveries": hooks,
         "token_usage_windows": usage,
+        "expired_invitations": expired_invites,
         **telegram.cleanup(db, ctx.now),
         **mailer.cleanup(db, ctx.now),
     }
 
 
 def reencrypt_secrets(db: Session, ctx: JobContext) -> dict:
-    """Move stored secrets to the active key (legacy plaintext or an older kid)."""
-    from app.core import crypto, webhooks
+    """Move stored secrets to the active key (legacy plaintext or an older kid)
+    across core tables and all registered module re-encryptors."""
+    from app.core import crypto, mailer, modules, webhooks
 
     kid = crypto.active_kid()
     if kid is None:
         return {"skipped": "no keyring"}
+    batch = get_settings().job_batch_size
     current = f"{crypto.PREFIX}{kid}:%"
     rows = db.scalars(
         select(webhooks.WebhookSubscription)
@@ -106,11 +118,24 @@ def reencrypt_secrets(db: Session, ctx: JobContext) -> dict:
                 & ~webhooks.WebhookSubscription.previous_secret.like(current),
             )
         )
-        .limit(get_settings().job_batch_size)
+        .limit(batch)
         .with_for_update(skip_locked=True)
     ).all()
     changed = sum(webhooks.reencrypt(s) for s in rows)
-    return {"webhook_subscriptions": changed, "active_kid": kid}
+    result: dict[str, object] = {
+        "webhook_subscriptions": changed,
+        "active_kid": kid,
+    }
+    emails_changed = mailer.reencrypt_pending(db, batch)
+    if emails_changed:
+        result["email_messages"] = emails_changed
+    for name, fn in modules.secret_reencryptors():
+        out = fn(db, batch)
+        if isinstance(out, dict):
+            result.update({k: v for k, v in out.items() if v})
+        elif out:
+            result[name] = out
+    return result
 
 
 def register() -> None:

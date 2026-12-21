@@ -7,6 +7,11 @@ from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from app.core.schemas import Currency, Out, Strict
 
 
+class FoodSettings(BaseModel):
+    model_config = {"extra": "forbid"}
+    monthly_subsidy_limit_minor: int | None = Field(None, ge=0, le=10**10)
+
+
 class VendorKind(StrEnum):
     RESTAURANT = "RESTAURANT"
     CAFETERIA = "CAFETERIA"
@@ -48,12 +53,17 @@ class MenuItemCreate(Strict):
     description: str = Field("", max_length=2000)
     price_minor: int = Field(gt=0, le=10**9)
     dietary_labels: list[str] = Field(default_factory=list, max_length=10)
+    allergens: list[str] = Field(default_factory=list, max_length=20)
 
 
 class MenuItemUpdate(Strict):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    category: str | None = Field(None, max_length=100)
     price_minor: int | None = Field(None, gt=0, le=10**9)
     available: bool | None = None
     description: str | None = Field(None, max_length=2000)
+    dietary_labels: list[str] | None = Field(None, max_length=10)
+    allergens: list[str] | None = Field(None, max_length=20)
 
 
 class MenuItemOut(Out):
@@ -64,6 +74,7 @@ class MenuItemOut(Out):
     description: str
     price_minor: int
     dietary_labels: list[str]
+    allergens: list[str] = []
     available: bool
 
 
@@ -89,6 +100,8 @@ class SessionCreate(Strict):
             raise ValueError("MIXED funding needs company_allowance_minor")
         if self.audience == "DEPARTMENT" and self.department_id is None:
             raise ValueError("DEPARTMENT audience needs department_id")
+        if self.delivery_at is not None and self.delivery_at < self.deadline_at:
+            raise ValueError("delivery_at must not be before deadline_at")
         return self
 
 
@@ -191,6 +204,9 @@ class GroupOut(BaseModel):
     subtotal_minor: int
     delivery_fee_minor: int
     total_minor: int
+    delivered_amount_minor: int | None = None
+    refund_minor: int = 0
+    adjustments: list[dict] = []
     external_ref: str | None
     lines: list[GroupLine]
 
@@ -208,3 +224,20 @@ class SummaryOut(BaseModel):
 class GroupAction(Strict):
     note: str | None = Field(None, max_length=500)
     external_ref: str | None = Field(None, max_length=120)
+
+
+class SubstituteIn(Strict):
+    original_menu_item_id: uuid.UUID
+    substitute_name: str = Field(min_length=1, max_length=200)
+    price_delta_minor: int = Field(0, ge=-(10**9), le=10**9)
+    note: str | None = Field(None, max_length=500)
+
+
+class PartialDeliverIn(Strict):
+    delivered_amount_minor: int = Field(ge=0, le=10**10)
+    note: str | None = Field(None, max_length=500)
+
+
+class RefundIn(Strict):
+    refund_minor: int = Field(gt=0, le=10**10)
+    note: str | None = Field(None, max_length=500)

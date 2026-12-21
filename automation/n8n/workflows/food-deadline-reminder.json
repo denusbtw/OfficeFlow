@@ -59,7 +59,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Sessions closing within the next hour, each reminded once.\nconst store = $getWorkflowStaticData('global');\nconst done = store.remindedSessions || [];\nconst now = Date.now();\nconst out = [];\nfor (const s of $input.all().map((i) => i.json)) {\n  const left = Date.parse(s.deadline_at) - now;\n  if (s.status === 'OPEN' && left > 0 && left <= 3600 * 1000 && !done.includes(s.id)) {\n    out.push({ json: { id: s.id, title: s.title, deadline_at: s.deadline_at } });\n    done.push(s.id);\n  }\n}\nstore.remindedSessions = done.slice(-500);\nreturn out;\n"
+        "jsCode": "// Organization-wide open sessions closing within the next hour, not yet reminded.\n// Does NOT mutate remindedSessions here; recording happens only after Post reminder succeeds.\nconst store = $getWorkflowStaticData('global');\nconst done = store.remindedSessions || [];\nconst now = Date.now();\nconst out = [];\nfor (const s of $input.all().map((i) => i.json)) {\n  const left = Date.parse(s.deadline_at) - now;\n  if (\n    s.status === 'OPEN' &&\n    s.audience === 'ORGANIZATION' &&\n    left > 0 &&\n    left <= 3600 * 1000 &&\n    !done.includes(s.id)\n  ) {\n    out.push({ json: { id: s.id, title: s.title, deadline_at: s.deadline_at } });\n  }\n}\nreturn out;\n"
       },
       "id": "3c24857a-33b5-56bb-9718-c2e024968502",
       "name": "Closing soon",
@@ -92,6 +92,19 @@
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Record reminded sessions ONLY AFTER Post reminder succeeded so a transient chat outage\n// never drops a reminder permanently.\nconst store = $getWorkflowStaticData('global');\nconst done = store.remindedSessions || [];\nconst posted = $('Closing soon').all ? $('Closing soon').all() : [$('Closing soon').first()];\nconst recorded = [];\nfor (const item of posted) {\n  const id = item && item.json && item.json.id;\n  if (id && !done.includes(id)) {\n    done.push(id);\n    recorded.push(id);\n  }\n}\nstore.remindedSessions = done.slice(-500);\nreturn [{ json: { recorded } }];\n"
+      },
+      "id": "9f114b88-09de-4f3b-b3d8-8f2a9d103301",
+      "name": "Remember reminded",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
     }
   ],
   "connections": {
@@ -127,6 +140,17 @@
           }
         ]
       ]
+    },
+    "Post reminder": {
+      "main": [
+        [
+          {
+            "node": "Remember reminded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
@@ -139,8 +163,9 @@
   "pinData": {},
   "meta": {
     "officeflow": {
-      "description": "Every 15 min: open food sessions closing within an hour -> one chat reminder each.",
-      "contract": "ADR-0016"
+      "description": "Every 15 min: organization-wide open food sessions closing within an hour -> one chat reminder each, recorded only after posting succeeds.",
+      "contract": "ADR-0016",
+      "version": "1.1.0"
     }
   },
   "tags": [],

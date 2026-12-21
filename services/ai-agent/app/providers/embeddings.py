@@ -61,6 +61,16 @@ def embedding_model_id() -> str:
     return f"{prefix}:{s.embedding_model}"
 
 
+MXBAI_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
+
+
+def _format_query(text: str) -> str:
+    s = get_settings()
+    if s.embedding_provider == "ollama" and "mxbai-embed" in s.embedding_model.lower():
+        return f"{MXBAI_QUERY_PREFIX}{text}"
+    return text
+
+
 def _check(vectors: list[list[float]]) -> list[list[float]]:
     dim = get_settings().embedding_dimension
     for v in vectors:
@@ -73,16 +83,45 @@ def _check(vectors: list[list[float]]) -> list[list[float]]:
 
 
 def embed_documents(texts: list[str]) -> list[list[float]]:
+    s = get_settings()
+    if s.embedding_provider == "fake":
+        try:
+            vectors = get_embeddings().embed_documents(texts)
+        except Exception as exc:
+            raise EmbeddingError(f"Embedding call failed: {type(exc).__name__}") from exc
+        return _check(vectors)
+    from app.providers.llm import gpu_semaphore
+
+    sem = gpu_semaphore()
+    if not sem.acquire(timeout=s.llm_timeout):
+        raise EmbeddingError("Embedding model is busy; try again shortly")
     try:
         vectors = get_embeddings().embed_documents(texts)
     except Exception as exc:
         raise EmbeddingError(f"Embedding call failed: {type(exc).__name__}") from exc
+    finally:
+        sem.release()
     return _check(vectors)
 
 
 def embed_query(text: str) -> list[float]:
+    s = get_settings()
+    formatted = _format_query(text)
+    if s.embedding_provider == "fake":
+        try:
+            vector = get_embeddings().embed_query(formatted)
+        except Exception as exc:
+            raise EmbeddingError(f"Embedding call failed: {type(exc).__name__}") from exc
+        return _check([vector])[0]
+    from app.providers.llm import gpu_semaphore
+
+    sem = gpu_semaphore()
+    if not sem.acquire(timeout=s.llm_timeout):
+        raise EmbeddingError("Embedding model is busy; try again shortly")
     try:
-        vector = get_embeddings().embed_query(text)
+        vector = get_embeddings().embed_query(formatted)
     except Exception as exc:
         raise EmbeddingError(f"Embedding call failed: {type(exc).__name__}") from exc
+    finally:
+        sem.release()
     return _check([vector])[0]

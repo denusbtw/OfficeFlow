@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import AwareDatetime
 
 from app.core.context import DbSession, TenantContext
+from app.core.errors import PreconditionFailed
 from app.core.idempotency import run_idempotent
 from app.core.modules import require_enabled
 from app.core.schemas import Page, PageParams, page_params
@@ -21,24 +22,56 @@ from app.modules.booking.schemas import (
     CalendarConnectionOut,
     CancelIn,
     ConnectionTestIn,
+    FloorPlanCreate,
+    FloorPlanOut,
     MockCalendarIn,
     MockEventIn,
     MockEventOut,
     MockOutageIn,
+    RecurringBookingCreate,
     ResourceCalendarIn,
     ResourceCreate,
     ResourceOut,
     ResourceType,
     ResourceUpdate,
     SyncIssueOut,
+    WaitlistCreate,
+    WaitlistOut,
 )
 
 Ctx = Annotated[TenantContext, Depends(require_enabled(service.MODULE_ID))]
 Paging = Annotated[PageParams, Depends(page_params)]
 
 
+def _parse_if_match(if_match: str | None) -> int | None:
+    if not if_match:
+        return None
+    try:
+        return int(if_match.strip().removeprefix("W/").strip('"'))
+    except ValueError:
+        raise PreconditionFailed("Malformed If-Match header") from None
+
+
 def build_router() -> APIRouter:
     r = APIRouter(tags=["booking"])
+
+    # ---------------------------------------------------------------- floor plans
+
+    @r.get("/floor-plans", response_model=list[FloorPlanOut])
+    def list_floor_plans(ctx: Ctx, db: DbSession):
+        return service.list_floor_plans(db, ctx)
+
+    @r.post("/floor-plans", status_code=201, response_model=FloorPlanOut)
+    def create_floor_plan(body: FloorPlanCreate, ctx: Ctx, db: DbSession):
+        fp = service.create_floor_plan(db, ctx, body)
+        db.commit()
+        return fp
+
+    @r.get("/floor-plans/{floor_plan_id}", response_model=FloorPlanOut)
+    def get_floor_plan(floor_plan_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return service.get_floor_plan(db, ctx, floor_plan_id)
+
+    # ---------------------------------------------------------------- resources
 
     @r.get("/resources", response_model=list[ResourceOut])
     def list_resources(
@@ -46,8 +79,9 @@ def build_router() -> APIRouter:
         db: DbSession,
         resource_type: ResourceType | None = None,
         include_inactive: bool = False,
+        floor_plan_id: uuid.UUID | None = None,
     ):
-        return service.list_resources(db, ctx, resource_type, include_inactive)
+        return service.list_resources(db, ctx, resource_type, include_inactive, floor_plan_id)
 
     @r.post("/resources", status_code=201, response_model=ResourceOut)
     def create_resource(body: ResourceCreate, ctx: Ctx, db: DbSession):
@@ -66,8 +100,12 @@ def build_router() -> APIRouter:
         min_capacity: Annotated[int | None, Query(ge=1)] = None,
     ):
         return [
-            AvailabilityOut(resource=ResourceOut.model_validate(res), available=ok)
-            for res, ok in service.availability(
+            AvailabilityOut(
+                resource=ResourceOut.model_validate(res),
+                available=ok,
+                remaining_capacity=rem,
+            )
+            for res, ok, rem in service.availability(
                 db, ctx, starts_at, ends_at, resource_type, min_capacity
             )
         ]
@@ -82,6 +120,18 @@ def build_router() -> APIRouter:
         db.commit()
         return res
 
+    @r.post("/resources/{resource_id}/waitlist", status_code=201, response_model=WaitlistOut)
+    def join_waitlist(resource_id: uuid.UUID, body: WaitlistCreate, ctx: Ctx, db: DbSession):
+        entry = service.join_waitlist(db, ctx, resource_id, body)
+        db.commit()
+        return entry
+
+    @r.get("/resources/{resource_id}/waitlist", response_model=list[WaitlistOut])
+    def list_waitlist(resource_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return service.list_waitlist(db, ctx, resource_id)
+
+    # ---------------------------------------------------------------- bookings
+
     @r.get("/bookings", response_model=Page[BookingOut])
     def list_bookings(
         ctx: Ctx,
@@ -92,7 +142,7 @@ def build_router() -> APIRouter:
         mine: bool = False,
         status: Annotated[
             str | None,
-            Query(pattern="^(PENDING_EXTERNAL|CONFIRMED|REJECTED|SYNC_ERROR|CANCELLED)$"),
+            Query(pattern="^(PENDING_EXTERNAL|CONFIRMED|REJECTED|SYNC_ERROR|CANCELLED|NO_SHOW)$"),
         ] = None,
         starts_from: Annotated[AwareDatetime | None, Query(alias="from")] = None,
         starts_to: Annotated[AwareDatetime | None, Query(alias="to")] = None,
@@ -111,7 +161,12 @@ def build_router() -> APIRouter:
             offset=paging.offset,
             sync_failed=sync_failed,
         )
-        return Page(items=items, total=total, limit=paging.limit, offset=paging.offset)
+        return Page(
+            items=service.mask_bookings(db, ctx, list(items)),
+            total=total,
+            limit=paging.limit,
+            offset=paging.offset,
+        )
 
     @r.post("/bookings", status_code=201, response_model=BookingOut)
     def create_booking(
@@ -128,30 +183,99 @@ def build_router() -> APIRouter:
             body.model_dump(mode="json"),
             lambda: BookingOut.model_validate(service.create_booking(db, ctx, body)),
         )
-        return JSONResponse(
-            payload, status_code=code, headers={"Idempotent-Replayed": "true"} if replayed else None
+        headers = {"ETag": f'"{payload["version"]}"'}
+        if replayed:
+            headers["Idempotent-Replayed"] = "true"
+        return JSONResponse(payload, status_code=code, headers=headers)
+
+    @r.post("/bookings/recurring", status_code=201, response_model=list[BookingOut])
+    def create_recurring_bookings(
+        body: RecurringBookingCreate,
+        ctx: Ctx,
+        db: DbSession,
+        idempotency_key: Annotated[str | None, Header()] = None,
+    ):
+        code, payload, replayed = run_idempotent(
+            db,
+            ctx,
+            "bookings.recurring.create",
+            idempotency_key,
+            body.model_dump(mode="json"),
+            lambda: [
+                BookingOut.model_validate(b)
+                for b in service.create_recurring_bookings(db, ctx, body)
+            ],
         )
+        headers = {"Idempotent-Replayed": "true"} if replayed else None
+        return JSONResponse(payload, status_code=code, headers=headers)
 
     @r.post("/bookings/blocks", status_code=201, response_model=BookingOut)
-    def create_block(body: BlockCreate, ctx: Ctx, db: DbSession):
-        b = service.create_block(db, ctx, body)
-        db.commit()
-        return b
+    def create_block(
+        body: BlockCreate,
+        ctx: Ctx,
+        db: DbSession,
+        idempotency_key: Annotated[str | None, Header()] = None,
+    ):
+        code, payload, replayed = run_idempotent(
+            db,
+            ctx,
+            "bookings.blocks.create",
+            idempotency_key,
+            body.model_dump(mode="json"),
+            lambda: BookingOut.model_validate(service.create_block(db, ctx, body)),
+        )
+        headers = {"ETag": f'"{payload["version"]}"'}
+        if replayed:
+            headers["Idempotent-Replayed"] = "true"
+        return JSONResponse(payload, status_code=code, headers=headers)
 
     @r.get("/bookings/{booking_id}", response_model=BookingOut)
-    def get_booking(booking_id: uuid.UUID, ctx: Ctx, db: DbSession):
-        return service.get_booking(db, ctx, booking_id)
+    def get_booking(booking_id: uuid.UUID, ctx: Ctx, db: DbSession, response: Response):
+        b = service.get_booking(db, ctx, booking_id)
+        response.headers["ETag"] = f'"{b.version}"'
+        return service.mask_bookings(db, ctx, [b])[0]
 
     @r.post("/bookings/{booking_id}/cancel", response_model=BookingOut)
-    def cancel(booking_id: uuid.UUID, ctx: Ctx, db: DbSession, body: CancelIn | None = None):
-        b = service.cancel_booking(db, ctx, booking_id, body.reason if body else None)
+    def cancel(
+        booking_id: uuid.UUID,
+        ctx: Ctx,
+        db: DbSession,
+        response: Response,
+        body: CancelIn | None = None,
+        if_match: Annotated[str | None, Header()] = None,
+    ):
+        b = service.cancel_booking(
+            db,
+            ctx,
+            booking_id,
+            body.reason if body else None,
+            if_match_version=_parse_if_match(if_match),
+        )
         db.commit()
+        response.headers["ETag"] = f'"{b.version}"'
         return b
 
     @r.post("/bookings/{booking_id}/reschedule", response_model=BookingOut)
-    def reschedule(booking_id: uuid.UUID, body: BookingReschedule, ctx: Ctx, db: DbSession):
-        b = service.reschedule_booking(db, ctx, booking_id, body)
+    def reschedule(
+        booking_id: uuid.UUID,
+        body: BookingReschedule,
+        ctx: Ctx,
+        db: DbSession,
+        response: Response,
+        if_match: Annotated[str | None, Header()] = None,
+    ):
+        b = service.reschedule_booking(
+            db, ctx, booking_id, body, if_match_version=_parse_if_match(if_match)
+        )
         db.commit()
+        response.headers["ETag"] = f'"{b.version}"'
+        return b
+
+    @r.post("/bookings/{booking_id}/check-in", response_model=BookingOut)
+    def check_in(booking_id: uuid.UUID, ctx: Ctx, db: DbSession, response: Response):
+        b = service.check_in_booking(db, ctx, booking_id)
+        db.commit()
+        response.headers["ETag"] = f'"{b.version}"'
         return b
 
     @r.post("/bookings/{booking_id}/retry-sync", response_model=BookingOut)
@@ -257,7 +381,7 @@ def build_router() -> APIRouter:
         db.commit()
         return i
 
-    # Mock provider controls: simulate changes made directly in the calendar.
+    # Mock provider controls: simulate changes made directly in the calendar (dev/test only).
     @r.get("/calendar-connections/{connection_id}/mock/events", response_model=list[MockEventOut])
     def mock_events(connection_id: uuid.UUID, calendar_id: str, ctx: Ctx, db: DbSession):
         return cal.mock_list(db, ctx, connection_id, calendar_id)

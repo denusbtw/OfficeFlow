@@ -1,6 +1,8 @@
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
@@ -110,6 +112,12 @@ class BudgetCreate(Strict):
         return self
 
 
+class BudgetUpdate(Strict):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    limit_minor: int | None = Field(None, gt=0, le=10**13)
+    period_end: date | None = None
+
+
 class BudgetOut(Out):
     id: uuid.UUID
     name: str
@@ -175,6 +183,13 @@ class RequestUpdate(Strict):
 
 class DecisionIn(Strict):
     comment: str | None = Field(None, max_length=500)
+    approved_amount_minor: int | None = Field(None, gt=0, le=10**13)
+
+
+class ReassignIn(Strict):
+    role: Role = Role.ORG_ADMIN
+    scope: StepScope = StepScope.ORGANIZATION
+    reason: str = Field(min_length=1, max_length=500)
 
 
 class RejectIn(Strict):
@@ -200,6 +215,8 @@ class ExpenseRecordIn(Strict):
     incurred_on: date
     note: str = Field("", max_length=500)
     external_ref: str | None = Field(None, min_length=1, max_length=120)
+    receipt_ref: str | None = Field(None, min_length=1, max_length=300)
+    receipt_hash: str | None = Field(None, min_length=1, max_length=128)
 
 
 class ExpenseRecordOut(Out):
@@ -209,8 +226,112 @@ class ExpenseRecordOut(Out):
     incurred_on: date
     note: str
     external_ref: str | None
+    receipt_ref: str | None = None
+    receipt_hash: str | None = None
     recorded_by_user_id: uuid.UUID
     created_at: datetime
+
+
+class AdjustmentCreate(Strict):
+    kind: Literal["ADJUSTMENT", "REFUND"]
+    amount_minor: int = Field(ge=-(10**13), le=10**13)
+    currency: Currency
+    reason: str = Field(min_length=1, max_length=500)
+    expense_record_id: uuid.UUID | None = None
+    external_ref: str | None = Field(None, min_length=1, max_length=120)
+
+    @model_validator(mode="after")
+    def _nonzero(self):
+        if self.amount_minor == 0:
+            raise ValueError("amount_minor cannot be zero")
+        return self
+
+
+class AdjustmentOut(Out):
+    id: uuid.UUID
+    request_id: uuid.UUID
+    expense_record_id: uuid.UUID | None
+    kind: str
+    amount_minor: int
+    currency: str
+    reason: str
+    external_ref: str | None
+    recorded_by_user_id: uuid.UUID
+    created_at: datetime
+
+
+class VarianceRow(BaseModel):
+    request_id: uuid.UUID
+    title: str
+    currency: str
+    status: str
+    estimated_minor: int
+    approved_minor: int
+    actual_minor: int
+    variance_minor: int
+    variance_percent: float
+
+
+class TaxRuleCreate(Strict):
+    country_code: str = Field(pattern=r"^[A-Z]{2}$")
+    regime: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    name: str = Field(min_length=1, max_length=200)
+    effective_from: date
+    effective_to: date | None = None
+    rate_percent: Decimal = Field(ge=Decimal("0"), le=Decimal("100"))
+    fixed_fee_minor: int = Field(0, ge=0, le=10**12)
+    currency: Currency
+    is_verified_legal: bool = False
+    legal_source: str | None = Field(None, max_length=500)
+
+    @model_validator(mode="after")
+    def _period(self):
+        if self.effective_to is not None and self.effective_to <= self.effective_from:
+            raise ValueError("effective_to must be after effective_from")
+        return self
+
+
+class TaxRuleOut(Out):
+    id: uuid.UUID
+    country_code: str
+    regime: str
+    name: str
+    version: int
+    effective_from: date
+    effective_to: date | None
+    rate_percent: Decimal
+    fixed_fee_minor: int
+    currency: str
+    is_verified_legal: bool
+    legal_source: str | None
+    active: bool
+    created_at: datetime
+
+
+class TaxCalculateIn(Strict):
+    country_code: str = Field(pattern=r"^[A-Z]{2}$")
+    regime: str = Field(min_length=1, max_length=64)
+    amount_minor: int = MinorAmount
+    currency: Currency
+    on_date: date
+    official_filing: bool = False
+
+
+class TaxCalculateOut(BaseModel):
+    rule_id: uuid.UUID
+    version: int
+    country_code: str
+    regime: str
+    effective_from: date
+    effective_to: date | None
+    rate_percent: str
+    fixed_fee_minor: int
+    taxable_minor: int
+    tax_minor: int
+    total_minor: int
+    currency: str
+    is_verified_legal: bool
+    unverified_warning: str | None
 
 
 class RequestOut(Out):

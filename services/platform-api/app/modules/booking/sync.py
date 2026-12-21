@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core import audit, outbox
+from app.core import audit, modules, outbox
 from app.core.config import get_settings
 from app.core.notifications import Message
 from app.core.scheduler import Job, JobContext, register_job
@@ -201,6 +201,8 @@ def _apply_external(
     if b is None:
         if ev.cancelled:
             return "ignored"
+        if ev.ends_at <= ev.starts_at:
+            return "ignored"
         b = Booking(
             organization_id=r.organization_id,
             resource_id=r.id,
@@ -264,6 +266,8 @@ def _apply_external(
     if (b.starts_at, b.ends_at) == (ev.starts_at, ev.ends_at):
         db.flush()
         return "unchanged"
+    if ev.ends_at <= ev.starts_at:
+        return "ignored"
     old = (b.starts_at.isoformat(), b.ends_at.isoformat())
     try:
         with db.begin_nested():
@@ -368,6 +372,8 @@ def pull_job(db: Session, ctx: JobContext) -> dict:
     ).all()
     totals: dict[str, int] = {"resources": 0, "errors": 0}
     for r in resources:
+        if not modules.is_enabled(db, r.organization_id, "booking"):
+            continue
         try:
             with db.begin_nested():
                 stats = pull_resource(db, r)
@@ -378,6 +384,7 @@ def pull_job(db: Session, ctx: JobContext) -> dict:
                 conn.last_error, conn.last_checked_at = str(e)[:2000], ctx.now
                 if isinstance(e, providers.AuthError) and conn.status == "ACTIVE":
                     conn.status = "ERROR"
+            record_issue(db, r.organization_id, "PULL_FAILED", str(e), resource_id=r.id)
             r.last_pulled_at = ctx.now  # back off until the next interval
             log.warning("calendar pull failed for resource %s: %s", r.id, e)
             continue

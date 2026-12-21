@@ -239,3 +239,146 @@ def test_model_citations_are_validated(organizer, employee):
         "answer"
     ]
     assert a["abstained"] and a["dropped_citations"] == ["S99"]
+
+
+def test_apostrophe_queries_do_not_crash_tsquery(organizer, employee):
+    uk_doc = (
+        "# Політика відпусток\n\n"
+        "Заявку на відпустку потрібно подати за п'ять робочих днів. "
+        "Об'єкт обліку — календарний рік. Company's policy doesn't allow carryover."
+    )
+    assert organizer.upload("Ukrainian policy", uk_doc, kind="POLICY").status_code == 201
+    for q in (
+        "What is the company's policy when employees don't take leave?",
+        "За скільки днів у п'ятницю подавати заявку на об'єкт?",
+        "Коли подавати у пʼятницю заявку?",
+    ):
+        out = ask(employee, q)
+        assert out["run"]["status"] == "ANSWERED"
+
+
+def test_docx_tables_stay_under_their_section_headings(organizer):
+    import docx
+    from sqlalchemy import select
+
+    from app.db import get_sessionmaker
+    from app.models import Chunk
+
+    d = docx.Document()
+    d.add_heading("Travel limits", 1)
+    t1 = d.add_table(rows=2, cols=2)
+    t1.cell(0, 0).text, t1.cell(0, 1).text = "Mode", "Limit"
+    t1.cell(1, 0).text, t1.cell(1, 1).text = "Train", "1500 UAH"
+    d.add_heading("Meal limits", 1)
+    t2 = d.add_table(rows=2, cols=2)
+    t2.cell(0, 0).text, t2.cell(0, 1).text = "Meal", "Limit"
+    t2.cell(1, 0).text, t2.cell(1, 1).text = "Lunch", "300 UAH"
+    buf = io.BytesIO()
+    d.save(buf)
+    r = organizer.upload("Limits", buf.getvalue(), filename="limits.docx")
+    assert r.status_code == 201, r.text
+    doc_id = uuid.UUID(r.json()["id"])
+    with get_sessionmaker()() as db:
+        chunks = db.scalars(select(Chunk).where(Chunk.document_id == doc_id)).all()
+    by_section = {c.section: c.text for c in chunks}
+    assert "Train | 1500 UAH" in by_section.get("Travel limits", "")
+    assert "Lunch | 300 UAH" in by_section.get("Meal limits", "")
+
+
+def test_pdf_leading_whitespace_accepted(organizer):
+    r = organizer.upload(
+        "Whitespace PDF",
+        b"  \r\n" + _pdf("Leading whitespace before PDF header works."),
+        filename="ws.pdf",
+    )
+    assert r.status_code == 201, r.text
+
+
+def test_markdown_code_fences_and_chunk_size_cap():
+    from app.ingestion.chunking import chunk
+
+    md = (
+        "# Setup\n\n"
+        "Run the script:\n\n"
+        "```bash\n"
+        "# This is a comment, NOT a heading\n"
+        "echo hello\n"
+        "```\n\n"
+        "After code block.\n"
+    )
+    pieces = chunk(md, size=500, overlap=50)
+    assert len(pieces) == 1
+    assert pieces[0].section == "Setup"
+    assert "# This is a comment" in pieces[0].text
+
+    long_md = "# Long\n\n" + "\n\n".join(f"Paragraph {i} " + ("word " * 30) for i in range(10))
+    capped = chunk(long_md, size=200, overlap=80)
+    assert len(capped) > 3
+    assert all(len(p.text) <= 200 for p in capped)
+
+
+def test_superseded_version_chunks_are_pruned(organizer):
+    from sqlalchemy import select
+
+    from app.db import get_sessionmaker
+    from app.models import Chunk
+
+    doc = organizer.upload("Meal policy", MEAL).json()
+    v1_id = uuid.UUID(doc["active_version"]["id"])
+    r = organizer.post(
+        f"knowledge/documents/{doc['id']}/versions",
+        files={"file": ("v2.md", MEAL.replace("300 UAH", "400 UAH").encode())},
+    )
+    assert r.status_code == 201
+    v2_id = uuid.UUID(r.json()["active_version"]["id"])
+    with get_sessionmaker()() as db:
+        v1_chunks = db.scalars(select(Chunk).where(Chunk.version_id == v1_id)).all()
+        v2_chunks = db.scalars(select(Chunk).where(Chunk.version_id == v2_id)).all()
+    assert v1_chunks == [], "superseded version chunks must be pruned"
+    assert len(v2_chunks) >= 1
+
+
+def test_visibility_switch_to_organization_clears_stale_acl(admin):
+    r = admin.upload(
+        "Restricted",
+        MEAL,
+        visibility="ROLES",
+        allowed_roles="finance_approver",
+    )
+    assert r.status_code == 201
+    doc_id = r.json()["id"]
+    patched = admin.patch(f"knowledge/documents/{doc_id}", {"visibility": "ORGANIZATION"})
+    assert patched.status_code == 200, patched.text
+    body = patched.json()
+    assert body["visibility"] == "ORGANIZATION"
+    assert body["allowed_roles"] == []
+    assert body["department_ids"] == []
+
+
+def test_reindex_skips_inactive_documents(organizer, admin, monkeypatch):
+    from app.config import get_settings
+
+    doc = organizer.upload("Meal policy", MEAL).json()
+    res = organizer.patch(f"knowledge/documents/{doc['id']}", {"status": "INACTIVE"})
+    assert res.status_code == 200
+    monkeypatch.setattr(get_settings(), "chunking_version", "md-paragraph-v99")
+    assert admin.post("knowledge/reindex").json()["reindexed"] == 0
+    assert organizer.post(f"knowledge/documents/{doc['id']}/reindex").status_code == 422
+
+
+def test_lexical_fts_fallback_when_embeddings_fail(organizer, employee, monkeypatch):
+    from app.providers.embeddings import EmbeddingError
+    from app.retrieval import search as search_mod
+
+    organizer.upload("Meal policy", MEAL, kind="POLICY")
+
+    def boom(_text):
+        raise EmbeddingError("Ollama offline")
+
+    monkeypatch.setattr(search_mod, "embed_query", boom)
+    out = ask(employee, "How much does the company pay for food at team events per person?")
+    ans = out["message"]["data"]["answer"]
+    assert ans["grounded"] is True
+    assert "300 UAH" in ans["answer"]
+    assert ans["degraded"] is True
+    assert ans["retrieval_mode"] == "lexical_fallback"

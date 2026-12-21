@@ -2,13 +2,22 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import delete, func, select
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
-from app.core import audit, modules
+from app.core import audit, domain_events, modules, outbox
+from app.core.api_auth import check_auth_rate_limit
 from app.core.config import get_settings
-from app.core.context import CurrentPrincipal, DbSession, Tenant, TenantContext
+from app.core.context import (
+    AppHeaderMissing,
+    CurrentPrincipal,
+    DbSession,
+    Principal,
+    Tenant,
+    TenantContext,
+    get_caller,
+)
 from app.core.errors import Conflict, Forbidden, NotFound, UnprocessableEntity
 from app.core.models import (
     AuditEvent,
@@ -18,22 +27,33 @@ from app.core.models import (
     Organization,
     RoleAssignment,
     User,
+    UserSession,
 )
-from app.core.permissions import DEPARTMENT_SCOPED_ROLES, ROLE_PERMISSIONS, Perm, Role
+from app.core.org_service import require_department
+from app.core.permissions import (
+    DEPARTMENT_SCOPED_ROLES,
+    Perm,
+    Role,
+    perm_name,
+    role_permissions,
+)
 from app.core.schemas import (
     AuditEventOut,
     DepartmentCreate,
     DepartmentOut,
+    DepartmentUpdate,
     InvitationAccept,
     InvitationCreate,
     InvitationOut,
     MemberOut,
     MemberUpdate,
+    ModuleLifecycleIn,
     ModuleOut,
     ModuleUpdate,
     MyAccessOut,
     OrganizationCreate,
     OrganizationOut,
+    OrganizationStatusUpdate,
     OrganizationUpdate,
     Page,
     PageParams,
@@ -47,6 +67,15 @@ from app.core.security import new_token, token_digest
 router = APIRouter(tags=["organizations"])
 Paging = Annotated[PageParams, Depends(page_params)]
 
+_PRIVILEGED_DIRECTORY_PERMS = (
+    Perm.USERS_ASSIGN_ROLES,
+    Perm.USERS_INVITE,
+    Perm.ORGANIZATION_MANAGE,
+    Perm.EVENTS_VIEW_ORGANIZATION,
+    Perm.FOOD_MANAGE_SESSION,
+)
+_TOKEN_DIRECTORY_PERMS = (Perm.EVENTS_VIEW_ORGANIZATION, Perm.FOOD_MANAGE_SESSION)
+
 
 def _audit(db, ctx: TenantContext, action: str, entity_type: str, entity_id, data=None):
     audit.record(
@@ -58,6 +87,54 @@ def _audit(db, ctx: TenantContext, action: str, entity_type: str, entity_id, dat
         actor_user_id=ctx.user_id,
         correlation_id=ctx.correlation_id,
         data=data,
+    )
+
+
+def _get_tenant_allow_suspended(
+    request: Request,
+    db: DbSession,
+    principal: Annotated[Principal, Depends(get_caller)],
+    x_organization_id: Annotated[str | None, Header()] = None,
+) -> TenantContext:
+    """Variant of `get_tenant` used solely for suspending/reactivating an org."""
+    token = principal.token
+    if token is not None:
+        raise Forbidden("API tokens cannot change organization status", code="person_required")
+    if not x_organization_id:
+        raise AppHeaderMissing()
+    try:
+        org_id = uuid.UUID(x_organization_id)
+    except ValueError:
+        raise NotFound("Organization not found") from None
+    row = db.execute(
+        select(Membership, Organization)
+        .join(Organization, Organization.id == Membership.organization_id)
+        .where(
+            Membership.organization_id == org_id,
+            Membership.user_id == principal.user.id,
+            Membership.status == "ACTIVE",
+        )
+    ).first()
+    if row is None:
+        raise NotFound("Organization not found")
+    membership, org = row
+    if org.status == "ARCHIVED":
+        raise Forbidden("Organization is archived", code="organization_inactive")
+    assignments = [
+        (Role(r), d)
+        for r, d in db.execute(
+            select(RoleAssignment.role, RoleAssignment.department_id).where(
+                RoleAssignment.organization_id == org.id,
+                RoleAssignment.membership_id == membership.id,
+            )
+        )
+    ]
+    return TenantContext(
+        user=principal.user,
+        organization=org,
+        membership=membership,
+        assignments=assignments,
+        correlation_id=getattr(request.state, "correlation_id", None),
     )
 
 
@@ -98,31 +175,31 @@ def get_current(ctx: Tenant):
 
 
 @router.get("/organizations/current/my-access", response_model=MyAccessOut)
-def my_access(ctx: Tenant):
-    return _access(ctx)
+def my_access(ctx: Tenant, db: DbSession):
+    return _access(db, ctx)
 
 
 @router.post("/organizations/current/my-access/verify", response_model=MyAccessOut)
-def verify_access(ctx: Tenant):
+def verify_access(ctx: Tenant, db: DbSession):
     """Same answer as GET, but as an unsafe method it passes the session CSRF check.
     Services that sit behind the same origin (the AI service) call it before acting
     on a state-changing request, because only the platform can verify the token."""
-    return _access(ctx)
+    return _access(db, ctx)
 
 
-def _access(ctx: TenantContext) -> dict:
+def _access(db, ctx: TenantContext) -> dict:
     if ctx.token_scopes is not None:
-        org_perms = sorted(p.value for p in ctx.token_scopes)
+        org_perms = sorted(perm_name(p) for p in ctx.token_scopes)
         dept: dict[uuid.UUID, set[str]] = {}
         roles: list[dict] = []
     else:
         org_perms = sorted(
-            {p.value for r, s in ctx.assignments if s is None for p in ROLE_PERMISSIONS[r]}
+            {p for r, s in ctx.assignments if s is None for p in role_permissions(r)}
         )
         dept = {}
         for r, s in ctx.assignments:
             if s is not None:
-                dept.setdefault(s, set()).update(p.value for p in ROLE_PERMISSIONS[r])
+                dept.setdefault(s, set()).update(role_permissions(r))
         roles = [{"role": r, "department_id": s} for r, s in ctx.assignments]
     return {
         "user_id": ctx.user_id,
@@ -137,6 +214,7 @@ def _access(ctx: TenantContext) -> dict:
             {"department_id": d, "permissions": sorted(ps - set(org_perms))}
             for d, ps in sorted(dept.items(), key=lambda kv: str(kv[0]))
         ],
+        "enabled_modules": modules.enabled_modules(db, ctx.org_id),
         "is_token": ctx.token_scopes is not None,
     }
 
@@ -151,6 +229,28 @@ def update_current(body: OrganizationUpdate, ctx: Tenant, db: DbSession):
             raise UnprocessableEntity(f"{k} cannot be null")
         setattr(org, k, v)
     _audit(db, ctx, "organization.updated", "organization", org.id, changes)
+    db.commit()
+    return org
+
+
+@router.post("/organizations/current/status", response_model=OrganizationOut)
+def set_organization_status(
+    body: OrganizationStatusUpdate,
+    ctx: Annotated[TenantContext, Depends(_get_tenant_allow_suspended)],
+    db: DbSession,
+):
+    ctx.require(Perm.ORGANIZATION_MANAGE)
+    org = ctx.organization
+    before = org.status
+    org.status = body.status
+    _audit(
+        db,
+        ctx,
+        "organization.status_changed",
+        "organization",
+        org.id,
+        {"from": before, "to": body.status, "reason": body.reason},
+    )
     db.commit()
     return org
 
@@ -182,19 +282,113 @@ def create_department(body: DepartmentCreate, ctx: Tenant, db: DbSession):
     return d
 
 
-def _department(db, ctx: TenantContext, department_id: uuid.UUID) -> Department:
+@router.patch("/departments/{department_id}", response_model=DepartmentOut)
+def update_department(department_id: uuid.UUID, body: DepartmentUpdate, ctx: Tenant, db: DbSession):
+    ctx.require(Perm.ORGANIZATION_MANAGE)
     d = db.scalar(
-        select(Department).where(
-            Department.organization_id == ctx.org_id, Department.id == department_id
-        )
+        select(Department)
+        .where(Department.organization_id == ctx.org_id, Department.id == department_id)
+        .with_for_update()
     )
     if d is None:
-        raise UnprocessableEntity(
-            "Unknown department",
-            code="unknown_department",
-            details={"department_id": str(department_id)},
-        )
+        raise NotFound("Department not found")
+    changes = body.model_dump(exclude_unset=True)
+    if "name" in changes:
+        if body.name is None:
+            raise UnprocessableEntity("name cannot be null")
+        d.name = body.name
+    if "parent_id" in changes:
+        new_parent = body.parent_id
+        if new_parent is not None:
+            if new_parent == d.id:
+                raise UnprocessableEntity(
+                    "Department cannot be its own parent", code="department_cycle"
+                )
+            _department(db, ctx, new_parent)
+            # Walk ancestors to prevent cycles.
+            cursor: uuid.UUID | None = new_parent
+            seen = {d.id}
+            while cursor is not None:
+                if cursor in seen:
+                    raise UnprocessableEntity(
+                        "Department hierarchy cannot contain a cycle", code="department_cycle"
+                    )
+                seen.add(cursor)
+                cursor = db.scalar(
+                    select(Department.parent_id).where(
+                        Department.organization_id == ctx.org_id, Department.id == cursor
+                    )
+                )
+        d.parent_id = new_parent
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise Conflict("Department name already exists", code="department_exists") from None
+    _audit(
+        db,
+        ctx,
+        "department.updated",
+        "department",
+        d.id,
+        {k: str(v) if v is not None else None for k, v in changes.items()},
+    )
+    db.commit()
     return d
+
+
+@router.delete("/departments/{department_id}", status_code=204)
+def delete_department(department_id: uuid.UUID, ctx: Tenant, db: DbSession):
+    ctx.require(Perm.ORGANIZATION_MANAGE)
+    d = db.scalar(
+        select(Department)
+        .where(Department.organization_id == ctx.org_id, Department.id == department_id)
+        .with_for_update()
+    )
+    if d is None:
+        raise NotFound("Department not found")
+    child_count = db.scalar(
+        select(func.count())
+        .select_from(Department)
+        .where(Department.organization_id == ctx.org_id, Department.parent_id == d.id)
+    )
+    if child_count:
+        raise Conflict(
+            "Department has child departments",
+            code="department_in_use",
+            details={"child_departments": child_count},
+        )
+    member_count = db.scalar(
+        select(func.count())
+        .select_from(Membership)
+        .where(
+            Membership.organization_id == ctx.org_id,
+            Membership.department_id == d.id,
+            Membership.status == "ACTIVE",
+        )
+    )
+    if member_count:
+        raise Conflict(
+            "Department still has active members",
+            code="department_in_use",
+            details={"active_members": member_count},
+        )
+    name = d.name
+    try:
+        db.delete(d)
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise Conflict(
+            "Department is still referenced by historical records", code="department_in_use"
+        ) from None
+    _audit(db, ctx, "department.deleted", "department", department_id, {"name": name})
+    db.commit()
+    return Response(status_code=204)
+
+
+def _department(db, ctx: TenantContext, department_id: uuid.UUID) -> Department:
+    return require_department(db, ctx.org_id, department_id)
 
 
 # ------------------------------------------------------------------ members & roles
@@ -232,11 +426,18 @@ def list_members(
     department_id: uuid.UUID | None = None,
     q: Annotated[str | None, Query(max_length=100)] = None,
 ):
+    if ctx.token_scopes is not None and not any(
+        ctx.has_any_scope(p) for p in _TOKEN_DIRECTORY_PERMS
+    ):
+        raise Forbidden("Missing permission to view member directory", code="permission_denied")
+    privileged = any(ctx.has_any_scope(p) for p in _PRIVILEGED_DIRECTORY_PERMS)
     stmt = (
         select(Membership, User)
         .join(User, User.id == Membership.user_id)
         .where(Membership.organization_id == ctx.org_id, Membership.kind == "MEMBER")
     )
+    if not privileged:
+        stmt = stmt.where(Membership.status == "ACTIVE")
     if department_id:
         stmt = stmt.where(Membership.department_id == department_id)
     if q:
@@ -246,9 +447,9 @@ def list_members(
     rows = db.execute(
         stmt.order_by(User.full_name, Membership.id).limit(paging.limit).offset(paging.offset)
     ).all()
-    roles = _roles_of(db, [m.id for m, _ in rows])
+    roles = _roles_of(db, [m.id for m, _ in rows]) if privileged else {}
     return Page(
-        items=[_member_out(m, u, roles[m.id]) for m, u in rows],
+        items=[_member_out(m, u, roles.get(m.id, []) if privileged else []) for m, u in rows],
         total=total,
         limit=paging.limit,
         offset=paging.offset,
@@ -261,10 +462,15 @@ def _validate_assignments(db, ctx: TenantContext, items: list[RoleAssignmentIn])
             raise UnprocessableEntity(
                 f"Role {a.role} requires department_id", code="role_requires_scope"
             )
+        if a.role not in DEPARTMENT_SCOPED_ROLES and a.department_id is not None:
+            raise UnprocessableEntity(
+                f"Role {a.role} cannot be scoped to a department",
+                code="role_not_department_scoped",
+            )
         if a.department_id is not None:
             _department(db, ctx, a.department_id)
         # No privilege escalation: you cannot grant permissions you do not hold org-wide.
-        missing = [p for p in ROLE_PERMISSIONS[a.role] if not ctx.has_org_wide(p)]
+        missing = [p for p in role_permissions(a.role) if not ctx.has_org_wide(p)]
         if missing:
             raise Forbidden(
                 "Cannot grant a role with permissions you do not hold",
@@ -293,7 +499,9 @@ def _admin_count(db, ctx: TenantContext, excluding: uuid.UUID | None = None) -> 
         .where(
             RoleAssignment.organization_id == ctx.org_id,
             RoleAssignment.role == Role.ORG_ADMIN,
+            RoleAssignment.department_id.is_(None),
             Membership.status == "ACTIVE",
+            Membership.kind == "MEMBER",
         )
     )
     if excluding:
@@ -331,6 +539,28 @@ def replace_roles(membership_id: uuid.UUID, body: RolesReplace, ctx: Tenant, db:
     return _member_out(m, u, _roles_of(db, [m.id])[m.id])
 
 
+@router.post("/organizations/current/members/{membership_id}/revoke-sessions")
+def revoke_member_sessions(membership_id: uuid.UUID, ctx: Tenant, db: DbSession) -> dict[str, int]:
+    ctx.require(Perm.USERS_ASSIGN_ROLES)
+    m = _membership(db, ctx, membership_id)
+    now = datetime.now(UTC)
+    revoked = db.execute(
+        update(UserSession)
+        .where(UserSession.user_id == m.user_id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    ).rowcount
+    _audit(
+        db,
+        ctx,
+        "member.sessions_revoked",
+        "membership",
+        m.id,
+        {"user_id": str(m.user_id), "revoked": revoked},
+    )
+    db.commit()
+    return {"revoked": revoked}
+
+
 @router.patch("/organizations/current/members/{membership_id}", response_model=MemberOut)
 def update_member(membership_id: uuid.UUID, body: MemberUpdate, ctx: Tenant, db: DbSession):
     ctx.require(Perm.USERS_ASSIGN_ROLES)
@@ -341,10 +571,61 @@ def update_member(membership_id: uuid.UUID, body: MemberUpdate, ctx: Tenant, db:
         if body.department_id is not None:
             _department(db, ctx, body.department_id)
         m.department_id = body.department_id
+    deactivated = False
     if body.status is not None and body.status != m.status:
         if body.status == "DEACTIVATED" and _admin_count(db, ctx, excluding=m.id) == 0:
             raise Conflict("Organization must keep at least one administrator", code="last_admin")
         m.status = body.status
+        deactivated = body.status == "DEACTIVATED"
+    db.flush()
+
+    if deactivated:
+        from app.core import mailer, telegram
+
+        # Revoke active sessions if the user has no other active memberships.
+        remaining_active = db.scalar(
+            select(func.count())
+            .select_from(Membership)
+            .where(Membership.user_id == m.user_id, Membership.status == "ACTIVE")
+        )
+        sessions_revoked = 0
+        if remaining_active == 0:
+            sessions_revoked = db.execute(
+                update(UserSession)
+                .where(UserSession.user_id == m.user_id, UserSession.revoked_at.is_(None))
+                .values(revoked_at=datetime.now(UTC))
+            ).rowcount
+        emails_suppressed = mailer.suppress_pending_for_user(db, ctx.org_id, m.user_id)
+        telegram_suppressed = telegram.suppress_pending_for_user(db, ctx.org_id, m.user_id)
+        payload = {
+            "organization_id": ctx.org_id,
+            "user_id": m.user_id,
+            "membership_id": m.id,
+            "actor_user_id": ctx.user_id,
+            "correlation_id": ctx.correlation_id,
+        }
+        domain_events.publish(db, "core.member_deactivated", payload)
+        outbox.emit(
+            db,
+            organization_id=ctx.org_id,
+            event_type="core.member_deactivated",
+            payload={"user_id": str(m.user_id), "membership_id": str(m.id)},
+            correlation_id=ctx.correlation_id,
+        )
+        _audit(
+            db,
+            ctx,
+            "member.offboarded",
+            "membership",
+            m.id,
+            {
+                "user_id": str(m.user_id),
+                "sessions_revoked": sessions_revoked,
+                "emails_suppressed": emails_suppressed,
+                "telegram_suppressed": telegram_suppressed,
+            },
+        )
+
     _audit(
         db,
         ctx,
@@ -361,6 +642,47 @@ def update_member(membership_id: uuid.UUID, body: MemberUpdate, ctx: Tenant, db:
 # ------------------------------------------------------------------ invitations
 
 
+def _expire_stale_invitations(db, org_id: uuid.UUID, email: str | None = None) -> int:
+    stmt = (
+        update(Invitation)
+        .where(
+            Invitation.organization_id == org_id,
+            Invitation.status == "PENDING",
+            Invitation.expires_at <= datetime.now(UTC),
+        )
+        .values(status="EXPIRED")
+    )
+    if email is not None:
+        stmt = stmt.where(Invitation.email == email)
+    return db.execute(stmt).rowcount
+
+
+@router.get("/organizations/current/invitations", response_model=list[InvitationOut])
+def list_invitations(
+    ctx: Tenant,
+    db: DbSession,
+    status: Annotated[str | None, Query(pattern="^(PENDING|ACCEPTED|REVOKED|EXPIRED)$")] = None,
+):
+    ctx.require(Perm.USERS_INVITE)
+    if _expire_stale_invitations(db, ctx.org_id):
+        db.commit()
+    stmt = select(Invitation).where(Invitation.organization_id == ctx.org_id)
+    if status:
+        stmt = stmt.where(Invitation.status == status)
+    rows = db.scalars(stmt.order_by(Invitation.created_at.desc())).all()
+    return [
+        InvitationOut(
+            id=inv.id,
+            email=inv.email,
+            status=inv.status,
+            expires_at=inv.expires_at,
+            department_id=inv.department_id,
+            created_at=inv.created_at,
+        )
+        for inv in rows
+    ]
+
+
 @router.post("/organizations/current/invitations", status_code=201, response_model=InvitationOut)
 def create_invitation(body: InvitationCreate, ctx: Tenant, db: DbSession):
     ctx.require(Perm.USERS_INVITE)
@@ -374,6 +696,8 @@ def create_invitation(body: InvitationCreate, ctx: Tenant, db: DbSession):
     )
     if existing_member is not None:
         raise Conflict("User is already a member", code="already_member")
+    # Auto-expire any stale PENDING invitation for this email so it never causes lockout.
+    _expire_stale_invitations(db, ctx.org_id, body.email)
     token = new_token()
     inv = Invitation(
         organization_id=ctx.org_id,
@@ -413,7 +737,42 @@ def create_invitation(body: InvitationCreate, ctx: Tenant, db: DbSession):
     )
     db.commit()
     return InvitationOut(
-        id=inv.id, email=inv.email, status=inv.status, expires_at=inv.expires_at, token=token
+        id=inv.id,
+        email=inv.email,
+        status=inv.status,
+        expires_at=inv.expires_at,
+        department_id=inv.department_id,
+        created_at=inv.created_at,
+        token=token,
+    )
+
+
+@router.post(
+    "/organizations/current/invitations/{invitation_id}/revoke", response_model=InvitationOut
+)
+def revoke_invitation(invitation_id: uuid.UUID, ctx: Tenant, db: DbSession):
+    ctx.require(Perm.USERS_INVITE)
+    inv = db.scalar(
+        select(Invitation)
+        .where(Invitation.organization_id == ctx.org_id, Invitation.id == invitation_id)
+        .with_for_update()
+    )
+    if inv is None:
+        raise NotFound("Invitation not found")
+    if inv.status != "PENDING":
+        raise Conflict(
+            f"Invitation in status {inv.status} cannot be revoked", code="invitation_not_pending"
+        )
+    inv.status = "REVOKED"
+    _audit(db, ctx, "invitation.revoked", "invitation", inv.id, {"email": inv.email})
+    db.commit()
+    return InvitationOut(
+        id=inv.id,
+        email=inv.email,
+        status=inv.status,
+        expires_at=inv.expires_at,
+        department_id=inv.department_id,
+        created_at=inv.created_at,
     )
 
 
@@ -421,6 +780,7 @@ def create_invitation(body: InvitationCreate, ctx: Tenant, db: DbSession):
 def accept_invitation(
     body: InvitationAccept, principal: CurrentPrincipal, db: DbSession, request: Request
 ):
+    check_auth_rate_limit(request, "invite_accept")
     inv = db.scalar(
         select(Invitation)
         .where(Invitation.token_hash == token_digest(body.token))
@@ -471,14 +831,12 @@ def accept_invitation(
     return db.get(Organization, inv.organization_id)
 
 
-# ------------------------------------------------------------------ roles & modules
+# ------------------------------------------------------------------ roles, modules & AI tools
 
 
 @router.get("/roles")
 def list_roles(ctx: Tenant):
-    return [
-        {"role": r.value, "permissions": sorted(p.value for p in ROLE_PERMISSIONS[r])} for r in Role
-    ]
+    return [{"role": r.value, "permissions": sorted(role_permissions(r))} for r in Role]
 
 
 def _module_out(db, ctx: TenantContext, spec: modules.ModuleSpec) -> ModuleOut:
@@ -487,14 +845,20 @@ def _module_out(db, ctx: TenantContext, spec: modules.ModuleSpec) -> ModuleOut:
         version=spec.version,
         description=spec.description,
         enabled=modules.is_enabled(db, ctx.org_id, spec.id),
+        lifecycle_state=modules.lifecycle_state(db, ctx.org_id, spec.id),
         depends_on=list(spec.depends_on),
-        permissions=sorted(p.value for p in spec.permissions),
+        capabilities=list(spec.capabilities),
+        permissions=sorted(perm_name(p) for p in spec.permissions),
         settings=modules.module_settings(db, ctx.org_id, spec.id).model_dump(mode="json"),
+        settings_schema=spec.settings_model.model_json_schema(),
         business_events=list(spec.business_events),
+        frontend_routes=list(spec.frontend_routes),
+        ai_tools=list(spec.ai_tools),
     )
 
 
 @router.get("/modules", response_model=list[ModuleOut])
+@router.get("/organizations/current/modules", response_model=list[ModuleOut])
 def list_modules(ctx: Tenant, db: DbSession):
     return [_module_out(db, ctx, s) for s in modules.registered()]
 
@@ -504,7 +868,15 @@ def configure_module(module_id: str, body: ModuleUpdate, ctx: Tenant, db: DbSess
     ctx.require(Perm.MODULES_CONFIGURE)
     spec = modules.get_spec(module_id)
     try:
-        modules.configure(db, ctx, module_id, body.enabled, body.settings)
+        modules.configure(
+            db,
+            ctx,
+            module_id,
+            body.enabled,
+            body.settings,
+            target_state=body.lifecycle_state,
+            confirm=body.confirm,
+        )
     except ValueError as e:  # pydantic ValidationError is a ValueError
         raise UnprocessableEntity(
             "Invalid module settings", code="invalid_settings", details=str(e)
@@ -512,6 +884,38 @@ def configure_module(module_id: str, body: ModuleUpdate, ctx: Tenant, db: DbSess
     _audit(db, ctx, "module.configured", "module", module_id, body.model_dump(exclude_unset=True))
     db.commit()
     return _module_out(db, ctx, spec)
+
+
+@router.post("/modules/{module_id}/lifecycle", response_model=ModuleOut)
+def transition_module_lifecycle(
+    module_id: str, body: ModuleLifecycleIn, ctx: Tenant, db: DbSession
+):
+    ctx.require(Perm.MODULES_CONFIGURE)
+    spec = modules.get_spec(module_id)
+    modules.configure(
+        db,
+        ctx,
+        module_id,
+        None,
+        None,
+        target_state=body.lifecycle_state,
+        confirm=body.confirm,
+    )
+    _audit(
+        db,
+        ctx,
+        "module.lifecycle_changed",
+        "module",
+        module_id,
+        {"lifecycle_state": body.lifecycle_state},
+    )
+    db.commit()
+    return _module_out(db, ctx, spec)
+
+
+@router.get("/organizations/current/ai-tools")
+def list_ai_tools(ctx: Tenant, db: DbSession) -> list[dict]:
+    return modules.ai_tools_for_org(db, ctx)
 
 
 # ------------------------------------------------------------------ audit

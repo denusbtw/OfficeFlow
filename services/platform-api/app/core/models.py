@@ -163,6 +163,11 @@ class RoleAssignment(Base):
             ["core.departments.organization_id", "core.departments.id"],
             name="fk_role_assignments_department",
         ),
+        CheckConstraint(
+            "(role = 'department_manager' AND department_id IS NOT NULL) "
+            "OR (role <> 'department_manager' AND department_id IS NULL)",
+            name="role_scope",
+        ),
         # NULLS NOT DISTINCT: one org-wide assignment of a role per membership.
         Index(
             "uq_role_assignments_scope",
@@ -193,7 +198,7 @@ class Invitation(Base):
             ["core.departments.organization_id", "core.departments.id"],
             name="fk_invitations_department",
         ),
-        CheckConstraint("status IN ('PENDING','ACCEPTED','REVOKED')", name="status"),
+        CheckConstraint("status IN ('PENDING','ACCEPTED','REVOKED','EXPIRED')", name="status"),
         Index(
             "uq_invitations_pending_email",
             "organization_id",
@@ -222,13 +227,27 @@ class Invitation(Base):
 
 class ModuleConfiguration(Base):
     __tablename__ = "module_configurations"
-    __table_args__ = {"schema": "core"}
+    __table_args__ = (
+        CheckConstraint(
+            "lifecycle_state IN ('INSTALLED','ENABLED','DISABLED','ARCHIVED','UNINSTALLED')",
+            name="lifecycle_state",
+        ),
+        CheckConstraint(
+            "(enabled AND lifecycle_state = 'ENABLED') "
+            "OR (NOT enabled AND lifecycle_state <> 'ENABLED')",
+            name="enabled_sync",
+        ),
+        {"schema": "core"},
+    )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("core.organizations.id"), primary_key=True
     )
     module_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    lifecycle_state: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="ENABLED", server_default="ENABLED"
+    )
     settings: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
