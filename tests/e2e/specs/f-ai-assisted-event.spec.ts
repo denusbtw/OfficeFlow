@@ -50,7 +50,7 @@ test("F: AI drafts an event, human confirms, platform executes", async ({ browse
   await expect(log).toContainText("Team building policy");
 
   await proposal.getByRole("button", { name: "Confirm" }).click();
-  await expect(log).toContainText("Done. The platform reports", { timeout: 30_000 });
+  await expect(log).toContainText("Done. Verified platform state", { timeout: 30_000 });
 
   // The platform executed the plan under HR's own permissions; approval rules still apply.
   const evs = items(await hr.get("events", { mine: "true" }));
