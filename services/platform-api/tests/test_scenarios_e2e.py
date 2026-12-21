@@ -265,7 +265,7 @@ def test_scenario_01_corporate_event_full_lifecycle(admin):
 
     # 7. Attendance & Finance & Audit reports verified
     att_report = organizer.get(f"events/{eid}/attendance").json()
-    assert att_report["present"] == 2
+    assert att_report["summary"]["PRESENT"] == 2
     fin_summary = admin.get("finance/reports/summary", params={"group_by": "category"}).json()
     assert fin_summary[0]["actual_minor"] == 55_000
     variance = admin.get("finance/reports/variance").json()
@@ -1243,7 +1243,8 @@ def test_scenario_15_upgrade_compatibility_0012_to_0013():
         }
         with psycopg.connect(upg_psycopg_url, autocommit=False) as conn:
             conn.execute(
-                "INSERT INTO core.organizations (id, name, slug, timezone, locale, currency, status) "
+                "INSERT INTO core.organizations (id, name, slug, timezone, locale, currency, "
+                "status) "
                 "VALUES (%s, 'Legacy Corp', 'legacy-corp', 'Europe/Kyiv', 'en', 'UAH', 'ACTIVE')",
                 (ids["org"],),
             )
@@ -1258,35 +1259,46 @@ def test_scenario_15_upgrade_compatibility_0012_to_0013():
                 (ids["dept"], ids["org"]),
             )
             conn.execute(
-                "INSERT INTO core.memberships (id, organization_id, user_id, department_id, status, kind) "
+                "INSERT INTO core.memberships (id, organization_id, user_id, department_id, "
+                "status, kind) "
                 "VALUES (%s, %s, %s, %s, 'ACTIVE', 'MEMBER')",
                 (ids["mem"], ids["org"], ids["user"], ids["dept"]),
             )
             conn.execute(
-                "INSERT INTO core.module_configurations (organization_id, module_id, enabled, settings) "
+                "INSERT INTO core.module_configurations (organization_id, module_id, enabled, "
+                "settings) "
                 "VALUES (%s, 'food', false, '{}'::jsonb), (%s, 'booking', true, '{}'::jsonb)",
                 (ids["org"], ids["org"]),
             )
             conn.execute(
-                "INSERT INTO events.events (id, organization_id, organizer_user_id, organizer_membership_id, "
-                "department_id, category, capabilities, requires_approval, title, description, visibility, "
-                "location_mode, location_text, starts_at, ends_at, timezone, status, is_exception, version) "
-                "VALUES (%s, %s, %s, %s, %s, 'MEETING', '[\"rsvp\"]'::jsonb, false, 'Legacy Event', "
+                "INSERT INTO events.events (id, organization_id, organizer_user_id, "
+                "organizer_membership_id, "
+                "department_id, category, capabilities, requires_approval, title, description, "
+                "visibility, "
+                "location_mode, location_text, starts_at, ends_at, timezone, status, "
+                "is_exception, version) "
+                "VALUES (%s, %s, %s, %s, %s, 'MEETING', '[\"rsvp\"]'::jsonb, false, 'Legacy "
+                "Event', "
                 "'Pre-upgrade event', 'ORGANIZATION', 'ONSITE', 'Room 1', "
-                "'2026-12-28T10:00:00+00:00', '2026-12-28T11:00:00+00:00', 'Europe/Kyiv', 'SCHEDULED', false, 1)",
+                "'2026-12-28T10:00:00+00:00', '2026-12-28T11:00:00+00:00', 'Europe/Kyiv', "
+                "'SCHEDULED', false, 1)",
                 (ids["event"], ids["org"], ids["user"], ids["mem"], ids["dept"]),
             )
             conn.execute(
-                "INSERT INTO booking.resources (id, organization_id, resource_type, name, description, "
+                "INSERT INTO booking.resources (id, organization_id, resource_type, name, "
+                "description, "
                 "location, capacity, max_booking_minutes, status, calendar_mode) "
-                "VALUES (%s, %s, 'ROOM', 'Legacy Room', 'Old room', 'F1', 10, 480, 'ACTIVE', 'INTERNAL')",
+                "VALUES (%s, %s, 'ROOM', 'Legacy Room', 'Old room', 'F1', 10, 480, 'ACTIVE', "
+                "'INTERNAL')",
                 (ids["res"], ids["org"]),
             )
             conn.execute(
-                "INSERT INTO booking.bookings (id, organization_id, resource_id, user_id, event_id, kind, "
+                "INSERT INTO booking.bookings (id, organization_id, resource_id, user_id, "
+                "event_id, kind, "
                 "purpose, attendee_count, starts_at, ends_at, timezone, status, version) "
                 "VALUES (%s, %s, %s, %s, %s, 'RESERVATION', 'Legacy Hold', 5, "
-                "'2026-12-28T10:00:00+00:00', '2026-12-28T11:00:00+00:00', 'Europe/Kyiv', 'CONFIRMED', 1)",
+                "'2026-12-28T10:00:00+00:00', '2026-12-28T11:00:00+00:00', 'Europe/Kyiv', "
+                "'CONFIRMED', 1)",
                 (ids["bk"], ids["org"], ids["res"], ids["user"], ids["event"]),
             )
             conn.execute(
@@ -1296,9 +1308,11 @@ def test_scenario_15_upgrade_compatibility_0012_to_0013():
                 (ids["vendor"], ids["org"]),
             )
             conn.execute(
-                "INSERT INTO food.sessions (id, organization_id, organizer_user_id, event_id, title, "
+                "INSERT INTO food.sessions (id, organization_id, organizer_user_id, event_id, "
+                "title, "
                 "audience, vendor_policy, funding, currency, deadline_at, status) "
-                "VALUES (%s, %s, %s, %s, 'Legacy Lunch', 'ORGANIZATION', 'SINGLE', 'EMPLOYEE', 'UAH', "
+                "VALUES (%s, %s, %s, %s, 'Legacy Lunch', 'ORGANIZATION', 'SINGLE', 'EMPLOYEE', "
+                "'UAH', "
                 "'2026-12-28T09:00:00+00:00', 'OPEN')",
                 (ids["fs"], ids["org"], ids["user"], ids["event"]),
             )
@@ -1308,8 +1322,10 @@ def test_scenario_15_upgrade_compatibility_0012_to_0013():
                 (ids["cat"], ids["org"]),
             )
             conn.execute(
-                "INSERT INTO finance.expense_requests (id, organization_id, requester_user_id, department_id, "
-                "category_id, event_id, kind, title, description, currency, estimated_amount_minor, "
+                "INSERT INTO finance.expense_requests (id, organization_id, requester_user_id, "
+                "department_id, "
+                "category_id, event_id, kind, title, description, currency, "
+                "estimated_amount_minor, "
                 "expected_on, status, approval_round, version) "
                 "VALUES (%s, %s, %s, %s, %s, %s, 'PURCHASE', 'Legacy Spend', 'Pre-upgrade', 'UAH', "
                 "42000, '2026-12-28', 'DRAFT', 0, 1)",
@@ -1364,7 +1380,8 @@ def test_scenario_15_upgrade_compatibility_0012_to_0013():
             # Verify lifecycle_state backfill from enabled boolean
             mod_states = dict(
                 conn.execute(
-                    "SELECT module_id, lifecycle_state FROM core.module_configurations WHERE organization_id = %s",
+                    "SELECT module_id, lifecycle_state FROM core.module_configurations WHERE "
+                    "organization_id = %s",
                     (ids["org"],),
                 ).fetchall()
             )
