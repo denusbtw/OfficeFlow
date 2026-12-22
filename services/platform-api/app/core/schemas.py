@@ -60,6 +60,20 @@ class SignupIn(Strict):
     full_name: str = Field(min_length=1, max_length=200)
 
 
+class PasswordChangeIn(Strict):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=12, max_length=256)
+
+
+class PasswordResetIn(Strict):
+    email: EmailStr
+
+
+class PasswordResetConfirmIn(Strict):
+    token: str = Field(min_length=20, max_length=100)
+    new_password: str = Field(min_length=12, max_length=256)
+
+
 class LoginIn(Strict):
     email: EmailStr
     password: str = Field(min_length=1, max_length=256)

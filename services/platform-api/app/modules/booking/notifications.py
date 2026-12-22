@@ -2,12 +2,13 @@ import uuid
 
 from sqlalchemy.orm import Session
 
+from app.core.l10n import T
 from app.core.notifications import Message, register_builder
 from app.core.outbox import OutboxEvent
 from app.modules.booking.models import Booking, Resource
 
 
-def _to_owner(title: str):
+def _to_owner(title: T):
     def build(db: Session, ev: OutboxEvent) -> list[Message]:
         b = db.get(Booking, uuid.UUID(ev.payload["booking_id"]))
         if b is None:
@@ -16,7 +17,10 @@ def _to_owner(title: str):
         name = r.name if r else ""
         heading = title
         if ev.payload.get("moved") is False:
-            heading = "Booking cancelled: event moved and the slot is taken"
+            heading = T(
+                "Booking cancelled: event moved and the slot is taken",
+                "Бронювання скасовано: подію перенесено, а цей час зайнято",
+            )
         start = b.starts_at.astimezone(_zone(b.timezone)).strftime("%Y-%m-%d %H:%M")
         return [
             Message(u, heading, f"{name}, {start}", {"booking_id": str(b.id)})
@@ -36,10 +40,21 @@ def _zone(name: str):
 def register() -> None:
     from app.modules.booking import service
 
-    register_builder(service.OUTBOX_WAITLIST_PROMOTED, _to_owner("A waitlisted slot is yours"))
-    register_builder(service.OUTBOX_NO_SHOW, _to_owner("Booking released: no check-in"))
-    register_builder(service.OUTBOX_EVENT_RESCHEDULE, _to_owner("Booking moved with its event"))
+    register_builder(
+        service.OUTBOX_WAITLIST_PROMOTED,
+        _to_owner(T("A waitlisted slot is yours", "Час зі списку очікування тепер ваш")),
+    )
+    register_builder(
+        service.OUTBOX_NO_SHOW,
+        _to_owner(
+            T("Booking released: no check-in", "Бронювання знято: немає відмітки про прихід")
+        ),
+    )
+    register_builder(
+        service.OUTBOX_EVENT_RESCHEDULE,
+        _to_owner(T("Booking moved with its event", "Бронювання перенесено разом із подією")),
+    )
     register_builder(
         service.OUTBOX_RESOURCE_UNAVAILABLE,
-        _to_owner("Your booked resource was deactivated"),
+        _to_owner(T("Your booked resource was deactivated", "Заброньований вами ресурс вимкнено")),
     )

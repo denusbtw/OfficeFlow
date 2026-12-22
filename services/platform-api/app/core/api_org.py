@@ -747,6 +747,7 @@ def create_invitation(body: InvitationCreate, ctx: Tenant, db: DbSession):
         inviter_name=ctx.user.full_name,
         token=token,
         expires_at=inv.expires_at,
+        locale=ctx.organization.locale,
     )
     _audit(
         db,

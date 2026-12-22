@@ -103,4 +103,13 @@ export const common = {
   "count.minutes.few": "{count} minutes",
   "count.minutes.many": "{count} minutes",
   "count.minutes.other": "{count} minutes",
+  "common.import": "Import",
+  "common.importCsv": "Import CSV",
+  "csv.columns": "Required columns:",
+  "csv.optional": "Optional columns:",
+  "csv.file": "CSV file",
+  "csv.check": "Check the file",
+  "csv.ready": "The file is valid. New: {created}, changed: {updated}. Nothing is saved yet.",
+  "csv.done": "Imported. New: {created}, changed: {updated}.",
+  "csv.line": "Line {line}",
 } as const;

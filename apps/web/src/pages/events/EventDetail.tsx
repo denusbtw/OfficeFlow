@@ -14,6 +14,7 @@ import { Agenda } from "./Agenda";
 import { Attendance } from "./Attendance";
 import { Guests } from "./Guests";
 import { Participants } from "./Participants";
+import { Report } from "./Report";
 
 export type Transition = "submit" | "approve" | "reject" | "revise" | "publish" | "start" | "complete" | "cancel";
 
@@ -102,6 +103,16 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
     onError: (e) => toast(errorMessage(e), "bad"),
   });
 
+  const archive = useMutation({
+    mutationFn: () => post<EventT>(`events/${ev.id}/${ev.archived_at ? "unarchive" : "archive"}`),
+    onSuccess: (updated) => {
+      qc.setQueryData(["event", ev.id], updated);
+      void qc.invalidateQueries({ queryKey: ["events"] });
+      toast(t(updated.archived_at ? "events.archivedDone" : "events.unarchivedDone"));
+    },
+    onError: (e) => toast(errorMessage(e), "bad"),
+  });
+
   const tabs: { id: Tab; label: string }[] = [
     { id: "overview", label: t("events.tabOverview") },
     { id: "participants", label: t("events.tabParticipants") },
@@ -123,11 +134,13 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
               busy={transition.isPending && transition.variables?.action === a}
               onClick={() => transition.mutate({ action: a })}>{t(LABEL[a])}</Button>
           ))}
+          {manage && ["COMPLETED", "CANCELLED"].includes(ev.status)
+            ? <Button busy={archive.isPending} onClick={() => archive.mutate()}>{t(ev.archived_at ? "events.unarchive" : "events.archive")}</Button> : null}
           {actions.includes("reject") ? <Button variant="danger" onClick={() => setReasonFor("reject")}>{t("events.actReject")}</Button> : null}
           {actions.includes("cancel") ? <Button variant="danger" onClick={() => setReasonFor("cancel")}>{t("events.actCancel")}</Button> : null}
         </>
       }>
-        <div className="row"><Badge value={ev.status} /><span className="muted">{ev.category}</span></div>
+        <div className="row"><Badge value={ev.status} /><span className="muted">{ev.category}</span>{ev.archived_at ? <span className="muted">· {t("events.archived")}</span> : null}</div>
       </PageHeader>
       {moving ? <Reschedule ev={ev} onClose={() => setMoving(false)} /> : null}
       {ev.status_reason ? <div className="notice warn">{t("events.statusReason", { reason: ev.status_reason })}</div> : null}
@@ -169,6 +182,7 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
         <Guests ev={ev} canAdd={manage && INVITABLE.includes(ev.status)} canCheckIn={manage && ["SCHEDULED", "ACTIVE"].includes(ev.status)} />
       </TabPanel>
       <TabPanel idPrefix="event" id="attendance" active={tab === "attendance"}>
+        <Report ev={ev} />
         <Attendance ev={ev} />
       </TabPanel>
 

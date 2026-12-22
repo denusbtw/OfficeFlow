@@ -139,4 +139,12 @@ export const errors: Record<keyof typeof source, string> = {
   "error.proposal_expired": "Термін дії пропозиції минув.",
   "error.error": "Щось пішло не так.",
   "error.network_error": "Сервер недоступний. Перевірте з'єднання.",
+  "error.wrong_password": "Поточний пароль неправильний.",
+  "error.password_unchanged": "Оберіть пароль, відмінний від поточного.",
+  "error.password_not_set": "Цей обліковий запис входить через постачальника ідентифікації й не має пароля.",
+  "error.reset_token_invalid": "Посилання недійсне, вже використане або прострочене. Попросіть нове.",
+  "error.csv_header_invalid": "Назви стовпців не збігаються з очікуваними.",
+  "error.csv_too_many_rows": "У файлі забагато рядків.",
+  "error.csv_empty": "У файлі немає рядків.",
+  "error.csv_rows_invalid": "Частину рядків не можна імпортувати. Нічого не змінено.",
 };

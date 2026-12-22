@@ -6,7 +6,7 @@ from sqlalchemy import delete, literal, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.models import IdempotencyRecord, UserSession
+from app.core.models import IdempotencyRecord, PasswordResetToken, UserSession
 from app.core.outbox import OutboxDelivery, OutboxEvent
 from app.core.scheduler import Job, JobContext, register_job
 
@@ -54,6 +54,7 @@ def cleanup(db: Session, ctx: JobContext) -> dict:
     sessions = db.execute(
         delete(UserSession).where(UserSession.id.in_(sids.scalar_subquery()))
     ).rowcount
+    db.execute(delete(PasswordResetToken).where(PasswordResetToken.expires_at < ctx.now))
     idem_cutoff = ctx.now - timedelta(hours=s.idempotency_ttl_hours)
     pk = (
         IdempotencyRecord.organization_id,

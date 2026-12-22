@@ -107,4 +107,6 @@ export const food = {
   "food.editMenuItem": "Edit menu item",
   "food.description": "Description",
   "food.commaSeparated": "Separate with commas.",
+  "food.importMenu": "Import menu",
+  "food.importNote": "Prices are in {currency}, such as 120.50. Separate allergens and labels with |. Items with the same name are updated; items missing from the file stay.",
 } as const;

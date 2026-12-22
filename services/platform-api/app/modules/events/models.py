@@ -101,6 +101,9 @@ class Event(Base):
         ),
         UniqueConstraint("series_id", "occurrence_key", name="uq_events_series_occurrence"),
         CheckConstraint("(series_id IS NULL) = (occurrence_key IS NULL)", name="series_occurrence"),
+        CheckConstraint(
+            "archived_at IS NULL OR status IN ('COMPLETED','CANCELLED')", name="archived_finished"
+        ),
         Index("ix_events_org_starts", "organization_id", "starts_at"),
         Index("ix_events_org_status", "organization_id", "status"),
         {"schema": "events"},
@@ -145,6 +148,9 @@ class Event(Base):
         Boolean, nullable=False, default=False, server_default="false"
     )
     approved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("identity.users.id"))
+    # Finished events can be put away. Not a status: "completed" and "cancelled"
+    # stay true, and reports keep telling them apart.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = created_at_col()
     updated_at: Mapped[datetime] = mapped_column(

@@ -16,8 +16,10 @@ def _on_member_deactivated(db, payload: dict) -> None:
 
 
 def _on_register():
-    from app.modules.events import jobs, notifications
+    from app.core import contracts
+    from app.modules.events import facade, jobs, notifications
 
+    contracts.provide("events", facade)
     notifications.register()
     jobs.register()
 

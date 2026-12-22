@@ -148,4 +148,6 @@ export const finance: Record<keyof typeof source, string> = {
   "finance.revoke": "Відкликати",
   "finance.revoked": "відкликано",
   "finance.revokeConfirm": "Відкликати це делегування?",
+  "finance.importRequests": "Імпорт заявок",
+  "finance.importNote": "Кожен рядок стане вашою чернеткою заявки. Суми на зразок 1250.50 вважаються в {currency}, якщо в рядку не вказано іншу валюту; дати мають вигляд 2027-01-31.",
 };

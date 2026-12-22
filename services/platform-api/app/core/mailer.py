@@ -35,7 +35,8 @@ from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 from app.core import crypto, outbox
 from app.core.config import get_settings
 from app.core.db import Base, created_at_col, uuid_pk
-from app.core.models import Membership, User
+from app.core.l10n import T, render, resolve
+from app.core.models import Membership, Organization, User
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ REDACTED = "[removed after sending]"
 class EmailMessageRow(Base):
     __tablename__ = "email_messages"
     __table_args__ = (
-        CheckConstraint("kind IN ('NOTIFICATION','INVITATION')", name="kind"),
+        CheckConstraint("kind IN ('NOTIFICATION','INVITATION','PASSWORD')", name="kind"),
         CheckConstraint("status IN ('PENDING','SENT','DEAD','SUPPRESSED')", name="status"),
         UniqueConstraint("source_delivery_id", "to_address", name="uq_email_messages_source"),
         Index("ix_email_messages_due", "next_attempt_at", postgresql_where="status = 'PENDING'"),
@@ -133,10 +134,7 @@ def _consume(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDeli
     opt out."""
     from app.core import notifications
 
-    builder = notifications._builders.get(event.event_type)
-    if builder is None:
-        return
-    messages = builder(db, event)
+    messages = notifications.build(db, event)
     if not messages:
         return
     rows = db.execute(
@@ -154,11 +152,13 @@ def _consume(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDeli
     base = get_settings().public_web_url.rstrip("/")
     for m in messages:
         if m.user_id in address:
-            body = (
-                (m.body + "\n\n" if m.body else "")
-                + f"Open OfficeFlow: {base}/\n\nYou receive this because of your OfficeFlow "
-                "notification settings."
-            )
+            body = (m.body + "\n\n" if m.body else "") + T(
+                "Open OfficeFlow: {base}/\n\nYou receive this because of your OfficeFlow "
+                "notification settings.",
+                "Відкрити OfficeFlow: {base}/\n\nВи отримали цей лист відповідно до своїх "
+                "налаштувань сповіщень в OfficeFlow.",
+                base=base,
+            ).render(m.locale)
             queue(
                 db,
                 to=address[m.user_id],
@@ -187,26 +187,104 @@ def queue_invitation(
     inviter_name: str,
     token: str,
     expires_at: datetime,
+    locale: str | None = None,
 ) -> bool:
     if not enabled():
         return False
     link = f"{get_settings().public_web_url.rstrip('/')}/invite?token={token}"
-    body = (
-        f"{inviter_name} invited you to {organization_name} on OfficeFlow.\n\n"
-        f"Accept the invitation: {link}\n\n"
-        f"The link expires at {expires_at:%Y-%m-%d %H:%M} UTC. If you did not expect "
-        "this e-mail, ignore it."
+    body = T(
+        "{inviter} invited you to {organization} on OfficeFlow.\n\n"
+        "Accept the invitation: {link}\n\n"
+        "The link expires at {expires} UTC. If you did not expect this e-mail, ignore it.",
+        "{inviter} запрошує вас до {organization} в OfficeFlow.\n\n"
+        "Прийняти запрошення: {link}\n\n"
+        "Посилання діє до {expires} UTC. Якщо ви не чекали на цей лист, проігноруйте його.",
+        inviter=inviter_name,
+        organization=organization_name,
+        link=link,
+        expires=f"{expires_at:%Y-%m-%d %H:%M}",
     )
     queue(
         db,
         to=to,
-        subject=f"Invitation to {organization_name} on OfficeFlow",
-        body=body,
+        subject=T(
+            "Invitation to {organization} on OfficeFlow",
+            "Запрошення до {organization} в OfficeFlow",
+            organization=organization_name,
+        ).render(locale),
+        body=body.render(locale),
         kind="INVITATION",
         organization_id=organization_id,
         sensitive=True,
     )
     return True
+
+
+def _user_locale(db: Session, user: User) -> str:
+    """For account e-mails, which belong to no organization: the user's language,
+    or the language of the first organization they are an active member of."""
+    org = db.scalar(
+        select(Organization.locale)
+        .join(Membership, Membership.organization_id == Organization.id)
+        .where(Membership.user_id == user.id, Membership.status == "ACTIVE")
+        .order_by(Membership.created_at)
+        .limit(1)
+    )
+    return resolve(user.locale, org)
+
+
+def _queue_account(db: Session, user: User, subject: T, body: T, *, sensitive: bool) -> None:
+    locale = _user_locale(db, user)
+    queue(
+        db,
+        to=user.email,
+        subject=render(subject, locale),
+        body=render(body, locale),
+        kind="PASSWORD",
+        user_id=user.id,
+        sensitive=sensitive,
+    )
+
+
+def queue_password_reset(db: Session, user: User, *, token: str, expires_at: datetime) -> None:
+    # In the fragment: it is never sent to a server, so it stays out of access logs.
+    link = f"{get_settings().public_web_url.rstrip('/')}/reset-password#token={token}"
+    _queue_account(
+        db,
+        user,
+        T("Reset your OfficeFlow password", "Скидання пароля OfficeFlow"),
+        T(
+            "Somebody asked to reset the password of your OfficeFlow account.\n\n"
+            "Choose a new password: {link}\n\n"
+            "The link works once and expires at {expires} UTC. If this was not you, "
+            "ignore this e-mail; your password stays the same.",
+            "Хтось попросив скинути пароль вашого облікового запису OfficeFlow.\n\n"
+            "Задати новий пароль: {link}\n\n"
+            "Посилання одноразове й діє до {expires} UTC. Якщо це були не ви, "
+            "проігноруйте цей лист: пароль не зміниться.",
+            link=link,
+            expires=f"{expires_at:%Y-%m-%d %H:%M}",
+        ),
+        sensitive=True,
+    )
+
+
+def queue_password_changed(db: Session, user: User) -> None:
+    if not enabled():
+        return
+    _queue_account(
+        db,
+        user,
+        T("Your OfficeFlow password was changed", "Пароль OfficeFlow змінено"),
+        T(
+            "The password of your OfficeFlow account was changed and your other sessions "
+            "were signed out. If this was not you, reset the password right away: {link}",
+            "Пароль вашого облікового запису OfficeFlow змінено, інші сеанси завершено. "
+            "Якщо це були не ви, негайно скиньте пароль: {link}",
+            link=f"{get_settings().public_web_url.rstrip('/')}/forgot-password",
+        ),
+        sensitive=False,
+    )
 
 
 # ------------------------------------------------------------------ sender

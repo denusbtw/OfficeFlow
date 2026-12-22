@@ -6,6 +6,7 @@ import type { Category, FinanceRequest, Page } from "../../api/types";
 import { useOrgFormat, useSession } from "../../app/session";
 import { todayIn } from "../../app/time";
 import { enumLabel, useI18n, type MessageKey } from "../../i18n";
+import { CsvImport } from "../../ui/CsvImport";
 import { DateOnly, DateTime, Money } from "../../ui/format";
 import {
   Badge, Button, Card, DataTable, Dialog, PageHeader, Pagination, Query, SelectInput, TabPanel, Tabs, TextArea, TextInput, useToast,
@@ -32,6 +33,11 @@ export function Finance() {
   const s = useSession();
   const [params, setParams] = useSearchParams();
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const qc = useQueryClient();
+  const toast = useToast();
+  const { currency } = useOrgFormat();
+  const importKey = useIdempotencyKey("fin-import");
   const approve = s.can("finance.approve");
   const reports = s.can("finance.view_reports");
   const policies = s.can("finance.manage_policies");
@@ -50,7 +56,12 @@ export function Finance() {
   return (
     <>
       <PageHeader title={t("finance.title")}
-        actions={s.can("finance.create_request") ? <Button variant="primary" onClick={() => setCreating(true)}>{t("finance.new")}</Button> : null} />
+        actions={s.can("finance.create_request") ? (
+          <>
+            <Button onClick={() => setImporting(true)}>{t("common.importCsv")}</Button>
+            <Button variant="primary" onClick={() => setCreating(true)}>{t("finance.new")}</Button>
+          </>
+        ) : null} />
       <Tabs idPrefix="finance" label={t("finance.title")} tabs={ids.map((id) => ({ id, label: t(LABELS[id]) }))} value={tab}
         onChange={(id) => setParams({ tab: id }, { replace: true })} />
       <TabPanel idPrefix="finance" id={tab} active>
@@ -60,6 +71,14 @@ export function Finance() {
         {tab === "tax" ? <TaxTools /> : null}
         {tab === "settings" ? <FinanceSettings /> : null}
       </TabPanel>
+      {importing ? (
+        <CsvImport title={t("finance.importRequests")} path="finance/requests/import" columns={["title", "category", "amount", "expected_on"]}
+          optional={["currency", "kind", "description"]} note={t("finance.importNote", { currency })} idempotencyKey={importKey}
+          onClose={() => setImporting(false)} onDone={(r) => {
+            toast(t("csv.done", { created: r.created, updated: r.updated ?? 0 }));
+            void qc.invalidateQueries({ queryKey: ["finance"] });
+          }} />
+      ) : null}
       {creating ? <NewRequest onClose={() => setCreating(false)} /> : null}
     </>
   );

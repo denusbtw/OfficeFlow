@@ -1,6 +1,6 @@
 # Architecture
 
-Decisions and their reasons are in `docs/adr/` (ADR-0001 to ADR-0020); this document is the map.
+Decisions and their reasons are in `docs/adr/` (ADR-0001 to ADR-0026); this document is the map.
 Every diagram shows what is implemented. Planned parts are labelled as such.
 
 ## System context

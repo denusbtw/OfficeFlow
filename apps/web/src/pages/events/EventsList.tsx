@@ -18,11 +18,12 @@ export function EventsList() {
   const s = useSession();
   const [status, setStatus] = useState("");
   const [mine, setMine] = useState(false);
+  const [archived, setArchived] = useState(false);
   const [offset, setOffset] = useState(0);
   const [view, setView] = useState<"list" | "calendar">("list");
   const q = useQuery({
-    queryKey: ["events", "list", status, mine, offset],
-    queryFn: () => get<Page<EventT>>("events", { status, mine, limit: LIMIT, offset }),
+    queryKey: ["events", "list", status, mine, archived, offset],
+    queryFn: () => get<Page<EventT>>("events", { status, mine, archived, limit: LIMIT, offset }),
     enabled: view === "list",
   });
   return (
@@ -49,8 +50,9 @@ export function EventsList() {
             {STATUSES.map((x) => <option key={x} value={x}>{x ? enumLabel(x, locale) : t("common.all")}</option>)}
           </SelectInput>
           <label className="check"><input type="checkbox" checked={mine} onChange={(e) => { setMine(e.target.checked); setOffset(0); }} /> {t("events.mine")}</label>
+          <label className="check"><input type="checkbox" checked={archived} onChange={(e) => { setArchived(e.target.checked); setOffset(0); }} /> {t("events.archivedOnly")}</label>
         </div>
-        {view === "calendar" ? <MonthView status={status} mine={mine} /> : (
+        {view === "calendar" ? <MonthView status={status} mine={mine} archived={archived} /> : (
           <Query q={q} empty={(d) => d.items.length === 0}>
             {(d) => (
               <>
@@ -76,15 +78,15 @@ function shiftMonth(month: string, delta: number): string {
   return new Date(Date.UTC(y, m - 1 + delta, 1)).toISOString().slice(0, 10);
 }
 
-function MonthView({ status, mine }: { status: string; mine: boolean }) {
+function MonthView({ status, mine, archived }: { status: string; mine: boolean; archived: boolean }) {
   const { t, locale } = useI18n();
   const { tz } = useOrgFormat();
   const [month, setMonth] = useState(() => `${todayIn(tz).slice(0, 7)}-01`);
   const next = shiftMonth(month, 1);
   const q = useQuery({
-    queryKey: ["events", "month", month, status, mine],
+    queryKey: ["events", "month", month, status, mine, archived],
     queryFn: () => get<Page<EventT>>("events", {
-      status, mine, limit: 200, from: zonedToIso(`${month}T00:00`, tz), to: zonedToIso(`${next}T00:00`, tz),
+      status, mine, archived, limit: 200, from: zonedToIso(`${month}T00:00`, tz), to: zonedToIso(`${next}T00:00`, tz),
     }),
   });
   const first = new Date(`${month}T00:00:00Z`);

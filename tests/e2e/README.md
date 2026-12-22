@@ -18,6 +18,7 @@ the public API, so specs are independent, can run in parallel and never touch th
 | `i-provider-failure` | I, Demo 5 | Calendar outage: booking stays `PENDING_EXTERNAL`, conflicts still enforced, other work continues; after the outage the worker syncs it to `CONFIRMED` |
 | `j-llm-offline` | J, Demo 5 | LLM down: `/llmz` 503 but `/readyz` 200; a chat turn is recorded as a FAILED run with `llm_error` and no invented answer; the UI says the model is unreachable; knowledge listing, events and bookings keep working |
 | `k-mobile-employee` | spec 35 "responsive" | At 390 x 844 with touch: menu navigation, RSVP and a lunch order work, and no page scrolls horizontally |
+| `l-account-and-files` | spec 35 self-service | The language picked in the browser is used for notifications; a changed password ends the other session; a menu CSV is checked, refused by line, then imported; a finished event is archived and found again |
 
 ## Running
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
 import { navRoutes } from "../app/routes";
+import { useLocaleSync } from "../app/localeSync";
 import { useSession } from "../app/session";
 import { useI18n } from "../i18n";
 import { LanguageSelect, ThemeSelect } from "../ui/ui";
@@ -22,6 +23,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const toggle = useRef<HTMLButtonElement>(null);
   const previousPath = useRef(pathname);
 
+  useLocaleSync();
   useEffect(() => setDefaultLocale(s.organization?.locale), [s.organization?.locale, setDefaultLocale]);
 
   // Move focus to the new page's content, so keyboard and screen-reader users follow.

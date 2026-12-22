@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { del, errorMessage, get, patch, post } from "../../api/client";
-import type { TelegramStatus } from "../../api/types";
+import type { Preferences, TelegramStatus } from "../../api/types";
 import { useSession } from "../../app/session";
+import { MIN_PASSWORD } from "../auth/PasswordPages";
 import { roleLabel, useI18n, type Locale } from "../../i18n";
 import { DateTime } from "../../ui/format";
-import { Button, Card, ConfirmButton, PageHeader, Query, SelectInput, useToast } from "../../ui/ui";
+import { Button, Card, ConfirmButton, PageHeader, Query, SelectInput, TextInput, useToast } from "../../ui/ui";
 
 export function Account() {
   const { t, locale, setLocale } = useI18n();
@@ -42,6 +43,7 @@ export function Account() {
           <p className="muted small">{t("account.tzNote")}</p>
         </Card>
         <Card title={t("account.security")}>
+          <ChangePassword />
           <p className="muted small">{t("account.logoutAllHint")}</p>
           <ConfirmButton message={t("account.logoutAllConfirm")} busy={logoutAll.isPending} onConfirm={() => logoutAll.mutate()}>
             {t("account.logoutAll")}
@@ -53,13 +55,43 @@ export function Account() {
   );
 }
 
+function ChangePassword() {
+  const { t } = useI18n();
+  const toast = useToast();
+  const empty = { current: "", next: "", repeat: "" };
+  const [f, setF] = useState(empty);
+  const short = f.next.length > 0 && f.next.length < MIN_PASSWORD;
+  const differs = f.repeat.length > 0 && f.repeat !== f.next;
+  const save = useMutation({
+    mutationFn: () => post("auth/me/password", { current_password: f.current, new_password: f.next }, { org: false }),
+    onSuccess: () => { setF(empty); toast(t("account.passwordChanged")); },
+  });
+  return (
+    <form noValidate onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+      <h3>{t("account.changePassword")}</h3>
+      <p className="muted small">{t("account.changePasswordHint")}</p>
+      <TextInput label={t("account.currentPassword")} type="password" autoComplete="current-password"
+        value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} />
+      <TextInput label={t("auth.newPassword")} type="password" autoComplete="new-password"
+        hint={t("auth.passwordHint")} error={short ? t("auth.passwordHint") : null}
+        value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} />
+      <TextInput label={t("auth.repeatPassword")} type="password" autoComplete="new-password"
+        error={differs ? t("auth.passwordsDiffer") : null}
+        value={f.repeat} onChange={(e) => setF({ ...f, repeat: e.target.value })} />
+      {save.error ? <p className="error-text" role="alert">{errorMessage(save.error)}</p> : null}
+      <Button type="submit" busy={save.isPending}
+        disabled={!f.current || f.next.length < MIN_PASSWORD || f.repeat !== f.next}>{t("account.changePassword")}</Button>
+    </form>
+  );
+}
+
 function EmailPreference() {
   const { t } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
-  const q = useQuery({ queryKey: ["preferences"], queryFn: () => get<{ email_notifications: boolean }>("auth/me/preferences", undefined, { org: false }) });
+  const q = useQuery({ queryKey: ["preferences"], queryFn: () => get<Preferences>("auth/me/preferences", undefined, { org: false }) });
   const save = useMutation({
-    mutationFn: (on: boolean) => patch<{ email_notifications: boolean }>("auth/me/preferences", { email_notifications: on }, { org: false }),
+    mutationFn: (on: boolean) => patch<Preferences>("auth/me/preferences", { email_notifications: on }, { org: false }),
     onSuccess: (p) => { qc.setQueryData(["preferences"], p); toast(t("common.saved")); },
     onError: (e) => toast(errorMessage(e), "bad"),
   });

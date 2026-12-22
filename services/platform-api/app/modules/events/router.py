@@ -70,6 +70,7 @@ def build_router() -> APIRouter:
         starts_to: Annotated[AwareDatetime | None, Query(alias="to")] = None,
         department_id: uuid.UUID | None = None,
         mine: bool = False,
+        archived: bool = False,
     ):
         items, total = service.list_events(
             db,
@@ -79,6 +80,7 @@ def build_router() -> APIRouter:
             starts_to=starts_to,
             department_id=department_id,
             mine=mine,
+            archived=archived,
             limit=paging.limit,
             offset=paging.offset,
         )
@@ -188,6 +190,20 @@ def build_router() -> APIRouter:
             response_model=EventOut,
             summary=f"{action.capitalize()} event",
         )
+
+    @r.post("/events/{event_id}/archive", response_model=EventOut)
+    def archive_event(event_id: uuid.UUID, ctx: Ctx, db: DbSession, response: Response):
+        ev = service.set_archived(db, ctx, event_id, True)
+        db.commit()
+        _etag(response, ev.version)
+        return ev
+
+    @r.post("/events/{event_id}/unarchive", response_model=EventOut)
+    def unarchive_event(event_id: uuid.UUID, ctx: Ctx, db: DbSession, response: Response):
+        ev = service.set_archived(db, ctx, event_id, False)
+        db.commit()
+        _etag(response, ev.version)
+        return ev
 
     # ---------------------------------------------------------- participation
 
@@ -352,6 +368,22 @@ def build_router() -> APIRouter:
     @r.get("/events/{event_id}/attendance", response_model=extras.AttendanceReport)
     def attendance(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
         return extras.report(db, ctx, event_id)
+
+    @r.get("/events/{event_id}/report", response_model=extras.EventReport)
+    def event_report(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return extras.event_report(db, ctx, event_id)
+
+    @r.get(
+        "/events/{event_id}/report.csv",
+        response_class=Response,
+        responses={200: {"content": {"text/csv": {}}}},
+    )
+    def event_report_csv(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return Response(
+            extras.event_report_csv(db, ctx, event_id),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="event-{event_id}.csv"'},
+        )
 
     # ---------------------------------------------------------- agenda
 

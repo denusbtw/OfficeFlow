@@ -13,6 +13,7 @@ Echoes of our own writes are skipped by etag (loop prevention).
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -20,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.core import audit, modules, outbox
 from app.core.config import get_settings
+from app.core.l10n import T
 from app.core.notifications import Message
 from app.core.scheduler import Job, JobContext, register_job
 from app.modules.booking import providers
@@ -398,19 +400,43 @@ def pull_job(db: Session, ctx: JobContext) -> dict:
 # ------------------------------------------------------------------ notifications
 
 
-def _owner(title: str):
+_CHANGES = {
+    "cancelled": T("cancelled", "скасовано"),
+    "rescheduled": T("rescheduled", "перенесено"),
+}
+
+
+def _detail(payload: dict) -> str | T:
+    if payload.get("change"):
+        change = payload["change"]
+        return T(" - {change}", " - {change}", change=_CHANGES.get(change, change))
+    # The provider's own message, in whatever language it came.
+    detail = payload.get("reason") or payload.get("error")
+    return f" - {detail}" if detail else ""
+
+
+def _owner(title: T):
     def build(db: Session, ev: outbox.OutboxEvent) -> list[Message]:
         b = db.get(Booking, uuid.UUID(ev.payload["booking_id"]))
         if b is None:
             return []
-        body = f"{b.starts_at.isoformat()} - {b.ends_at.isoformat()}"
-        for k in ("reason", "error", "change"):
-            if ev.payload.get(k):
-                body += f" - {ev.payload[k]}"
+        tz = ZoneInfo(b.timezone)
+        body = T(
+            "{start} - {end}{detail}",
+            "{start} - {end}{detail}",
+            start=f"{b.starts_at.astimezone(tz):%Y-%m-%d %H:%M}",
+            end=f"{b.ends_at.astimezone(tz):%Y-%m-%d %H:%M}",
+            detail=_detail(ev.payload),
+        )
         return [
             Message(
                 b.user_id,
-                f"{title}: {b.purpose or 'booking'}",
+                T(
+                    "{what}: {purpose}",
+                    "{what}: {purpose}",
+                    what=title,
+                    purpose=b.purpose or T("booking", "бронювання"),
+                ),
                 body,
                 {"booking_id": str(b.id), "resource_id": str(b.resource_id)},
             )
@@ -427,8 +453,19 @@ def register() -> None:
             PUSH_CONSUMER, push, frozenset({OUTBOX_SYNC}), max_attempts=PUSH_MAX_ATTEMPTS
         )
     )
-    register_builder(OUTBOX_CONFIRMED, _owner("Booking confirmed by calendar"))
-    register_builder(OUTBOX_REJECTED, _owner("Booking declined by calendar"))
-    register_builder(OUTBOX_SYNC_FAILED, _owner("Booking calendar sync failed"))
-    register_builder(OUTBOX_CHANGED_EXTERNALLY, _owner("Booking changed in calendar"))
+    register_builder(
+        OUTBOX_CONFIRMED,
+        _owner(T("Booking confirmed by calendar", "Календар підтвердив бронювання")),
+    )
+    register_builder(
+        OUTBOX_REJECTED, _owner(T("Booking declined by calendar", "Календар відхилив бронювання"))
+    )
+    register_builder(
+        OUTBOX_SYNC_FAILED,
+        _owner(T("Booking calendar sync failed", "Не вдалося синхронізувати бронювання")),
+    )
+    register_builder(
+        OUTBOX_CHANGED_EXTERNALLY,
+        _owner(T("Booking changed in calendar", "Бронювання змінено в календарі")),
+    )
     register_job(Job("calendar.pull", timedelta(minutes=1), pull_job))

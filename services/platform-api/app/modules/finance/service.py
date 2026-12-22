@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.core import audit, domain_events, modules, outbox
+from app.core import audit, contracts, csvio, domain_events, modules, outbox
 from app.core.context import TenantContext
 from app.core.errors import (
     Conflict,
@@ -32,6 +32,7 @@ from app.core.errors import (
     UnprocessableEntity,
 )
 from app.core.models import Department, Membership, RoleAssignment
+from app.core.money import parse_major
 from app.core.permissions import Perm, Role, role_permissions
 from app.modules.finance.models import (
     ApprovalPolicy,
@@ -873,21 +874,9 @@ def list_requests(
 
 
 def _check_event(db, ctx, event_id) -> None:
-    if not modules.is_enabled(db, ctx.org_id, "events"):
-        raise UnprocessableEntity("Events module is disabled", code="module_disabled")
-    from app.modules.events import service as events
-
-    ev = events.get_visible(db, ctx, event_id)
-    if not events.can_link_resources(ctx, ev):
-        raise Forbidden(
-            "Only the event organizer can request budget for it", code="permission_denied"
-        )
-    if ev.status in ("CANCELLED", "COMPLETED", "REJECTED"):
-        raise InvalidState(f"Cannot request budget for an event in status {ev.status}")
-    if "finance" not in ev.capabilities:
-        raise InvalidState(
-            "Event does not have the finance capability", code="finance_capability_missing"
-        )
+    contracts.require_linkable_event(
+        db, ctx, event_id, capability="finance", action="request budget for"
+    )
 
 
 def create_request(db, ctx, body: RequestCreate) -> ExpenseRequest:
@@ -926,6 +915,45 @@ def create_request(db, ctx, body: RequestCreate) -> ExpenseRequest:
         {"amount_minor": r.estimated_amount_minor, "currency": r.currency},
     )
     return r
+
+
+IMPORT_COLUMNS = ("title", "category", "amount", "expected_on")
+IMPORT_OPTIONAL = ("currency", "kind", "description")
+
+
+def import_requests(db, ctx, body: csvio.CsvImportIn) -> csvio.CsvImportOut:
+    """Each row becomes a DRAFT of the caller: approval rules still apply when it is
+    submitted. Already spent money is not imported past an approval."""
+    ctx.require(Perm.FINANCE_CREATE_REQUEST)
+    categories = {
+        name.casefold(): cid
+        for cid, name in db.execute(
+            select(Category.id, Category.name).where(
+                Category.organization_id == ctx.org_id, Category.archived.is_(False)
+            )
+        )
+    }
+
+    def convert(row: dict[str, str]) -> RequestCreate:
+        category = categories.get(row["category"].casefold())
+        if category is None:
+            raise ValueError(f"category: unknown category {row['category']!r}")
+        currency = (row.get("currency") or ctx.organization.currency).upper()
+        return RequestCreate(
+            title=row["title"],
+            description=row.get("description", ""),
+            category_id=category,
+            currency=currency,
+            estimated_amount_minor=parse_major(row["amount"], currency),
+            expected_on=row["expected_on"],
+            **({"kind": row["kind"].upper()} if row.get("kind") else {}),
+        )
+
+    rows = csvio.parse(body.csv, required=IMPORT_COLUMNS, optional=IMPORT_OPTIONAL, convert=convert)
+    if not body.dry_run:
+        for _, request in rows:
+            create_request(db, ctx, request)
+    return csvio.CsvImportOut(dry_run=body.dry_run, created=len(rows))
 
 
 def update_request(db, ctx, request_id, body: RequestUpdate, version: int) -> ExpenseRequest:
@@ -1682,13 +1710,6 @@ def variance_report(db, ctx, starts: date | None = None, ends: date | None = Non
     return out
 
 
-def _csv_safe(val: str | None) -> str:
-    s = "" if val is None else str(val)
-    if s[:1] in ("=", "+", "-", "@", "\t", "\r"):
-        return "'" + s
-    return s
-
-
 def export_accounting_csv(db, ctx, starts: date | None = None, ends: date | None = None) -> str:
     if not ctx.has_any_scope(Perm.FINANCE_VIEW_REPORTS):
         raise Forbidden("Missing permission: finance.view_reports", code="permission_denied")
@@ -1743,15 +1764,15 @@ def export_accounting_csv(db, ctx, starts: date | None = None, ends: date | None
                 "EXPENSE",
                 str(rec.id),
                 str(req.id),
-                _csv_safe(req.title),
-                _csv_safe(cat_name),
-                _csv_safe(dept_name or ""),
+                csvio.safe(req.title),
+                csvio.safe(cat_name),
+                csvio.safe(dept_name or ""),
                 rec.incurred_on.isoformat(),
                 rec.currency,
                 rec.amount_minor,
-                _csv_safe(rec.external_ref or ""),
-                _csv_safe(rec.receipt_ref or ""),
-                _csv_safe(rec.note),
+                csvio.safe(rec.external_ref or ""),
+                csvio.safe(rec.receipt_ref or ""),
+                csvio.safe(rec.note),
             ]
         )
     for adj, req, cat_name, dept_name in db.execute(
@@ -1762,15 +1783,15 @@ def export_accounting_csv(db, ctx, starts: date | None = None, ends: date | None
                 adj.kind,
                 str(adj.id),
                 str(req.id),
-                _csv_safe(req.title),
-                _csv_safe(cat_name),
-                _csv_safe(dept_name or ""),
+                csvio.safe(req.title),
+                csvio.safe(cat_name),
+                csvio.safe(dept_name or ""),
                 adj.created_at.date().isoformat(),
                 adj.currency,
                 adj.amount_minor,
-                _csv_safe(adj.external_ref or ""),
+                csvio.safe(adj.external_ref or ""),
                 "",
-                _csv_safe(adj.reason),
+                csvio.safe(adj.reason),
             ]
         )
     return buf.getvalue()

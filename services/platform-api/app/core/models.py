@@ -50,7 +50,23 @@ class User(Base):
     email_notifications: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
+    # Language of notifications and e-mails; null follows the organization.
+    locale: Mapped[str | None] = mapped_column(String(16))
     created_at: Mapped[datetime] = created_at_col()
+
+
+class PasswordResetToken(Base):
+    """Single-use, short-lived. Only the digest is stored; a user has at most one."""
+
+    __tablename__ = "password_reset_tokens"
+    __table_args__ = {"schema": "identity"}
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id", ondelete="CASCADE"), primary_key=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class UserSession(Base):

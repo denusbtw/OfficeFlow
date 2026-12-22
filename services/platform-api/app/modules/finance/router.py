@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 from fastapi.responses import JSONResponse
 
 from app.core.context import DbSession, TenantContext
+from app.core.csvio import CsvImportIn, CsvImportOut
 from app.core.errors import PreconditionFailed, PreconditionRequired
 from app.core.idempotency import run_idempotent
 from app.core.modules import require_enabled
@@ -214,6 +215,25 @@ def build_router() -> APIRouter:
         if replayed:
             headers["Idempotent-Replayed"] = "true"
         return JSONResponse(payload, status_code=code, headers=headers)
+
+    @r.post("/requests/import", response_model=CsvImportOut)
+    def import_requests(
+        body: CsvImportIn,
+        ctx: Ctx,
+        db: DbSession,
+        idempotency_key: Annotated[str | None, Header()] = None,
+    ):
+        """Idempotency-Key makes a retried upload safe: rows have no natural key."""
+        code, payload, replayed = run_idempotent(
+            db,
+            ctx,
+            "finance.requests.import",
+            idempotency_key,
+            body.model_dump(mode="json"),
+            lambda: service.import_requests(db, ctx, body),
+        )
+        headers = {"Idempotent-Replayed": "true"} if replayed else {}
+        return JSONResponse(payload, status_code=200, headers=headers)
 
     @r.get("/requests/{request_id}", response_model=RequestOut)
     def get_request(request_id: uuid.UUID, ctx: Ctx, db: DbSession, response: Response):

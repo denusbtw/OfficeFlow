@@ -27,9 +27,10 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core import audit, modules, outbox
+from app.core import audit, contracts, csvio, modules, outbox
 from app.core.errors import Conflict, Forbidden, InvalidState, NotFound, UnprocessableEntity
 from app.core.models import Membership
+from app.core.money import format_major, parse_major
 from app.core.org_service import require_department
 from app.core.permissions import Perm
 from app.modules.food.allocation import allocate
@@ -195,6 +196,110 @@ def update_menu_item(db, ctx, item_id, body: MenuItemUpdate) -> MenuItem:
     return m
 
 
+MENU_COLUMNS = ("name", "price")
+MENU_OPTIONAL = ("category", "description", "allergens", "dietary_labels", "available")
+_YES = {"", "1", "yes", "true", "y", "так"}
+_NO = {"0", "no", "false", "n", "ні"}
+
+
+def _menu_row(row: dict[str, str], currency: str) -> tuple[MenuItemCreate, bool]:
+    flag = row.get("available", "").lower()
+    if flag not in _YES | _NO:
+        raise ValueError(f"available: expected yes or no, got {flag!r}")
+
+    def several(key: str) -> list[str]:
+        return [x.strip() for x in row.get(key, "").split("|") if x.strip()]
+
+    item = MenuItemCreate(
+        name=row["name"],
+        category=row.get("category", ""),
+        description=row.get("description", ""),
+        price_minor=parse_major(row["price"], currency),
+        allergens=several("allergens"),
+        dietary_labels=several("dietary_labels"),
+    )
+    return item, flag in _YES
+
+
+def import_menu(db, ctx, vendor_id, body: csvio.CsvImportIn) -> csvio.CsvImportOut:
+    """Upsert by item name. Columns absent from the file are left as they are;
+    items absent from the file are not touched."""
+    ctx.require(Perm.FOOD_MANAGE_VENDORS)
+    v = get_vendor(db, ctx, vendor_id)
+    parsed = csvio.parse(
+        body.csv,
+        required=MENU_COLUMNS,
+        optional=MENU_OPTIONAL,
+        convert=lambda row: (row, *_menu_row(row, v.currency)),
+    )
+    existing = {
+        m.name: m
+        for m in db.scalars(select(MenuItem).where(MenuItem.vendor_id == v.id).with_for_update())
+    }
+    seen: dict[str, int] = {}
+    duplicates = []
+    created = updated = 0
+    for line, (row, item, available) in parsed:
+        if item.name in seen:
+            duplicates.append({"line": line, "message": f"name: already on line {seen[item.name]}"})
+            continue
+        seen[item.name] = line
+        values = item.model_dump()
+        m = existing.get(item.name)
+        if m is None:
+            created += 1
+            db.add(
+                MenuItem(organization_id=ctx.org_id, vendor_id=v.id, available=available, **values)
+            )
+            continue
+        values["available"] = available
+        given = {"price_minor", *row}
+        changes = {k: x for k, x in values.items() if k in given and getattr(m, k) != x}
+        for k, x in changes.items():
+            setattr(m, k, x)
+        updated += bool(changes)
+    csvio.raise_rows(duplicates)
+    if body.dry_run:
+        db.rollback()
+        return csvio.CsvImportOut(dry_run=True, created=created, updated=updated)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise Conflict(
+            "The menu was changed meanwhile; try again", code="menu_item_exists"
+        ) from None
+    _audit(
+        db,
+        ctx,
+        "food.menu_imported",
+        "food_vendor",
+        v.id,
+        {"created": created, "updated": updated},
+    )
+    return csvio.CsvImportOut(dry_run=False, created=created, updated=updated)
+
+
+def export_menu(db, ctx, vendor_id) -> str:
+    """The same columns `import_menu` reads."""
+    v = get_vendor(db, ctx, vendor_id)
+    return csvio.dump(
+        [*MENU_COLUMNS, *MENU_OPTIONAL],
+        [
+            (
+                m.name,
+                format_major(m.price_minor, v.currency),
+                m.category,
+                m.description,
+                "|".join(m.allergens),
+                "|".join(m.dietary_labels),
+                "yes" if m.available else "no",
+            )
+            for m in menu(db, ctx, vendor_id, include_unavailable=True)
+        ],
+    )
+
+
 # ------------------------------------------------------------------ sessions
 
 
@@ -269,9 +374,7 @@ def create_session(db, ctx, body: SessionCreate) -> FoodSession:
     if body.finance_category_id:
         if not modules.is_enabled(db, ctx.org_id, "finance"):
             raise UnprocessableEntity("Finance module is disabled", code="module_disabled")
-        from app.modules.finance import service as fin
-
-        fin.get_active_category(db, ctx.org_id, body.finance_category_id)
+        contracts.finance().require_category(db, ctx.org_id, body.finance_category_id)
     s = FoodSession(
         organization_id=ctx.org_id,
         organizer_user_id=ctx.user_id,
@@ -295,21 +398,9 @@ def create_session(db, ctx, body: SessionCreate) -> FoodSession:
 
 
 def _check_event(db, ctx, event_id):
-    if not modules.is_enabled(db, ctx.org_id, "events"):
-        raise UnprocessableEntity("Events module is disabled", code="module_disabled")
-    from app.modules.events import service as events
-
-    ev = events.get_visible(db, ctx, event_id)
-    if not events.can_link_resources(ctx, ev):
-        raise Forbidden(
-            "Only the event organizer can attach a food session", code="permission_denied"
-        )
-    if ev.status in ("CANCELLED", "COMPLETED", "REJECTED"):
-        raise InvalidState(f"Cannot attach food to an event in status {ev.status}")
-    if "food" not in ev.capabilities:
-        raise InvalidState(
-            "Event does not have the food capability", code="food_capability_missing"
-        )
+    contracts.require_linkable_event(
+        db, ctx, event_id, capability="food", action="attach a food session to"
+    )
 
 
 def _in_audience(db, ctx, s: FoodSession, user_id) -> bool:
@@ -913,22 +1004,13 @@ def finalize(db, ctx, session_id) -> FoodSession:
         )
     )
     if company > 0 and s.finance_category_id and modules.is_enabled(db, ctx.org_id, "finance"):
-        from app.modules.finance import service as fin
-        from app.modules.finance.schemas import RequestCreate
-
         # F5: clamp expected_on to today+, pass event_id & department_id when permitted.
         day = max((s.delivery_at or s.deadline_at).date(), date.today())
         link_event_id = None
         if s.event_id and modules.is_enabled(db, ctx.org_id, "events"):
-            from app.modules.events import service as events
-
             try:
-                ev = events.get_visible(db, ctx, s.event_id)
-                if "finance" in ev.capabilities and ev.status not in (
-                    "CANCELLED",
-                    "COMPLETED",
-                    "REJECTED",
-                ):
+                ev = contracts.events().ref(db, ctx, s.event_id)
+                if "finance" in ev.capabilities and ev.status not in contracts.FINISHED:
                     link_event_id = s.event_id
             except NotFound:
                 link_event_id = None
@@ -938,21 +1020,18 @@ def finalize(db, ctx, session_id) -> FoodSession:
             or ctx.has(Perm.FINANCE_MANAGE_POLICIES, s.department_id)
         ):
             link_dept_id = s.department_id
-        req = fin.create_request(
+        s.finance_request_id = contracts.finance().request_approval(
             db,
             ctx,
-            RequestCreate(
-                title=f"Food: {s.title}"[:200],
-                category_id=s.finance_category_id,
-                department_id=link_dept_id,
-                event_id=link_event_id,
-                estimated_amount_minor=company,
-                expected_on=day,
-                description=f"Company share of food session {s.id}",
-            ),
+            title=f"Food: {s.title}",
+            description=f"Company share of food session {s.id}",
+            category_id=s.finance_category_id,
+            department_id=link_dept_id,
+            event_id=link_event_id,
+            amount_minor=company,
+            expected_on=day,
         )
-        fin.submit(db, ctx, req.id)
-        s.finance_request_id, s.status = req.id, "PENDING_APPROVAL"
+        s.status = "PENDING_APPROVAL"
     else:
         s.status = "READY_FOR_SUBMISSION"
     s.status_reason = None
@@ -1067,9 +1146,7 @@ def _check_substitution_funding(db: Session, s: FoodSession) -> None:
         return  # the company part is capped by the allowances already approved
     if total <= sum(c["total_minor"] for c in costs):
         total = min(total, planned_company)
-    from app.modules.finance import service as fin
-
-    fin.check_linked_spend(db, s.organization_id, s.finance_request_id, total)
+    contracts.finance().check_linked_spend(db, s.organization_id, s.finance_request_id, total)
 
 
 def _maybe_complete(
@@ -1092,9 +1169,7 @@ def _maybe_complete(
         s.status = "CANCELLED"
         s.status_reason = "all vendor groups failed"
         if s.finance_request_id and modules.is_enabled(db, s.organization_id, "finance"):
-            from app.modules.finance import service as fin
-
-            fin.cancel_linked_request(
+            contracts.finance().cancel_linked_request(
                 db,
                 s.organization_id,
                 s.finance_request_id,
@@ -1107,10 +1182,8 @@ def _maybe_complete(
     s.status = "COMPLETED"
     if s.finance_request_id and modules.is_enabled(db, s.organization_id, "finance"):
         actual_company = _actual_company_share(db, s, groups)
-        from app.modules.finance import service as fin
-
         if actual_company > 0:
-            fin.record_linked_expense(
+            contracts.finance().record_linked_expense(
                 db,
                 s.organization_id,
                 s.finance_request_id,
@@ -1255,9 +1328,7 @@ def refund_group(db, ctx, group_id, body: RefundIn) -> FulfillmentGroup:
         and s.finance_request_id
         and modules.is_enabled(db, ctx.org_id, "finance")
     ):
-        from app.modules.finance import service as fin
-
-        fin.record_linked_adjustment(
+        contracts.finance().record_linked_adjustment(
             db,
             ctx.org_id,
             s.finance_request_id,
@@ -1285,9 +1356,7 @@ def _cancel(db, s, reason, *, actor_user_id=None, correlation_id=None) -> bool:
         return False
     s.status, s.status_reason = "CANCELLED", reason
     if s.finance_request_id and modules.is_enabled(db, s.organization_id, "finance"):
-        from app.modules.finance import service as fin
-
-        fin.cancel_linked_request(
+        contracts.finance().cancel_linked_request(
             db,
             s.organization_id,
             s.finance_request_id,
@@ -1314,11 +1383,6 @@ def cancel(db, ctx, session_id, reason=None) -> FoodSession:
     return s
 
 
-def _csv_safe(value: str) -> str:
-    """CSV formula injection guard for user-controlled cells."""
-    return "'" + value if value.lstrip()[:1] in ("=", "+", "-", "@") else value
-
-
 def export_csv(db, ctx, group_id) -> str:
     import csv
     import io
@@ -1328,14 +1392,14 @@ def export_csv(db, ctx, group_id) -> str:
     grp = next(x for x in data["groups"] if x["id"] == g.id)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["vendor", _csv_safe(grp["vendor_name"])])
-    w.writerow(["session", _csv_safe(s.title)])
+    w.writerow(["vendor", csvio.safe(grp["vendor_name"])])
+    w.writerow(["session", csvio.safe(s.title)])
     w.writerow(["delivery_at", s.delivery_at.isoformat() if s.delivery_at else ""])
     w.writerow([])
     w.writerow(["item", "quantity", "unit_price_minor", "total_minor"])
     for ln in grp["lines"]:
         w.writerow(
-            [_csv_safe(ln["name"]), ln["quantity"], ln["unit_price_minor"], ln["total_minor"]]
+            [csvio.safe(ln["name"]), ln["quantity"], ln["unit_price_minor"], ln["total_minor"]]
         )
     w.writerow(["subtotal", "", "", grp["subtotal_minor"]])
     w.writerow(["delivery_fee", "", "", grp["delivery_fee_minor"]])
