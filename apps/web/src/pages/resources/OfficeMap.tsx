@@ -4,7 +4,7 @@ import { get } from "../../api/client";
 import type { Availability, Resource } from "../../api/types";
 import { useSession } from "../../app/session";
 import { useI18n, type MessageKey } from "../../i18n";
-import { Badge, Button, Card, DataTable, ErrorState, Loading, Query, SelectInput } from "../../ui/ui";
+import { Button, Card, DataTable, ErrorState, Loading, Query, SelectInput } from "../../ui/ui";
 import { ResourceTypeOptions, typeName } from "./common";
 import { BookDialog } from "./dialogs";
 import { PeriodFields, usePeriod } from "./FindAndBook";
@@ -15,6 +15,7 @@ type NodeState = "free" | "busy" | "inactive" | "unknown";
 const STATE_LABEL: Record<NodeState, MessageKey> = {
   free: "resources.free", busy: "resources.busy", inactive: "resources.inactive", unknown: "resources.unknown",
 };
+const STATE_TONE: Record<NodeState, string> = { free: "ok", busy: "bad", inactive: "neutral", unknown: "neutral" };
 const W = 150;
 const H = 68;
 
@@ -104,7 +105,7 @@ export function OfficeMap() {
               { header: t("resources.colName"), cell: (n) => n.r.name },
               { header: t("resources.colType"), cell: (n) => typeName(t, n.r) },
               { header: t("resources.colFloorZone"), cell: (n) => [n.r.floor, n.r.zone].filter(Boolean).join(" / ") || "—" },
-              { header: t("resources.status"), cell: (n) => <Badge value={n.state === "free" ? "ACTIVE" : n.state === "busy" ? "CONFLICT" : "INACTIVE"} /> },
+              { header: t("resources.status"), cell: (n) => <span className={`badge badge-${STATE_TONE[n.state]}`}>{t(STATE_LABEL[n.state])}</span> },
               {
                 header: t("common.actions"),
                 cell: (n) => (

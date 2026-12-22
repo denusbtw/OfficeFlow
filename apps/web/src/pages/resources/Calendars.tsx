@@ -11,7 +11,7 @@ export function Calendars() {
   const s = useSession();
   const qc = useQueryClient();
   const toast = useToast();
-  const allowed = s.can("bookings.manage_resources");
+  const allowed = s.can("integrations.manage_calendars");
   const [adding, setAdding] = useState(false);
   const [mapping, setMapping] = useState<Resource | null>(null);
   const connections = useQuery({ queryKey: ["calendar-connections"], queryFn: () => get<CalendarConnection[]>("calendar-connections"), enabled: allowed });

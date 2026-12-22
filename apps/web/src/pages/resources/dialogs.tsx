@@ -29,6 +29,8 @@ export function BookDialog({ resource, startIso, endIso, onClose }: { resource: 
   const [interval, setEvery] = useState("1");
   const [count, setCount] = useState("4");
   const [forUser, setForUser] = useState("");
+  const minPriority = resource.min_priority ?? 0;
+  const [priority, setPriority] = useState("0");
   const [err, setErr] = useState<string | null>(null);
   const [key] = useState(() => crypto.randomUUID());
   const delegate = s.can("bookings.manage_resources");
@@ -42,17 +44,20 @@ export function BookDialog({ resource, startIso, endIso, onClose }: { resource: 
         resource_id: resource.id, starts_at: startIso, ends_at: endIso, timezone: tz, purpose,
         attendee_count: attendees ? Number(attendees) : null,
         ...(forUser ? { booked_for_user_id: forUser } : {}),
+        ...(minPriority > 0 ? { priority: Number(priority) || 0 } : {}),
       };
       // The key covers what the user can change, so a corrected retry is not a "reused key".
-      const headers = { "Idempotency-Key": `book-${key}-${forUser}-${freq}-${interval}-${count}-${attendees}-${purpose.length}` };
+      const headers = { "Idempotency-Key": `book-${key}-${forUser}-${freq}-${interval}-${count}-${attendees}-${priority}-${purpose.length}` };
       if (freq) {
         return { many: await post<Booking[]>("bookings/recurring", { ...body, freq, interval: Number(interval), count: Number(count) }, { headers }) };
       }
       return { one: await post<Booking>("bookings", body, { headers }) };
     },
     onSuccess: ({ one, many }) => {
-      toast(many ? t("resources.bookedSeries", { count: many.length })
-        : one?.status === "PENDING_EXTERNAL" ? t("resources.bookedPending") : t("resources.booked"));
+      const status = many ? many[0]?.status : one?.status;
+      toast(status === "PENDING_APPROVAL" ? t("resources.requested")
+        : many ? t("resources.bookedSeries", { count: many.length })
+        : status === "PENDING_EXTERNAL" ? t("resources.bookedPending") : t("resources.booked"));
       refresh();
       onClose();
     },
@@ -75,6 +80,9 @@ export function BookDialog({ resource, startIso, endIso, onClose }: { resource: 
         <TextInput label={t("resources.purpose")} value={purpose} maxLength={300} onChange={(e) => setPurpose(e.target.value)} />
         <TextInput label={t("resources.attendees")} type="number" min={1} value={attendees} onChange={(e) => setAttendees(e.target.value)}
           error={tooMany ? t("resources.capacityIs", { count: resource.capacity! }) : null} />
+        {minPriority > 0 ? (
+          <TextInput label={t("resources.priority", { min: minPriority })} type="number" min={0} max={100} value={priority} onChange={(e) => setPriority(e.target.value)} />
+        ) : null}
         <SelectInput label={t("resources.repeat")} value={freq} onChange={(e) => setFreq(e.target.value)}>
           <option value="">{t("resources.once")}</option>
           <option value="DAILY">{t("resources.daily")}</option>

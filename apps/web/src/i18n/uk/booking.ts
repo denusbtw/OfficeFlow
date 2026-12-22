@@ -65,6 +65,8 @@ export const booking: Record<keyof typeof source, string> = {
   "resources.capacityIs": "Місткість: {count}.",
   "resources.confirm": "Підтвердити бронювання",
   "resources.booked": "Заброньовано",
+  "resources.requested": "Запит надіслано; він чекає погодження",
+  "resources.priority": "Пріоритет (щонайменше {min})",
   "resources.bookedPending": "Заброньовано; очікуємо підтвердження зовнішнього календаря",
   "resources.repeat": "Повторювати",
   "resources.daily": "Щодня",

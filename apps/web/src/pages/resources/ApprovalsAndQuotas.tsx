@@ -34,7 +34,7 @@ export function ApprovalsAndQuotas() {
 
   const decide = useMutation({
     mutationFn: ({ id, verb }: { id: string; verb: "approve" | "reject" }) =>
-      post<Booking>(`bookings/${id}/${verb}`, verb === "reject" ? { comment: "Rejected by manager" } : {}),
+      post<Booking>(`bookings/${id}/${verb}`, {}),
     onSuccess: (_, v) => {
       toast(t(v.verb === "approve" ? "resources.approved" : "resources.rejected"));
       void qc.invalidateQueries({ queryKey: ["bookings"] });
