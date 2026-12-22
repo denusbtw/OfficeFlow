@@ -340,7 +340,7 @@ def build_router() -> APIRouter:
         b = service.get_booking(db, ctx, booking_id)
         res = service.get_resource(db, ctx, b.resource_id)
         return Response(
-            cal.ics(res, [b]),
+            cal.ics(res, service.mask_bookings(db, ctx, [b])),
             media_type="text/calendar; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{b.id}.ics"'},
         )
@@ -362,13 +362,14 @@ def build_router() -> APIRouter:
             db,
             ctx,
             resource_id=resource_id,
+            statuses=("CONFIRMED", "PENDING_EXTERNAL"),
             starts_from=starts_from,
             starts_to=starts_to,
             limit=1000,
             offset=0,
         )
-        items = [b for b in items if b.status in ("CONFIRMED", "PENDING_EXTERNAL")]
-        return Response(cal.ics(res, items), media_type="text/calendar; charset=utf-8")
+        visible = service.mask_bookings(db, ctx, list(items))
+        return Response(cal.ics(res, visible), media_type="text/calendar; charset=utf-8")
 
     # ---------------------------------------------------------------- calendars
 

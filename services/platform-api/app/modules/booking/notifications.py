@@ -21,11 +21,17 @@ def _to_owner(title: T):
                 "Booking cancelled: event moved and the slot is taken",
                 "Бронювання скасовано: подію перенесено, а цей час зайнято",
             )
+        if ev.payload.get("needs_approval"):
+            heading = T(
+                "A slot you waited for is free: your request awaits approval",
+                "Звільнився час, на який ви чекали: запит чекає погодження",
+            )
+        reason = f" - {ev.payload['reason']}" if ev.payload.get("reason") else ""
         start = b.starts_at.astimezone(_zone(b.timezone)).strftime("%Y-%m-%d %H:%M")
         return [
-            Message(u, heading, f"{name}, {start}", {"booking_id": str(b.id)})
+            Message(u, heading, f"{name}, {start}{reason}", {"booking_id": str(b.id)})
             for u in {b.user_id, b.booked_for_user_id}
-            if u is not None
+            if u is not None and str(u) != ev.payload.get("actor_user_id")
         ]
 
     return build
@@ -57,4 +63,20 @@ def register() -> None:
     register_builder(
         service.OUTBOX_RESOURCE_UNAVAILABLE,
         _to_owner(T("Your booked resource was deactivated", "Заброньований вами ресурс вимкнено")),
+    )
+    register_builder(
+        service.OUTBOX_APPROVED,
+        _to_owner(T("Your booking was approved", "Ваше бронювання погоджено")),
+    )
+    register_builder(
+        service.OUTBOX_REJECTED,
+        _to_owner(T("Your booking was declined", "Ваше бронювання відхилено")),
+    )
+    register_builder(
+        service.OUTBOX_CANCELLED,
+        _to_owner(T("Your booking was cancelled", "Ваше бронювання скасовано")),
+    )
+    register_builder(
+        service.OUTBOX_RESCHEDULED,
+        _to_owner(T("Your booking was moved", "Ваше бронювання перенесено")),
     )
