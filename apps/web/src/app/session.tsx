@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ApiError, get, getOrganization, onUnauthenticated, post, setOrganization } from "../api/client";
-import type { Access, Me, Module, Organization } from "../api/types";
+import type { Access, Me, Module, ModuleManifest, Organization } from "../api/types";
 
 export interface Session {
   me: Me;
@@ -9,6 +9,7 @@ export interface Session {
   organization: Organization | null;
   access: Access | null;
   modules: Module[];
+  manifest: ModuleManifest | null;
   /** True if granted org-wide or in any department scope (the server decides per object). */
   can: (perm: string) => boolean;
   canOrgWide: (perm: string) => boolean;
@@ -63,6 +64,12 @@ export function useAuthState(): AuthState {
   const modulesQ = useQuery({
     queryKey: ["modules", effectiveOrg], queryFn: () => get<Module[]>("modules"), enabled,
   });
+  const manifestQ = useQuery({
+    queryKey: ["modules", "manifest", effectiveOrg],
+    queryFn: () => get<ModuleManifest>("modules/manifest").catch(() => null),
+    enabled,
+    retry: false,
+  });
 
   const switchOrg = useCallback((id: string) => {
     setOrganization(id);
@@ -91,15 +98,16 @@ export function useAuthState(): AuthState {
     const perms = new Set(access?.organization_permissions ?? []);
     const deptPerms = new Set((access?.department_permissions ?? []).flatMap((d) => d.permissions));
     const modules = modulesQ.data ?? [];
+    const manifest = manifestQ.data ?? null;
     return {
-      me: meQ.data, orgId: effectiveOrg, organization: orgQ.data ?? null, access, modules,
+      me: meQ.data, orgId: effectiveOrg, organization: orgQ.data ?? null, access, modules, manifest,
       can: (p) => perms.has(p) || deptPerms.has(p),
       canOrgWide: (p) => perms.has(p),
       moduleOn: (id) => modules.find((m) => m.id === id)?.enabled ?? false,
       hasRole: (r) => (access?.roles ?? []).some((x) => x.role === r),
       switchOrg, signOut, refresh,
     };
-  }, [meQ.data, effectiveOrg, orgQ.data, access, modulesQ.data, switchOrg, signOut, refresh]);
+  }, [meQ.data, effectiveOrg, orgQ.data, access, modulesQ.data, manifestQ.data, switchOrg, signOut, refresh]);
 
   if (meQ.isPending) return { status: "loading" };
   if (!meQ.data) return { status: "anonymous", expired };

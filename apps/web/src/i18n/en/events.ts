@@ -261,4 +261,13 @@ export const events = {
   "events.repTurnout": "Turnout of those who accepted",
   "events.repGuests": "Guests checked in",
   "events.repPending": "Turnout is calculated once the event is completed.",
+  "events.qrTitle": "QR check-in",
+  "events.qrIssue": "Issue / rotate QR code",
+  "events.qrIssued": "New QR check-in code issued (previous codes revoked)",
+  "events.qrToken": "Check-in code",
+  "events.qrExpires": "Valid until",
+  "events.qrCheckInLabel": "Have a QR check-in code?",
+  "events.qrCheckInBtn": "Check in with QR code",
+  "events.qrAlready": "You are already checked in",
+  "series.fromDate": "Apply from date (optional, this & following)",
 } as const;

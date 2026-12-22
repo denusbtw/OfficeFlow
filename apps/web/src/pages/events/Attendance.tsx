@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { errorMessage, get, put } from "../../api/client";
-import type { AttendanceReport, EventT, ParticipantsPage } from "../../api/types";
+import { errorMessage, get, post, put } from "../../api/client";
+import type { AttendanceReport, CheckInCodeOut, EventT, ParticipantsPage } from "../../api/types";
 import { enumLabel, useI18n } from "../../i18n";
 import { DateTime } from "../../ui/format";
 import { Badge, Button, Card, DataTable, Query, Stat, useToast } from "../../ui/ui";
@@ -17,6 +17,15 @@ export function Attendance({ ev }: { ev: EventT }) {
   const toast = useToast();
   const recordable = ev.status === "ACTIVE" || ev.status === "COMPLETED";
   const [marks, setMarks] = useState<Record<string, string>>({});
+  const [qr, setQr] = useState<CheckInCodeOut | null>(null);
+  const issueQr = useMutation({
+    mutationFn: () => post<CheckInCodeOut>(`events/${ev.id}/check-in-code`, { ttl_minutes: 120 }),
+    onSuccess: (code) => {
+      setQr(code);
+      toast(t("events.qrIssued"));
+    },
+    onError: (e) => toast(errorMessage(e), "bad"),
+  });
   const report = useQuery({
     queryKey: ["event", ev.id, "attendance"],
     queryFn: () => get<AttendanceReport>(`events/${ev.id}/attendance`),
@@ -39,7 +48,19 @@ export function Attendance({ ev }: { ev: EventT }) {
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   return (
-    <Card title={t("events.attendance")}>
+    <Card title={t("events.attendance")} actions={["SCHEDULED", "ACTIVE"].includes(ev.status) ? (
+      <Button busy={issueQr.isPending} onClick={() => issueQr.mutate()}>{t("events.qrIssue")}</Button>
+    ) : undefined}>
+      {qr ? (
+        <div className="qr-box">
+          <div className="stack">
+            <strong>{t("events.qrTitle")}</strong>
+            <div className="small"><strong>{t("events.qrToken")}:</strong> <code>{qr.token}</code></div>
+            <div className="small muted">{t("events.qrExpires")}: <DateTime iso={qr.expires_at} /></div>
+            <div className="small"><code>{qr.check_in_url}</code></div>
+          </div>
+        </div>
+      ) : null}
       <Query q={report}>
         {(r) => (
           <>

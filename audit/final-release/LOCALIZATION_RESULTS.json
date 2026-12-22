@@ -1,0 +1,37 @@
+{
+  "generated_at": "2026-12-22T15:51:30.688254+00:00",
+  "locales": [
+    "en",
+    "uk"
+  ],
+  "en_total_keys": 1515,
+  "uk_total_keys": 1515,
+  "key_parity_percent": 100.0,
+  "placeholder_parity_verified_by": "apps/web/src/test/v1Final.test.tsx",
+  "backend_localization_verified_by": "services/platform-api/tests/test_gaps.py (emails, notifications, Telegram, CSV errors)",
+  "en_by_domain": {
+    "ai": 101,
+    "booking": 145,
+    "common": 113,
+    "core": 286,
+    "enums": 148,
+    "errors": 146,
+    "events": 271,
+    "finance": 178,
+    "food": 112,
+    "mini": 15
+  },
+  "uk_by_domain": {
+    "ai": 101,
+    "booking": 145,
+    "common": 113,
+    "core": 286,
+    "enums": 148,
+    "errors": 146,
+    "events": 271,
+    "finance": 178,
+    "food": 112,
+    "mini": 15
+  },
+  "overall_status": "PASS"
+}

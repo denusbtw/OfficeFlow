@@ -54,6 +54,40 @@ export type TelegramDestination = PS["DestinationOut"];
 export type TelegramStatus = PS["TelegramStatusOut"];
 export type Job = PS["JobOut"];
 export type Role = PS["Role"];
+export type OrgUnit = PS["OrgUnitOut"];
+export type OrgUnitMember = PS["OrgUnitMemberOut"];
+export type CheckInCodeOut = PS["QrCheckInCodeOut"];
+export type DepartmentQuota = PS["DepartmentQuotaOut"];
+export type CostCenter = PS["CostCenterOut"];
+export type Project = PS["ProjectOut"];
+export type Invoice = PS["InvoiceOut"];
+export type ExchangeRate = PS["ExchangeRateOut"];
+
+export interface FrontendRouteManifest {
+  path: string;
+  label: string;
+  api_prefix?: string;
+  fields?: { name: string; label: string; required?: boolean }[];
+  actions?: { name: string; label: string }[];
+}
+
+export interface ModuleManifestEntry {
+  id: string;
+  version: string;
+  description: string;
+  builtin: boolean;
+  enabled: boolean;
+  state: string;
+  frontend_routes: FrontendRouteManifest[];
+  ai_tools: { name: string; description: string; permission?: string; side_effect?: string }[];
+  health: { status: string; detail?: string };
+}
+
+export interface ModuleManifest {
+  core_api_version: string;
+  enabled_modules: string[];
+  modules: ModuleManifestEntry[];
+}
 export interface RolePermissions {
   role: Role;
   permissions: string[];

@@ -13,6 +13,7 @@ import {
 } from "../../ui/ui";
 import { parseAmount, useIdempotencyKey } from "./amount";
 import { Budgets } from "./Budgets";
+import { FinanceOps } from "./FinanceOps";
 import { Reports } from "./Reports";
 import { FinanceSettings } from "./Settings";
 import { TaxTools } from "./Tax";
@@ -20,12 +21,12 @@ import { TaxTools } from "./Tax";
 export { parseAmount } from "./amount";
 export { FinanceRequestPage } from "./Request";
 
-type Tab = "mine" | "inbox" | "all" | "budgets" | "reports" | "tax" | "settings";
+type Tab = "mine" | "inbox" | "all" | "budgets" | "ops" | "reports" | "tax" | "settings";
 const LIMIT = 20;
 const STATUSES = ["DRAFT", "PENDING_APPROVAL", "PARTIALLY_APPROVED", "APPROVED", "REJECTED", "COMPLETED", "CANCELLED"];
 const LABELS: Record<Tab, MessageKey> = {
   mine: "finance.myRequests", inbox: "finance.inbox", all: "finance.allRequests", budgets: "finance.budgets",
-  reports: "finance.variance", tax: "finance.tax", settings: "finance.settings",
+  ops: "finance.opsTab", reports: "finance.variance", tax: "finance.tax", settings: "finance.settings",
 };
 
 export function Finance() {
@@ -45,7 +46,7 @@ export function Finance() {
     "mine",
     ...(approve ? (["inbox"] as const) : []),
     ...(reports ? (["all"] as const) : []),
-    ...(reports || policies ? (["budgets"] as const) : []),
+    ...(reports || policies ? (["budgets", "ops"] as const) : []),
     ...(reports ? (["reports"] as const) : []),
     "tax",
     ...(approve || policies ? (["settings"] as const) : []),
@@ -67,6 +68,7 @@ export function Finance() {
       <TabPanel idPrefix="finance" id={tab} active>
         {tab === "mine" || tab === "inbox" || tab === "all" ? <RequestList key={tab} mode={tab} /> : null}
         {tab === "budgets" ? <Budgets /> : null}
+        {tab === "ops" ? <FinanceOps /> : null}
         {tab === "reports" ? <Reports /> : null}
         {tab === "tax" ? <TaxTools /> : null}
         {tab === "settings" ? <FinanceSettings /> : null}

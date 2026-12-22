@@ -280,6 +280,47 @@ function AdminHealth() {
   );
 }
 
+function KpiStrip() {
+  const { t } = useI18n();
+  const s = useSession();
+  const evQ = useQuery({
+    queryKey: ["events", "upcoming"],
+    queryFn: () => get<Page<EventT>>("events", { from: now(), limit: 5 }),
+    enabled: s.moduleOn("events"),
+  });
+  const bkQ = useQuery({
+    queryKey: ["bookings", "mine", "upcoming"],
+    queryFn: () => get<Page<Booking>>("bookings", { mine: true, from: now(), limit: 5 }),
+    enabled: s.moduleOn("booking"),
+  });
+  const notifQ = useQuery({
+    queryKey: ["notifications", "unread"],
+    queryFn: () => get<Page<Notification>>("notifications", { unread_only: true, limit: 20 }),
+  });
+  const finQ = useQuery({
+    queryKey: ["finance", "inbox"],
+    queryFn: () => get<Page<FinanceRequest>>("finance/requests", { awaiting_my_approval: true, limit: 10 }),
+    enabled: s.moduleOn("finance") && s.can("finance.approve"),
+  });
+  const cards = [
+    ...(s.moduleOn("events") && evQ.data ? [{ label: t("dash.kpiEvents"), value: evQ.data.total, to: "/events" }] : []),
+    ...(s.moduleOn("booking") && bkQ.data ? [{ label: t("dash.kpiBookings"), value: bkQ.data.total, to: "/resources" }] : []),
+    ...(notifQ.data ? [{ label: t("dash.kpiUnread"), value: notifQ.data.total, to: "/activity" }] : []),
+    ...(s.moduleOn("finance") && s.can("finance.approve") && finQ.data ? [{ label: t("dash.kpiApprovals"), value: finQ.data.total, to: "/finance?tab=inbox" }] : []),
+  ];
+  if (!cards.length) return null;
+  return (
+    <div className="kpi-strip">
+      {cards.map((c) => (
+        <Link key={c.label} to={c.to} className="kpi-card">
+          <span className="kpi-label">{c.label}</span>
+          <span className="kpi-value">{c.value}</span>
+        </Link>
+      ))}
+    </div>
+  );
+}
+
 export function Dashboard() {
   const { t } = useI18n();
   const s = useSession();
@@ -291,6 +332,7 @@ export function Dashboard() {
   return (
     <>
       <PageHeader title={t("dash.title")}><p className="muted">{s.organization?.name}</p></PageHeader>
+      <KpiStrip />
       <div className="grid">
         {events ? <UpcomingEvents /> : null}
         {events ? <Notifications title={t("dash.invitations")} filter={(n) => n.kind.startsWith("events.")} /> : null}

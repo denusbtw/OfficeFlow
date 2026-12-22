@@ -6,6 +6,7 @@ import { useI18n, type MessageKey } from "./i18n";
 import { AppShell } from "./layout/AppShell";
 import { Login, OrgSetup, Signup } from "./pages/auth/AuthPages";
 import { ForgotPassword, ResetPassword } from "./pages/auth/PasswordPages";
+import { DynamicModulePage } from "./pages/DynamicModulePage";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { Loading } from "./ui/ui";
 
@@ -73,10 +74,31 @@ const page = (r: AppRoute) => {
 
 export function AppRoutes() {
   const { pathname } = useLocation();
+  const s = useSession();
+  const pluginRoutes = (s.manifest?.modules ?? [])
+    .filter((m) => !m.builtin)
+    .flatMap((m) =>
+      (m.frontend_routes ?? []).map((r) => ({
+        moduleId: m.id,
+        route: r,
+        path: r.path.startsWith("/") ? r.path : `/${r.path}`,
+      })),
+    );
   return (
     <ErrorBoundary key={pathname}>
       <Routes>
         {routes.map((r) => <Route key={r.path} path={r.path} element={page(r)} />)}
+        {pluginRoutes.map((p) => (
+          <Route
+            key={`${p.moduleId}:${p.path}`}
+            path={p.path}
+            element={
+              <ModuleRoute module={p.moduleId}>
+                <DynamicModulePage moduleId={p.moduleId} route={p.route} />
+              </ModuleRoute>
+            }
+          />
+        ))}
         <Route path="/login" element={<AuthRedirect />} />
         <Route path="/signup" element={<AuthRedirect />} />
         <Route path="*" element={<Titled title="state.notFound"><NotFound /></Titled>} />

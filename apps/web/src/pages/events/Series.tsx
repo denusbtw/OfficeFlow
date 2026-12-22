@@ -105,7 +105,7 @@ function EditSeries({ s, onClose }: { s: SeriesOut; onClose: () => void }) {
   const { t } = useI18n();
   const { tz } = useOrgFormat();
   const qc = useQueryClient();
-  const [f, setF] = useState({ title: s.title, description: "", time: "", duration: String(s.duration_minutes) });
+  const [f, setF] = useState({ title: s.title, description: "", time: "", duration: String(s.duration_minutes), fromDate: "" });
   const [err, setErr] = useState<string | null>(null);
   const save = useMutation({
     // Only changed fields: an omitted field keeps each occurrence's value.
@@ -114,6 +114,7 @@ function EditSeries({ s, onClose }: { s: SeriesOut; onClose: () => void }) {
       ...(f.description ? { description: f.description } : {}),
       ...(f.time ? { start_time: f.time } : {}),
       ...(Number(f.duration) !== s.duration_minutes ? { duration_minutes: Number(f.duration) } : {}),
+      ...(f.fromDate ? { from_date: f.fromDate } : {}),
     }, { headers: { "If-Match": `"${s.version}"` } }),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["series"] }); void qc.invalidateQueries({ queryKey: ["events"] }); onClose(); },
     onError: (e) => { setErr(errorMessage(e)); void qc.invalidateQueries({ queryKey: ["series", s.id] }); },
@@ -131,6 +132,7 @@ function EditSeries({ s, onClose }: { s: SeriesOut; onClose: () => void }) {
       <TextArea label={t("events.fieldDescription")} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
       <TextInput label={t("series.startTime", { tz })} type="time" value={f.time} onChange={(e) => setF({ ...f, time: e.target.value })} />
       <TextInput label={t("builder.duration")} type="number" min={5} value={f.duration} onChange={(e) => setF({ ...f, duration: e.target.value })} />
+      <TextInput label={t("series.fromDate")} type="date" value={f.fromDate} onChange={(e) => setF({ ...f, fromDate: e.target.value })} />
     </Dialog>
   );
 }

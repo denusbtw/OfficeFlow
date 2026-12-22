@@ -8,9 +8,15 @@ import { Money } from "../../ui/format";
 import { Button, Card, ConfirmButton, Dialog, ErrorState, Loading, SelectInput, TextInput, useToast } from "../../ui/ui";
 import { useIdempotencyKey } from "../finance/amount";
 
-/** Pure helper: cart quantities to the PUT my-order body (zero lines dropped). */
-export function cartToLines(cart: Record<string, number>) {
-  return Object.entries(cart).filter(([, q]) => q > 0).map(([menu_item_id, quantity]) => ({ menu_item_id, quantity }));
+/** Pure helper: cart quantities (+ optional dietary notes) to the PUT my-order body (zero lines dropped). */
+export function cartToLines(cart: Record<string, number>, dietary: Record<string, string> = {}) {
+  return Object.entries(cart)
+    .filter(([, q]) => q > 0)
+    .map(([menu_item_id, quantity]) => ({
+      menu_item_id,
+      quantity,
+      ...(dietary[menu_item_id]?.trim() ? { dietary_note: dietary[menu_item_id].trim() } : {}),
+    }));
 }
 
 export function MyOrderEditor({ fs, editable }: { fs: FoodSession; editable: boolean }) {
@@ -25,9 +31,12 @@ export function MyOrderEditor({ fs, editable }: { fs: FoodSession; editable: boo
   const order = useQuery({ queryKey: ["food", "order", fs.id], queryFn: () => get<MyOrder>(`food/sessions/${fs.id}/my-order`) });
   const lines = order.data?.lines ?? [];
   const saved = Object.fromEntries(lines.map((l) => [l.menu_item_id, l.quantity]));
+  const savedDietary = Object.fromEntries(lines.map((l) => [l.menu_item_id, l.dietary_note ?? ""]));
   // Unsaved edits on top of the saved order; null = nothing edited (derived, no effect needed).
   const [edits, setCart] = useState<Record<string, number> | null>(null);
+  const [dietaryEdits, setDietary] = useState<Record<string, string> | null>(null);
   const cart = edits ?? saved;
+  const dietary = dietaryEdits ?? savedDietary;
   const [sharing, setSharing] = useState<MenuItem | null>(null);
   const [exclude, setExclude] = useState("");
   const menuLoading = menus.some((m) => m.isPending);
@@ -42,10 +51,10 @@ export function MyOrderEditor({ fs, editable }: { fs: FoodSession; editable: boo
   const price = (i: MenuItem) => lines.find((l) => l.menu_item_id === i.id)?.unit_price_minor ?? i.price_minor;
   const sharedTotal = order.data?.shared.reduce((a, x) => a + x.my_share_minor, 0) ?? 0;
   const total = items.reduce((sum, i) => sum + (cart[i.id] ?? 0) * price(i), 0) + sharedTotal;
-  const dirty = gone.length > 0 || JSON.stringify(cartToLines(cart)) !== JSON.stringify(cartToLines(saved));
+  const dirty = gone.length > 0 || JSON.stringify(cartToLines(cart, dietary)) !== JSON.stringify(cartToLines(saved, savedDietary));
   const save = useMutation({
-    mutationFn: () => put<MyOrder>(`food/sessions/${fs.id}/my-order`, { lines: cartToLines(orderable) }),
-    onSuccess: (o) => { qc.setQueryData(["food", "order", fs.id], o); setCart(null); toast(t("food.orderSaved")); },
+    mutationFn: () => put<MyOrder>(`food/sessions/${fs.id}/my-order`, { lines: cartToLines(orderable, dietary) }),
+    onSuccess: (o) => { qc.setQueryData(["food", "order", fs.id], o); setCart(null); setDietary(null); toast(t("food.orderSaved")); },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   const unshare = useMutation({
@@ -100,7 +109,13 @@ export function MyOrderEditor({ fs, editable }: { fs: FoodSession; editable: boo
             ) : null}
             <ul className="list">
               {items.filter((i) => (cart[i.id] ?? 0) > 0).map((i) => (
-                <li key={i.id} className="row between"><span>{cart[i.id]} × {i.name}</span><Money minor={cart[i.id] * price(i)} currency={fs.currency} /></li>
+                <li key={i.id} className="stack">
+                  <div className="row between"><span>{cart[i.id]} × {i.name}</span><Money minor={cart[i.id] * price(i)} currency={fs.currency} /></div>
+                  {editable ? (
+                    <TextInput label={t("food.dietaryNote")} maxLength={300} value={dietary[i.id] ?? ""}
+                      onChange={(e) => setDietary({ ...dietary, [i.id]: e.target.value })} />
+                  ) : dietary[i.id] ? <span className="small muted">{dietary[i.id]}</span> : null}
+                </li>
               ))}
               {order.data?.shared.map((sh) => (
                 <li key={sh.shared_item_id} className="row between">

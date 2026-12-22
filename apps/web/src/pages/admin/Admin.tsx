@@ -8,14 +8,15 @@ import { Invitations } from "./Invitations";
 import { Members } from "./Members";
 import { Modules } from "./Modules";
 import { OrgSettings } from "./OrgSettings";
+import { OrgUnits } from "./OrgUnits";
 import { RoleMatrix } from "./RoleMatrix";
 
 export { ROLES } from "./roleFields";
 
-type Tab = "org" | "departments" | "members" | "invite" | "modules" | "roles" | "audit";
+type Tab = "org" | "departments" | "orgUnits" | "members" | "invite" | "modules" | "roles" | "audit";
 
 const PANELS: Record<Tab, () => React.ReactNode> = {
-  org: OrgSettings, departments: Departments, members: Members, invite: Invitations,
+  org: OrgSettings, departments: Departments, orgUnits: OrgUnits, members: Members, invite: Invitations,
   modules: Modules, roles: RoleMatrix, audit: Audit,
 };
 
@@ -25,6 +26,7 @@ export function Admin() {
   const tabs = ([
     { id: "org", label: t("admin.org"), show: s.canOrgWide("organization.manage") },
     { id: "departments", label: t("admin.departments"), show: s.canOrgWide("organization.manage") },
+    { id: "orgUnits", label: t("admin.orgUnits"), show: s.canOrgWide("organization.manage") },
     { id: "members", label: t("admin.members"), show: s.can("users.assign_roles") || s.canOrgWide("organization.manage") },
     { id: "invite", label: t("admin.invitations"), show: s.can("users.invite") },
     { id: "modules", label: t("admin.modules"), show: s.canOrgWide("modules.configure") },

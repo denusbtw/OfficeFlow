@@ -263,4 +263,13 @@ export const events: Record<keyof typeof source, string> = {
   "events.repTurnout": "Явка тих, хто погодився",
   "events.repGuests": "Гостей відмічено",
   "events.repPending": "Явку буде підраховано після завершення події.",
+  "events.qrTitle": "QR-реєстрація",
+  "events.qrIssue": "Згенерувати / оновити QR-код",
+  "events.qrIssued": "Новий QR-код згенеровано (попередні відкликано)",
+  "events.qrToken": "Код реєстрації",
+  "events.qrExpires": "Дійсний до",
+  "events.qrCheckInLabel": "Маєте код QR-реєстрації?",
+  "events.qrCheckInBtn": "Відмітитись за QR-кодом",
+  "events.qrAlready": "Ви вже відмітилися на події",
+  "series.fromDate": "Застосувати з дати (необов'язково, ця й наступні)",
 };

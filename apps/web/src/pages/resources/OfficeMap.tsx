@@ -4,7 +4,7 @@ import { get } from "../../api/client";
 import type { Availability, Resource } from "../../api/types";
 import { useSession } from "../../app/session";
 import { useI18n, type MessageKey } from "../../i18n";
-import { Button, Card, ErrorState, Loading, Query, SelectInput } from "../../ui/ui";
+import { Badge, Button, Card, DataTable, ErrorState, Loading, Query, SelectInput } from "../../ui/ui";
 import { ResourceTypeOptions, typeName } from "./common";
 import { BookDialog } from "./dialogs";
 import { PeriodFields, usePeriod } from "./FindAndBook";
@@ -28,6 +28,7 @@ export function OfficeMap() {
   const [typeFilter, setTypeFilter] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [booking, setBooking] = useState<Resource | null>(null);
+  const [view, setView] = useState<"map" | "list">("map");
 
   const all = useQuery({
     queryKey: ["resources", "map", manage],
@@ -66,7 +67,12 @@ export function OfficeMap() {
 
   return (
     <div className="grid-2">
-      <Card title={t("resources.map")}>
+      <Card title={t("resources.map")} actions={
+        <div className="row" role="group" aria-label={t("resources.map")}>
+          <Button variant={view === "map" ? "primary" : "ghost"} aria-pressed={view === "map"} onClick={() => setView("map")}>{t("resources.viewMap")}</Button>
+          <Button variant={view === "list" ? "primary" : "ghost"} aria-pressed={view === "list"} onClick={() => setView("list")}>{t("resources.viewList")}</Button>
+        </div>
+      }>
         <div className="form-row">
           <PeriodFields p={p} />
           <SelectInput label={t("resources.type")} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
@@ -93,7 +99,25 @@ export function OfficeMap() {
         {p.valid && avail.isPending ? <Loading /> : null}
         {p.valid && avail.error ? <ErrorState error={avail.error} onRetry={() => avail.refetch()} /> : null}
         <Query q={all} empty={() => nodes.length === 0}>
-          {() => (
+          {() => view === "list" ? (
+            <DataTable caption={t("resources.map")} rows={nodes} rowKey={(n) => n.r.id} columns={[
+              { header: t("resources.colName"), cell: (n) => n.r.name },
+              { header: t("resources.colType"), cell: (n) => typeName(t, n.r) },
+              { header: t("resources.colFloorZone"), cell: (n) => [n.r.floor, n.r.zone].filter(Boolean).join(" / ") || "—" },
+              { header: t("resources.status"), cell: (n) => <Badge value={n.state === "free" ? "ACTIVE" : n.state === "busy" ? "CONFLICT" : "INACTIVE"} /> },
+              {
+                header: t("common.actions"),
+                cell: (n) => (
+                  <span className="row">
+                    <Button variant="ghost" onClick={() => setSelectedId(n.r.id)}>{t("resources.inspector")}</Button>
+                    {n.state === "free" && s.can("bookings.create") ? (
+                      <Button variant="primary" onClick={() => setBooking(n.r)}>{t("resources.book")}</Button>
+                    ) : null}
+                  </span>
+                ),
+              },
+            ]} />
+          ) : (
             <div className="map-wrap">
               <svg className="office-map" viewBox={`0 0 ${width} ${height}`} role="group" aria-label={t("resources.map")}>
                 <rect className="map-floor" x="8" y="8" width={width - 16} height={height - 16} rx="12" />

@@ -9,7 +9,7 @@ import { Money } from "../../ui/format";
 import { Badge, Button, Card, DataTable, Dialog, Forbidden, PageHeader, Query, SelectInput, TextArea, TextInput, useToast } from "../../ui/ui";
 import { parseAmount, parseNonNegative, toInput } from "../finance/amount";
 
-const KINDS = ["RESTAURANT", "CAFETERIA", "INTERNAL_KITCHEN", "CATERING", "OTHER"];
+const KINDS = ["RESTAURANT", "CAFETERIA", "CORPORATE_CANTEEN", "INTERNAL_KITCHEN", "CATERING", "OTHER"];
 const list = (text: string) => text.split(",").map((x) => x.trim()).filter(Boolean);
 
 export function FoodVendors() {

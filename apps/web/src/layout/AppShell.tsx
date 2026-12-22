@@ -13,6 +13,18 @@ export function useNavItems() {
     .map((r) => ({ to: r.path, label: r.nav!.label }));
 }
 
+export function usePluginNavItems() {
+  const s = useSession();
+  return (s.manifest?.modules ?? [])
+    .filter((m) => !m.builtin && m.enabled)
+    .flatMap((m) =>
+      (m.frontend_routes ?? []).map((r) => ({
+        to: r.path.startsWith("/") ? r.path : `/${r.path}`,
+        label: r.label || m.id,
+      })),
+    );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const s = useSession();
   const { t, setDefaultLocale } = useI18n();
@@ -47,6 +59,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [open]);
 
   const items = useNavItems();
+  const pluginItems = usePluginNavItems();
   return (
     <>
       <a className="skip" href="#main">{t("nav.skip")}</a>
@@ -58,7 +71,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="shell">
         {open ? <button type="button" className="backdrop" aria-label={t("nav.closeMenu")} onClick={() => setOpen(false)} /> : null}
         <aside ref={sidebar} id="sidebar" className={`sidebar ${open ? "open" : ""}`}>
-          <div className="brand">{t("app.name")}</div>
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true">OF</span>
+            <span>{t("app.name")}</span>
+          </div>
           {s.me.memberships.length > 1 ? (
             <label className="small">
               {t("nav.organization")}
@@ -68,11 +84,19 @@ export function AppShell({ children }: { children: ReactNode }) {
                 ))}
               </select>
             </label>
-          ) : <div className="small">{s.organization?.name}</div>}
+          ) : <div className="small muted">{s.organization?.name}</div>}
           <nav aria-label={t("nav.main")} onClick={() => setOpen(false)}>
             {items.map((i) => (
               <NavLink key={i.to} to={i.to} end={i.to === "/"}>{t(i.label)}</NavLink>
             ))}
+            {pluginItems.length ? (
+              <>
+                <div className="nav-section">{t("nav.extensions")}</div>
+                {pluginItems.map((p) => (
+                  <NavLink key={p.to} to={p.to}>{p.label}</NavLink>
+                ))}
+              </>
+            ) : null}
           </nav>
           <div className="grow" />
           <nav aria-label={t("nav.accountSection")} onClick={() => setOpen(false)}>

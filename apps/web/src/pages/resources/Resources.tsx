@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useSession } from "../../app/session";
 import { useI18n } from "../../i18n";
 import { Button, Card, PageHeader, TabPanel, Tabs } from "../../ui/ui";
+import { ApprovalsAndQuotas } from "./ApprovalsAndQuotas";
 import { Catalog } from "./Catalog";
 import { FindAndBook } from "./FindAndBook";
 import { MaintenanceBlockDialog } from "./dialogs";
@@ -10,7 +11,7 @@ import { OfficeMap } from "./OfficeMap";
 
 export { bookingError, RESOURCE_TYPES } from "./common";
 
-type Tab = "find" | "map" | "mine" | "catalog";
+type Tab = "find" | "map" | "mine" | "approvals" | "catalog";
 
 export function Resources() {
   const { t } = useI18n();
@@ -18,10 +19,12 @@ export function Resources() {
   const [tab, setTab] = useState<Tab>("find");
   const [blocking, setBlocking] = useState(false);
   const manage = s.can("bookings.manage_resources");
+  const approve = manage || s.can("bookings.approve");
   const tabs: { id: Tab; label: string }[] = [
     { id: "find", label: t("resources.findAndBook") },
     { id: "map", label: t("resources.map") },
     { id: "mine", label: t("resources.myBookings") },
+    ...(approve ? [{ id: "approvals" as const, label: t("resources.approvalsQuotas") }] : []),
     { id: "catalog", label: t("resources.catalog") },
   ];
   return (
@@ -38,6 +41,11 @@ export function Resources() {
       <TabPanel idPrefix="res" id="mine" active={tab === "mine"}>
         <MyBookings />
       </TabPanel>
+      {approve ? (
+        <TabPanel idPrefix="res" id="approvals" active={tab === "approvals"}>
+          <ApprovalsAndQuotas />
+        </TabPanel>
+      ) : null}
       <TabPanel idPrefix="res" id="catalog" active={tab === "catalog"}>
         <Catalog />
       </TabPanel>

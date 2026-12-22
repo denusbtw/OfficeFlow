@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useParams } from "react-router";
-import { errorMessage, get, patch, post } from "../../api/client";
+import { Link, useParams, useSearchParams } from "react-router";
+import { downloadFile, errorMessage, get, patch, post } from "../../api/client";
 import type { Booking, EventT, FinanceRequest, FoodSession, Page, ParticipantsPage } from "../../api/types";
 import { useOrgFormat, useSession, type Session } from "../../app/session";
 import { addMinutes, isoToZoned, zonedToIso } from "../../app/time";
@@ -129,6 +129,9 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
             ? <Button onClick={() => setEditing(true)}>{t("common.edit")}</Button> : null}
           {RESCHEDULABLE.includes(ev.status) && manage
             ? <Button onClick={() => setMoving(true)}>{t("events.reschedule")}</Button> : null}
+          <Button variant="ghost" onClick={() => void downloadFile(`events/${ev.id}/export.ics`, `event-${ev.id.slice(0, 8)}.ics`).catch((e) => toast(errorMessage(e), "bad"))}>
+            {t("common.downloadIcs")}
+          </Button>
           {actions.filter((a) => a !== "cancel" && a !== "reject").map((a) => (
             <Button key={a} variant={a === "approve" || a === "publish" ? "primary" : "secondary"}
               busy={transition.isPending && transition.variables?.action === a}
@@ -366,6 +369,8 @@ function SelfCheckIn({ ev }: { ev: EventT }) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const qc = useQueryClient();
+  const [params] = useSearchParams();
+  const [qrToken, setQrToken] = useState(() => params.get("qr") ?? "");
   const { me } = useMyParticipation(ev);
   const checkIn = useMutation({
     mutationFn: () => post<{ status: string }>(`events/${ev.id}/check-in`),
@@ -375,14 +380,34 @@ function SelfCheckIn({ ev }: { ev: EventT }) {
     },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
+  const qrCheckIn = useMutation({
+    mutationFn: () => post<{ status: string; already_checked_in?: boolean }>(`events/${ev.id}/check-in/qr`, { token: qrToken.trim() }),
+    onSuccess: (r) => {
+      toast(r.already_checked_in ? t("events.qrAlready") : t("events.checkedIn", { status: enumLabel(r.status, locale) }));
+      void qc.invalidateQueries({ queryKey: ["event", ev.id] });
+    },
+    onError: (e) => toast(errorMessage(e), "bad"),
+  });
   const now = new Date().toISOString();
   const open = ["SCHEDULED", "ACTIVE"].includes(ev.status) && now >= addMinutes(ev.starts_at, -30) && now < addMinutes(ev.ends_at, 0);
   const excluded = me && ["DECLINED", "CANCELLED", "WAITLISTED"].includes(me.rsvp_status);
   if (!open || excluded || (!me && ev.visibility === "INVITE_ONLY")) return null;
+  const doneStatus = checkIn.data?.status ?? qrCheckIn.data?.status;
   return (
     <Card title={t("events.attendance")}>
-      {checkIn.data ? <p><Badge value={checkIn.data.status} /></p>
-        : <Button variant="primary" busy={checkIn.isPending} onClick={() => checkIn.mutate()}>{t("events.checkIn")}</Button>}
+      {doneStatus ? <p><Badge value={doneStatus} /></p> : (
+        <div className="stack">
+          <div>
+            <Button variant="primary" busy={checkIn.isPending} onClick={() => checkIn.mutate()}>{t("events.checkIn")}</Button>
+          </div>
+          <div className="form-row">
+            <TextInput label={t("events.qrCheckInLabel")} value={qrToken} onChange={(e) => setQrToken(e.target.value)} />
+            <Button disabled={qrToken.trim().length < 16} busy={qrCheckIn.isPending} onClick={() => qrCheckIn.mutate()}>
+              {t("events.qrCheckInBtn")}
+            </Button>
+          </div>
+        </div>
+      )}
     </Card>
   );
 }

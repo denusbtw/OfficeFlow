@@ -83,6 +83,7 @@ function ResourceDialog({ resource, onClose }: { resource: Resource | null; onCl
     floor_plan_id: resource?.floor_plan_id ?? "", map_x: String(resource?.map_x ?? ""), map_y: String(resource?.map_y ?? ""),
     capacity: String(resource?.capacity ?? ""), shared: resource?.is_shared_capacity ?? false,
     max: String(resource?.max_booking_minutes ?? 480), description: resource?.description ?? "",
+    requires_approval: resource?.requires_approval ?? false, min_priority: resource?.min_priority ?? "NORMAL",
     status: resource?.status ?? "ACTIVE",
   });
   const plans = useQuery({ queryKey: ["floor-plans"], queryFn: () => get<FloorPlan[]>("floor-plans") });
@@ -95,6 +96,7 @@ function ResourceDialog({ resource, onClose }: { resource: Resource | null; onCl
         name: f.name.trim(), location: f.location || null, floor: f.floor || null, zone: f.zone || null,
         floor_plan_id: f.floor_plan_id || null, map_x: num(f.map_x), map_y: num(f.map_y), capacity: num(f.capacity),
         is_shared_capacity: f.shared, max_booking_minutes: Number(f.max) || 480, description: f.description,
+        requires_approval: f.requires_approval, min_priority: f.min_priority,
         ...(custom && f.custom_type.trim() ? { custom_type: f.custom_type.trim() } : {}),
       };
       return resource ? patch<Resource>(`resources/${resource.id}`, { ...body, status: f.status })
@@ -148,6 +150,12 @@ function ResourceDialog({ resource, onClose }: { resource: Resource | null; onCl
         <TextInput label={t("resources.maxMinutes")} type="number" min={5} value={f.max} onChange={(e) => setF({ ...f, max: e.target.value })} />
       </div>
       <label className="check"><input type="checkbox" checked={f.shared} onChange={(e) => setF({ ...f, shared: e.target.checked })} /> {t("resources.shared")}</label>
+      <label className="check"><input type="checkbox" checked={f.requires_approval} onChange={(e) => setF({ ...f, requires_approval: e.target.checked })} /> {t("resources.requiresApproval")}</label>
+      <SelectInput label={t("resources.minPriority")} value={f.min_priority} onChange={(e) => setF({ ...f, min_priority: e.target.value })}>
+        <option value="NORMAL">NORMAL</option>
+        <option value="HIGH">HIGH</option>
+        <option value="URGENT">URGENT</option>
+      </SelectInput>
       <TextInput label={t("resources.description")} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
     </Dialog>
   );

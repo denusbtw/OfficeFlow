@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, errorMessage, get, patch, post } from "../../api/client";
-import type { Adjustment, Category, FinanceRequest, Role } from "../../api/types";
+import type { Adjustment, Category, FinanceRequest, Role, TaxRule } from "../../api/types";
 import { useOrgFormat, useSession } from "../../app/session";
 import { todayIn } from "../../app/time";
 import { enumLabel, roleLabel, useI18n } from "../../i18n";
@@ -12,7 +12,15 @@ import {
 } from "../../ui/ui";
 import { parseAmount, parseSigned, toInput, useIdempotencyKey } from "./amount";
 
-interface ExpenseRecord { id: string; amount_minor: number; currency: string; incurred_on: string; note: string; created_at: string }
+interface ExpenseRecord {
+  id: string;
+  amount_minor: number;
+  currency: string;
+  incurred_on: string;
+  note: string;
+  created_at: string;
+  reconciliation_status?: string;
+}
 
 const APPROVER_ROLES: Role[] = ["org_admin", "finance_approver", "department_manager"];
 
@@ -50,6 +58,36 @@ function RequestView({ r }: { r: FinanceRequest }) {
     queryFn: () => get<Adjustment[]>(`finance/requests/${r.id}/adjustments`),
     enabled: spent,
   });
+  const taxRules = useQuery({
+    queryKey: ["finance", "tax-rules"],
+    queryFn: () => get<TaxRule[]>("finance/tax/rules"),
+    enabled: financeAdmin || mine,
+  });
+  const [selectedRule, setSelectedRule] = useState("");
+  const applyTax = useMutation({
+    mutationFn: () => post<FinanceRequest>(`finance/requests/${r.id}/apply-tax`, { rule_id: selectedRule, official_filing: false }),
+    onSuccess: (u) => {
+      qc.setQueryData(["finance", "request", r.id], u);
+      toast(t("finance.taxApplied"));
+    },
+    onError: (e) => toast(errorMessage(e), "bad"),
+  });
+  const reconcileExp = useMutation({
+    mutationFn: (eid: string) => post(`finance/expenses/${eid}/reconcile`, { status: "RECONCILED" }),
+    onSuccess: () => {
+      toast(t("finance.reconciled"));
+      void qc.invalidateQueries({ queryKey: ["finance", "request", r.id] });
+    },
+    onError: (e) => toast(errorMessage(e), "bad"),
+  });
+  const reconcileReq = useMutation({
+    mutationFn: (payout_status: "PAID" | "RECONCILED") => post<FinanceRequest>(`finance/requests/${r.id}/reconcile`, { payout_status }),
+    onSuccess: (u) => {
+      qc.setQueryData(["finance", "request", r.id], u);
+      toast(t("finance.reconciled"));
+    },
+    onError: (e) => toast(errorMessage(e), "bad"),
+  });
   const act = useMutation({
     mutationFn: ({ action, body }: { action: string; body?: unknown }) => post<FinanceRequest>(`finance/requests/${r.id}/${action}`, body),
     onSuccess: (u) => {
@@ -86,6 +124,10 @@ function RequestView({ r }: { r: FinanceRequest }) {
           {canAdjust && spent ? <Button onClick={() => setDialog("adjust")}>{t("finance.adjustment")}</Button> : null}
           {canRecord && r.status === "APPROVED" && r.actual_amount_minor > 0
             ? <ConfirmButton variant="secondary" message={t("finance.completeConfirm")} onConfirm={() => act.mutate({ action: "complete" })}>{t("finance.complete")}</ConfirmButton> : null}
+          {financeAdmin && spent && r.payout_status === "UNPAID"
+            ? <Button busy={reconcileReq.isPending} onClick={() => reconcileReq.mutate("PAID")}>{t("finance.markPaid")}</Button> : null}
+          {financeAdmin && spent && r.payout_status === "PAID"
+            ? <Button busy={reconcileReq.isPending} onClick={() => reconcileReq.mutate("RECONCILED")}>{t("finance.reconcile")}</Button> : null}
           {open && s.can("organization.manage") ? <Button onClick={() => setDialog("reassign")}>{t("finance.reassign")}</Button> : null}
           {canRecord && ["DRAFT", "PENDING_APPROVAL", "PARTIALLY_APPROVED", "REJECTED", "APPROVED"].includes(r.status) && !(r.actual_amount_minor > 0)
             ? <ConfirmButton message={t("finance.cancelConfirm")} onConfirm={() => act.mutate({ action: "cancel" })}>{t("finance.cancelRequest")}</ConfirmButton> : null}
@@ -100,10 +142,33 @@ function RequestView({ r }: { r: FinanceRequest }) {
             <dt>{t("finance.estimated")}</dt><dd><Money minor={r.estimated_amount_minor} currency={r.currency} /></dd>
             <dt>{t("finance.approved")}</dt><dd>{r.approved_amount_minor != null ? <Money minor={r.approved_amount_minor} currency={r.currency} /> : "—"}</dd>
             <dt>{t("finance.actual")}</dt><dd><Money minor={r.actual_amount_minor} currency={r.currency} /></dd>
+            {r.payout_status ? <><dt>{t("finance.payoutStatus")}</dt><dd><Badge value={r.payout_status} /></dd></> : null}
             <dt>{t("finance.expectedOn")}</dt><dd><DateOnly iso={r.expected_on} /></dd>
             {r.event_id ? <><dt>{t("finance.event")}</dt><dd><Link to={`/events/${r.event_id}`}>{t("finance.openEvent")}</Link></dd></> : null}
           </dl>
           {r.description ? <p className="pre">{r.description}</p> : null}
+          {r.tax_rule_id ? (
+            <div className="stack">
+              <div className="small">
+                <strong>{t("finance.taxSnapshot")}:</strong> {r.tax_rule_id} ·{" "}
+                {r.tax_amount_minor != null ? <Money minor={r.tax_amount_minor} currency={r.currency} /> : "—"}
+              </div>
+              {r.tax_is_verified_legal === false ? (
+                <div className="notice warn">{t("finance.taxUnverifiedBanner")}</div>
+              ) : null}
+            </div>
+          ) : null}
+          {(financeAdmin || mine) && (taxRules.data?.length ?? 0) > 0 && r.status !== "CANCELLED" ? (
+            <div className="form-row">
+              <SelectInput label={t("finance.tax")} value={selectedRule} onChange={(e) => setSelectedRule(e.target.value)}>
+                <option value="">—</option>
+                {(taxRules.data ?? []).map((tr) => <option key={tr.id} value={tr.id}>{tr.name} ({tr.country_code})</option>)}
+              </SelectInput>
+              <Button disabled={!selectedRule} busy={applyTax.isPending} onClick={() => applyTax.mutate()}>
+                {t("finance.applyTax")}
+              </Button>
+            </div>
+          ) : null}
         </Card>
         <Card title={t("finance.chain")}>
           {(r.steps ?? []).length === 0 ? <p className="muted">{t("finance.noSteps")}</p> : (
@@ -132,7 +197,14 @@ function RequestView({ r }: { r: FinanceRequest }) {
           <DataTable caption={t("finance.expenses")} rows={expenses.data} rowKey={(x) => x.id} columns={[
             { header: t("finance.incurredOn"), cell: (x) => <DateOnly iso={x.incurred_on} /> },
             { header: t("finance.note"), cell: (x) => x.note },
+            { header: t("finance.reconciliationStatus"), cell: (x) => <Badge value={x.reconciliation_status ?? "UNRECONCILED"} /> },
             { header: t("finance.amount"), numeric: true, cell: (x) => <Money minor={x.amount_minor} currency={x.currency} /> },
+            ...(financeAdmin ? [{
+              header: t("common.actions"),
+              cell: (x: ExpenseRecord) => x.reconciliation_status !== "RECONCILED" ? (
+                <Button variant="ghost" busy={reconcileExp.isPending} onClick={() => reconcileExp.mutate(x.id)}>{t("finance.reconcile")}</Button>
+              ) : null,
+            }] : []),
           ]} />
         </Card>
       ) : null}
