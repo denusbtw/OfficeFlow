@@ -51,6 +51,8 @@ services:
       # Set to production (behind TLS) to enforce the fail-fast checks; see .env.example.
       OFFICEFLOW_ENVIRONMENT: ${OFFICEFLOW_ENVIRONMENT:-development}
       OFFICEFLOW_TRUSTED_PROXY_HOPS: ${OFFICEFLOW_TRUSTED_PROXY_HOPS:-1}
+      # Sign-in, signup and invitation attempts per client IP per minute; 0 disables.
+      OFFICEFLOW_AUTH_RATE_LIMIT_PER_MINUTE: ${OFFICEFLOW_AUTH_RATE_LIMIT_PER_MINUTE:-60}
       OFFICEFLOW_DB_POOL_SIZE: ${OFFICEFLOW_DB_POOL_SIZE:-10}
       OFFICEFLOW_DB_MAX_OVERFLOW: ${OFFICEFLOW_DB_MAX_OVERFLOW:-30}
       OFFICEFLOW_LOG_FORMAT: ${OFFICEFLOW_LOG_FORMAT:-json}

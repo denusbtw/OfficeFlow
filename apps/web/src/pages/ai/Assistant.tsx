@@ -92,7 +92,9 @@ function Chat() {
           ))}
         </ul>
       </Card>
-      {active ? <Conversation key={active} id={active} /> : (
+      {/* While a conversation is being created, the old composer must not take text: it would
+          be lost, or sent to the wrong conversation, when the new one becomes active. */}
+      {create.isPending ? <Card><Loading /></Card> : active ? <Conversation key={active} id={active} /> : (
         <Card><p className="muted">{t("ai.start")}</p></Card>
       )}
     </div>

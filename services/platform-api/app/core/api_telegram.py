@@ -331,7 +331,7 @@ def group_messages(
     ctx: Tenant,
     db: DbSession,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ):
     """Delivery log of group announcements. Direct messages are never listed:
     their text is private to the recipient."""

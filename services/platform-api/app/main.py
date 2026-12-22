@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI, Header, Response
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core import (
     api_auth,
@@ -19,7 +20,7 @@ from app.core import (
 )
 from app.core.config import get_settings
 from app.core.db import get_engine
-from app.core.errors import install_error_handlers
+from app.core.errors import AppError, install_error_handlers
 from app.core.middleware import (
     BodySizeLimitMiddleware,
     ConcurrencyLimitMiddleware,
@@ -31,6 +32,7 @@ from app.core.observability import (
     install_backlog_metrics,
     metrics_payload,
 )
+from app.core.openapi import install_openapi
 
 API_PREFIX = "/api/v1"
 
@@ -99,10 +101,14 @@ def create_app() -> FastAPI:
 
     @app.get("/readyz", tags=["ops"])
     def readyz():
-        with get_engine().connect() as conn:
-            conn.execute(text("SELECT 1"))
+        try:
+            with get_engine().connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except SQLAlchemyError as exc:
+            raise AppError("Database is unavailable", code="not_ready", status_code=503) from exc
         return {"status": "ready"}
 
+    install_openapi(app)
     return app
 
 

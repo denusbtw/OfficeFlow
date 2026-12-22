@@ -15,6 +15,16 @@ Nothing here has had an external penetration test.
 | Telegram user | Account linking by one-time code; Mini App `initData` HMAC verified with a maximum age | Bot webhook verified with a 32+ character secret token, constant-time compare |
 | AI service | No credentials of its own: forwards the person's cookie, CSRF token and organization; the platform verifies them | API tokens and `Authorization` headers are refused: the agent acts for people only |
 
+## HTTP rules shared by both services
+
+- Every failure, including unknown routes, wrong methods and validation, uses one envelope:
+  `{"error": {code, message, details, correlation_id}}`. OpenAPI documents it as `ErrorResponse`.
+- A 401 carries `WWW-Authenticate`, a 405 carries `Allow`, a 429 from a rate limiter carries
+  `Retry-After`.
+- Body size is limited while the body is read, so a chunked request cannot bypass the limit.
+- Responses carry `Cache-Control: no-store`: they contain tenant and personal data.
+- Values PostgreSQL cannot store (NUL characters, numbers out of range) are a 422, not a 500.
+
 ## Authorization matrix
 
 Roles and permissions are code (`services/platform-api/app/core/permissions.py`); only role

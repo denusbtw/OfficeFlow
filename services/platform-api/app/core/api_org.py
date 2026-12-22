@@ -59,6 +59,7 @@ from app.core.schemas import (
     PageParams,
     RoleAssignmentIn,
     RoleAssignmentOut,
+    RoleOut,
     RolesReplace,
     page_params,
 )
@@ -296,7 +297,6 @@ def update_department(department_id: uuid.UUID, body: DepartmentUpdate, ctx: Ten
     if "name" in changes:
         if body.name is None:
             raise UnprocessableEntity("name cannot be null")
-        d.name = body.name
     if "parent_id" in changes:
         new_parent = body.parent_id
         if new_parent is not None:
@@ -320,6 +320,10 @@ def update_department(department_id: uuid.UUID, body: DepartmentUpdate, ctx: Ten
                     )
                 )
         d.parent_id = new_parent
+    # Set last: the parent checks above query, and their autoflush would send a taken name
+    # to the database outside the handler below.
+    if body.name is not None:
+        d.name = body.name
     try:
         db.flush()
     except IntegrityError:
@@ -851,7 +855,7 @@ def accept_invitation(
 # ------------------------------------------------------------------ roles, modules & AI tools
 
 
-@router.get("/roles")
+@router.get("/roles", response_model=list[RoleOut])
 def list_roles(ctx: Tenant):
     return [{"role": r.value, "permissions": sorted(role_permissions(r))} for r in Role]
 

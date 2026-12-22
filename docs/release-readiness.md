@@ -1,6 +1,7 @@
 # Release readiness (spec 35)
 
-Assessed 2026-12-12 after slice 16. **Verdict: feature-complete for a local or classroom
+Assessed 2026-12-12 after slice 16; rows and lists below re-checked 2026-12-21 on
+`reengineering/v1-final-completion`. **Verdict: feature-complete for a local or classroom
 deployment with the test model; not production-ready.** The gaps below are verification gaps
 (things built but never run against the real service or infrastructure) plus a short list of
 missing product pieces. Nothing here was declared verified without a test or a recorded run.
@@ -59,7 +60,7 @@ verified only in part. **Not verified** = built, never run against the real depe
 | Expense requests valid | Verified | `test_finance.py` |
 | Approval rules enforced, multi-stage | Verified | `test_finance.py`, E2E E |
 | Unauthorized approvals rejected | Verified | E2E E (requester, peer, out-of-turn), token tests |
-| Reports use correct data | Partial | report endpoints tested; no estimated-versus-actual variance view |
+| Reports use correct data | Verified | report endpoints tested; estimated-versus-actual view in Finance, Reports |
 
 ## Automation
 
@@ -82,7 +83,7 @@ verified only in part. **Not verified** = built, never run against the real depe
 | Draft creation, human confirmation | Verified | `test_agent.py`, E2E F |
 | Approval boundaries respected | Verified | E2E F (results wait for approvers; organizer cannot approve) |
 | AI unavailability does not disable the platform | Verified | E2E J |
-| Quality with a real local model | **Not verified** | no GPU or model registry access in the build environment |
+| Quality with a real local model | Recorded once | `audit/AI_EVALUATION_RESULTS.json`: qwen3:4b-instruct with mxbai-embed-large, pass rate 1.0 on the small built-in dataset; not reproduced in CI |
 
 ## Frontend
 
@@ -119,12 +120,11 @@ verified only in part. **Not verified** = built, never run against the real depe
 
 ## Blocking before any production use
 
-1. Run the AI service against a real local model and re-run `make eval-ai`; tune the evidence
-   thresholds on real embeddings.
+1. Widen the AI evaluation dataset: one recorded run of a real local model passes the built-in
+   cases, which is too few to speak about quality.
 2. Install the Helm chart on a real cluster; verify Ingress, TLS, NetworkPolicies, the migration
    hook and rolling upgrades.
-3. Get a green run of `.github/workflows/e2e.yml` on GitHub.
-   workflows pass on GitHub, see below).
+3. Keep the E2E workflow (`.github/workflows/e2e.yml`) required for merges to `main`.
 4. Connect Google Calendar, Telegram and an SMTP provider with real credentials in a staging
    organization.
 5. External security review or penetration test; red-team the AI with a real model.
@@ -135,7 +135,13 @@ verified only in part. **Not verified** = built, never run against the real depe
 - No cost centres, projects, invoices, reconciliation or exchange rates; no CSV import.
 - Tax fields are not stored on finance requests; tax rules are not legally verified.
 - Server-written texts (notifications, status reasons) are English only.
-- Offset pagination; member list visible to every member; signup reveals registered e-mails.
 - Recurring series cannot change frequency in place.
+- Offset pagination: pages can skip or repeat rows while others write.
+- Every member sees the names and e-mails of active colleagues (roles and deactivated accounts
+  are visible to administrators and organizers only).
+- Signup reveals registered e-mails (409), and a locked account answers 429 where an unknown
+  e-mail answers 401. Closing this needs e-mail verification at signup.
+- The per-IP limit on sign-in is kept in each API process, so N processes allow N times as much.
+- Module descriptions from the API are English only; the rest of the interface is translated.
 - No tracing (OpenTelemetry), no Alertmanager routing.
 - Typing debt tracked by the mypy ratchet (24 platform and 12 AI modules).
