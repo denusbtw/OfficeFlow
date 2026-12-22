@@ -50,6 +50,7 @@ export function mockServer(): MockServer {
       if (!m) continue;
       const params = Object.fromEntries(r.keys.map((k, i) => [k, m[i + 1]]));
       const a = await (typeof r.answer === "function" ? (r.answer as Handler)(call, params) : r.answer);
+      if (a instanceof Response) return a; // a stream
       const { status, body: out } = isStatus(a) ? a : { status: 200, body: a };
       return new Response(out === undefined ? null : JSON.stringify(out), { status, headers: { "Content-Type": "application/json" } });
     }

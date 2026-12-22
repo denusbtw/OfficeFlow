@@ -138,6 +138,13 @@ try {
         if ($db -eq "officeflow_ai") {
             Invoke-Psql -Database $tmp -Sql "CREATE EXTENSION IF NOT EXISTS vector;" | Out-Null
         }
+        if ($db -eq "officeflow") {
+            # Roles are not in the dump, but its row-level security policies name this one.
+            if ((Get-Scalar "postgres" "SELECT 1 FROM pg_roles WHERE rolname = 'officeflow_tenant';") -ne "1") {
+                Invoke-Psql -Database "postgres" -Sql "CREATE ROLE officeflow_tenant NOLOGIN;" | Out-Null
+            }
+            Invoke-Psql -Database "postgres" -Sql "GRANT officeflow_tenant TO $owner;" | Out-Null
+        }
         Invoke-PgRestore -Database $tmp -DumpPath (Join-Path $BackupDir "$db.dump")
     }
 

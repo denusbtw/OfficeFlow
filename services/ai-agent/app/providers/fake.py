@@ -223,7 +223,7 @@ def answer_question(payload: dict) -> dict:
     if not scored or scored[0][0] < 2:
         return {
             "answer": "",
-            "citations": [],
+            "evidence": [],
             "conflict": False,
             "conflict_note": None,
             "insufficient": True,
@@ -244,7 +244,7 @@ def answer_question(payload: dict) -> dict:
             break
     return {
         "answer": best_sent,
-        "citations": [best_src["ref"]],
+        "evidence": [{"ref": best_src["ref"], "quote": best_sent}],
         "conflict": conflict,
         "conflict_note": note,
         "insufficient": False,

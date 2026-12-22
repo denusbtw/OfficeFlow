@@ -159,6 +159,8 @@ export interface Citation {
   version_no: number;
   section: string;
   snippet: string;
+  /** The passage the answer rests on, found word for word in the source. */
+  quote?: string | null;
   kind: string;
   approved: boolean;
 }
@@ -167,6 +169,8 @@ export interface Answer {
   answer: string;
   grounded: boolean;
   abstained: boolean;
+  /** Null for answers saved before the check existed and for abstentions. */
+  grounding?: { status: "SUPPORTED" | "PARTIAL" | "FIGURES_ONLY" | "REJECTED" } | null;
   citations: Citation[];
   conflict: boolean;
   conflict_note: string | null;

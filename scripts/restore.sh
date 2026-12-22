@@ -146,6 +146,11 @@ for db in ${DATABASES}; do
     # Not a trusted extension: only the superuser can create it.
     run_psql "${tmp}" -c "CREATE EXTENSION IF NOT EXISTS vector;" >/dev/null
   fi
+  if [[ "${db}" == "officeflow" ]]; then
+    # Roles belong to the cluster and are not in the dump, but its row-level security
+    # policies name this one (migration 0017). A new server does not have it yet.
+    run_psql postgres -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'officeflow_tenant') THEN CREATE ROLE officeflow_tenant NOLOGIN; END IF; END \$\$; GRANT officeflow_tenant TO \"${owner}\";" >/dev/null
+  fi
   run_pg_restore "${tmp}" "${BACKUP_DIR}/${db}.dump"
 done
 

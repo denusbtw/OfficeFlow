@@ -68,6 +68,50 @@ describe("conversations", () => {
   });
 });
 
+describe("answer checks", () => {
+  const conv = { id: "c1", title: "Meals", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" };
+  const answer = (extra: object) => ({
+    answer: "Up to 300 UAH.", grounded: true, abstained: false, conflict: false, conflict_note: null,
+    citations: [{ ref: "S1", document_id: "d1", title: "Meal policy", version_no: 1, section: "Meals", approved: true, snippet: "Long text", quote: "up to 300 UAH per person" }],
+    ...extra,
+  });
+  const open = (messages: object[]) => signedIn(mockServer(), ADMIN)
+    .on("GET /ai/status", { model: { provider: "ollama", model: "m" }, embedding: {}, can_use_tools: true })
+    .on("GET /ai/conversations", [conv])
+    .on("GET /ai/conversations/c1", { ...conv, messages });
+
+  it("warns when the wording has little support and shows the quoted passage", async () => {
+    open([{ id: "m1", role: "assistant", content: "Up to 300 UAH.", run_id: null, created_at: "2026-12-01T00:00:00Z",
+      data: { status: "ANSWERED", answer: answer({ grounding: { status: "PARTIAL", claims: [] } }) } }]);
+    renderApp("/assistant");
+    expect(await screen.findByText(/worded differently from its sources/)).toBeInTheDocument();
+    expect(screen.getByText("up to 300 UAH per person")).toBeInTheDocument();
+  });
+
+  it("marks streamed text as unchecked until the final answer replaces it", async () => {
+    const server = open([]);
+    let finish!: () => void;
+    const enc = new TextEncoder();
+    server.on("POST /ai/conversations/c1/messages/stream", () => new Response(new ReadableStream({
+      start(c) {
+        c.enqueue(enc.encode('event: delta\ndata: {"text":"Up to 900 UAH","provisional":true}\n\n'));
+        finish = () => {
+          c.enqueue(enc.encode('event: done\ndata: {"message":null,"run":{"id":"r1"}}\n\n'));
+          c.close();
+        };
+      },
+    }), { status: 200 }));
+    renderApp("/assistant");
+    await userEvent.type(await screen.findByRole("textbox", { name: "Message" }), "How much?{Enter}");
+    expect(await screen.findByText("Up to 900 UAH")).toBeInTheDocument();
+    expect(screen.getByText(/Not checked yet/)).toBeInTheDocument();
+    server.on("GET /ai/conversations/c1", { ...conv, messages: [{ id: "m2", role: "assistant", content: "Up to 300 UAH.", run_id: null, created_at: "2026-12-01T00:00:00Z", data: { status: "ANSWERED", answer: answer({}) } }] });
+    finish();
+    expect(await screen.findByText("Up to 300 UAH.")).toBeInTheDocument();
+    expect(screen.queryByText("Up to 900 UAH")).toBeNull();
+  });
+});
+
 describe("knowledge documents", () => {
   it("deletes a document after confirmation", async () => {
     const doc = {

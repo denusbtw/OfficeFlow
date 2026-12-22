@@ -169,15 +169,40 @@ def model_info() -> dict[str, Any]:
 OVERRIDE: BaseChatModel | None = None
 
 
-def _invoke(system: str, user: str) -> str:
+_GRAMMAR_NOISE = frozenset({"title", "default", "description", "maxLength", "maxItems"})
+
+
+def _reply_format(schema: type[BaseModel]) -> dict[str, Any]:
+    """JSON Schema for constrained decoding. Length limits stay with Pydantic: as grammar
+    rules they expand into thousands of states."""
+
+    def clean(node: Any) -> Any:
+        if isinstance(node, list):
+            return [clean(n) for n in node]
+        if not isinstance(node, dict):
+            return node
+        out = {k: clean(v) for k, v in node.items() if k not in _GRAMMAR_NOISE}
+        if "properties" in node:  # names of fields, not keywords
+            out["properties"] = {k: clean(v) for k, v in node["properties"].items()}
+            out["required"] = list(node["properties"])
+        return out
+
+    return clean(schema.model_json_schema())
+
+
+def _invoke(system: str, user: str, schema: type[BaseModel] | None = None) -> str:
     s = get_settings()
     model = OVERRIDE or get_chat_model()
     provider = s.llm_provider if OVERRIDE is None else "override"
+    # Ollama decodes only tokens that fit the schema, so types cannot come out wrong.
+    options: dict[str, Any] = (
+        {"format": _reply_format(schema)} if schema and provider == "ollama" else {}
+    )
     with gpu_slot(provider):
         started = time.monotonic()
         outcome = "error"
         try:
-            result = model.invoke([SystemMessage(system), HumanMessage(user)])
+            result = model.invoke([SystemMessage(system), HumanMessage(user)], **options)
             if time.monotonic() - started > s.llm_timeout:
                 outcome = "timeout"
                 raise LLMTimeout("The language model did not answer in time")
@@ -281,7 +306,7 @@ def complete_json[T: BaseModel](
                 "Reply with one JSON object that matches the schema exactly."
             )
         )
-        raw = _invoke(prompt, user)
+        raw = _invoke(prompt, user, schema)
         try:
             return schema.model_validate_json(_strip_fences(raw))
         except (ValidationError, ValueError) as exc:

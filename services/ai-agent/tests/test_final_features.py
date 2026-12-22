@@ -406,7 +406,7 @@ def test_honest_sse_streaming_token_stream_vs_buffered(admin, employee):
     assert r_tok.status_code == 200
     evs_tok = _parse_sse(r_tok.text)
     statuses_tok = [p["status"] for name, p in evs_tok if name == "status"]
-    assert statuses_tok == ["CLASSIFYING", "RETRIEVING", "STREAMING"]
+    assert statuses_tok == ["CLASSIFYING", "RETRIEVING", "STREAMING", "VERIFYING"]
     deltas = [p["text"] for name, p in evs_tok if name == "delta"]
     assert len(deltas) >= 2
     assert "300 UAH" in "".join(deltas)

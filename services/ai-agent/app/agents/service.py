@@ -335,7 +335,6 @@ def stream_message(
         it.question = trimmed
 
     if it.intent == "question":
-        streamed_deltas = False
         streaming_mode = "token_stream" if supports_streaming() else "buffered"
         ttft_ms: float | None = None
         ans_data: dict[str, Any] | None = None
@@ -344,7 +343,6 @@ def stream_message(
                 if ev == "status":
                     yield ("status", payload)
                 elif ev == "delta":
-                    streamed_deltas = True
                     if "ttft_ms" in payload and ttft_ms is None:
                         ttft_ms = float(payload["ttft_ms"])
                     yield ("delta", payload)
@@ -398,8 +396,8 @@ def stream_message(
             "data": ans_data,
         }
         msg = _finalize_run(db, caller, run, values, started)
-        # Emit buffered chunks only when live token streaming did not emit them (or on abstention).
-        if msg.content and (not streamed_deltas or ans_data.get("abstained")):
+        # Streamed text was provisional; "done" carries the checked answer that replaces it.
+        if msg.content and streaming_mode == "buffered":
             text = msg.content
             step = 120
             for i in range(0, len(text), step):

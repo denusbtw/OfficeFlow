@@ -231,7 +231,8 @@ def test_model_citations_are_validated(organizer, employee):
     llm.OVERRIDE = FakeListChatModel(
         responses=[
             '{"intent": "question", "question": "meal?"}',
-            '{"answer": "Unlimited food budget.", "citations": ["S99"], "conflict": false,'
+            '{"answer": "Unlimited food budget.", "conflict": false,'
+            ' "evidence": [{"ref": "S99", "quote": "Unlimited food budget."}],'
             ' "conflict_note": null, "insufficient": false}',
         ]
     )

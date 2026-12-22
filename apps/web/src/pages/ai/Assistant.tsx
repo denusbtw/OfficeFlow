@@ -142,7 +142,12 @@ function Conversation({ id }: { id: string }) {
         ))}
         {send.isPending ? (
           <div className="msg msg-assistant">
-            {partial ? <div className="pre">{partial}</div> : <><span className="spinner" aria-hidden /> {t("ai.thinking")}</>}
+            {partial ? (
+              <>
+                <div className="pre muted">{partial}</div>
+                <div className="muted small">{t("ai.provisional")}</div>
+              </>
+            ) : <><span className="spinner" aria-hidden /> {t("ai.thinking")}</>}
             <div><Button variant="ghost" onClick={() => abort.current?.abort()}>{t("ai.stop")}</Button></div>
           </div>
         ) : null}
@@ -181,6 +186,8 @@ function Citations({ a }: { a: Answer }) {
   return (
     <div className="citations">
       {a.abstained ? <div className="muted small">{t("ai.abstained")}</div> : null}
+      {a.grounding?.status === "PARTIAL" ? <div className="notice warn small">{t("ai.weakSupport")}</div> : null}
+      {a.grounding?.status === "FIGURES_ONLY" ? <div className="muted small">{t("ai.figuresOnly")}</div> : null}
       {a.conflict ? <div className="notice warn small">{a.conflict_note ?? t("ai.conflict")}</div> : null}
       {a.citations.length ? (
         <details>
@@ -188,7 +195,7 @@ function Citations({ a }: { a: Answer }) {
           {a.citations.map((c) => (
             <div key={c.ref}>
               <strong>[{c.ref}] {c.title}</strong> <span className="muted small">v{c.version_no} · {c.section}{c.approved ? "" : ` · ${t("ai.notApproved")}`}</span>
-              <blockquote>{c.snippet}</blockquote>
+              <blockquote>{c.quote ?? c.snippet}</blockquote>
             </div>
           ))}
         </details>
