@@ -87,8 +87,20 @@ class FrontendRoute(Contract):
         return self
 
 
+class ToolParameter(Contract):
+    """One value the assistant fills in from the conversation, or asks for."""
+
+    name: FieldName
+    type: Literal["string", "integer", "number", "boolean", "date", "datetime"] = "string"
+    description: str = Field(min_length=1, max_length=200)
+    required: bool = True
+
+
 class AiTool(Contract):
-    """An API operation the assistant may offer. The platform re-authorizes every call."""
+    """An API operation the assistant may offer. The platform re-authorizes every call.
+
+    `parameters` go to the placeholder of the same name in `path`, otherwise to the query of
+    a GET or the JSON body of a write. A write runs only after the person confirms it."""
 
     name: str = Field(pattern=r"^[a-z][a-z0-9_]{1,79}$")
     description: str = Field(min_length=1, max_length=300)
@@ -96,6 +108,7 @@ class AiTool(Contract):
     path: ToolPath
     side_effect: Literal["read", "write"] | None = None
     required_permission: PermissionName | None = None
+    parameters: tuple[ToolParameter, ...] = ()
 
     @model_validator(mode="after")
     def _side_effect_follows_method(self) -> Self:
@@ -109,6 +122,15 @@ class AiTool(Contract):
         placeholders = re.findall(r"\{(\w+)\}", self.path)
         if len(placeholders) != len(set(placeholders)):
             raise ValueError(f"Tool {self.name!r} repeats a path placeholder")
+        names = [p.name for p in self.parameters]
+        if len(names) != len(set(names)):
+            raise ValueError(f"Tool {self.name!r} repeats a parameter")
+        required = {p.name for p in self.parameters if p.required}
+        # Modules written for core API 1.0 declare no parameters at all; they still load.
+        if self.parameters and (missing := set(placeholders) - required):
+            raise ValueError(
+                f"Tool {self.name!r} must declare required parameters for {sorted(missing)}"
+            )
         return self
 
 

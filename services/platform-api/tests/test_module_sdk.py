@@ -26,6 +26,7 @@ from app.core.modules import (
     ModuleSpec,
     Operations,
     RowAction,
+    ToolParameter,
 )
 from app.core.permissions import all_permissions
 
@@ -86,12 +87,42 @@ def test_malformed_versions_are_rejected(bad):
         lambda: AiTool(
             name="t1", description="d", method="POST", path="/api/v1/x", side_effect="read"
         ),
+        lambda: ToolParameter(name="Bad Name", type="string", description="d"),
+        lambda: ToolParameter(name="n", type="object", description="d"),
+        lambda: AiTool(  # the placeholder is not declared
+            name="t1",
+            description="d",
+            method="POST",
+            path="/api/v1/x/{item_id}",
+            parameters=(ToolParameter(name="note", type="string", description="d"),),
+        ),
+        lambda: AiTool(  # a placeholder cannot be left out
+            name="t1",
+            description="d",
+            method="GET",
+            path="/api/v1/x/{item_id}",
+            parameters=(
+                ToolParameter(name="item_id", type="string", description="d", required=False),
+            ),
+        ),
+        lambda: AiTool(  # the same name twice
+            name="t1",
+            description="d",
+            method="GET",
+            path="/api/v1/x",
+            parameters=(ToolParameter(name="a", type="string", description="d"),) * 2,
+        ),
         lambda: HealthReport(status="fine"),
     ],
 )
 def test_malformed_manifest_entries_fail_at_import(build):
     with pytest.raises(ValidationError):
         build()
+
+
+def test_a_tool_written_for_core_api_1_0_still_loads():
+    tool = AiTool(name="t1", description="d", method="GET", path="/api/v1/x/{item_id}")
+    assert tool.parameters == ()
 
 
 @pytest.mark.parametrize(

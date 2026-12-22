@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { get, post } from "../../api/client";
-import type { AiRun, Answer, ChatMessage, Conversation, ConversationDetail, Proposal } from "../../api/types";
+import type { AiRun, Answer, ChatMessage, Conversation, ConversationDetail, Proposal, ToolProposal } from "../../api/types";
 import { useSession } from "../../app/session";
 import { enumLabel, hasKey, translate, useI18n, type Locale } from "../../i18n";
 import { DateTime, Money } from "../../ui/format";
@@ -175,7 +175,7 @@ function AssistantExtras({ m, latest }: { m: ChatMessage; latest: boolean }) {
     <>
       {data.status && data.status !== "ANSWERED" ? <div className="small"><Badge value={data.status} /></div> : null}
       {data.answer ? <Citations a={data.answer} /> : null}
-      {m.run_id && (latest || data.status === "AWAITING_CONFIRMATION" || data.status === "EXECUTED") && data.status !== "ANSWERED"
+      {m.run_id && (latest || data.status === "AWAITING_CONFIRMATION" || data.status === "DONE") && data.status !== "ANSWERED"
         ? <RunPanel runId={m.run_id} /> : null}
     </>
   );
@@ -230,7 +230,7 @@ function RunPanel({ runId }: { runId: string }) {
   if (q.error) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   if (!q.data) return null;
   const run = q.data;
-  const interrupted = run.action?.status === "EXECUTING" && run.error_code ? run.action : null;
+  const interrupted = run.action?.resumable ? run.action : null;
   return (
     <div className="run">
       {run.action?.status === "PENDING" && run.status === "AWAITING_CONFIRMATION"
@@ -269,11 +269,11 @@ export function ProposalReview({ run, onDone }: { run: AiRun; onDone: (r: AiRun)
   const { t, locale } = useI18n();
   const toast = useToast();
   const action = run.action!;
-  const p: Proposal = action.proposal;
+  const p = action.proposal;
   const [err, setErr] = useState<string | null>(null);
   const confirm = useMutation({
     mutationFn: () => post<AiRun>(`ai/actions/${action.id}/confirm`, { proposal_hash: action.proposal_hash }),
-    onSuccess: (r) => { onDone(r); toast(r.status === "EXECUTED" ? t("ai.executed") : t("ai.outcome", { status: enumLabel(r.status, locale) }), r.status === "EXECUTED" ? "ok" : "bad"); },
+    onSuccess: (r) => { onDone(r); toast(r.status === "DONE" ? t("ai.executed") : t("ai.outcome", { status: enumLabel(r.status, locale) }), r.status === "DONE" ? "ok" : "bad"); },
     onError: (e) => setErr(aiError(e)),
   });
   const reject = useMutation({
@@ -285,6 +285,35 @@ export function ProposalReview({ run, onDone }: { run: AiRun; onDone: (r: AiRun)
   return (
     <section className="proposal" aria-label={t("ai.review")}>
       <h3>{t("ai.review")}</h3>
+      {"kind" in p ? <ToolCallReview p={p} /> : <PlanReview p={p} />}
+      <p className="muted small">{t("ai.p.nothingYet")} <DateTime iso={action.expires_at} /></p>
+      {err ? <div className="notice bad" role="alert">{err}</div> : null}
+      <div className="row">
+        <Button variant="primary" disabled={expired} busy={confirm.isPending} onClick={() => confirm.mutate()}>{t("common.confirm")}</Button>
+        <Button busy={reject.isPending} onClick={() => reject.mutate()}>{t("common.reject")}</Button>
+      </div>
+    </section>
+  );
+}
+
+function ToolCallReview({ p }: { p: ToolProposal }) {
+  const { t } = useI18n();
+  const value = (v: string | number | boolean) => (typeof v === "boolean" ? t(v ? "common.yes" : "common.no") : String(v));
+  return (
+    <>
+      <p>{p.description}</p>
+      <dl className="dl small">
+        <dt>{t("ai.p.module")}</dt><dd>{p.module}</dd>
+        {Object.entries(p.arguments).map(([name, v]) => <Fragment key={name}><dt>{p.parameters[name] ?? name}</dt><dd>{value(v)}</dd></Fragment>)}
+      </dl>
+    </>
+  );
+}
+
+function PlanReview({ p }: { p: Proposal }) {
+  const { t, locale } = useI18n();
+  return (
+    <>
       <dl className="dl small">
         <dt>{t("ai.p.event")}</dt><dd>{p.title} · {t("ai.p.people", { count: p.attendees })} · {enumLabel(p.visibility, locale)}</dd>
         <dt>{t("ai.p.when")}</dt><dd><DateTime iso={p.starts_at} /> – <DateTime iso={p.ends_at} /></dd>
@@ -298,12 +327,6 @@ export function ProposalReview({ run, onDone }: { run: AiRun; onDone: (r: AiRun)
       <ol className="small">{p.steps.map((st) => <li key={st}>{stepLabel(st, locale)}</li>)}</ol>
       {p.warnings.length ? <ul className="notice warn small">{p.warnings.map((w) => <li key={w}>{w}</li>)}</ul> : null}
       {p.policy_references.length ? <p className="muted small">{t("ai.p.policies")} {p.policy_references.map((r) => `${r.title} §${r.section} (v${r.version_no})`).join("; ")}</p> : null}
-      <p className="muted small">{t("ai.p.nothingYet")} <DateTime iso={action.expires_at} /></p>
-      {err ? <div className="notice bad" role="alert">{err}</div> : null}
-      <div className="row">
-        <Button variant="primary" disabled={expired} busy={confirm.isPending} onClick={() => confirm.mutate()}>{t("common.confirm")}</Button>
-        <Button busy={reject.isPending} onClick={() => reject.mutate()}>{t("common.reject")}</Button>
-      </div>
-    </section>
+    </>
   );
 }

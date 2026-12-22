@@ -1,7 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
-import type { AiRun, EventT, FinanceRequest, FoodSession } from "../api/types";
+import type { AiRun, ToolProposal, EventT, FinanceRequest, FoodSession } from "../api/types";
 import { ProposalReview } from "../pages/ai/Assistant";
 import { EventBuilder, stepsFor, validate, type Draft } from "../pages/events/EventBuilder";
 import { availableTransitions } from "../pages/events/EventDetail";
@@ -238,12 +238,40 @@ describe("AI confirmation", () => {
   };
   it("confirms with the proposal hash", async () => {
     const done = vi.fn();
-    const server = signedIn(mockServer()).on("POST /ai/actions/a1/confirm", { ...run, status: "EXECUTED" });
+    const server = signedIn(mockServer()).on("POST /ai/actions/a1/confirm", { ...run, status: "DONE" });
     renderWith(<WithSession><ProposalReview run={run} onDone={done} /></WithSession>);
     expect(await screen.findByText(/Nothing has been created yet/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(done).toHaveBeenCalled());
     expect(server.called("POST", "/ai/actions/a1/confirm")[0].body).toEqual({ proposal_hash: "hash123" });
+    expect(await screen.findByText("Done")).toBeInTheDocument();
+  });
+  it("shows what a module's tool will be asked to do", async () => {
+    const proposal: ToolProposal = {
+      kind: "module_tool", tool: "register_visitor", module: "visitor_log", description: "Register an expected office visitor",
+      arguments: { visitor_name: "Ada Lovelace", escort: false }, parameters: { visitor_name: "Full name of the visitor", escort: "Needs an escort" },
+    };
+    signedIn(mockServer());
+    renderWith(<WithSession><ProposalReview run={{ ...run, action: { ...run.action!, proposal } }} onDone={() => undefined} /></WithSession>);
+    expect(await screen.findByText("Register an expected office visitor")).toBeInTheDocument();
+    expect(screen.getByText("Full name of the visitor").nextSibling).toHaveTextContent("Ada Lovelace");
+    expect(screen.getByText("Needs an escort").nextSibling).toHaveTextContent("No");
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
+  });
+  it("offers to finish a confirmed plan that was interrupted", async () => {
+    const stuck: AiRun = { ...run, status: "EXECUTING", action: { ...run.action!, status: "CONFIRMED", resumable: true } };
+    const server = signedIn(mockServer())
+      .on("GET /ai/status", { model: { provider: "fake", model: "deterministic" }, embedding: { provider: "hashing", model: "h", dimension: 64 }, can_use_tools: true })
+      .on("GET /ai/conversations", [{ id: "c1", title: "Lunch", created_at: future(0), updated_at: future(0) }])
+      .on("GET /ai/conversations/c1", { id: "c1", title: "Lunch", created_at: future(0), updated_at: future(0), messages: [
+        { id: "m1", role: "assistant", content: "Working on it", data: { status: "EXECUTING" }, run_id: "run1", created_at: future(0) }] })
+      .on("GET /ai/runs/run1", stuck)
+      .on("POST /ai/actions/a1/resume", { ...stuck, status: "DONE", action: { ...stuck.action!, status: "EXECUTED", resumable: false } });
+    renderApp("/assistant");
+    await userEvent.click(await screen.findByText("Lunch"));
+    await userEvent.click(await screen.findByRole("button", { name: "Check and finish" }));
+    await waitFor(() => expect(server.called("POST", "/ai/actions/a1/resume")).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Check and finish" })).toBeNull());
   });
   it("explains an expired proposal", async () => {
     signedIn(mockServer()).on("POST /ai/actions/a1/confirm", error(409, "proposal_expired"));

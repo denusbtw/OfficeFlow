@@ -16,7 +16,7 @@ from app.core.permissions import (
     unregister_module_permissions,
 )
 
-CORE_API_VERSION = "1.0.0"
+CORE_API_VERSION = "1.1.0"
 
 # Ids shipped with the platform. Every other module is third party and is held to the
 # namespacing rules in `_validate_external`.

@@ -1,6 +1,6 @@
 """DETERMINISTIC TEST IMPLEMENTATION, NOT A LANGUAGE MODEL.
 
-Used when LLM_PROVIDER=fake (tests, CI, the offline demo). It answers the same two
+Used when LLM_PROVIDER=fake (tests, CI, the offline demo). It answers the same
 tasks the real model gets, with the same JSON contracts, using regular expressions
 and lexical overlap. Its quality says nothing about a real model's quality; the
 eval suite reports which provider produced a result.
@@ -159,6 +159,24 @@ def extract_intent(payload: dict) -> dict:
     }
 
 
+def select_module_tool(payload: dict) -> dict:
+    """A tool whose name is in the message, as words or as is; arguments as "name: value"."""
+    text = payload["message"].lower()
+    prior = payload.get("prior")
+    for tool in payload["tools"]:
+        words = tool["name"].split("_")
+        named = tool["name"] in text or all(w in text for w in words)
+        answered = prior is not None and prior["tool"] == tool["name"]
+        given = {
+            p["name"]: m[1].strip()
+            for p in tool["parameters"]
+            if (m := re.search(rf"{p['name']}:\s*([^,;\n]+)", payload["message"], re.I))
+        }
+        if named or (answered and given):
+            return {"tool": tool["name"], "arguments": given}
+    return {"tool": None, "arguments": {}}
+
+
 _WORD = re.compile(r"[\wʼ']+", re.U)
 _STOP = {
     "what",
@@ -265,6 +283,8 @@ class DeterministicTestChatModel(BaseChatModel):
             out = extract_intent(payload)
         elif "TASK: answer_question" in system:
             out = answer_question(payload)
+        elif "TASK: select_module_tool" in system:
+            out = select_module_tool(payload)
         else:
             raise ValueError("unknown task for the deterministic test model")
         return ChatResult(generations=[ChatGeneration(message=AIMessage(json.dumps(out)))])

@@ -36,6 +36,7 @@ from app.core.modules import (
     ModuleSpec,
     Operations,
     RowAction,
+    ToolParameter,
     require_enabled,
 )
 from app.core.permissions import Role
@@ -257,7 +258,7 @@ SPEC = ModuleSpec(
     router_factory=build_router,
     capabilities=("visitor_registration", "reception_checkin", "offboarding_cleanup"),
     settings_model=VisitorLogSettings,
-    compatibility=Compatibility(core_api=">=1.0.0,<2.0.0"),
+    compatibility=Compatibility(core_api=">=1.1.0,<2.0.0"),
     access=AccessContract(
         permissions=frozenset({PERM_VIEW, PERM_MANAGE, PERM_CHECKIN}),
         default_role_grants={
@@ -338,6 +339,11 @@ SPEC = ModuleSpec(
             path="/api/v1/visitor-log/entries",
             side_effect="write",
             required_permission=PERM_MANAGE,
+            parameters=(
+                ToolParameter(name="visitor_name", description="Full name of the visitor"),
+                ToolParameter(name="company", description="Their company", required=False),
+                ToolParameter(name="purpose", description="Reason for the visit", required=False),
+            ),
         ),
     ),
     operations=Operations(

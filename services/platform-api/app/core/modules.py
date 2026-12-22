@@ -37,6 +37,7 @@ from app.core.module_contracts import (
     NoSettings,
     Operations,
     RowAction,
+    ToolParameter,
 )
 from app.core.module_registry import BUILTIN_MODULE_IDS, CORE_API_VERSION, ModuleRegistry
 from app.core.permissions import perm_name
@@ -59,6 +60,7 @@ __all__ = [
     "NoSettings",
     "Operations",
     "RowAction",
+    "ToolParameter",
     "require_enabled",
 ]
 

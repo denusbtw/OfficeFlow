@@ -3567,6 +3567,9 @@ export interface components {
         /**
          * AiTool
          * @description An API operation the assistant may offer. The platform re-authorizes every call.
+         *
+         *     `parameters` go to the placeholder of the same name in `path`, otherwise to the query of
+         *     a GET or the JSON body of a write. A write runs only after the person confirms it.
          */
         AiTool: {
             /** Name */
@@ -3584,6 +3587,11 @@ export interface components {
             side_effect?: ("read" | "write") | null;
             /** Required Permission */
             required_permission?: string | null;
+            /**
+             * Parameters
+             * @default []
+             */
+            parameters: components["schemas"]["ToolParameter"][];
         };
         /** AiToolOut */
         AiToolOut: {
@@ -3602,6 +3610,11 @@ export interface components {
             side_effect?: ("read" | "write") | null;
             /** Required Permission */
             required_permission?: string | null;
+            /**
+             * Parameters
+             * @default []
+             */
+            parameters: components["schemas"]["ToolParameter"][];
             /** Module Id */
             module_id: string;
         };
@@ -7373,6 +7386,27 @@ export interface components {
              * @default 24
              */
             grace_hours: number;
+        };
+        /**
+         * ToolParameter
+         * @description One value the assistant fills in from the conversation, or asks for.
+         */
+        ToolParameter: {
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @default string
+             * @enum {string}
+             */
+            type: "string" | "integer" | "number" | "boolean" | "date" | "datetime";
+            /** Description */
+            description: string;
+            /**
+             * Required
+             * @default true
+             */
+            required: boolean;
         };
         /** TransitionIn */
         TransitionIn: {

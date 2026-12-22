@@ -20566,6 +20566,14 @@
               }
             ],
             "title": "Required Permission"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/ToolParameter"
+            },
+            "type": "array",
+            "title": "Parameters",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -20577,7 +20585,7 @@
           "path"
         ],
         "title": "AiTool",
-        "description": "An API operation the assistant may offer. The platform re-authorizes every call."
+        "description": "An API operation the assistant may offer. The platform re-authorizes every call.\n\n`parameters` go to the placeholder of the same name in `path`, otherwise to the query of\na GET or the JSON body of a write. A write runs only after the person confirms it."
       },
       "AiToolOut": {
         "properties": {
@@ -20633,6 +20641,14 @@
               }
             ],
             "title": "Required Permission"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/ToolParameter"
+            },
+            "type": "array",
+            "title": "Parameters",
+            "default": []
           },
           "module_id": {
             "type": "string",
@@ -31547,6 +31563,47 @@
         "additionalProperties": false,
         "type": "object",
         "title": "TokenRotate"
+      },
+      "ToolParameter": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "string",
+              "integer",
+              "number",
+              "boolean",
+              "date",
+              "datetime"
+            ],
+            "title": "Type",
+            "default": "string"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Description"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "description"
+        ],
+        "title": "ToolParameter",
+        "description": "One value the assistant fills in from the conversation, or asks for."
       },
       "TransitionIn": {
         "properties": {

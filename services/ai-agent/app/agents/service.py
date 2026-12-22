@@ -11,7 +11,6 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from langgraph.types import Command
 from sqlalchemy import or_, select, update
@@ -19,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app import rag
 from app.agents import intent as intents
+from app.agents import module_tools
 from app.config import get_settings
 from app.db import get_sessionmaker
 from app.errors import Conflict, NotFound, ServiceUnavailable, Unprocessable
@@ -28,7 +28,6 @@ from app.observability import RUN_DURATION, RUNS
 from app.providers.embeddings import EmbeddingError
 from app.providers.llm import LLMBusy, LLMError, model_info, supports_streaming
 from app.security.access import Caller
-from app.tools import catalog
 from app.tools.catalog import ToolContext
 
 STALE_EXECUTION = timedelta(minutes=2)
@@ -43,18 +42,16 @@ def _config(run: Run) -> dict:
     return {"configurable": {"thread_id": str(run.id)}}
 
 
-def _ctx(db: Session, caller: Caller, run: Run, *, discover_tools: bool = False) -> planner.Ctx:
-    dyn = catalog.discover_dynamic_tools(caller.platform, caller.access) if discover_tools else {}
-    return planner.Ctx(
-        tools=ToolContext(
-            access=caller.access,
-            platform=caller.platform,
-            run_id=run.id,
-            sessions=get_sessionmaker(),
-            db=db,
-            dynamic_tools=dyn,
-        )
+def _ctx(db: Session, caller: Caller, run: Run) -> planner.Ctx:
+    tools = ToolContext(
+        access=caller.access,
+        platform=caller.platform,
+        run_id=run.id,
+        sessions=get_sessionmaker(),
+        db=db,
     )
+    tools.dynamic_tools = module_tools.discover(tools)
+    return planner.Ctx(tools=tools)
 
 
 def own_conversation(db: Session, caller: Caller, conversation_id: uuid.UUID) -> Conversation:
@@ -287,11 +284,11 @@ def stream_message(
     started = time.monotonic()
     a = caller.access
     now_iso = planner.now_iso()
-    now_local = datetime.fromisoformat(now_iso).astimezone(ZoneInfo(a.timezone))
+    ctx = _ctx(db, caller, run)
 
     yield ("status", {"status": "CLASSIFYING"})
     try:
-        it = intents.extract(trimmed, now=now_local, timezone=a.timezone, prior=prior_intent)
+        form = planner.classify(ctx.tools, trimmed, now_iso, prior_intent)
     except LLMBusy as exc:
         db.rollback()
         _finalize_run(
@@ -331,15 +328,14 @@ def stream_message(
         )
         return
 
-    if it.intent == "question" and not it.question:
-        it.question = trimmed
-
-    if it.intent == "question":
+    if form["intent"] == "question":
+        it = intents.Intent.model_validate(form)
+        it.question = it.question or trimmed
         streaming_mode = "token_stream" if supports_streaming() else "buffered"
         ttft_ms: float | None = None
         ans_data: dict[str, Any] | None = None
         try:
-            for ev, payload in rag.stream_answer(db, a, it.question or trimmed):
+            for ev, payload in rag.stream_answer(db, a, it.question):
                 if ev == "status":
                     yield ("status", payload)
                 elif ev == "delta":
@@ -412,7 +408,7 @@ def stream_message(
         yield ("done", done_payload)
         return
 
-    # Tool-using intents (find_room / plan_event): structured planner (buffered).
+    # Tool-using intents (a room, an event, a module's tool): structured planner (buffered).
     yield ("status", {"status": "PLANNING", "streaming_mode": "buffered"})
     graph = planner.compiled()
     try:
@@ -421,10 +417,10 @@ def stream_message(
                 "message": trimmed,
                 "now": now_iso,
                 "prior_intent": prior_intent,
-                "intent": it.model_dump(),
+                "intent": form,
             },
             _config(run),
-            context=_ctx(db, caller, run),
+            context=ctx,
         )
         values = graph.get_state(_config(run)).values
     except LLMBusy as exc:
@@ -435,7 +431,7 @@ def stream_message(
             run,
             {
                 "status": "FAILED",
-                "intent": it.model_dump(),
+                "intent": form,
                 "error_code": exc.code,
                 "error": str(exc)[:500],
                 "reply": str(exc),
@@ -448,7 +444,7 @@ def stream_message(
         db.rollback()
         values = {
             "status": "FAILED",
-            "intent": it.model_dump(),
+            "intent": form,
             "error_code": "internal_error",
             "error": type(exc).__name__,
             "reply": "Something went wrong while handling this request.",

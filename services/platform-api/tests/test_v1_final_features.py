@@ -26,7 +26,7 @@ def test_core_manifest_org_units_traceparent_audit_immutability_and_rls(app, adm
     assert r.status_code == 200
     assert r.headers.get("traceparent") == tp
     manifest = r.json()
-    assert manifest["core_api_version"] == "1.0.0"
+    assert manifest["core_api_version"] == "1.1.0"
     assert set(manifest["enabled_modules"]) >= {"events", "booking", "food", "finance"}
     assert all("health" in m and "frontend_routes" in m for m in manifest["modules"])
 

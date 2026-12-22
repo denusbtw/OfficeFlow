@@ -18,7 +18,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, get_args
 
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -42,7 +42,19 @@ _MODULE_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,49}$")
 _PERM_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,99}$")
 _STATIC_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _PLACEHOLDER_RE = re.compile(r"^\{([a-z][a-z0-9_]{0,39})\}$")
+_PARAM_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _SAFE_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+ParameterType = Literal["string", "integer", "number", "boolean", "date", "datetime"]
+
+
+@dataclass(frozen=True)
+class ToolParameter:
+    name: str
+    type: ParameterType
+    description: str
+    required: bool = True
 
 
 @dataclass(frozen=True)
@@ -57,6 +69,7 @@ class DynamicTool:
     permission: str | None
     module: str
     path_params: tuple[str, ...] = ()
+    parameters: tuple[ToolParameter, ...] = ()
 
 
 @dataclass
@@ -83,7 +96,7 @@ def _id(value: Any) -> str:
     return str(uuid.UUID(str(value)))
 
 
-def _validate_path_param(name: str, value: Any) -> str:
+def validate_path_param(name: str, value: Any) -> str:
     """Validate a dynamic path placeholder as UUID (for id/*_id) or safe slug."""
     if value is None:
         raise ValueError(f"Missing required path parameter {name!r}")
@@ -100,6 +113,30 @@ def _validate_path_param(name: str, value: Any) -> str:
                 f"Invalid path parameter {name!r}: must be a UUID or safe slug"
             ) from None
         return raw
+
+
+def _parameters(name: str, raw: Any, path_params: list[str]) -> tuple[ToolParameter, ...]:
+    if not isinstance(raw, list):
+        raise ValueError(f"Tool {name!r} parameters must be a list")
+    out: dict[str, ToolParameter] = {}
+    for item in raw:
+        if not isinstance(item, Mapping):
+            raise ValueError(f"Invalid parameter in tool {name!r}")
+        key, kind, text = item.get("name"), item.get("type"), item.get("description")
+        if not isinstance(key, str) or not _PARAM_RE.fullmatch(key) or key in out:
+            raise ValueError(f"Invalid parameter name in tool {name!r}: {key!r}")
+        if kind not in get_args(ParameterType) or not isinstance(text, str) or not text.strip():
+            raise ValueError(f"Invalid parameter {key!r} in tool {name!r}")
+        out[key] = ToolParameter(
+            name=key,
+            type=cast(ParameterType, kind),
+            description=text.strip()[:200],
+            required=item.get("required") is not False or key in path_params,
+        )
+    # Declared before the SDK had parameters: the placeholder is all that is known.
+    for key in path_params:
+        out.setdefault(key, ToolParameter(key, "string", key.replace("_", " ")))
+    return tuple(out.values())
 
 
 def validate_dynamic_tool(raw: Mapping[str, Any]) -> DynamicTool:
@@ -173,6 +210,7 @@ def validate_dynamic_tool(raw: Mapping[str, Any]) -> DynamicTool:
         permission=perm,
         module=module_id,
         path_params=tuple(path_params),
+        parameters=_parameters(name, raw.get("parameters") or [], path_params),
     )
 
 
@@ -493,7 +531,7 @@ def _render_dynamic_path(tool: DynamicTool, path_params: Mapping[str, Any] | Non
     params = path_params or {}
     rendered = tool.path
     for param_name in tool.path_params:
-        safe_val = _validate_path_param(param_name, params.get(param_name))
+        safe_val = validate_path_param(param_name, params.get(param_name))
         rendered = rendered.replace(f"{{{param_name}}}", safe_val, 1)
     if "{" in rendered or "}" in rendered:
         raise ValueError(f"Unresolved placeholder in path {rendered!r}")

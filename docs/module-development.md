@@ -133,23 +133,8 @@ def build_router() -> APIRouter:
 
 def _record(db: DbSession, ctx: TenantContext, action: str, item: FoundItem) -> None:
     data = {"item_id": str(item.id), "title": item.title}
-    audit.record(
-        db,
-        action=f"lost_found.{action}",
-        entity_type="found_item",
-        entity_id=item.id,
-        organization_id=ctx.org_id,
-        actor_user_id=ctx.user_id,
-        correlation_id=ctx.correlation_id,
-        data=data,
-    )
-    outbox.emit(
-        db,
-        organization_id=ctx.org_id,
-        event_type=f"lost_found.{action}",
-        payload=data,
-        correlation_id=ctx.correlation_id,
-    )
+    audit.record_by(db, ctx, f"lost_found.{action}", "found_item", item.id, data)
+    outbox.emit_by(db, ctx, f"lost_found.{action}", data)
 ```
 
 ## 3. The specification
@@ -177,6 +162,7 @@ from app.core.modules import (
     ModuleSpec,
     Operations,
     RowAction,
+    ToolParameter,
 )
 from app.core.permissions import Role
 
@@ -209,7 +195,7 @@ SPEC = ModuleSpec(
     router_factory=build_router,
     settings_model=Settings,
     capabilities=("found_items",),
-    compatibility=Compatibility(core_api=">=1.0.0,<2.0.0"),
+    compatibility=Compatibility(core_api=">=1.1.0,<2.0.0"),
     access=AccessContract(
         permissions=frozenset({VIEW, MANAGE}),
         # Organization administrators receive every module permission automatically.
@@ -252,6 +238,17 @@ SPEC = ModuleSpec(
             path="/api/v1/lost-found/items",
             required_permission=VIEW,
         ),
+        AiTool(
+            name="report_found_item",
+            description="Register a thing found in the office",
+            method="POST",
+            path="/api/v1/lost-found/items",
+            required_permission=VIEW,
+            parameters=(
+                ToolParameter(name="title", description="What was found"),
+                ToolParameter(name="place", description="Where it was found", required=False),
+            ),
+        ),
     ),
     operations=Operations(health_check=health),
     hooks=LifecycleHooks(migrate=migrate),
@@ -279,7 +276,7 @@ After a restart:
 |---|---|
 | `GET /api/v1/modules/manifest` | version, state, health, pages and AI tools, each filtered by the caller's permissions |
 | Web portal | the page in the navigation: table, form and row buttons, without a web build |
-| `GET /api/v1/organizations/current/ai-tools` | the declared tools; the AI service validates them again |
+| Assistant | "register a found item, title: umbrella" picks the tool. A read answers with the module's own data. A write shows a confirmation card and runs once after the person confirms; missing required parameters are asked for |
 | Webhooks, Telegram, n8n | the declared event types can be subscribed to |
 
 ## 5. Contract reference
@@ -290,7 +287,7 @@ After a restart:
 | `access` | permissions (`<id>.*` only), default role grants, scopes that API tokens may not hold |
 | `events` | event types the module emits (`<id>.*`), and those switched on for a new Telegram group |
 | `settings_model` | Pydantic model; its JSON Schema is shown to administrators |
-| `frontend_routes`, `ai_tools` | see step 3; `FormField.type` is `text`, `multiline`, `integer` or `date` |
+| `frontend_routes`, `ai_tools` | see step 3; `FormField.type` is `text`, `multiline`, `integer` or `date`. `ToolParameter.type` is `string`, `integer`, `number`, `boolean`, `date` or `datetime`; a value goes to the path placeholder of the same name, else to the query of a GET or the body of a write (Core API 1.1) |
 | `operations` | health check, backlog metrics for Prometheus, re-encryption of stored secrets |
 | `hooks` | `migrate`, `on_register`, `on_state_change`, `on_member_deactivated` |
 

@@ -92,14 +92,16 @@ export interface AiRun {
   kind: "ASSISTANT" | "AGENT";
   status: string;
   intent: Record<string, unknown> | null;
-  result: { data?: Record<string, unknown>; proposal?: Proposal; results?: StepResult[] };
+  result: { data?: Record<string, unknown>; proposal?: Proposal | ToolProposal; results?: StepResult[] };
   error_code: string | null;
   error: string | null;
   model: { provider: string; model: string; test_implementation: boolean };
   action: null | {
     id: string;
     status: string;
-    proposal: Proposal;
+    proposal: Proposal | ToolProposal;
+    /** Confirmed, but the steps did not finish. */
+    resumable?: boolean;
     proposal_hash: string;
     expires_at: string;
     decided_at: string | null;
@@ -150,6 +152,17 @@ export interface Proposal {
   warnings: string[];
   policy_references: { title: string; section: string; version_no: number }[];
   template: { key: string; requires_approval: boolean };
+}
+
+/** One write tool of an installed module, waiting for the person's confirmation. */
+export interface ToolProposal {
+  kind: "module_tool";
+  tool: string;
+  module: string;
+  description: string;
+  arguments: Record<string, string | number | boolean>;
+  /** Description of every parameter that has a value. */
+  parameters: Record<string, string>;
 }
 
 export interface Citation {

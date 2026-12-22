@@ -69,7 +69,7 @@ def test_the_guide_builds_a_working_module(tmp_path, empty_database):
         "admin_sees_actions": ["Return"],
         "employee_sees_actions": [],
         "health_metrics": {"waiting": 1},
-        "ai_tools": ["list_found_items"],
+        "ai_tools": ["list_found_items", "report_found_item"],
         "place_from_settings": "Front desk",
         "employee_return_status": 403,
         "events": ["lost_found.item_registered", "lost_found.item_returned"],
@@ -88,7 +88,7 @@ def test_the_guide_builds_a_working_module(tmp_path, empty_database):
 def test_a_module_from_the_future_stops_startup_with_a_clear_message(tmp_path, empty_database):
     _write_package(tmp_path)
     spec = tmp_path / "lost_found/__init__.py"
-    spec.write_text(spec.read_text("utf-8").replace(">=1.0.0,<2.0.0", ">=2.0.0"), "utf-8")
+    spec.write_text(spec.read_text("utf-8").replace(">=1.1.0,<2.0.0", ">=2.0.0"), "utf-8")
     r = subprocess.run(  # noqa: S603
         [sys.executable, "-c", "import app.main"],
         cwd=tmp_path,
@@ -103,4 +103,4 @@ def test_a_module_from_the_future_stops_startup_with_a_clear_message(tmp_path, e
         timeout=60,
     )
     assert r.returncode != 0
-    assert "Module 'lost_found' requires core API '>=2.0.0', but core API is '1.0.0'" in r.stderr
+    assert "Module 'lost_found' requires core API '>=2.0.0', but core API is '1.1.0'" in r.stderr

@@ -1,6 +1,8 @@
 """The workplace agent as a LangGraph state machine.
 
     understand ─┬─ question ──> answer ─────────────────────────────> END
+                ├─ module_tool > module_tool ─┬─ read, needs input ─> END
+                │                             └─ write ─> confirm (as below)
                 ├─ find_room ─> find_rooms ─────────────────────────> END
                 └─ plan_event > plan ─┬─ blocked/needs input ───────> END
                                       └─ proposal > confirm (interrupt: human)
@@ -26,6 +28,7 @@ from sqlalchemy import select
 
 from app import rag
 from app.agents import intent as intents
+from app.agents import module_tools
 from app.agents import proposal as proposals
 from app.errors import Forbidden
 from app.models import Action
@@ -78,20 +81,35 @@ def _fail(code: str, message: str) -> State:
 # ---------------------------------------------------------------------------- nodes
 
 
+def classify(t: ToolContext, message: str, now: str, prior: dict | None) -> dict[str, Any]:
+    """What the person wants, as a validated form."""
+    local = datetime.fromisoformat(now).astimezone(ZoneInfo(t.access.timezone))
+    about_tool = prior is not None and prior["intent"] == module_tools.INTENT
+    chosen = module_tools.select(
+        message, now=local, tools=t.dynamic_tools, prior=prior if about_tool else None
+    )
+    if chosen is not None:
+        return chosen
+    return intents.extract(
+        message, now=local, timezone=t.access.timezone, prior=None if about_tool else prior
+    ).model_dump()
+
+
 def understand(state: State, runtime: Runtime[Ctx]) -> State:
     access = runtime.context.tools.access
-    if state.get("intent"):
-        it = intents.Intent.model_validate(state["intent"])
-    else:
-        now = datetime.fromisoformat(state["now"]).astimezone(ZoneInfo(access.timezone))
+    form = state.get("intent")
+    if not form:
         try:
-            it = intents.extract(
-                state["message"], now=now, timezone=access.timezone, prior=state.get("prior_intent")
+            form = classify(
+                runtime.context.tools, state["message"], state["now"], state.get("prior_intent")
             )
         except LLMBusy:
             raise
         except LLMError as exc:
             return _fail(exc.code, str(exc))
+    if form["intent"] == module_tools.INTENT:  # offered only to those who may use tools
+        return {"intent": form}
+    it = intents.Intent.model_validate(form)
     if it.intent == "question" and not it.question:
         it.question = state["message"]
     if it.intent != "question" and not access.has("ai.use_tools", access.department_id):
@@ -163,6 +181,40 @@ def find_rooms(state: State, runtime: Runtime[Ctx]) -> State:
             "starts_at": start.isoformat(),
             "ends_at": end.isoformat(),
         },
+    }
+
+
+def module_tool(state: State, runtime: Runtime[Ctx]) -> State:
+    t = runtime.context.tools
+    tool = t.dynamic_tools.get(state["intent"]["tool"])
+    if tool is None:
+        return _fail("tool_unavailable", "This tool is not available to you.")
+    arguments = state["intent"]["arguments"]
+    if absent := module_tools.missing(tool, arguments):
+        questions = [f"{p.description}?" for p in absent]
+        return {
+            "status": "NEEDS_INPUT",
+            "reply": f"{tool.description}. I still need: "
+            + "; ".join(p.description for p in absent)
+            + ".",
+            "data": {"missing": [p.name for p in absent], "questions": questions},
+        }
+    if tool.side_effect == "write":
+        proposal = module_tools.proposal(tool, arguments, message=state["message"])
+        return {
+            "status": "AWAITING_CONFIRMATION",
+            "proposal": proposal,
+            "proposal_hash": proposals.proposal_hash(proposal),
+            "reply": module_tools.describe(proposal),
+        }
+    try:
+        result = module_tools.run(t, tool, arguments)
+    except (PlatformError, Forbidden) as exc:
+        return _fail(exc.code, f"The platform refused {tool.name}: {exc.message}")
+    return {
+        "status": "ANSWERED",
+        "reply": module_tools.render(tool, result),
+        "data": {"tool": tool.name},
     }
 
 
@@ -373,7 +425,56 @@ def _verify_created(
     return {"verified": all_ok, "resources": resources}
 
 
+def execute_module_tool(state: State, runtime: Runtime[Ctx]) -> State:
+    """One call. A module need not support idempotency keys, so a call whose outcome is
+    unknown is reported and never repeated."""
+    t = runtime.context.tools
+    p, action_id = state["proposal"], state["action_id"]
+    name = p["tool"]
+    if _load_steps(t, action_id).get(name):
+        return _unknown_tool_outcome(name)
+    tool = t.dynamic_tools.get(name)
+    same = tool is not None and (tool.method, tool.path, tool.description) == (
+        p["method"],
+        p["path"],
+        p["description"],
+    )
+    if tool is None or not same:
+        return _fail("tool_unavailable", f"{name} is no longer available. Nothing was changed.")
+    _persist_steps(t, action_id, [{"step": name, "status": "unknown"}], {})
+    try:
+        result = module_tools.run(t, tool, p["arguments"], action_id)
+    except (PlatformError, Forbidden) as exc:
+        if module_tools.outcome_unknown(exc):
+            return _unknown_tool_outcome(name)
+        failed = {"step": name, "status": "failed", "code": exc.code, "error": exc.message}
+        return {
+            **_fail(exc.code, f"The platform refused {name}: {exc.message} Nothing was changed."),
+            "results": [failed],
+        }
+    out = result if isinstance(result, dict) else {}
+    done = {"step": name, "status": "done", "id": out.get("id")}
+    return {
+        "status": "DONE",
+        "results": [{**done, "platform_status": out.get("status")}],
+        "reply": f"Done. {module_tools.render(tool, result)}" if out else "Done.",
+    }
+
+
+def _unknown_tool_outcome(name: str) -> State:
+    return {
+        **_fail(
+            "outcome_unknown",
+            f"The platform did not answer during {name}, so it is not known whether it "
+            "happened. Check the module's page before asking again.",
+        ),
+        "results": [{"step": name, "status": "unknown"}],
+    }
+
+
 def execute(state: State, runtime: Runtime[Ctx]) -> State:
+    if state["proposal"].get("kind") == module_tools.INTENT:
+        return execute_module_tool(state, runtime)
     t = runtime.context.tools
     p = state["proposal"]
     action_id = state["action_id"]
@@ -647,9 +748,12 @@ def execute(state: State, runtime: Runtime[Ctx]) -> State:
 def _route(state: State) -> str:
     if state.get("status") == "FAILED":
         return END
-    return {"question": "answer", "find_room": "find_rooms", "plan_event": "plan"}[
-        state["intent"]["intent"]
-    ]
+    return {
+        "question": "answer",
+        "find_room": "find_rooms",
+        "plan_event": "plan",
+        module_tools.INTENT: "module_tool",
+    }[state["intent"]["intent"]]
 
 
 def _after_plan(state: State) -> str:
@@ -665,13 +769,17 @@ def build_graph() -> StateGraph[State, Ctx, State, State]:
     g.add_node("understand", understand)
     g.add_node("answer", answer)
     g.add_node("find_rooms", find_rooms)
+    g.add_node("module_tool", module_tool)
     g.add_node("plan", plan)
     g.add_node("confirm", confirm)
     g.add_node("execute", execute)
     g.add_edge(START, "understand")
-    g.add_conditional_edges("understand", _route, ["answer", "find_rooms", "plan", END])
+    g.add_conditional_edges(
+        "understand", _route, ["answer", "find_rooms", "module_tool", "plan", END]
+    )
     g.add_edge("answer", END)
     g.add_edge("find_rooms", END)
+    g.add_conditional_edges("module_tool", _after_plan, ["confirm", END])
     g.add_conditional_edges("plan", _after_plan, ["confirm", END])
     g.add_conditional_edges("confirm", _after_confirm, ["execute", END])
     g.add_edge("execute", END)
