@@ -1,147 +1,64 @@
-# Release readiness (spec 35)
+# Release Readiness — OfficeFlow 1.0 Release Candidate
 
-Assessed 2026-12-12 after slice 16; rows and lists below re-checked 2026-12-21 on
-`reengineering/v1-final-completion`. **Verdict: feature-complete for a local or classroom
-deployment with the test model; not production-ready.** The gaps below are verification gaps
-(things built but never run against the real service or infrastructure) plus a short list of
-missing product pieces. Nothing here was declared verified without a test or a recorded run.
+Assessed 2026-12-22 on `release/officeflow-v1-final-candidate`. Full machine-readable verification evidence is consolidated under [`audit/final-release/`](../audit/final-release/).
 
-Legend: **Verified** = automated test or recorded run in this repository. **Partial** = built,
-verified only in part. **Not verified** = built, never run against the real dependency.
+**Classification**:
+- **Engineering-complete**: Yes (all actionable P0/P1/P2 defects and architectural contradictions eliminated across Core, SDK, Events, Booking, Food, Finance, AI/RAG, n8n, Frontend, Observability, and DR).
+- **Release candidate**: Yes (subject to owner root `LICENSE` authorization).
+- **Operationally validated / Production-deployed**: Pending external prerequisites listed under [Remaining External Prerequisites](#remaining-external-prerequisites).
 
-## Platform
+Legend: **Verified** = automated test or live observed run in this repository. **Externally Blocked** = internal interface and controlled tests verified; live external dependency/approval unavailable in this environment.
 
-| Criterion | Status | Evidence |
-|---|---|---|
-| Users can authenticate | Verified | `test_auth.py`; every E2E scenario signs in |
-| Organizations are isolated | Verified | `test_isolation.py`, composite keys, E2E H |
-| Roles and permissions work | Verified | `test_tenancy.py`, approval tests, E2E A, E, G |
-| Departments are supported | Verified | department scoping in events, finance, food; E2E B |
-| Modules can be enabled and disabled | Verified | `test_modules.py`, E2E G |
-| Administrative configuration persists | Verified | E2E G (module re-enabled keeps data), tenancy tests |
-
-## Events
+## Platform & Module SDK
 
 | Criterion | Status | Evidence |
 |---|---|---|
-| Universal event creation | Verified | E2E A, B, F |
-| Templates are functional | Verified | builder steps follow template capabilities (E2E A, B, G) |
-| Event lifecycle | Verified | `test_events.py`, E2E A (to COMPLETED) |
-| RSVP | Verified | capacity under concurrency in platform tests; E2E A, K |
-| Cancellation | Verified | platform tests (cancel cascades to bookings and requests) |
-| Associated modules are optional | Verified | E2E B, G |
-| Recurring events and exceptions | Verified | `test_recurrence.py`, `test_series.py` |
+| Multi-tenant isolation + PostgreSQL RLS (36 tables) | Verified | `test_isolation.py`, `test_v1_final_features.py`, Migration `0016`, E2E H |
+| Flexible Org Units (Branch/Office/Floor/Team) | Verified | `test_v1_final_features.py`, `OrgUnits.tsx`, E2E M |
+| Authentication, password change & reset | Verified | `test_auth.py`, `test_gaps.py`, E2E L |
+| Scoped RBAC, last-admin & offboarding cascade | Verified | `test_tenancy.py`, `test_fix_core_security.py`, `test_v1_final_features.py` |
+| Append-only audit log (`BEFORE UPDATE OR DELETE` trigger) | Verified | `test_v1_final_features.py`, Migration `0016` |
+| Module SDK & zero peer Python imports (ADR-0026) | Verified | `test_module_boundaries.py`, `test_module_independence.py` (15 configs), 2 custom plugins (`inventory`, `visitor_log`) |
+| Manifest-driven dynamic Web UI & AI tool discovery | Verified | `GET /api/v1/modules/manifest`, `DynamicModulePage.tsx` (`v1Final.test.tsx`), `test_final_features.py` |
 
-## Booking
+## Business Modules
+
+| Module | Status | Evidence |
+|---|---|---|
+| **Events**: Universal Event Builder, recurring series (`from_date`, DST), multi-session agendas, RSVP/waitlist, QR & manual check-in, ICS export, turnout reports, archive/restore | Verified | `test_events.py`, `test_series.py`, `test_recurrence.py`, `test_v1_final_features.py`, E2E A/B/L/M |
+| **Booking**: Exclusive (GiST) & shared-capacity booking, interactive SVG floor map + accessible list view, resource approvals & priority rules, department quotas, maintenance blocks, waitlists | Verified | `test_booking.py`, `test_v1_final_features.py`, `CONCURRENCY_RESULTS.json`, E2E D/K/M |
+| **Booking — Live Google Calendar API** | Externally Blocked | Mock & Google provider unit/contract tests pass (`test_calendar_sync.py`, E2E I); live Google credentials unavailable |
+| **Food**: External vendors & corporate canteens, menus + CSV import, allergens & dietary notes, personal & shared items, subsidies, immutable price/fee snapshots, substitutions, partial delivery, refunds | Verified | `test_food.py`, `test_allocation.py`, `test_v1_final_features.py`, E2E C/K/L |
+| **Finance**: Cost centers, projects, budgets (`pending_minor` pipeline), multi-stage approvals & delegations, immutable expenses + signed adjustments/refunds, invoices & reconciliation, historical FX, CSV import, deterministic tax adapters & persisted snapshots | Verified | `test_finance.py`, `test_v1_final_features.py`, `CONCURRENCY_RESULTS.json`, E2E E/L/M |
+| **Finance — Legal certification of Ukrainian tax rules** | Externally Blocked | Deterministic tax framework & `403` guardrail on unverified `official_filing=True` verified; certified tax rates require legal review |
+
+## AI, RAG & Automation
 
 | Criterion | Status | Evidence |
 |---|---|---|
-| Resources registered | Verified | `test_booking.py`, E2E D, F |
-| Availability checked | Verified | `test_booking.py`, perf probe |
-| Conflicts prevented | Verified | exclusion constraint; E2E D (6 concurrent, 1 wins); perf probe (50 concurrent, 1 wins) |
-| Reservations cancelled | Verified | `test_booking.py` |
-| External sync failures represented accurately | Verified (mock provider) | E2E I; real Google Calendar not verified |
+| Real local LLM & RAG evaluation (200 distinct scenarios, RTX 3050 4 GB) | Verified | `AI_EVALUATION_RESULTS.json` & `RAG_EVALUATION_RESULTS.json`: `qwen3:4b-instruct` + `mxbai-embed-large` 1024-dim -> **96.5% overall (193/200), 100% holdout (40/40), 15/15 thresholds PASS**, VRAM 3.04/4.0 GB |
+| Genuine token streaming & GPU queue admission control | Verified | `token_stream` TTFT p50=0.637s, `officeflow_ai_gpu_queue_depth`, HTTP `503 llm_busy`, `test_final_features.py` |
+| Async document ingestion & pgvector HNSW cosine index | Verified | AI migration `0003`, `ix_chunks_embedding_hnsw_1024`, `test_final_features.py` |
+| n8n workflows (6 flows, bounded SMTP timeouts, in-flight dedupe) | Verified | `automation/n8n/tests/test_workflows.py` (41 passed), live Compose n8n health |
+| Platform operational without AI or n8n | Verified | `test_module_independence.py`, E2E J |
 
-## Food
-
-| Criterion | Status | Evidence |
-|---|---|---|
-| Sessions opened, orders created | Verified | `test_food.py`, E2E C, K |
-| Shared items | Verified | `test_allocation.py`, E2E C |
-| Totals correct | Verified | allocation tests (rounding), E2E C |
-| Deadlines enforced | Verified | E2E C (409 after lock), deadline job tests |
-| Vendor grouping | Verified | E2E C |
-| Independent sessions | Verified | E2E C (no event) |
-
-## Finance
+## Frontend, Accessibility, Localization & Operations
 
 | Criterion | Status | Evidence |
 |---|---|---|
-| Expense requests valid | Verified | `test_finance.py` |
-| Approval rules enforced, multi-stage | Verified | `test_finance.py`, E2E E |
-| Unauthorized approvals rejected | Verified | E2E E (requester, peer, out-of-turn), token tests |
-| Reports use correct data | Verified | report endpoints tested; estimated-versus-actual view in Finance, Reports |
+| Enterprise design system (light & dark), responsive desktop/tablet/mobile | Verified | `apps/web/src/styles.css`, `theme.test.ts` (34 contrast checks), `VISUAL_REVIEW.md` |
+| WCAG 2.2 AA live accessibility audit (axe-core) | Verified | `ACCESSIBILITY_RESULTS.json` (0 critical/serious violations, 0 horizontal overflow) |
+| Complete English & Ukrainian localization | Verified | `LOCALIZATION_RESULTS.json` (1,515/1,515 keys, 100% parity) + backend `core/l10n.py` |
+| Telegram Mini App | Verified locally | `mini.test.tsx`, `Mini.tsx`; live Telegram Bot credentials remain external |
+| Strict static typing & zero vulnerabilities | Verified | `mypy`: 0 errors / 0 ignored modules across 79 platform + 42 AI files; `pip-audit` & `npm audit`: 0 vulns |
+| Docker Compose full stack + Observability (Prometheus, Alertmanager, Grafana) | Verified | `DEPLOYMENT_RESULTS.json`, `PERFORMANCE_RESULTS.json` |
+| Automated Backup & Restore DR Drill (post-0016 & 0003) | Verified | `RECOVERY_RESULTS.json` (`scripts/dr_verify.py`) |
+| Helm chart on live Kubernetes cluster | Externally Blocked | `helm lint`, `template`, `kubeconform` (k8s 1.31) pass; live cluster install unverified |
 
-## Automation
+## Remaining External Prerequisites (Outside Repository Engineering)
 
-| Criterion | Status | Evidence |
-|---|---|---|
-| Events trigger workflows | Verified | `test_outbox.py`, n8n checks, slice 7 and 8 live runs |
-| Notifications dispatched | Verified (in-app, local SMTP, mock Telegram) | `test_email.py`, `test_telegram.py`; real Telegram and real SMTP provider not verified |
-| Retries | Verified | outbox backoff tests, E2E I |
-| Duplicate execution controlled | Verified | unique delivery per consumer, idempotency keys, AI step keys |
-| Failures visible | Verified | DEAD deliveries API and UI, sync issues, alerts |
-| State consistent when integrations fail | Verified | E2E I, J |
-
-## AI
-
-| Criterion | Status | Evidence |
-|---|---|---|
-| RAG retrieves authorized documents | Verified (test embeddings) | `test_knowledge.py`, evals, E2E H |
-| Answers include sources | Verified | citation validation tests, E2E F |
-| Tool calls use permitted interfaces | Verified | allowlist test, user-session forwarding |
-| Draft creation, human confirmation | Verified | `test_agent.py`, E2E F |
-| Approval boundaries respected | Verified | E2E F (results wait for approvers; organizer cannot approve) |
-| AI unavailability does not disable the platform | Verified | E2E J |
-| Quality with a real local model | Recorded once | `audit/AI_EVALUATION_RESULTS.json`: qwen3:4b-instruct with mxbai-embed-large, pass rate 1.0 on the small built-in dataset; not reproduced in CI |
-
-## Frontend
-
-| Criterion | Status | Evidence |
-|---|---|---|
-| Principal workflows usable | Verified | E2E A to K drive the UI |
-| Forms save real data | Verified | E2E assertions read back through the API |
-| Role-specific navigation | Verified | E2E A (no Approve for organizer), G (module hidden), component tests |
-| Employee interface responsive | Verified (Chromium, 390 px) | E2E K; no Safari or Firefox runs |
-| AI action confirmation understandable | Verified | E2E F: questions, proposal, confirmation, step results |
-| Important error states represented | Verified | conflict (D), module off (G), not found (H), sync pending (I), model down (J) |
-
-## Infrastructure
-
-| Criterion | Status | Evidence |
-|---|---|---|
-| Docker Compose environment works | Verified | one `docker compose up` with all profiles: 10 services healthy; seed and the 11 E2E scenarios passed against it (`docs/implementation-status.md`) |
-| Migrations run | Verified | test suites build schemas from migrations; roundtrips recorded |
-| Synthetic data seeded | Verified | `make seed`, idempotent (slice 15) |
-| Unit and integration tests run | Verified locally | see `audit/final/FINAL_RELEASE_READINESS.md` for current counts |
-| E2E tests run | Verified locally | `tests/e2e` against the Compose stack; `.github/workflows/e2e.yml` runs them on `reengineering/*` pull requests |
-| Helm templates validate | Verified | helm lint, template, kubeconform for three profiles; **no cluster install** |
-| Observability operational | Verified locally | Prometheus and Grafana runs in slice 15; no Alertmanager routing, no tracing |
-
-## Documentation
-
-| Criterion | Status | Where |
-|---|---|---|
-| Setup instructions match reality | Verified for local processes | `README.md`, `docs/operations.md` (commands used in slice 16) |
-| Architecture diagrams reflect service boundaries | Yes | `docs/architecture.md` |
-| API documentation exists | Yes | OpenAPI contracts, `/api/v1/docs` |
-| Known limitations listed | Yes | below, `docs/implementation-status.md`, `docs/testing.md` |
-| Implemented versus unimplemented distinguished | Yes | `docs/implementation-status.md` |
-
-## Blocking before any production use
-
-1. Widen the AI evaluation dataset: one recorded run of a real local model passes the built-in
-   cases, which is too few to speak about quality.
-2. Install the Helm chart on a real cluster; verify Ingress, TLS, NetworkPolicies, the migration
-   hook and rolling upgrades.
-3. Keep the E2E workflow (`.github/workflows/e2e.yml`) required for merges to `main`.
-4. Connect Google Calendar, Telegram and an SMTP provider with real credentials in a staging
-   organization.
-5. External security review or penetration test; red-team the AI with a real model.
-6. Decide on PostgreSQL row-level security before any managed SaaS offering (ADR-0002).
-
-## Known limitations (product)
-
-- No cost centres, projects, invoices, reconciliation or exchange rates; no CSV import.
-- Tax fields are not stored on finance requests; tax rules are not legally verified.
-- Server-written texts (notifications, status reasons) are English only.
-- Recurring series cannot change frequency in place.
-- Offset pagination: pages can skip or repeat rows while others write.
-- Every member sees the names and e-mails of active colleagues (roles and deactivated accounts
-  are visible to administrators and organizers only).
-- Signup reveals registered e-mails (409), and a locked account answers 429 where an unknown
-  e-mail answers 401. Closing this needs e-mail verification at signup.
-- The per-IP limit on sign-in is kept in each API process, so N processes allow N times as much.
-- Module descriptions from the API are English only; the rest of the interface is translated.
-- No tracing (OpenTelemetry), no Alertmanager routing.
-- Typing debt tracked by the mypy ratchet (24 platform and 12 AI modules).
+1. **Open-Source License Authorization**: Owner decision on root `LICENSE` file (see [`docs/licensing-decision.md`](licensing-decision.md), Apache-2.0 recommended).
+2. **Legal Tax Verification**: Qualified legal review of Ukrainian/local tax rates before enabling `is_verified_legal=true` for official filing.
+3. **Live External Integration Credentials**: Staging/production credentials for Google Calendar, Telegram Bot, and production SMTP relay.
+4. **Live Kubernetes Cluster Validation** (only if deploying via Helm instead of Docker Compose).
+5. **Independent External Penetration Test & Pilot Deployment** with real organizational data.

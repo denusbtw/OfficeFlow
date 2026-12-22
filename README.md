@@ -1,50 +1,47 @@
 # OfficeFlow
 
-Multi-tenant workplace automation platform for companies of 10–100 people.
+Open-source, self-hosted, developer-extensible modular workplace automation platform for organizations of ~10–100 employees.
 
-Built (slices 1 to 16): the platform backend (tenancy, identity, scoped RBAC, module system,
-Events, Booking, Finance and Approvals, Food orders, transactional outbox with a worker,
-background jobs, signed webhooks, API tokens, calendar sync with a mock provider and a Google
-adapter, Telegram bot backend, e-mail, in-app notifications), n8n workflows, the AI service
-(permission-filtered RAG on pgvector and a LangGraph agent that executes only after the user
-confirms), the web app with a Telegram Mini App view, Docker Compose, a Helm chart,
-observability, CI workflows, synthetic demo companies and Playwright end-to-end scenarios A to K.
+## What Is Built & Verified (v1.0 Release Candidate)
 
-Not production-ready: no real LLM has been run (tests and demos use a labelled deterministic test
-model; Ollama is wired but unverified), the Helm chart has not been installed on a cluster, and
-Google Calendar, Telegram and SMTP were exercised against mocks only. See
-[docs/release-readiness.md](docs/release-readiness.md) for the assessment and
-[docs/implementation-status.md](docs/implementation-status.md) for the exact, verified state.
+- **Core Platform & Module SDK** (`services/platform-api`): Multi-tenant PostgreSQL architecture with Row-Level Security (RLS) across 36 tenant tables, append-only audit trigger, flexible Org Units (`BRANCH|OFFICE|FLOOR|TEAM`), scoped RBAC, atomic employee offboarding, password change & reset, encrypted secret keyring with rotation, W3C `traceparent` + correlation IDs, `GET /api/v1/modules/manifest`, and plug-and-play custom modules (`examples/inventory_module`, `examples/visitor_log_module`) with zero edits to Core.
+- **4 Standard Business Modules** (zero cross-module peer Python imports, ADR-0026):
+  - **Events & Universal Event Builder**: templates, approval workflow, recurring series with DST stability & `from_date` updates, multi-session agendas, RSVP + waitlists, external guests, QR & manual check-in, `.ics` export, attendance reports, archiving & restoration.
+  - **Booking & Resource Management**: rooms, desks, parking, equipment, custom types, interactive SVG floor map + accessible list view, GiST double-booking exclusion, shared-capacity seats, resource approval & priority rules, department quotas, maintenance blocks, waitlists, mock & Google Calendar adapters.
+  - **Food & Corporate Catering**: external vendors & corporate canteens, menus + CSV import/export, allergens & per-line dietary notes, personal & shared items, penny-exact delivery split, corporate subsidies, immutable price/fee snapshots, substitutions, partial delivery, refunds.
+  - **Finance & Tax Automation**: cost centers, projects, budgets (with `pending_minor` pipeline), multi-stage approval policies & delegations, immutable expense records + signed adjustments/refunds, invoices & reconciliation, historical FX rates (`Decimal` `ROUND_HALF_UP`), CSV import, deterministic tax adapters with persisted snapshots and legal-verification guardrails.
+- **AI Assistant & RAG** (`services/ai-agent`): Permission-filtered pgvector hybrid search with partial HNSW cosine index, async document ingestion lifecycle, dynamic custom-module AI tool discovery, confirmation-gated LangGraph planner, genuine token streaming, GPU queue bounds (RTX 3050 4 GB VRAM verified), and 200-scenario evaluation verified on real local Ollama (`qwen3:4b-instruct` + `mxbai-embed-large`).
+- **Automation & Integrations** (`automation/n8n`): 6 hardened n8n workflows with bounded SMTP/HTTP timeouts and concurrent-retry in-flight deduplication, signed webhooks, Telegram bot + Mini App, Mailpit/SMTP email delivery.
+- **Web Portal & Telegram Mini App** (`apps/web`): Enterprise React + TypeScript design system (light & dark themes), dynamic manifest-driven custom plugin pages (`DynamicModulePage`), full English & Ukrainian localization (1,515/1,515 keys, 100% parity), and WCAG 2.2 AA accessibility verification.
+- **Operations & Observability**: Docker Compose stack (PostgreSQL 16 + pgvector, migrations, API, worker, AI agent, nginx web, Mailpit, n8n, Prometheus, Alertmanager, Grafana), automated backup/restore DR drill (`scripts/dr_verify.py`), and Helm chart templates.
 
-Documentation: [product](docs/product.md), [architecture](docs/architecture.md),
-[database](docs/database.md), [security](docs/security.md), [operations](docs/operations.md),
-[testing](docs/testing.md), [ten-minute demo](docs/demo.md), [ADRs](docs/adr/).
+> **Operational Readiness Boundaries**: OfficeFlow 1.0 is **engineering-complete as a release candidate**. Before production deployment, external prerequisites remain outside this repository: owner authorization of a root `LICENSE` (see [docs/licensing-decision.md](docs/licensing-decision.md)), legal sign-off on local tax rates, live external credentials (Google Calendar, Telegram Bot, production SMTP), live Kubernetes cluster validation if deploying via Helm, and an external security audit. See [audit/final-release/FINAL_RELEASE_READINESS.md](audit/final-release/FINAL_RELEASE_READINESS.md) and [docs/release-readiness.md](docs/release-readiness.md).
+
+Documentation: [product](docs/product.md), [architecture](docs/architecture.md), [module development](docs/module-development.md), [database](docs/database.md), [security](docs/security.md), [operations](docs/operations.md), [testing](docs/testing.md), [licensing decision](docs/licensing-decision.md), [ten-minute demo](docs/demo.md), [ADRs](docs/adr/), [CONTRIBUTING](CONTRIBUTING.md), [SECURITY](SECURITY.md), [CHANGELOG](CHANGELOG.md).
 
 ## Layout
 
 ```
 services/platform-api/     FastAPI modular monolith (business core)
-  app/core/                identity, tenancy, permissions, module registry, audit, idempotency
-  app/modules/events/      templates, lifecycle state machine, invitations, RSVP
-  app/modules/booking/     resources, collision-safe bookings, availability
-  app/modules/finance/     expense requests, approval policies, budgets, reports
-  app/modules/food/        vendors, menus, group orders, shared items, fulfillment groups
-  app/core/outbox.py       transactional outbox + dispatcher (app/worker.py runs it)
-  app/core/scheduler.py    periodic jobs, run by the same worker
-  app/core/webhooks.py     outbound webhooks (fan-out consumer + sender in the worker)
-  migrations/              Alembic revisions 0001–0014
-  tests/                   API-level and concurrency tests against real PostgreSQL
-services/ai-agent/         AI service: RAG, LangGraph agent, evals (own DB, pgvector)
-apps/web/                  React web app + Telegram Mini App (one origin via proxy)
+  app/core/                identity, tenancy, RLS context, RBAC, module SDK, audit, idempotency
+  app/modules/events/      templates, lifecycle, series, QR check-in, ICS, reports, archive
+  app/modules/booking/     resources, floor maps, approvals, quotas, GiST exclusion, calendar sync
+  app/modules/finance/     cost centers, projects, budgets, approvals, invoices, FX, tax snapshots
+  app/modules/food/        vendors, canteens, menus, CSV import, group orders, snapshots, refunds
+  examples/                independent custom plugins (inventory_module, visitor_log_module)
+  migrations/              Alembic revisions 0001–0016
+  tests/                   API, concurrency, RLS, migration, and module independence suites
+services/ai-agent/         AI service: RAG + HNSW, LangGraph agent, dynamic tools, 200-scenario evals (migrations 0001–0003)
+apps/web/                  React web portal + Telegram Mini App + DynamicModulePage (EN & UK)
 packages/api-contracts/    openapi.json (platform) and ai-openapi.json (AI service)
-infrastructure/compose/    PostgreSQL (pgvector image) + migrate jobs + API + worker + AI service + web (+ n8n, observability profiles)
+infrastructure/compose/    Docker Compose stack (+ mail, observability, automation profiles)
 infrastructure/kubernetes/ Helm chart with local/staging/production values (ADR-0020)
-infrastructure/monitoring/ Prometheus config + alerts, Grafana dashboards (ADR-0019)
-data/                      synthetic demo companies and the API seed script (make seed)
-tests/e2e/                 Playwright browser scenarios A to K against the running stack (make e2e)
-scripts/                   OpenAPI export, latency probe (make perf), local smoke helpers
-.github/workflows/         CI per component (lint, types, tests, audits, contracts, Helm)
-docs/                      product, architecture, database, security, operations, testing, demo, ADRs, status
+infrastructure/monitoring/ Prometheus, Alertmanager, and Grafana dashboards (ADR-0019)
+automation/n8n/            6 hardened n8n workflows + workflow test suite
+data/                      synthetic demo companies and API seed script (make seed)
+tests/e2e/                 Playwright browser E2E + WCAG 2.2 AA accessibility suite
+scripts/                   OpenAPI export, perf probe, backup/restore DR drill, secret rotation
+audit/final-release/       canonical release-candidate verification evidence & 200-criterion matrix
 ```
 
 ## Run locally

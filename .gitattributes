@@ -1,1 +1,2 @@
+# Ensure shell scripts always stay LF so Linux Docker containers execute them cleanly on Windows hosts.
 *.sh text eol=lf
