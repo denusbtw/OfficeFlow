@@ -45,6 +45,8 @@ def proposal_hash(proposal: dict) -> str:
 
 
 def period(intent: Intent, tz: str, default_minutes: int) -> tuple[datetime, datetime]:
+    if intent.date is None or intent.start_time is None:
+        raise ValueError("Intent must provide date and start_time")
     start_local = datetime.combine(
         date.fromisoformat(intent.date), time.fromisoformat(intent.start_time), ZoneInfo(tz)
     )

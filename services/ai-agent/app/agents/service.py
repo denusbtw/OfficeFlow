@@ -8,20 +8,27 @@ that also checks owner, expiry and the exact proposal hash.
 
 import time
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
 
 from langgraph.types import Command
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
+from app import rag
+from app.agents import intent as intents
 from app.config import get_settings
 from app.db import get_sessionmaker
-from app.errors import Conflict, NotFound, Unprocessable
+from app.errors import Conflict, NotFound, ServiceUnavailable, Unprocessable
 from app.graphs import planner
 from app.models import Action, Conversation, Message, Run, ToolCall
 from app.observability import RUN_DURATION, RUNS
-from app.providers.llm import model_info
+from app.providers.embeddings import EmbeddingError
+from app.providers.llm import LLMBusy, LLMError, model_info, supports_streaming
 from app.security.access import Caller
+from app.tools import catalog
 from app.tools.catalog import ToolContext
 
 STALE_EXECUTION = timedelta(minutes=2)
@@ -36,7 +43,8 @@ def _config(run: Run) -> dict:
     return {"configurable": {"thread_id": str(run.id)}}
 
 
-def _ctx(db: Session, caller: Caller, run: Run) -> planner.Ctx:
+def _ctx(db: Session, caller: Caller, run: Run, *, discover_tools: bool = False) -> planner.Ctx:
+    dyn = catalog.discover_dynamic_tools(caller.platform, caller.access) if discover_tools else {}
     return planner.Ctx(
         tools=ToolContext(
             access=caller.access,
@@ -44,6 +52,7 @@ def _ctx(db: Session, caller: Caller, run: Run) -> planner.Ctx:
             run_id=run.id,
             sessions=get_sessionmaker(),
             db=db,
+            dynamic_tools=dyn,
         )
     )
 
@@ -152,7 +161,9 @@ def _apply(db: Session, run: Run, values: dict) -> Message:
     return msg
 
 
-def post_message(db: Session, caller: Caller, conv: Conversation, content: str) -> Run:
+def _start_run(
+    db: Session, caller: Caller, conv: Conversation, content: str
+) -> tuple[Run, dict[str, Any] | None, str]:
     s = get_settings()
     content = content.strip()
     if not content:
@@ -175,6 +186,7 @@ def post_message(db: Session, caller: Caller, conv: Conversation, content: str) 
             .values(status="CANCELLED", decided_at=_now())
         )
     info = model_info()
+    trimmed = content[: s.max_message_chars]
     run = Run(
         organization_id=a.organization_id,
         user_id=a.user_id,
@@ -182,31 +194,57 @@ def post_message(db: Session, caller: Caller, conv: Conversation, content: str) 
         request_id=caller.request_id,
         kind="AGENT",
         status="RUNNING",
-        llm_provider=info["provider"],
-        llm_model=info["model"],
+        llm_provider=str(info["provider"]),
+        llm_model=str(info["model"]),
     )
     db.add(
         Message(
             conversation_id=conv.id,
             organization_id=a.organization_id,
             role="user",
-            content=content[: s.max_message_chars],
+            content=trimmed,
             data={},
             run_id=run.id,
         )
     )
     if not conv.title:
-        conv.title = content[:80]
+        conv.title = trimmed[:80]
     conv.updated_at = _now()
     db.add(run)
     db.commit()
+    return run, prior_intent, trimmed
 
+
+def _finalize_run(
+    db: Session, caller: Caller, run: Run, values: dict[str, Any], started: float
+) -> Message:
+    s = get_settings()
+    msg = _apply(db, run, values)
+    RUNS.labels(kind=run.kind.lower(), status=run.status.lower()).inc()
+    RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
+    if run.status == "AWAITING_CONFIRMATION":
+        db.add(
+            Action(
+                run_id=run.id,
+                organization_id=caller.access.organization_id,
+                user_id=caller.access.user_id,
+                proposal=values["proposal"],
+                proposal_hash=values["proposal_hash"],
+                expires_at=_now() + timedelta(minutes=s.proposal_ttl_minutes),
+            )
+        )
+    db.commit()
+    return msg
+
+
+def post_message(db: Session, caller: Caller, conv: Conversation, content: str) -> Run:
+    run, prior_intent, trimmed = _start_run(db, caller, conv, content)
     graph = planner.compiled()
     started = time.monotonic()
     try:
         graph.invoke(
             {
-                "message": content[: s.max_message_chars],
+                "message": trimmed,
                 "now": planner.now_iso(),
                 "prior_intent": prior_intent,
             },
@@ -214,6 +252,21 @@ def post_message(db: Session, caller: Caller, conv: Conversation, content: str) 
             context=_ctx(db, caller, run),
         )
         values = graph.get_state(_config(run)).values
+    except LLMBusy as exc:
+        db.rollback()
+        _finalize_run(
+            db,
+            caller,
+            run,
+            {
+                "status": "FAILED",
+                "error_code": exc.code,
+                "error": str(exc)[:500],
+                "reply": str(exc),
+            },
+            started,
+        )
+        raise ServiceUnavailable(str(exc), code=exc.code) from None
     except Exception as exc:  # never leave a run RUNNING forever
         db.rollback()
         values = {
@@ -222,22 +275,200 @@ def post_message(db: Session, caller: Caller, conv: Conversation, content: str) 
             "error": type(exc).__name__,
             "reply": "Something went wrong while handling this request.",
         }
-    _apply(db, run, values)
-    RUNS.labels(kind=run.kind.lower(), status=run.status.lower()).inc()
-    RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
-    if run.status == "AWAITING_CONFIRMATION":
-        db.add(
-            Action(
-                run_id=run.id,
-                organization_id=a.organization_id,
-                user_id=a.user_id,
-                proposal=values["proposal"],
-                proposal_hash=values["proposal_hash"],
-                expires_at=_now() + timedelta(minutes=s.proposal_ttl_minutes),
-            )
-        )
-    db.commit()
+    _finalize_run(db, caller, run, values, started)
     return run
+
+
+def stream_message(
+    db: Session, caller: Caller, conv: Conversation, content: str
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Stream honest stage events and (when supported) live RAG tokens for one message."""
+    run, prior_intent, trimmed = _start_run(db, caller, conv, content)
+    started = time.monotonic()
+    a = caller.access
+    now_iso = planner.now_iso()
+    now_local = datetime.fromisoformat(now_iso).astimezone(ZoneInfo(a.timezone))
+
+    yield ("status", {"status": "CLASSIFYING"})
+    try:
+        it = intents.extract(trimmed, now=now_local, timezone=a.timezone, prior=prior_intent)
+    except LLMBusy as exc:
+        db.rollback()
+        _finalize_run(
+            db,
+            caller,
+            run,
+            {
+                "status": "FAILED",
+                "error_code": exc.code,
+                "error": str(exc)[:500],
+                "reply": str(exc),
+            },
+            started,
+        )
+        yield ("error", {"code": exc.code, "status": 503, "message": str(exc)})
+        return
+    except LLMError as exc:
+        msg = _finalize_run(
+            db,
+            caller,
+            run,
+            {
+                "status": "FAILED",
+                "error_code": exc.code,
+                "error": str(exc)[:500],
+                "reply": str(exc),
+            },
+            started,
+        )
+        yield (
+            "done",
+            {
+                "streaming_mode": "buffered",
+                "message": msg,
+                "run": run_view(db, run, with_trace=False),
+            },
+        )
+        return
+
+    if it.intent == "question" and not it.question:
+        it.question = trimmed
+
+    if it.intent == "question":
+        streamed_deltas = False
+        streaming_mode = "token_stream" if supports_streaming() else "buffered"
+        ttft_ms: float | None = None
+        ans_data: dict[str, Any] | None = None
+        try:
+            for ev, payload in rag.stream_answer(db, a, it.question or trimmed):
+                if ev == "status":
+                    yield ("status", payload)
+                elif ev == "delta":
+                    streamed_deltas = True
+                    if "ttft_ms" in payload and ttft_ms is None:
+                        ttft_ms = float(payload["ttft_ms"])
+                    yield ("delta", payload)
+                elif ev == "result":
+                    ans_data = payload
+                    streaming_mode = str(payload.get("streaming_mode") or streaming_mode)
+                    if payload.get("ttft_ms") is not None:
+                        ttft_ms = float(payload["ttft_ms"])
+        except LLMBusy as exc:
+            db.rollback()
+            _finalize_run(
+                db,
+                caller,
+                run,
+                {
+                    "status": "FAILED",
+                    "intent": it.model_dump(),
+                    "error_code": exc.code,
+                    "error": str(exc)[:500],
+                    "reply": str(exc),
+                },
+                started,
+            )
+            yield ("error", {"code": exc.code, "status": 503, "message": str(exc)})
+            return
+        except (LLMError, EmbeddingError) as exc:
+            values: dict[str, Any] = {
+                "status": "FAILED",
+                "intent": it.model_dump(),
+                "error_code": getattr(exc, "code", "embedding_error"),
+                "error": str(exc)[:500],
+                "reply": str(exc),
+            }
+            msg = _finalize_run(db, caller, run, values, started)
+            yield (
+                "done",
+                {
+                    "streaming_mode": "buffered",
+                    "message": msg,
+                    "run": run_view(db, run, with_trace=False),
+                },
+            )
+            return
+
+        if ans_data is None:
+            raise RuntimeError("RAG stream ended without a final answer payload")
+        values = {
+            "status": "ANSWERED",
+            "intent": it.model_dump(),
+            "reply": ans_data["answer"],
+            "data": ans_data,
+        }
+        msg = _finalize_run(db, caller, run, values, started)
+        # Emit buffered chunks only when live token streaming did not emit them (or on abstention).
+        if msg.content and (not streamed_deltas or ans_data.get("abstained")):
+            text = msg.content
+            step = 120
+            for i in range(0, len(text), step):
+                yield ("delta", {"text": text[i : i + step]})
+        done_payload: dict[str, Any] = {
+            "streaming_mode": streaming_mode,
+            "message": msg,
+            "run": run_view(db, run, with_trace=False),
+        }
+        if ttft_ms is not None:
+            done_payload["ttft_ms"] = ttft_ms
+        yield ("done", done_payload)
+        return
+
+    # Tool-using intents (find_room / plan_event): structured planner (buffered).
+    yield ("status", {"status": "PLANNING", "streaming_mode": "buffered"})
+    graph = planner.compiled()
+    try:
+        graph.invoke(
+            {
+                "message": trimmed,
+                "now": now_iso,
+                "prior_intent": prior_intent,
+                "intent": it.model_dump(),
+            },
+            _config(run),
+            context=_ctx(db, caller, run),
+        )
+        values = graph.get_state(_config(run)).values
+    except LLMBusy as exc:
+        db.rollback()
+        _finalize_run(
+            db,
+            caller,
+            run,
+            {
+                "status": "FAILED",
+                "intent": it.model_dump(),
+                "error_code": exc.code,
+                "error": str(exc)[:500],
+                "reply": str(exc),
+            },
+            started,
+        )
+        yield ("error", {"code": exc.code, "status": 503, "message": str(exc)})
+        return
+    except Exception as exc:
+        db.rollback()
+        values = {
+            "status": "FAILED",
+            "intent": it.model_dump(),
+            "error_code": "internal_error",
+            "error": type(exc).__name__,
+            "reply": "Something went wrong while handling this request.",
+        }
+    msg = _finalize_run(db, caller, run, values, started)
+    if msg.content:
+        text = msg.content
+        step = 120
+        for i in range(0, len(text), step):
+            yield ("delta", {"text": text[i : i + step]})
+    yield (
+        "done",
+        {
+            "streaming_mode": "buffered",
+            "message": msg,
+            "run": run_view(db, run, with_trace=False),
+        },
+    )
 
 
 def _action(db: Session, caller: Caller, action_id: uuid.UUID) -> Action:
@@ -256,6 +487,8 @@ def confirm(db: Session, caller: Caller, action_id: uuid.UUID, proposal_hash: st
     expire_due(db)
     act = _action(db, caller, action_id)
     run = db.get(Run, act.run_id)
+    if run is None:
+        raise NotFound("Run not found")
     if (
         act.status == "CONFIRMED"
         and run.status == "EXECUTING"
@@ -299,7 +532,7 @@ def resume(db: Session, caller: Caller, action_id: uuid.UUID) -> Run:
     expire_due(db)
     act = _action(db, caller, action_id)
     run = db.get(Run, act.run_id)
-    if act.status != "CONFIRMED" or run.status != "EXECUTING":
+    if run is None or act.status != "CONFIRMED" or run.status != "EXECUTING":
         raise Conflict("There is no interrupted execution to resume", code="invalid_state")
     return _resume(db, caller, act, run)
 
@@ -329,7 +562,7 @@ def _resume(db: Session, caller: Caller, act: Action, run: Run) -> Run:
     db.commit()
     db.refresh(run)
     snap = planner.compiled().get_state(_config(run))
-    graph_input = None
+    graph_input: Any = None
     if "confirm" in snap.next:
         graph_input = Command(
             resume={"approved": True, "proposal_hash": act.proposal_hash, "action_id": str(act.id)}
@@ -429,6 +662,8 @@ def reject(db: Session, caller: Caller, action_id: uuid.UUID) -> Run:
             )
         raise Conflict(f"The proposal is already {act.status.lower()}", code="action_not_pending")
     run = db.get(Run, act.run_id)
+    if run is None:
+        raise NotFound("Run not found")
     db.commit()
     started = time.monotonic()
     try:

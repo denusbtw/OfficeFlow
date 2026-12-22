@@ -175,7 +175,7 @@ def test_versions_replace_and_failed_version_keeps_previous(organizer, employee)
     assert r.status_code == 422
     detail = organizer.get(f"knowledge/documents/{doc['id']}").json()
     assert detail["active_version"]["version_no"] == 2
-    assert [v["status"] for v in detail["versions"]] == ["READY", "READY", "FAILED"]
+    assert [v["status"] for v in detail["versions"]] == ["OUTDATED", "READY", "FAILED"]
 
 
 def test_deactivate_delete_and_acl_changes(organizer, admin, employee):

@@ -22,7 +22,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Verify OfficeFlow webhook (Standard Webhooks, ADR-0010) on the RAW body.\n// Supports per-workflow secret OFFICEFLOW_FOOD_WEBHOOK_SECRET (fallback OFFICEFLOW_WEBHOOK_SECRET)\n// and comma-separated dual-secret rotation. Returns valid:false (HTTP 401/400) instead of throwing 500.\nconst crypto = require('crypto');\nconst UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst item = $input.first();\nconst h = item.json.headers || {};\nconst id = h['webhook-id'];\nconst ts = h['webhook-timestamp'];\nconst sigHeader = h['webhook-signature'] || '';\nconst secretRaw = $env.OFFICEFLOW_FOOD_WEBHOOK_SECRET || $env.OFFICEFLOW_WEBHOOK_SECRET || '';\nconst secrets = secretRaw.split(',').map((s) => s.trim()).filter(Boolean);\nif (!secrets.length) return [{ json: { valid: false, status: 401, reason: 'webhook_secret_missing' } }];\nif (!id || !ts || !sigHeader) return [{ json: { valid: false, status: 401, reason: 'missing_signature_headers' } }];\nconst now = Math.floor(Date.now() / 1000);\nif (!/^\\d+$/.test(ts) || Math.abs(now - Number(ts)) > 300) {\n  return [{ json: { valid: false, status: 401, reason: 'stale_or_invalid_timestamp' } }];\n}\nconst raw = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst expectedList = secrets.map((sec) => {\n  const key = Buffer.from(sec.replace(/^whsec_/, ''), 'base64');\n  return crypto.createHmac('sha256', key).update(`${id}.${ts}.`).update(raw).digest('base64');\n});\nconst ok = sigHeader.split(' ').some((entry) => {\n  if (!entry.startsWith('v1,')) return false;\n  const sig = entry.slice(3);\n  if (!sig) return false;\n  const v = Buffer.from(sig);\n  return expectedList.some((exp) => {\n    const e = Buffer.from(exp);\n    return v.length === e.length && crypto.timingSafeEqual(v, e);\n  });\n});\nif (!ok) return [{ json: { valid: false, status: 401, reason: 'invalid_signature' } }];\nlet body;\ntry {\n  body = JSON.parse(raw.toString('utf8'));\n} catch {\n  return [{ json: { valid: false, status: 400, reason: 'invalid_json' } }];\n}\nif (body.type === 'food.group_submitted') {\n  const groupId = body.data && body.data.group_id;\n  if (typeof groupId !== 'string' || !UUID_RE.test(groupId)) {\n    return [{ json: { valid: false, status: 400, reason: 'invalid_group_id' } }];\n  }\n}\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nreturn [{ json: { ...body, valid: true, webhook_id: id, duplicate: seen.includes(id) } }];\n"
+        "jsCode": "// Verify OfficeFlow webhook (Standard Webhooks, ADR-0010) on the RAW body.\n// Supports per-workflow secret OFFICEFLOW_FOOD_WEBHOOK_SECRET (fallback OFFICEFLOW_WEBHOOK_SECRET)\n// and comma-separated dual-secret rotation. Records webhook_id in store.inFlight immediately\n// before side effects so concurrent retries are deduplicated; cleared on error or moved to\n// seenWebhookIds on success.\nconst crypto = require('crypto');\nconst UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst IN_FLIGHT_TTL_MS = 60000;\nconst item = $input.first();\nconst h = item.json.headers || {};\nconst id = h['webhook-id'];\nconst ts = h['webhook-timestamp'];\nconst sigHeader = h['webhook-signature'] || '';\nconst secretRaw = $env.OFFICEFLOW_FOOD_WEBHOOK_SECRET || $env.OFFICEFLOW_WEBHOOK_SECRET || '';\nconst secrets = secretRaw.split(',').map((s) => s.trim()).filter(Boolean);\nif (!secrets.length) return [{ json: { valid: false, status: 401, reason: 'webhook_secret_missing' } }];\nif (!id || !ts || !sigHeader) return [{ json: { valid: false, status: 401, reason: 'missing_signature_headers' } }];\nconst now = Math.floor(Date.now() / 1000);\nif (!/^\\d+$/.test(ts) || Math.abs(now - Number(ts)) > 300) {\n  return [{ json: { valid: false, status: 401, reason: 'stale_or_invalid_timestamp' } }];\n}\nconst raw = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst expectedList = secrets.map((sec) => {\n  const key = Buffer.from(sec.replace(/^whsec_/, ''), 'base64');\n  return crypto.createHmac('sha256', key).update(`${id}.${ts}.`).update(raw).digest('base64');\n});\nconst ok = sigHeader.split(' ').some((entry) => {\n  if (!entry.startsWith('v1,')) return false;\n  const sig = entry.slice(3);\n  if (!sig) return false;\n  const v = Buffer.from(sig);\n  return expectedList.some((exp) => {\n    const e = Buffer.from(exp);\n    return v.length === e.length && crypto.timingSafeEqual(v, e);\n  });\n});\nif (!ok) return [{ json: { valid: false, status: 401, reason: 'invalid_signature' } }];\nlet body;\ntry {\n  body = JSON.parse(raw.toString('utf8'));\n} catch {\n  return [{ json: { valid: false, status: 400, reason: 'invalid_json' } }];\n}\nif (body.type === 'food.group_submitted') {\n  const groupId = body.data && body.data.group_id;\n  if (typeof groupId !== 'string' || !UUID_RE.test(groupId)) {\n    return [{ json: { valid: false, status: 400, reason: 'invalid_group_id' } }];\n  }\n}\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nconst inFlight = store.inFlight || {};\nconst nowMs = Date.now();\nfor (const [k, startedAt] of Object.entries(inFlight)) {\n  if (typeof startedAt !== 'number' || nowMs - startedAt > IN_FLIGHT_TTL_MS) {\n    delete inFlight[k];\n  }\n}\nconst duplicate = seen.includes(id) || Object.prototype.hasOwnProperty.call(inFlight, id);\nif (!duplicate && body.type === 'food.group_submitted') {\n  inFlight[id] = nowMs;\n}\nstore.inFlight = inFlight;\nreturn [{ json: { ...body, valid: true, webhook_id: id, duplicate } }];\n"
       },
       "id": "e7ca2f5b-cbc9-529b-9d1a-eb6ccc27897f",
       "name": "Verify signature",
@@ -144,7 +144,8 @@
           "name": "OfficeFlow API token"
         }
       },
-      "retryOnFail": false
+      "retryOnFail": false,
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -153,7 +154,9 @@
         "subject": "=OfficeFlow food order {{ $('Verify signature').first().json.data.group_id }}",
         "emailFormat": "text",
         "text": "=A food order was submitted in OfficeFlow. Lines:\n\n{{ $json.data }}\n\nPlace it with the vendor, then mark it confirmed in OfficeFlow (or POST /food/groups/<id>/confirm).",
-        "options": {}
+        "options": {
+          "timeout": 2000
+        }
       },
       "id": "177f8a33-8b79-5330-b255-6c2bfb6806a6",
       "name": "E-mail procurement",
@@ -169,11 +172,25 @@
           "name": "OfficeFlow SMTP"
         }
       },
-      "retryOnFail": false
+      "retryOnFail": false,
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
-        "jsCode": "// Remember processed webhook ids (OfficeFlow retries until it gets a 2xx).\n// Runs after the work succeeded, so a failed run is retried, not skipped.\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nconst id = $('Verify signature').first().json.webhook_id;\nif (id && !seen.includes(id)) seen.push(id);\nstore.seenWebhookIds = seen.slice(-1000);\nreturn [{ json: { remembered: id } }];\n"
+        "jsCode": "// Clear webhook_id from inFlight on downstream error so OfficeFlow retries cleanly.\nconst store = $getWorkflowStaticData('global');\nconst inFlight = store.inFlight || {};\nconst id = $('Verify signature').first().json.webhook_id;\nif (id) delete inFlight[id];\nstore.inFlight = inFlight;\nconst err = ($input.first() || {}).json || {};\nreturn [{ json: { valid: false, status: 502, reason: err.error || err.message || 'downstream_failed', cleared: id } }];\n"
+      },
+      "id": "8e3b2c22-2d02-4b8c-9d22-0011223344bb",
+      "name": "Clear in-flight",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Move webhook_id from inFlight to seenWebhookIds on success.\n// OfficeFlow retries until it gets a 2xx; failed runs clear inFlight so they are retried.\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nconst inFlight = store.inFlight || {};\nconst id = $('Verify signature').first().json.webhook_id;\nif (id) {\n  delete inFlight[id];\n  if (!seen.includes(id)) seen.push(id);\n}\nstore.inFlight = inFlight;\nstore.seenWebhookIds = seen.slice(-1000);\nreturn [{ json: { remembered: id } }];\n"
       },
       "id": "c7d1c652-b4a6-5b80-aadc-3a6baa115435",
       "name": "Remember delivery",
@@ -268,6 +285,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Clear in-flight",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -276,6 +300,24 @@
         [
           {
             "node": "Remember delivery",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Clear in-flight",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clear in-flight": {
+      "main": [
+        [
+          {
+            "node": "Respond error",
             "type": "main",
             "index": 0
           }

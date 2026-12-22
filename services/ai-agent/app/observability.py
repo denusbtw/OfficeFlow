@@ -18,6 +18,7 @@ from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
     Counter,
+    Gauge,
     Histogram,
     generate_latest,
 )
@@ -79,6 +80,11 @@ INDEXING = Counter(
     "officeflow_ai_indexing_total",
     "Document version indexing by result",
     ["result"],
+    registry=REGISTRY,
+)
+AI_GPU_QUEUE_DEPTH = Gauge(
+    "officeflow_ai_gpu_queue_depth",
+    "Number of requests waiting for the GPU inference semaphore",
     registry=REGISTRY,
 )
 

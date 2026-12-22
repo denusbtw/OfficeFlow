@@ -7,9 +7,11 @@ which is never persisted). Pickle fallback stays disabled.
 """
 
 from functools import lru_cache
+from typing import Any, cast
 
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
@@ -17,13 +19,16 @@ from app.config import get_settings
 
 
 @lru_cache
-def get_pool() -> ConnectionPool:
-    return ConnectionPool(
-        get_settings().psycopg_conninfo,
-        min_size=1,
-        max_size=5,
-        open=True,
-        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+def get_pool() -> ConnectionPool[Connection[dict[str, Any]]]:
+    return cast(
+        ConnectionPool[Connection[dict[str, Any]]],
+        ConnectionPool(
+            get_settings().psycopg_conninfo,
+            min_size=1,
+            max_size=5,
+            open=True,
+            kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+        ),
     )
 
 

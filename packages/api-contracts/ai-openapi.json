@@ -239,7 +239,7 @@
           "ai"
         ],
         "summary": "Stream Message",
-        "description": "Server-Sent Events delivery of the same reply as POST /messages. The answer is\nproduced and checked completely first, then sent in chunks; this is not\ntoken-by-token model streaming.",
+        "description": "Server-Sent Events delivery with honest stage status events and genuine token\nstreaming for RAG answers when the configured model supports streaming. Non-streaming\nproviders and structured planning workflows explicitly declare streaming_mode='buffered'.",
         "operationId": "stream_message_api_v1_ai_conversations__conversation_id__messages_stream_post",
         "parameters": [
           {
@@ -627,7 +627,8 @@
                 {
                   "enum": [
                     "ACTIVE",
-                    "INACTIVE"
+                    "INACTIVE",
+                    "ARCHIVED"
                   ],
                   "type": "string"
                 },
@@ -898,6 +899,131 @@
         }
       }
     },
+    "/api/v1/knowledge/documents/{document_id}/archive": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Archive Document",
+        "description": "Archive a document: sets status='ARCHIVED' and excludes it from search.",
+        "operationId": "archive_document_api_v1_knowledge_documents__document_id__archive_post",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/documents/{document_id}/retry": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Retry Document",
+        "description": "Retry indexing a FAILED document version.",
+        "operationId": "retry_document_api_v1_knowledge_documents__document_id__retry_post",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/knowledge/documents/{document_id}/reindex": {
       "post": {
         "tags": [
@@ -1078,6 +1204,11 @@
             "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
+          },
+          "async_ingest": {
+            "type": "boolean",
+            "title": "Async Ingest",
+            "default": false
           }
         },
         "type": "object",
@@ -1136,6 +1267,11 @@
           "approved": {
             "type": "boolean",
             "title": "Approved",
+            "default": false
+          },
+          "async_ingest": {
+            "type": "boolean",
+            "title": "Async Ingest",
             "default": false
           }
         },
@@ -1395,7 +1531,8 @@
                 "type": "string",
                 "enum": [
                   "ACTIVE",
-                  "INACTIVE"
+                  "INACTIVE",
+                  "ARCHIVED"
                 ]
               },
               {

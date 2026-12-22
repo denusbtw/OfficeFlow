@@ -10,6 +10,7 @@ import json
 import re
 import uuid
 from datetime import datetime
+from typing import Any
 
 import httpx
 
@@ -50,6 +51,8 @@ class FakePlatform:
         self.idem: dict[tuple, dict] = {}
         self.writes: list[tuple[str, str]] = []
         self.fail_once: dict[str, Exception | int] = {}
+        self.ai_tools: list[dict] = []
+        self.custom_routes: dict[tuple[str, str], Any] = {}
 
     # ------------------------------------------------------------------ setup
     def user(
@@ -182,6 +185,20 @@ class FakePlatform:
             and method == "POST"
         ):
             return httpx.Response(200, json=prof)
+        if method == "GET" and path == "/organizations/current/ai-tools":
+            enabled = set(prof.get("enabled_modules") or [])
+            visible = []
+            for t in self.ai_tools:
+                if prof.get("enabled_modules") is not None and t.get("module_id") not in enabled:
+                    continue
+                req_perm = t.get("required_permission")
+                if req_perm and not self._perm(prof, req_perm):
+                    continue
+                visible.append(t)
+            return httpx.Response(200, json=visible)
+        if (method, path) in self.custom_routes:
+            handler = self.custom_routes[(method, path)]
+            return handler(q, body, prof)
         if method == "GET" and path == "/event-templates":
             return httpx.Response(200, json=self.templates)
         if method == "GET" and path == "/resources/availability":

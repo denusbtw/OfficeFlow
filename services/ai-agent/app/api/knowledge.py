@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -72,7 +72,7 @@ class DocumentUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str | None = Field(None, min_length=1, max_length=300)
     kind: Literal["POLICY", "GUIDE", "FAQ", "OTHER"] | None = None
-    status: Literal["ACTIVE", "INACTIVE"] | None = None
+    status: Literal["ACTIVE", "INACTIVE", "ARCHIVED"] | None = None
     approved: bool | None = None
     visibility: Literal["ORGANIZATION", "ROLES", "DEPARTMENTS"] | None = None
     allowed_roles: list[str] | None = Field(None, max_length=10)
@@ -146,6 +146,8 @@ def _rejected(exc: RejectedFile) -> ApiError:
 async def upload(
     caller: Who,
     db: Db,
+    response: Response,
+    background_tasks: BackgroundTasks,
     file: Annotated[UploadFile, File()],
     title: Annotated[str, Form(min_length=1, max_length=300)],
     kind: Annotated[Literal["POLICY", "GUIDE", "FAQ", "OTHER"], Form()] = "OTHER",
@@ -153,6 +155,7 @@ async def upload(
     allowed_roles: Annotated[str, Form(max_length=300)] = "",
     department_ids: Annotated[str, Form(max_length=2000)] = "",
     approved: Annotated[bool, Form()] = False,
+    async_ingest: Annotated[bool, Form()] = False,
 ):
     require(caller, "knowledge.upload", caller.access.department_id)
     a = caller.access
@@ -183,6 +186,18 @@ async def upload(
     )
     db.add(doc)
     db.flush()
+    if async_ingest:
+        try:
+            version = await run_in_threadpool(
+                pipeline.create_pending_version, db, doc, file.filename or "", data, a.user_id
+            )
+        except RejectedFile as exc:
+            db.rollback()
+            raise _rejected(exc) from None
+        db.commit()
+        background_tasks.add_task(pipeline.process_version_background, doc.id, version.id)
+        response.status_code = 202
+        return _out(db, doc, versions=True)
     try:
         version = await run_in_threadpool(
             pipeline.add_version, db, doc, file.filename or "", data, a.user_id
@@ -198,7 +213,9 @@ async def upload(
 
 
 @router.get("/documents", response_model=list[DocumentOut])
-def list_documents(caller: Who, db: Db, status: Literal["ACTIVE", "INACTIVE"] | None = None):
+def list_documents(
+    caller: Who, db: Db, status: Literal["ACTIVE", "INACTIVE", "ARCHIVED"] | None = None
+):
     stmt = visible_documents(select(Document), caller.access).order_by(Document.title)
     if status:
         stmt = stmt.where(Document.status == status)
@@ -212,11 +229,37 @@ def get_document(document_id: uuid.UUID, caller: Who, db: Db):
 
 @router.post("/documents/{document_id}/versions", status_code=201, response_model=DocumentOut)
 async def new_version(
-    document_id: uuid.UUID, caller: Who, db: Db, file: Annotated[UploadFile, File()]
+    document_id: uuid.UUID,
+    caller: Who,
+    db: Db,
+    response: Response,
+    background_tasks: BackgroundTasks,
+    file: Annotated[UploadFile, File()],
+    async_ingest: Annotated[bool, Form()] = False,
 ):
     doc = _visible(db, caller, document_id)
     _can_edit(caller, doc)
     data = await _read(file)
+    if async_ingest:
+        try:
+            version = await run_in_threadpool(
+                pipeline.create_pending_version,
+                db,
+                doc,
+                file.filename or "",
+                data,
+                caller.access.user_id,
+            )
+        except RejectedFile as exc:
+            db.rollback()
+            raise _rejected(exc) from None
+        db.commit()
+        revoke = not caller.access.has_org_wide("knowledge.manage_acl")
+        background_tasks.add_task(
+            pipeline.process_version_background, doc.id, version.id, revoke_approval=revoke
+        )
+        response.status_code = 202
+        return _out(db, doc, versions=True)
     try:
         version = await run_in_threadpool(
             pipeline.add_version, db, doc, file.filename or "", data, caller.access.user_id
@@ -236,6 +279,42 @@ async def new_version(
             details={"version_id": str(version.id)},
         )
     return out
+
+
+@router.post("/documents/{document_id}/archive", response_model=DocumentOut)
+def archive_document(document_id: uuid.UUID, caller: Who, db: Db):
+    """Archive a document: sets status='ARCHIVED' and excludes it from search."""
+    doc = _visible(db, caller, document_id)
+    _can_edit(caller, doc)
+    doc.status = "ARCHIVED"
+    doc.updated_at = datetime.now(UTC)
+    db.commit()
+    return _out(db, doc, versions=True)
+
+
+@router.post("/documents/{document_id}/retry", response_model=DocumentOut)
+def retry_document(
+    document_id: uuid.UUID,
+    caller: Who,
+    db: Db,
+    version_id: uuid.UUID | None = None,
+):
+    """Retry indexing a FAILED document version."""
+    doc = _visible(db, caller, document_id)
+    _can_edit(caller, doc)
+    version, ok = pipeline.retry_version(db, doc, version_id=version_id)
+    if version is None:
+        raise Unprocessable("No failed version to retry", code="nothing_to_retry")
+    if ok:
+        _revoke_approval(caller, doc)
+    db.commit()
+    if not ok:
+        raise Unprocessable(
+            version.error or "Retry failed",
+            code="extraction_failed",
+            details={"version_id": str(version.id)},
+        )
+    return _out(db, doc, versions=True)
 
 
 @router.patch("/documents/{document_id}", response_model=DocumentOut)

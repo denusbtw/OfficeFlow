@@ -255,7 +255,9 @@
         "subject": "=OfficeFlow: {{ $json.total }} integration failures need review",
         "emailFormat": "text",
         "text": "={{ $json.text }}",
-        "options": {}
+        "options": {
+          "timeout": 10000
+        }
       },
       "id": "a7a2abe3-e102-5586-a847-5b02bc8ab56e",
       "name": "E-mail operations",

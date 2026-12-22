@@ -138,11 +138,31 @@ def test_webhook_workflows_use_raw_body_verify_first_and_stay_within_timeout():
         # Bad signature must route to an explicit error responder instead of returning 500.
         assert "Signature valid?" in wf["connections"]
         assert "Respond error" in {n["name"] for n in wf["nodes"]}
-        # Outbound sync HTTP calls inside webhook handlers must not retry past the 5s timeout.
+        # Outbound sync HTTP & SMTP calls inside webhook handlers must not retry and must stay
+        # bounded so worst-case execution stays within the 5s webhook delivery timeout.
+        total_timeout_ms = 0
         for n in wf["nodes"]:
-            if n["type"] == "n8n-nodes-base.httpRequest":
-                assert n.get("retryOnFail") is False
-                assert n["parameters"]["options"]["timeout"] <= 2500
+            if n["type"] in ("n8n-nodes-base.httpRequest", "n8n-nodes-base.emailSend"):
+                assert n.get("retryOnFail") is False, f"{p.stem}/{n['name']} must not retry"
+                timeout = n["parameters"].get("options", {}).get("timeout")
+                assert isinstance(timeout, int) and 0 < timeout <= 2500, (
+                    f"{p.stem}/{n['name']} missing bounded timeout <= 2500ms"
+                )
+                total_timeout_ms += timeout
+        assert total_timeout_ms <= 5000, (
+            f"{p.stem}: total worst-case timeout {total_timeout_ms}ms > 5000ms"
+        )
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.stem)
+def test_all_http_and_email_nodes_have_bounded_timeouts(path):
+    wf = load(path)
+    for n in wf["nodes"]:
+        if n["type"] in ("n8n-nodes-base.httpRequest", "n8n-nodes-base.emailSend"):
+            timeout = n["parameters"].get("options", {}).get("timeout")
+            assert isinstance(timeout, int) and 0 < timeout <= 15000, (
+                f"{path.stem}/{n['name']} must declare an explicit bounded options.timeout"
+            )
 
 
 # ------------------------------------------------------------------ Code nodes
@@ -294,6 +314,102 @@ def test_duplicate_detection(verify_events_code):
     )
     assert r["out"][0]["json"]["valid"] is True
     assert r["out"][0]["json"]["duplicate"] is True
+
+
+@pytest.mark.parametrize(
+    ("wf_file", "body_bytes", "env_key"),
+    [
+        ("event-announcement.json", BODY, "OFFICEFLOW_EVENTS_WEBHOOK_SECRET"),
+        ("vendor-order-preparation.json", FOOD_BODY, "OFFICEFLOW_FOOD_WEBHOOK_SECRET"),
+    ],
+)
+def test_concurrent_retry_inflight_deduplication_and_error_recovery(wf_file, body_bytes, env_key):
+    wf = load(ROOT / "workflows" / wf_file)
+    verify = code_of(wf, "Verify signature")
+    remember = code_of(wf, "Remember delivery")
+    clear = code_of(wf, "Clear in-flight")
+    headers = _signed(SECRET, body_bytes, msg_id="msg_inflight_1")
+    b64 = base64.b64encode(body_bytes).decode()
+
+    # 1. First delivery: accepted and recorded immediately in store.inFlight.
+    r1 = run_js(verify, input=[{"headers": headers}], binary=b64, env={env_key: SECRET})
+    assert r1["ok"] and r1["out"][0]["json"]["valid"] is True
+    assert r1["out"][0]["json"]["duplicate"] is False
+    assert "msg_inflight_1" in r1["static"]["inFlight"]
+
+    # 2. Concurrent retry while first delivery is still running: deduplicated!
+    r2 = run_js(
+        verify,
+        input=[{"headers": headers}],
+        static=r1["static"],
+        binary=b64,
+        env={env_key: SECRET},
+    )
+    assert r2["ok"] and r2["out"][0]["json"]["valid"] is True
+    assert r2["out"][0]["json"]["duplicate"] is True
+
+    # 3. If downstream fails, Clear in-flight releases the lock so the next retry runs.
+    r_err = run_js(
+        clear,
+        input=[{"error": "upstream 503"}],
+        nodes={"Verify signature": {"webhook_id": "msg_inflight_1"}},
+        static=r2["static"],
+    )
+    assert r_err["ok"]
+    assert "msg_inflight_1" not in r_err["static"]["inFlight"]
+
+    r3 = run_js(
+        verify,
+        input=[{"headers": headers}],
+        static=r_err["static"],
+        binary=b64,
+        env={env_key: SECRET},
+    )
+    assert r3["ok"] and r3["out"][0]["json"]["duplicate"] is False
+    assert "msg_inflight_1" in r3["static"]["inFlight"]
+
+    # 4. On success, Remember delivery moves id from inFlight to seenWebhookIds.
+    r_done = run_js(
+        remember,
+        nodes={"Verify signature": {"webhook_id": "msg_inflight_1"}},
+        static=r3["static"],
+    )
+    assert "msg_inflight_1" not in r_done["static"]["inFlight"]
+    assert "msg_inflight_1" in r_done["static"]["seenWebhookIds"]
+
+
+def test_dlq_handler_inflight_deduplication():
+    wf = load(ROOT / "workflows" / "error-dlq-handler.json")
+    sanitize = code_of(wf, "Sanitize error")
+    remember = code_of(wf, "Remember delivery")
+    clear = code_of(wf, "Clear in-flight")
+    err_item = [
+        {
+            "workflow": {"name": "OfficeFlow - event announcement"},
+            "execution": {
+                "id": "exec-99",
+                "webhook_id": "wh-99",
+                "lastNodeExecuted": "Get event",
+                "error": {"message": "502 Bad Gateway"},
+            },
+        }
+    ]
+    r1 = run_js(sanitize, input=err_item)
+    assert r1["ok"] and r1["out"][0]["json"]["duplicate"] is False
+    assert "wh-99" in r1["static"]["inFlight"]
+
+    r2 = run_js(sanitize, input=err_item, static=r1["static"])
+    assert r2["ok"] and r2["out"][0]["json"]["duplicate"] is True
+
+    r_clear = run_js(clear, nodes={"Sanitize error": {"webhook_id": "wh-99"}}, static=r2["static"])
+    assert "wh-99" not in r_clear["static"]["inFlight"]
+
+    r3 = run_js(sanitize, input=err_item, static=r_clear["static"])
+    assert r3["ok"] and r3["out"][0]["json"]["duplicate"] is False
+
+    r_rem = run_js(remember, nodes={"Sanitize error": {"webhook_id": "wh-99"}}, static=r3["static"])
+    assert "wh-99" not in r_rem["static"]["inFlight"]
+    assert "wh-99" in r_rem["static"]["seenWebhookIds"]
 
 
 def test_food_reminder_filters_org_audience_and_remembers_only_after_post():

@@ -20,7 +20,7 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d officeflow"]
       interval: 5s
@@ -90,8 +90,8 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
-    mem_limit: 512m
-    cpus: "1.0"
+    mem_limit: 1g
+    cpus: "2.0"
 
   outbox-worker:
     build: ../../services/platform-api

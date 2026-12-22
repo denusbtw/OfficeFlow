@@ -96,6 +96,12 @@ class PlatformClient:
     def post(self, path: str, json: Any = None, *, idempotency_key: str | None = None) -> Any:
         return self.request("POST", path, json=json, idempotency_key=idempotency_key)
 
+    def patch(self, path: str, json: Any = None, *, idempotency_key: str | None = None) -> Any:
+        return self.request("PATCH", path, json=json, idempotency_key=idempotency_key)
 
-def idempotency_key(action_id: uuid.UUID, step: str) -> str:
+    def delete(self, path: str, *, idempotency_key: str | None = None) -> Any:
+        return self.request("DELETE", path, idempotency_key=idempotency_key)
+
+
+def idempotency_key(action_id: uuid.UUID | str, step: str) -> str:
     return f"ai-{action_id}-{step}"

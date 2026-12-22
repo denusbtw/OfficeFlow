@@ -31,7 +31,7 @@ from app.errors import Forbidden
 from app.models import Action
 from app.platform.client import PlatformError, idempotency_key
 from app.providers.embeddings import EmbeddingError
-from app.providers.llm import LLMError
+from app.providers.llm import LLMBusy, LLMError
 from app.tools import catalog
 from app.tools.catalog import ToolContext
 
@@ -49,8 +49,8 @@ class State(TypedDict, total=False):
     action_id: str
     results: list[dict]
     verification: dict
-    error_code: str
-    error: str
+    error_code: str | None
+    error: str | None
 
 
 @dataclass
@@ -80,13 +80,18 @@ def _fail(code: str, message: str) -> State:
 
 def understand(state: State, runtime: Runtime[Ctx]) -> State:
     access = runtime.context.tools.access
-    now = datetime.fromisoformat(state["now"]).astimezone(ZoneInfo(access.timezone))
-    try:
-        it = intents.extract(
-            state["message"], now=now, timezone=access.timezone, prior=state.get("prior_intent")
-        )
-    except LLMError as exc:
-        return _fail(exc.code, str(exc))
+    if state.get("intent"):
+        it = intents.Intent.model_validate(state["intent"])
+    else:
+        now = datetime.fromisoformat(state["now"]).astimezone(ZoneInfo(access.timezone))
+        try:
+            it = intents.extract(
+                state["message"], now=now, timezone=access.timezone, prior=state.get("prior_intent")
+            )
+        except LLMBusy:
+            raise
+        except LLMError as exc:
+            return _fail(exc.code, str(exc))
     if it.intent == "question" and not it.question:
         it.question = state["message"]
     if it.intent != "question" and not access.has("ai.use_tools", access.department_id):
@@ -103,8 +108,12 @@ def understand(state: State, runtime: Runtime[Ctx]) -> State:
 
 def answer(state: State, runtime: Runtime[Ctx]) -> State:
     t = runtime.context.tools
+    if t.db is None:
+        raise RuntimeError("Database session is required for knowledge retrieval")
     try:
         out = rag.answer(t.db, t.access, state["intent"]["question"] or state["message"])
+    except LLMBusy:
+        raise
     except (LLMError, EmbeddingError) as exc:
         return _fail(getattr(exc, "code", "embedding_error"), str(exc))
     return {"status": "ANSWERED", "reply": out["answer"], "data": out}
@@ -651,7 +660,7 @@ def _after_confirm(state: State) -> str:
     return "execute" if state.get("status") == "EXECUTING" else END
 
 
-def build_graph() -> StateGraph:
+def build_graph() -> StateGraph[State, Ctx, State, State]:
     g = StateGraph(State, context_schema=Ctx)
     g.add_node("understand", understand)
     g.add_node("answer", answer)

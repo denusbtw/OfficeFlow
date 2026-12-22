@@ -56,6 +56,11 @@ class Upstream(ApiError):
     status, code = 502, "upstream_error"
 
 
+class ServiceUnavailable(ApiError):
+    status, code = 503, "service_unavailable"
+    headers = {"Retry-After": "5"}
+
+
 def _body(request: Request, code: str, message: str, details: Any = None) -> dict:
     return {
         "error": {

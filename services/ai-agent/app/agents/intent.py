@@ -4,7 +4,7 @@ organization (rooms, vendors, prices come from the platform)."""
 
 import re
 from datetime import date, datetime, time
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -151,8 +151,8 @@ class Intent(BaseModel):
 SLOTS = ("title", "date", "start_time", "duration_minutes", "attendees", "budget", "vendor", "room")
 
 
-def extract(message: str, *, now: datetime, timezone: str, prior: dict | None) -> Intent:
-    payload = {
+def extract(message: str, *, now: datetime, timezone: str, prior: dict[str, Any] | None) -> Intent:
+    payload: dict[str, Any] = {
         "today": now.date().isoformat(),
         "weekday": now.strftime("%A"),
         "timezone": timezone,
@@ -218,6 +218,7 @@ def merge(prior: Intent, new: Intent, *, message: str = "") -> Intent:
 
 
 def missing(intent: Intent) -> list[str]:
+    need: tuple[str, ...]
     if intent.intent == "plan_event":
         need = ("date", "start_time", "attendees")
     elif intent.intent == "find_room":

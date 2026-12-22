@@ -84,9 +84,9 @@ export interface paths {
         put?: never;
         /**
          * Stream Message
-         * @description Server-Sent Events delivery of the same reply as POST /messages. The answer is
-         *     produced and checked completely first, then sent in chunks; this is not
-         *     token-by-token model streaming.
+         * @description Server-Sent Events delivery with honest stage status events and genuine token
+         *     streaming for RAG answers when the configured model supports streaming. Non-streaming
+         *     providers and structured planning workflows explicitly declare streaming_mode='buffered'.
          */
         post: operations["stream_message_api_v1_ai_conversations__conversation_id__messages_stream_post"];
         delete?: never;
@@ -237,6 +237,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/knowledge/documents/{document_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive Document
+         * @description Archive a document: sets status='ARCHIVED' and excludes it from search.
+         */
+        post: operations["archive_document_api_v1_knowledge_documents__document_id__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/documents/{document_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Document
+         * @description Retry indexing a FAILED document version.
+         */
+        post: operations["retry_document_api_v1_knowledge_documents__document_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/knowledge/documents/{document_id}/reindex": {
         parameters: {
             query?: never;
@@ -337,6 +377,11 @@ export interface components {
              * Format: binary
              */
             file: string;
+            /**
+             * Async Ingest
+             * @default false
+             */
+            async_ingest: boolean;
         };
         /** Body_upload_api_v1_knowledge_documents_post */
         Body_upload_api_v1_knowledge_documents_post: {
@@ -374,6 +419,11 @@ export interface components {
              * @default false
              */
             approved: boolean;
+            /**
+             * Async Ingest
+             * @default false
+             */
+            async_ingest: boolean;
         };
         /** ConfirmIn */
         ConfirmIn: {
@@ -479,7 +529,7 @@ export interface components {
             /** Kind */
             kind?: ("POLICY" | "GUIDE" | "FAQ" | "OTHER") | null;
             /** Status */
-            status?: ("ACTIVE" | "INACTIVE") | null;
+            status?: ("ACTIVE" | "INACTIVE" | "ARCHIVED") | null;
             /** Approved */
             approved?: boolean | null;
             /** Visibility */
@@ -1019,7 +1069,7 @@ export interface operations {
     list_documents_api_v1_knowledge_documents_get: {
         parameters: {
             query?: {
-                status?: ("ACTIVE" | "INACTIVE") | null;
+                status?: ("ACTIVE" | "INACTIVE" | "ARCHIVED") | null;
             };
             header?: never;
             path?: never;
@@ -1237,6 +1287,88 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    archive_document_api_v1_knowledge_documents__document_id__archive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    retry_document_api_v1_knowledge_documents__document_id__retry_post: {
+        parameters: {
+            query?: {
+                version_id?: string | null;
+            };
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

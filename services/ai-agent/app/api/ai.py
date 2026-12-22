@@ -14,7 +14,7 @@ from app.config import get_settings
 from app.db import get_db
 from app.errors import ApiError
 from app.models import Conversation, Message
-from app.providers.llm import model_info
+from app.providers.llm import current_gpu_queue_depth, model_info, supports_streaming
 from app.security.access import Caller, get_caller
 from app.tools import catalog
 
@@ -64,6 +64,8 @@ class ConversationDetail(ConversationOut):
 @router.get("/status")
 def status(caller: Who):
     s = get_settings()
+    dynamic = catalog.discover_dynamic_tools(caller.platform, caller.access)
+    all_tools = catalog.available_tools(caller.access, dynamic_tools=dynamic)
     return {
         "model": model_info(),
         "embedding": {
@@ -77,7 +79,10 @@ def status(caller: Who):
             if caller.access.enabled_modules is not None
             else None
         ),
-        "tools": [t["name"] for t in catalog.available_tools(caller.access)],
+        "tools": [t["name"] for t in all_tools],
+        "dynamic_tools": [t for t in all_tools if t.get("dynamic")],
+        "supports_streaming": supports_streaming(),
+        "gpu_queue_depth": current_gpu_queue_depth(),
     }
 
 
@@ -142,31 +147,29 @@ def _sse(event: str, data: dict) -> str:
 
 @router.post("/conversations/{conversation_id}/messages/stream")
 def stream_message(conversation_id: uuid.UUID, body: MessageCreate, caller: Who, db: Db):
-    """Server-Sent Events delivery of the same reply as POST /messages. The answer is
-    produced and checked completely first, then sent in chunks; this is not
-    token-by-token model streaming."""
+    """Server-Sent Events delivery with honest stage status events and genuine token
+    streaming for RAG answers when the configured model supports streaming. Non-streaming
+    providers and structured planning workflows explicitly declare streaming_mode='buffered'."""
     c = service.own_conversation(db, caller, conversation_id)
 
     def _events():
-        yield _sse("status", {"status": "RUNNING"})
         try:
-            run = service.post_message(db, caller, c, body.content)
+            for event_name, payload in service.stream_message(db, caller, c, body.content):
+                if event_name == "done":
+                    msg_obj = payload.get("message")
+                    out_payload = {
+                        **payload,
+                        "message": (
+                            MessageOut.model_validate(msg_obj).model_dump(mode="json")
+                            if msg_obj is not None
+                            else None
+                        ),
+                    }
+                    yield _sse("done", out_payload)
+                else:
+                    yield _sse(event_name, payload)
         except ApiError as exc:
-            yield _sse("error", {"code": exc.code, "message": str(exc)})
-            return
-        reply = db.scalars(
-            select(Message).where(Message.run_id == run.id, Message.role == "assistant")
-        ).first()
-        if reply and reply.content:
-            text = reply.content
-            step = 120
-            for i in range(0, len(text), step):
-                yield _sse("delta", {"text": text[i : i + step]})
-        payload = {
-            "message": MessageOut.model_validate(reply).model_dump(mode="json") if reply else None,
-            "run": service.run_view(db, run, with_trace=False),
-        }
-        yield _sse("done", payload)
+            yield _sse("error", {"code": exc.code, "status": exc.status, "message": str(exc)})
 
     return StreamingResponse(
         _events(),

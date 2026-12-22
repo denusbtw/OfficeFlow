@@ -13,9 +13,12 @@ organization is small; ADR-0017 records the threshold for adding HNSW.
 import logging
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
-from sqlalchemy import Select, and_, func, literal, or_, select
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import Select, and_, cast, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
 from sqlalchemy.types import String, Uuid
@@ -211,11 +214,17 @@ def search_with_meta(
     )
     base = visible_documents(base, access)
 
-    distance = Chunk.embedding.cosine_distance(qvec)
+    # Match the partial HNSW expression index ix_chunks_embedding_hnsw_1024 when dim == 1024
+    # while still supporting arbitrary test dimensions (e.g. 256-dim fake embedder).
+    if dim == 1024:
+        vec_col = cast(Chunk.embedding, Vector(1024))
+        distance = vec_col.cosine_distance(cast(literal(qvec, Vector(1024)), Vector(1024)))
+    else:
+        distance = Chunk.embedding.cosine_distance(qvec)
     vec_rows = db.execute(
         base.add_columns(distance.label("d")).order_by(distance).limit(s.retrieval_candidates)
     ).all()
-    fts_rows = []
+    fts_rows: Sequence[Any] = []
     if stems:
         tsq = func.to_tsquery("simple", " | ".join(f"{w}:*" for w in stems))
         rank = func.ts_rank_cd(Chunk.tsv, tsq)
