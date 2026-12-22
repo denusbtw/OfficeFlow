@@ -77,6 +77,9 @@ platformApi:
     COOKIE_SECURE: "true"
     # Reverse proxies in front of platform-api (the ingress controller is one).
     TRUSTED_PROXY_HOPS: "1"
+    # Per process. replicas x (size + overflow) must stay below PostgreSQL max_connections.
+    DB_POOL_SIZE: "5"
+    DB_MAX_OVERFLOW: "12"
     LOG_FORMAT: json
     LOG_LEVEL: INFO
     PUBLIC_WEB_URL: https://officeflow.example.com

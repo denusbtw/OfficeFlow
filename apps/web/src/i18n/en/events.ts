@@ -1,4 +1,10 @@
 export const events = {
+  "events.reschedule": "Reschedule",
+  "events.rescheduled": "Event rescheduled.",
+  "events.rescheduleHint": "Room bookings and food orders move with the event. Bookings that no longer fit are cancelled and their owners are told. An event that needs approval goes back for approval.",
+  "events.newStart": "New start",
+  "events.newEnd": "New end",
+  "events.rescheduleReason": "Reason (optional)",
   "events.title": "Events",
   "events.new": "New event",
   "events.mine": "Only mine",

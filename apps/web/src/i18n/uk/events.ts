@@ -1,6 +1,12 @@
 import type { events as source } from "../en/events";
 
 export const events: Record<keyof typeof source, string> = {
+  "events.reschedule": "Перенести",
+  "events.rescheduled": "Подію перенесено.",
+  "events.rescheduleHint": "Бронювання та замовлення їжі переносяться разом із подією. Бронювання, що більше не вміщуються, скасовуються, а власників сповіщають. Подія, яка потребує погодження, повертається на погодження.",
+  "events.newStart": "Новий початок",
+  "events.newEnd": "Нове завершення",
+  "events.rescheduleReason": "Причина (необов’язково)",
   "events.title": "Події",
   "events.new": "Нова подія",
   "events.mine": "Лише мої",

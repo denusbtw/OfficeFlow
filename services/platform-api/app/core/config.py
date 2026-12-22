@@ -9,6 +9,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="OFFICEFLOW_", env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+psycopg://officeflow:officeflow@localhost:5432/officeflow"
+    # Connections per process: pool_size kept open plus max_overflow on demand.
+    db_pool_size: int = Field(default=10, ge=1, le=100)
+    db_max_overflow: int = Field(default=30, ge=0, le=200)
     environment: str = "development"
     # Observability (ADR-0019): JSON logs by default; "text" for local reading.
     log_format: str = Field(default="json", pattern="^(json|text)$")

@@ -51,7 +51,12 @@ AI_DATABASE_URL=... LLM_PROVIDER=ollama LLM_BASE_URL=http://127.0.0.1:9 LLM_TIME
 
 It shares the database with the main AI instance; only the model endpoint is unreachable.
 
-## Why not in CI
+## CI
+
+`.github/workflows/e2e.yml` runs this suite against the Compose stack (manual, weekly, and on
+`reengineering/*` pull requests). The notes below explain why it is not on every pull request.
+
+## Why not on every pull request
 
 The suite needs PostgreSQL with pgvector, the platform API and worker, two AI instances and the
 web app running together. The GitHub workflows run every layer's own tests and builds; wiring

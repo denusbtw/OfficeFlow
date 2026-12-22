@@ -102,8 +102,8 @@ verified only in part. **Not verified** = built, never run against the real depe
 | Docker Compose environment works | Verified | one `docker compose up` with all profiles: 10 services healthy; seed and the 11 E2E scenarios passed against it (`docs/implementation-status.md`) |
 | Migrations run | Verified | test suites build schemas from migrations; roundtrips recorded |
 | Synthetic data seeded | Verified | `make seed`, idempotent (slice 15) |
-| Unit and integration tests run | Verified | 221 + 40 + 23 + 35 |
-| E2E tests run | Verified locally | 11 scenarios, three consecutive green runs against local processes and three against the Compose stack; not in CI |
+| Unit and integration tests run | Verified locally | see `audit/final/FINAL_RELEASE_READINESS.md` for current counts |
+| E2E tests run | Verified locally | `tests/e2e` against the Compose stack; `.github/workflows/e2e.yml` runs them on `reengineering/*` pull requests |
 | Helm templates validate | Verified | helm lint, template, kubeconform for three profiles; **no cluster install** |
 | Observability operational | Verified locally | Prometheus and Grafana runs in slice 15; no Alertmanager routing, no tracing |
 
@@ -123,7 +123,7 @@ verified only in part. **Not verified** = built, never run against the real depe
    thresholds on real embeddings.
 2. Install the Helm chart on a real cluster; verify Ingress, TLS, NetworkPolicies, the migration
    hook and rolling upgrades.
-3. Add the E2E suite as a GitHub workflow on top of the Compose stack (the four existing
+3. Get a green run of `.github/workflows/e2e.yml` on GitHub.
    workflows pass on GitHub, see below).
 4. Connect Google Calendar, Telegram and an SMTP provider with real credentials in a staging
    organization.
@@ -132,10 +132,10 @@ verified only in part. **Not verified** = built, never run against the real depe
 
 ## Known limitations (product)
 
-- Finance policies, categories and delegations have no admin screens (API only).
-- No estimated-versus-actual variance view in finance reports.
-- Ukrainian translation covers navigation and common strings only.
+- No cost centres, projects, invoices, reconciliation or exchange rates; no CSV import.
+- Tax fields are not stored on finance requests; tax rules are not legally verified.
+- Server-written texts (notifications, status reasons) are English only.
 - Offset pagination; member list visible to every member; signup reveals registered e-mails.
-- Recurring series cannot change frequency in place; no "this and following" edits.
+- Recurring series cannot change frequency in place.
 - No tracing (OpenTelemetry), no Alertmanager routing.
 - Typing debt tracked by the mypy ratchet (24 platform and 12 AI modules).

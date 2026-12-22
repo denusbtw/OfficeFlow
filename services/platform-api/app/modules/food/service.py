@@ -1385,6 +1385,45 @@ def on_event_cancelled(db: Session, payload: dict) -> None:
     db.flush()
 
 
+def on_event_rescheduled(db: Session, payload: dict) -> None:
+    """Delivery and ordering deadline follow the event. An order already with the
+    vendor is left as sent and flagged for a person to change."""
+    delta = payload["new_starts_at"] - payload["old_starts_at"]
+    if not delta:
+        return
+    now = datetime.now(UTC)
+    for s in db.scalars(
+        select(FoodSession)
+        .where(
+            FoodSession.organization_id == payload["organization_id"],
+            FoodSession.event_id == payload["event_id"],
+            FoodSession.status.not_in(("CANCELLED", "COMPLETED")),
+        )
+        .with_for_update()
+    ):
+        if s.status == "SUBMITTED":
+            s.status_reason = "event rescheduled: confirm the new delivery time with the vendor"
+        else:
+            if s.delivery_at is not None:
+                s.delivery_at += delta
+            # A closed deadline stays closed; an open one must not jump into the past.
+            if s.status == "OPEN" and s.deadline_at + delta > now:
+                s.deadline_at += delta
+            elif s.delivery_at is not None and s.delivery_at < s.deadline_at:
+                s.delivery_at = s.deadline_at
+        audit.record(
+            db,
+            action="food.session_rescheduled",
+            entity_type="food_session",
+            entity_id=s.id,
+            organization_id=s.organization_id,
+            actor_user_id=payload.get("actor_user_id"),
+            correlation_id=payload.get("correlation_id"),
+            data={"event_id": str(s.event_id), "status": s.status},
+        )
+    db.flush()
+
+
 def on_finance_decided(db: Session, payload: dict) -> None:
     s = db.scalar(
         select(FoodSession)

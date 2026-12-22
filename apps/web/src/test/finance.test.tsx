@@ -61,8 +61,8 @@ describe("finance", () => {
   });
 
   it("records a refund with a positive amount and a reason", async () => {
-    const server = signedIn(mockServer())
-      .on("GET /finance/requests/q1", request({ status: "COMPLETED", approved_amount_minor: 100000, actual_amount_minor: 90000 }))
+    const server = signedIn(mockServer(), [...ADMIN, "finance.manage_policies"])
+      .on("GET /finance/requests/q1", request({ requester_user_id: "someone-else", status: "COMPLETED", approved_amount_minor: 100000, actual_amount_minor: 90000 }))
       .on("GET /finance/requests/q1/expenses", [])
       .on("GET /finance/requests/q1/adjustments", [])
       .on("POST /finance/requests/q1/adjustments", { status: 201, body: {} });

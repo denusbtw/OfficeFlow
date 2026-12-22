@@ -269,3 +269,35 @@ def test_disable_optional_peer_degrades_cleanly(admin):
     ok(admin.post(f"food/sessions/{s['id']}/close"))
     done = ok(admin.post(f"food/sessions/{s['id']}/finalize"))
     assert done["status"] == "READY_FOR_SUBMISSION" and done["finance_request_id"] is None
+
+
+def test_food_session_follows_an_event_reschedule(admin):
+    start = datetime.now(UTC) + timedelta(days=3)
+    ev = ok(
+        admin.post(
+            "events",
+            {
+                "title": "Offsite",
+                "category": "meeting",
+                "capabilities": ["food"],
+                "starts_at": iso(start),
+                "ends_at": iso(start + timedelta(hours=2)),
+            },
+        )
+    )
+    v, _ = vendor(admin, "R")
+    s = session(admin, [v], event_id=ev["id"], delivery_at=iso(start))
+    ok(admin.post(f"events/{ev['id']}/publish"))
+    version = ok(admin.get(f"events/{ev['id']}"))["version"]
+    shift = timedelta(days=1)
+    ok(
+        admin.post(
+            f"events/{ev['id']}/reschedule",
+            {"starts_at": iso(start + shift), "ends_at": iso(start + shift + timedelta(hours=2))},
+            headers={"If-Match": str(version)},
+        )
+    )
+    moved = ok(admin.get(f"food/sessions/{s['id']}"))
+    for field in ("delivery_at", "deadline_at"):
+        was, is_now = (datetime.fromisoformat(x[field]) for x in (s, moved))
+        assert is_now - was == shift

@@ -20,7 +20,11 @@ from app.core import (
 from app.core.config import get_settings
 from app.core.db import get_engine
 from app.core.errors import install_error_handlers
-from app.core.middleware import BodySizeLimitMiddleware, CorrelationIdMiddleware
+from app.core.middleware import (
+    BodySizeLimitMiddleware,
+    ConcurrencyLimitMiddleware,
+    CorrelationIdMiddleware,
+)
 from app.core.observability import (
     MetricsMiddleware,
     configure_logging,
@@ -61,6 +65,9 @@ def create_app() -> FastAPI:
     # before the body-size check emits an error.
     # Metrics innermost: it must see the matched route, which BaseHTTPMiddleware hides.
     app.add_middleware(MetricsMiddleware)
+    # A few connections stay free for readiness probes and nested sessions.
+    capacity = settings.db_pool_size + settings.db_max_overflow
+    app.add_middleware(ConcurrencyLimitMiddleware, limit=max(1, capacity - 8))
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_body_bytes)
     app.add_middleware(CorrelationIdMiddleware)
     install_error_handlers(app)
