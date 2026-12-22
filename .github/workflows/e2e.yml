@@ -1,6 +1,6 @@
 name: e2e
 
-# Full-stack Docker Compose E2E gate: runs manually, weekly, on reengineering/* PRs,
+# Full-stack Docker Compose E2E gate: runs manually, weekly, on release/* or reengineering/* PRs,
 # or on PRs carrying the `run-e2e` label.
 on:
   workflow_dispatch:
@@ -21,6 +21,7 @@ jobs:
     if: >-
       github.event_name != 'pull_request' ||
       contains(github.event.pull_request.labels.*.name, 'run-e2e') ||
+      startsWith(github.head_ref, 'release/') ||
       startsWith(github.head_ref, 'reengineering/')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -46,6 +47,7 @@ jobs:
           cache-dependency-path: tests/e2e/package-lock.json
 
       - uses: astral-sh/setup-uv@v7
+        id: setup_uv
         with:
           enable-cache: true
 
@@ -78,21 +80,31 @@ jobs:
 
       - name: Install Playwright and run E2E suite
         working-directory: tests/e2e
+        shell: bash
         run: |
           npm ci
           npx playwright install --with-deps chromium
-          npx playwright test
+          mkdir -p ../../ci-evidence
+          npx playwright test | tee ../../ci-evidence/playwright-list.txt
 
       # Both run in their own throwaway containers, not against the stack above.
       - name: Backup/restore drill with the shipped scripts
+        if: ${{ !cancelled() && steps.setup_uv.outcome == 'success' }}
+        shell: bash
         run: |
           (cd services/platform-api && uv sync --frozen)
           (cd services/ai-agent && uv sync --frozen)
-          uv run --project services/platform-api python scripts/dr_verify.py
+          mkdir -p ci-evidence
+          uv run --project services/platform-api python scripts/dr_verify.py | tee ci-evidence/recovery.json
 
       - name: n8n workflows with the shipped Compose settings
+        if: ${{ !cancelled() && steps.setup_uv.outcome == 'success' }}
         working-directory: services/platform-api
-        run: uv run python ../../automation/n8n/tests/e2e.py
+        shell: bash
+        run: |
+          uv sync --frozen
+          mkdir -p ../../ci-evidence
+          uv run python ../../automation/n8n/tests/e2e.py --extended | tee ../../ci-evidence/n8n-runtime.txt
 
       - name: Collect Compose logs on failure
         if: failure()
@@ -101,3 +113,17 @@ jobs:
       - name: Tear down Compose stack
         if: always()
         run: docker compose -f "$COMPOSE_FILE" down -v --remove-orphans
+
+      - name: Retain synthetic E2E evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: officeflow-e2e-evidence
+          path: |
+            ci-evidence/playwright-list.txt
+            ci-evidence/recovery.json
+            ci-evidence/n8n-runtime.txt
+            audit/final-release/ACCESSIBILITY_RESULTS.json
+            audit/final-release/screenshots/
+          if-no-files-found: warn
+          retention-days: 30

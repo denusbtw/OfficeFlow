@@ -61,7 +61,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen
-      - run: uv run pytest
+      - run: uv run pytest --junitxml=../../ci-evidence/platform-pytest.xml
         env:
           OFFICEFLOW_TEST_ADMIN_URL: postgresql://postgres@localhost:5432/postgres
       - name: Migrations upgrade/downgrade roundtrip
@@ -73,7 +73,17 @@ jobs:
           uv run alembic downgrade base
           uv run alembic upgrade head
       - name: n8n workflow checks
-        run: uv run pytest ../../automation/n8n/tests -q
+        run: uv run pytest ../../automation/n8n/tests -q --junitxml=../../ci-evidence/n8n-pytest.xml
+      - name: Retain synthetic test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: officeflow-platform-tests
+          path: |
+            ci-evidence/platform-pytest.xml
+            ci-evidence/n8n-pytest.xml
+          if-no-files-found: warn
+          retention-days: 30
 
   audit:
     runs-on: ubuntu-24.04
