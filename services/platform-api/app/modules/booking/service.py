@@ -15,7 +15,7 @@ from app.core.errors import (
     PreconditionFailed,
     UnprocessableEntity,
 )
-from app.core.models import Membership, Organization
+from app.core.models import Department, Membership, Organization
 from app.core.permissions import Perm
 from app.modules.booking import sync
 from app.modules.booking.models import (
@@ -23,6 +23,7 @@ from app.modules.booking.models import (
     Booking,
     BookingWaitlist,
     CalendarConnection,
+    DepartmentQuota,
     FloorPlan,
     Resource,
 )
@@ -32,6 +33,7 @@ from app.modules.booking.schemas import (
     BookingOut,
     BookingReschedule,
     BookingSettings,
+    DepartmentQuotaCreate,
     FloorPlanCreate,
     RecurringBookingCreate,
     ResourceCreate,
@@ -219,7 +221,7 @@ def _revalidate_capacity(db: Session, r: Resource) -> None:
         )
         .with_for_update()
     ).all()
-    if r.is_shared_capacity:
+    if r.is_shared_capacity and r.capacity is not None:
         rows = [(b.starts_at, b.ends_at, b.attendee_count or 1) for b in future]
         if rows and _peak(rows, min(x[0] for x in rows), max(x[1] for x in rows)) > r.capacity:
             raise Conflict(
@@ -381,6 +383,96 @@ def _check_quota(db, org_id: uuid.UUID, user_id: uuid.UUID, additional: int = 1)
         )
 
 
+def _check_priority(r: Resource, priority: int, ctx) -> None:
+    if priority < r.min_priority and not ctx.has(Perm.BOOKINGS_MANAGE_RESOURCES):
+        raise Forbidden(
+            f"This resource requires booking priority >= {r.min_priority}",
+            code="booking_priority_required",
+            details={"min_priority": r.min_priority, "priority": priority},
+        )
+
+
+def _check_department_quota(
+    db: Session,
+    org_id: uuid.UUID,
+    user_id: uuid.UUID,
+    r: Resource,
+    periods: list[tuple[datetime, datetime]],
+) -> None:
+    """Enforce per-department active booking and weekly hour quotas (BK-07)."""
+    dept_id = db.scalar(
+        select(Membership.department_id).where(
+            Membership.organization_id == org_id,
+            Membership.user_id == user_id,
+            Membership.status == "ACTIVE",
+        )
+    )
+    if dept_id is None:
+        return
+    quotas = db.scalars(
+        select(DepartmentQuota)
+        .where(
+            DepartmentQuota.organization_id == org_id,
+            DepartmentQuota.department_id == dept_id,
+            or_(
+                DepartmentQuota.resource_type.is_(None),
+                DepartmentQuota.resource_type == r.resource_type,
+            ),
+        )
+        .with_for_update()
+    ).all()
+    if not quotas:
+        return
+    dept_users = select(Membership.user_id).where(
+        Membership.organization_id == org_id,
+        Membership.department_id == dept_id,
+        Membership.status == "ACTIVE",
+    )
+    now = datetime.now(UTC)
+    for q in quotas:
+        stmt = select(Booking).where(
+            Booking.organization_id == org_id,
+            Booking.kind == "RESERVATION",
+            Booking.status.in_(ACTIVE_STATUSES + ("PENDING_APPROVAL",)),
+            or_(Booking.user_id.in_(dept_users), Booking.booked_for_user_id.in_(dept_users)),
+        )
+        if q.resource_type is not None:
+            stmt = stmt.join(Resource, Resource.id == Booking.resource_id).where(
+                Resource.resource_type == q.resource_type
+            )
+        if q.max_active_bookings is not None:
+            active_cnt = len(db.scalars(stmt.where(Booking.ends_at > now)).all())
+            if active_cnt + len(periods) > q.max_active_bookings:
+                raise Conflict(
+                    f"Department active booking quota ({q.max_active_bookings}) exceeded",
+                    code="department_quota_exceeded",
+                    details={"limit": q.max_active_bookings, "active": active_cnt},
+                )
+        if q.max_hours_per_week is not None:
+            by_week: dict[tuple[int, int], float] = {}
+            for s_at, e_at in periods:
+                wk = (s_at.isocalendar().year, s_at.isocalendar().week)
+                by_week[wk] = by_week.get(wk, 0.0) + (e_at - s_at).total_seconds() / 3600.0
+            existing = db.scalars(stmt).all()
+            for (yr, iso_wk), add_hrs in by_week.items():
+                used_hrs = sum(
+                    (b.ends_at - b.starts_at).total_seconds() / 3600.0
+                    for b in existing
+                    if (b.starts_at.isocalendar().year, b.starts_at.isocalendar().week)
+                    == (yr, iso_wk)
+                )
+                if used_hrs + add_hrs > q.max_hours_per_week + 1e-6:
+                    raise Conflict(
+                        f"Department weekly booking quota ({q.max_hours_per_week}h) exceeded",
+                        code="department_quota_exceeded",
+                        details={
+                            "limit_hours": q.max_hours_per_week,
+                            "used_hours": round(used_hrs, 2),
+                            "requested_hours": round(add_hrs, 2),
+                        },
+                    )
+
+
 def _check_delegate(db, org_id: uuid.UUID, target_user_id: uuid.UUID) -> None:
     ok = db.scalar(
         select(Membership.id).where(
@@ -479,11 +571,17 @@ def create_booking(db, ctx, body: BookingCreate) -> Booking:
         )
     if body.booked_for_user_id is not None:
         _check_delegate(db, ctx.org_id, body.booked_for_user_id)
+    _check_priority(r, body.priority, ctx)
     _check_quota(db, ctx.org_id, body.booked_for_user_id or ctx.user_id)
+    _check_department_quota(
+        db, ctx.org_id, body.booked_for_user_id or ctx.user_id, r, [(body.starts_at, body.ends_at)]
+    )
     if body.event_id is not None:
         _check_event_link(db, ctx, body.event_id)
     _check_calendar_available(db, r)
-    _check_shared_capacity(db, r, body.starts_at, body.ends_at, body.attendee_count)
+    initial_status = _initial_status_for(r, ctx)
+    if initial_status != "PENDING_APPROVAL":
+        _check_shared_capacity(db, r, body.starts_at, body.ends_at, body.attendee_count)
     b = Booking(
         organization_id=ctx.org_id,
         resource_id=r.id,
@@ -497,11 +595,13 @@ def create_booking(db, ctx, body: BookingCreate) -> Booking:
         starts_at=body.starts_at,
         ends_at=body.ends_at,
         timezone=body.timezone or ctx.organization.timezone,
-        status=_initial_status(r),
+        status=initial_status,
+        priority=body.priority,
     )
     db.add(b)
     _flush_or_conflict(db)
-    _after_write(db, ctx, r, b)
+    if b.status != "PENDING_APPROVAL":
+        _after_write(db, ctx, r, b)
     _audit(
         db,
         ctx,
@@ -583,6 +683,134 @@ def _is_external(r: Resource) -> bool:
 def _initial_status(r: Resource) -> str:
     # A local insert does not make an external reservation real (spec 9.4).
     return "PENDING_EXTERNAL" if _is_external(r) else "CONFIRMED"
+
+
+def _initial_status_for(r: Resource, ctx) -> str:
+    if r.requires_approval and not ctx.has(Perm.BOOKINGS_MANAGE_RESOURCES):
+        return "PENDING_APPROVAL"
+    return _initial_status(r)
+
+
+def approve_booking(db: Session, ctx, booking_id: uuid.UUID, comment: str | None = None) -> Booking:
+    ctx.require(Perm.BOOKINGS_MANAGE_RESOURCES)
+    b = get_booking(db, ctx, booking_id, lock=True)
+    if b.status != "PENDING_APPROVAL":
+        raise InvalidState(f"Booking in status {b.status} is not awaiting approval")
+    if b.user_id == ctx.user_id:
+        raise Forbidden("Cannot approve your own booking request", code="self_approval_forbidden")
+    r = get_resource(db, ctx, b.resource_id, lock=True)
+    if r.status != "ACTIVE":
+        raise InvalidState("Resource is not active", code="resource_inactive")
+    _check_calendar_available(db, r)
+    _check_shared_capacity(db, r, b.starts_at, b.ends_at, b.attendee_count, exclude_booking_id=b.id)
+    b.status = _initial_status(r)
+    b.approved_by_user_id = ctx.user_id
+    b.approved_at = datetime.now(UTC)
+    b.approval_comment = comment
+    _flush_or_conflict(db)
+    _after_write(db, ctx, r, b)
+    _audit(db, ctx, "booking.approved", "booking", b.id, {"comment": comment})
+    outbox.emit(
+        db,
+        organization_id=ctx.org_id,
+        event_type="booking.approved",
+        payload={"booking_id": str(b.id), "user_id": str(b.user_id)},
+        correlation_id=ctx.correlation_id,
+    )
+    return b
+
+
+def reject_booking(db: Session, ctx, booking_id: uuid.UUID, comment: str | None = None) -> Booking:
+    ctx.require(Perm.BOOKINGS_MANAGE_RESOURCES)
+    b = get_booking(db, ctx, booking_id, lock=True)
+    if b.status != "PENDING_APPROVAL":
+        raise InvalidState(f"Booking in status {b.status} is not awaiting approval")
+    b.status = "REJECTED"
+    b.approved_by_user_id = ctx.user_id
+    b.approved_at = datetime.now(UTC)
+    b.approval_comment = comment
+    db.flush()
+    _audit(db, ctx, "booking.rejected", "booking", b.id, {"comment": comment})
+    outbox.emit(
+        db,
+        organization_id=ctx.org_id,
+        event_type="booking.rejected",
+        payload={"booking_id": str(b.id), "user_id": str(b.user_id), "reason": comment or ""},
+        correlation_id=ctx.correlation_id,
+    )
+    return b
+
+
+def list_department_quotas(db: Session, ctx) -> list[DepartmentQuota]:
+    return list(
+        db.scalars(
+            select(DepartmentQuota)
+            .where(DepartmentQuota.organization_id == ctx.org_id)
+            .order_by(DepartmentQuota.created_at)
+        )
+    )
+
+
+def upsert_department_quota(db: Session, ctx, body: DepartmentQuotaCreate) -> DepartmentQuota:
+    ctx.require(Perm.BOOKINGS_MANAGE_RESOURCES)
+    dept = db.scalar(
+        select(Department).where(
+            Department.organization_id == ctx.org_id, Department.id == body.department_id
+        )
+    )
+    if dept is None:
+        raise NotFound("Department not found")
+    rt = body.resource_type.value if body.resource_type else None
+    existing = db.scalar(
+        select(DepartmentQuota).where(
+            DepartmentQuota.organization_id == ctx.org_id,
+            DepartmentQuota.department_id == body.department_id,
+            DepartmentQuota.resource_type.is_(None)
+            if rt is None
+            else DepartmentQuota.resource_type == rt,
+        )
+    )
+    if existing is None:
+        q = DepartmentQuota(
+            organization_id=ctx.org_id,
+            department_id=body.department_id,
+            resource_type=rt,
+            max_hours_per_week=body.max_hours_per_week,
+            max_active_bookings=body.max_active_bookings,
+        )
+        db.add(q)
+    else:
+        existing.max_hours_per_week = body.max_hours_per_week
+        existing.max_active_bookings = body.max_active_bookings
+        q = existing
+    db.flush()
+    _audit(
+        db,
+        ctx,
+        "booking.department_quota_set",
+        "department_quota",
+        q.id,
+        {
+            "department_id": str(body.department_id),
+            "resource_type": rt,
+            "max_hours_per_week": body.max_hours_per_week,
+            "max_active_bookings": body.max_active_bookings,
+        },
+    )
+    return q
+
+
+def delete_department_quota(db: Session, ctx, quota_id: uuid.UUID) -> None:
+    ctx.require(Perm.BOOKINGS_MANAGE_RESOURCES)
+    q = db.scalar(
+        select(DepartmentQuota).where(
+            DepartmentQuota.organization_id == ctx.org_id, DepartmentQuota.id == quota_id
+        )
+    )
+    if q is None:
+        raise NotFound("Department quota not found")
+    db.delete(q)
+    _audit(db, ctx, "booking.department_quota_deleted", "department_quota", quota_id, {})
 
 
 def _check_calendar_available(db, r: Resource) -> None:
@@ -762,7 +990,7 @@ def cancel_booking(
             "Booking was modified by someone else", details={"current_version": b.version}
         )
     _reject_external_owned(b)
-    if b.status not in ACTIVE_STATUSES:
+    if b.status not in ACTIVE_STATUSES and b.status != "PENDING_APPROVAL":
         raise InvalidState(f"Booking in status {b.status} cannot be cancelled")
     b.status = "CANCELLED"
     b.cancelled_at = datetime.now(UTC)
@@ -1037,7 +1265,8 @@ def on_event_cancelled(db: Session, payload: dict) -> None:
         if ext is not None:
             # Compensation: the external calendar event is removed asynchronously.
             b = db.get(Booking, bid, populate_existing=True)
-            sync.request_sync(db, b, payload.get("correlation_id"))
+            if b is not None:
+                sync.request_sync(db, b, payload.get("correlation_id"))
         audit.record(
             db,
             action="booking.cancelled",
@@ -1084,12 +1313,12 @@ def on_event_rescheduled(db: Session, payload: dict) -> None:
             new_end = new_start + (old_end - old_start)
         moved = False
         fits = r is not None and r.status == "ACTIVE"
-        if fits and r.is_shared_capacity and r.capacity is not None:
+        if r is not None and fits and r.is_shared_capacity and r.capacity is not None:
             used, blocked = _shared_used_and_blocked(
                 db, r.id, new_start, new_end, exclude_booking_id=b.id
             )
             fits = not blocked and used + (b.attendee_count or 1) <= r.capacity
-        if fits:
+        if fits and r is not None:
             try:
                 with db.begin_nested():
                     b.starts_at, b.ends_at = new_start, new_end
@@ -1162,7 +1391,8 @@ def on_member_deactivated(db: Session, payload: dict) -> None:
     for bid, ext, rid, s_at, e_at in rows:
         if ext is not None:
             b = db.get(Booking, bid, populate_existing=True)
-            sync.request_sync(db, b, payload.get("correlation_id"))
+            if b is not None:
+                sync.request_sync(db, b, payload.get("correlation_id"))
         audit.record(
             db,
             action="booking.cancelled",

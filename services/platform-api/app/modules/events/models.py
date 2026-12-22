@@ -269,7 +269,7 @@ class EventAttendance(Base):
         ),
         UniqueConstraint("event_id", "user_id", name="uq_event_attendance_event_user"),
         CheckConstraint("status IN ('PRESENT','LATE','ABSENT','EXCUSED')", name="status"),
-        CheckConstraint("method IN ('SELF_CHECK_IN','ORGANIZER')", name="method"),
+        CheckConstraint("method IN ('SELF_CHECK_IN','ORGANIZER','QR_CODE')", name="method"),
         {"schema": "events"},
     )
 
@@ -341,6 +341,33 @@ class EventGuest(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="INVITED")
     checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     invited_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id"), nullable=False
+    )
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class EventCheckInToken(Base):
+    """Time-bounded, revocable QR check-in code for an event (EV-06)."""
+
+    __tablename__ = "event_check_in_tokens"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "event_id"],
+            ["events.events.organization_id", "events.events.id"],
+            ondelete="CASCADE",
+            name="fk_event_check_in_tokens_event",
+        ),
+        Index("ix_event_check_in_tokens_event", "organization_id", "event_id"),
+        {"schema": "events"},
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    organization_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    event_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("identity.users.id"), nullable=False
     )
     created_at: Mapped[datetime] = created_at_col()

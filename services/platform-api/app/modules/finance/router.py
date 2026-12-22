@@ -12,11 +12,12 @@ from app.core.idempotency import run_idempotent
 from app.core.modules import require_enabled
 from app.core.permissions import Perm
 from app.core.schemas import Page, PageParams, page_params
-from app.modules.finance import service
-from app.modules.finance.models import REQUEST_STATUSES, ExpenseRequest
+from app.modules.finance import extensions, service
+from app.modules.finance.models import INVOICE_STATUSES, REQUEST_STATUSES, ExpenseRequest
 from app.modules.finance.schemas import (
     AdjustmentCreate,
     AdjustmentOut,
+    ApplyTaxIn,
     ApprovalStats,
     BudgetCreate,
     BudgetOut,
@@ -25,16 +26,31 @@ from app.modules.finance.schemas import (
     CategoryCreate,
     CategoryOut,
     CategoryUpdate,
+    CostCenterCreate,
+    CostCenterOut,
+    CostCenterUpdate,
+    CurrencyConvertIn,
+    CurrencyConvertOut,
     DecisionIn,
     DelegationCreate,
     DelegationOut,
+    ExchangeRateCreate,
+    ExchangeRateOut,
     ExpenseRecordIn,
     ExpenseRecordOut,
+    InvoiceCreate,
+    InvoiceOut,
+    InvoiceTransitionIn,
+    PayoutIn,
     PolicyCreate,
     PolicyOut,
     PolicyStepOut,
     PolicyUpdate,
+    ProjectCreate,
+    ProjectOut,
+    ProjectUpdate,
     ReassignIn,
+    ReconcileIn,
     RejectIn,
     RequestCreate,
     RequestOut,
@@ -379,6 +395,118 @@ def build_router() -> APIRouter:
     def calculate_tax(body: TaxCalculateIn, ctx: Ctx, db: DbSession):
         return service.calculate_tax(db, ctx, body)
 
+    @r.post("/requests/{request_id}/apply-tax", response_model=RequestOut)
+    def apply_tax_to_request(request_id: uuid.UUID, body: ApplyTaxIn, ctx: Ctx, db: DbSession):
+        req = extensions.apply_tax_to_request(db, ctx, request_id, body)
+        db.commit()
+        return req_out(db, req)
+
+    # ---------------------------------------------------------- cost centers & projects (FN-02)
+
+    @r.get("/cost-centers", response_model=list[CostCenterOut])
+    def list_cost_centers(ctx: Ctx, db: DbSession, include_archived: bool = False):
+        return extensions.list_cost_centers(db, ctx, include_archived=include_archived)
+
+    @r.post("/cost-centers", status_code=201, response_model=CostCenterOut)
+    def create_cost_center(body: CostCenterCreate, ctx: Ctx, db: DbSession):
+        cc = extensions.create_cost_center(db, ctx, body)
+        db.commit()
+        return cc
+
+    @r.patch("/cost-centers/{cost_center_id}", response_model=CostCenterOut)
+    def update_cost_center(
+        cost_center_id: uuid.UUID, body: CostCenterUpdate, ctx: Ctx, db: DbSession
+    ):
+        cc = extensions.update_cost_center(db, ctx, cost_center_id, body)
+        db.commit()
+        return cc
+
+    @r.get("/projects", response_model=list[ProjectOut])
+    def list_projects(ctx: Ctx, db: DbSession, include_archived: bool = False):
+        return extensions.list_projects(db, ctx, include_archived=include_archived)
+
+    @r.post("/projects", status_code=201, response_model=ProjectOut)
+    def create_project(body: ProjectCreate, ctx: Ctx, db: DbSession):
+        p = extensions.create_project(db, ctx, body)
+        db.commit()
+        return p
+
+    @r.patch("/projects/{project_id}", response_model=ProjectOut)
+    def update_project(project_id: uuid.UUID, body: ProjectUpdate, ctx: Ctx, db: DbSession):
+        p = extensions.update_project(db, ctx, project_id, body)
+        db.commit()
+        return p
+
+    # ---------------------------------------------------------- invoices (FN-09)
+
+    @r.get("/invoices", response_model=list[InvoiceOut])
+    def list_invoices(
+        ctx: Ctx,
+        db: DbSession,
+        status: Annotated[
+            str | None, Query(pattern="^(" + "|".join(INVOICE_STATUSES) + ")$")
+        ] = None,
+        request_id: uuid.UUID | None = None,
+    ):
+        return extensions.list_invoices(db, ctx, status=status, request_id=request_id)
+
+    @r.post("/invoices", status_code=201, response_model=InvoiceOut)
+    def create_invoice(body: InvoiceCreate, ctx: Ctx, db: DbSession):
+        inv = extensions.create_invoice(db, ctx, body)
+        db.commit()
+        return inv
+
+    @r.post("/invoices/{invoice_id}/transition", response_model=InvoiceOut)
+    def transition_invoice(
+        invoice_id: uuid.UUID, body: InvoiceTransitionIn, ctx: Ctx, db: DbSession
+    ):
+        inv = extensions.transition_invoice(db, ctx, invoice_id, body)
+        db.commit()
+        return inv
+
+    @r.post("/invoices/{invoice_id}/reconcile", response_model=InvoiceOut)
+    def reconcile_invoice(invoice_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        inv = extensions.reconcile_invoice(db, ctx, invoice_id)
+        db.commit()
+        return inv
+
+    # ---------------------------------------------------------- reconciliation & payouts (FN-10/11)
+
+    @r.post("/expenses/{expense_id}/reconcile", response_model=ExpenseRecordOut)
+    def reconcile_expense(expense_id: uuid.UUID, body: ReconcileIn, ctx: Ctx, db: DbSession):
+        rec = extensions.reconcile_expense_record(db, ctx, expense_id, body)
+        db.commit()
+        return rec
+
+    @r.post("/requests/{request_id}/payout", response_model=RequestOut)
+    def update_payout(request_id: uuid.UUID, body: PayoutIn, ctx: Ctx, db: DbSession):
+        req = extensions.update_request_payout(db, ctx, request_id, body)
+        db.commit()
+        return req_out(db, req)
+
+    # ---------------------------------------------------------- exchange rates (FN-12)
+
+    @r.get("/exchange-rates", response_model=list[ExchangeRateOut])
+    def list_exchange_rates(
+        ctx: Ctx,
+        db: DbSession,
+        base_currency: str | None = None,
+        quote_currency: str | None = None,
+    ):
+        return extensions.list_exchange_rates(
+            db, ctx, base_currency=base_currency, quote_currency=quote_currency
+        )
+
+    @r.post("/exchange-rates", status_code=201, response_model=ExchangeRateOut)
+    def create_exchange_rate(body: ExchangeRateCreate, ctx: Ctx, db: DbSession):
+        fx = extensions.create_exchange_rate(db, ctx, body)
+        db.commit()
+        return fx
+
+    @r.post("/exchange-rates/convert", response_model=CurrencyConvertOut)
+    def convert_currency(body: CurrencyConvertIn, ctx: Ctx, db: DbSession):
+        return extensions.convert_currency(db, ctx, body)
+
     # ---------------------------------------------------------- reports
 
     @r.get("/reports/summary", response_model=list[SummaryRow])
@@ -398,11 +526,13 @@ def build_router() -> APIRouter:
         for b in budgets:
             u = service.budget_usage(db, b)
             out.append(
-                BudgetUtilizationOut(
-                    **BudgetOut.model_validate(b).model_dump(),
-                    **u,
-                    remaining_minor=b.limit_minor - u["used_minor"],
-                    utilization_percent=round(100 * u["used_minor"] / b.limit_minor, 2),
+                BudgetUtilizationOut.model_validate(
+                    {
+                        **BudgetOut.model_validate(b).model_dump(),
+                        **u,
+                        "remaining_minor": b.limit_minor - u["used_minor"],
+                        "utilization_percent": round(100 * u["used_minor"] / b.limit_minor, 2),
+                    }
                 )
             )
         return out

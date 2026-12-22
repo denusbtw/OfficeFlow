@@ -254,7 +254,7 @@ def create_token(body: TokenCreate, ctx: Tenant, db: DbSession):
             ApiToken.expires_at > now,
         )
     )
-    if active >= MAX_ACTIVE_TOKENS_PER_ORG:
+    if (active or 0) >= MAX_ACTIVE_TOKENS_PER_ORG:
         raise Conflict(
             "API token limit reached",
             code="api_token_limit",
@@ -306,7 +306,7 @@ def rotate_token(
     """New secret for the same service account and scopes; the old secret stays
     valid for `grace_hours` (0 = immediately invalid)."""
     _require_person(ctx)
-    req_body = body or TokenRotate()
+    req_body = body or TokenRotate(expires_in_days=90, grace_hours=24)
 
     def _do():
         t = db.scalar(

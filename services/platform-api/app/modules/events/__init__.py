@@ -50,6 +50,7 @@ SPEC = ModuleSpec(
         "external_guests",
         "recurring_series",
         "attendance",
+        "qr_check_in",
         "agenda",
     ),
     settings_model=EventsSettings,
@@ -62,6 +63,7 @@ SPEC = ModuleSpec(
         "events.event_completed",
         "events.waitlist_promoted",
     ),
+    default_group_events=("events.event_published", "events.event_cancelled"),
     frontend_routes=(
         {"path": "/events", "label": "Events", "icon": "calendar"},
         {"path": "/events/templates", "label": "Event Templates", "icon": "template"},

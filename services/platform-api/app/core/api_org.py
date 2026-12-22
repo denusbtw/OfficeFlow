@@ -1,6 +1,6 @@
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from sqlalchemy import delete, func, select, update
@@ -25,6 +25,8 @@ from app.core.models import (
     Invitation,
     Membership,
     Organization,
+    OrgUnit,
+    OrgUnitMember,
     RoleAssignment,
     User,
     UserSession,
@@ -55,6 +57,11 @@ from app.core.schemas import (
     OrganizationOut,
     OrganizationStatusUpdate,
     OrganizationUpdate,
+    OrgUnitCreate,
+    OrgUnitMemberIn,
+    OrgUnitMemberOut,
+    OrgUnitOut,
+    OrgUnitUpdate,
     Page,
     PageParams,
     RoleAssignmentIn,
@@ -454,7 +461,7 @@ def list_members(
     roles = _roles_of(db, [m.id for m, _ in rows]) if privileged else {}
     return Page(
         items=[_member_out(m, u, roles.get(m.id, []) if privileged else []) for m, u in rows],
-        total=total,
+        total=int(total or 0),
         limit=paging.limit,
         offset=paging.offset,
     )
@@ -540,6 +547,8 @@ def replace_roles(membership_id: uuid.UUID, body: RolesReplace, ctx: Tenant, db:
     )
     db.commit()
     u = db.get(User, m.user_id)
+    if u is None:
+        raise NotFound("User not found")
     return _member_out(m, u, _roles_of(db, [m.id])[m.id])
 
 
@@ -548,11 +557,18 @@ def revoke_member_sessions(membership_id: uuid.UUID, ctx: Tenant, db: DbSession)
     ctx.require(Perm.USERS_ASSIGN_ROLES)
     m = _membership(db, ctx, membership_id)
     now = datetime.now(UTC)
-    revoked = db.execute(
-        update(UserSession)
-        .where(UserSession.user_id == m.user_id, UserSession.revoked_at.is_(None))
-        .values(revoked_at=now)
-    ).rowcount
+    revoked = int(
+        getattr(
+            db.execute(
+                update(UserSession)
+                .where(UserSession.user_id == m.user_id, UserSession.revoked_at.is_(None))
+                .values(revoked_at=now)
+            ),
+            "rowcount",
+            0,
+        )
+        or 0
+    )
     _audit(
         db,
         ctx,
@@ -657,6 +673,8 @@ def update_member(membership_id: uuid.UUID, body: MemberUpdate, ctx: Tenant, db:
     )
     db.commit()
     u = db.get(User, m.user_id)
+    if u is None:
+        raise NotFound("User not found")
     return _member_out(m, u, _roles_of(db, [m.id])[m.id])
 
 
@@ -830,7 +848,8 @@ def accept_invitation(
     )
     db.add(m)
     db.flush()
-    for a in inv.roles:
+    for raw_a in inv.roles:
+        a: dict[str, Any] = raw_a  # type: ignore[assignment]
         db.add(
             RoleAssignment(
                 organization_id=inv.organization_id,
@@ -883,6 +902,215 @@ def _module_out(db, ctx: TenantContext, spec: modules.ModuleSpec) -> ModuleOut:
 @router.get("/organizations/current/modules", response_model=list[ModuleOut])
 def list_modules(ctx: Tenant, db: DbSession):
     return [_module_out(db, ctx, s) for s in modules.registered()]
+
+
+@router.get("/modules/manifest")
+@router.get("/organizations/current/modules/manifest")
+def get_modules_manifest(ctx: Tenant, db: DbSession) -> dict:
+    return modules.manifest_for_org(db, ctx)
+
+
+# ------------------------------------------------------------------ org units (CO-05)
+
+
+@router.get("/organizations/current/org-units", response_model=list[OrgUnitOut])
+def list_org_units(
+    ctx: Tenant,
+    db: DbSession,
+    unit_type: Annotated[str | None, Query(pattern=r"^(BRANCH|OFFICE|FLOOR|TEAM)$")] = None,
+):
+    stmt = select(OrgUnit).where(OrgUnit.organization_id == ctx.org_id)
+    if unit_type:
+        stmt = stmt.where(OrgUnit.unit_type == unit_type)
+    return list(db.scalars(stmt.order_by(OrgUnit.unit_type, OrgUnit.name)).all())
+
+
+@router.post("/organizations/current/org-units", status_code=201, response_model=OrgUnitOut)
+def create_org_unit(body: OrgUnitCreate, ctx: Tenant, db: DbSession):
+    ctx.require(Perm.ORGANIZATION_MANAGE)
+    if body.parent_id is not None:
+        parent = db.scalar(
+            select(OrgUnit).where(
+                OrgUnit.organization_id == ctx.org_id, OrgUnit.id == body.parent_id
+            )
+        )
+        if parent is None:
+            raise NotFound("Parent organizational unit not found")
+    unit = OrgUnit(organization_id=ctx.org_id, **body.model_dump())
+    db.add(unit)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise Conflict("Organizational unit already exists", code="org_unit_exists") from None
+    _audit(
+        db,
+        ctx,
+        "org_unit.created",
+        "org_unit",
+        unit.id,
+        {"type": unit.unit_type, "name": unit.name},
+    )
+    db.commit()
+    return unit
+
+
+@router.patch("/organizations/current/org-units/{unit_id}", response_model=OrgUnitOut)
+def update_org_unit(unit_id: uuid.UUID, body: OrgUnitUpdate, ctx: Tenant, db: DbSession):
+    ctx.require(Perm.ORGANIZATION_MANAGE)
+    unit = db.scalar(
+        select(OrgUnit)
+        .where(OrgUnit.organization_id == ctx.org_id, OrgUnit.id == unit_id)
+        .with_for_update()
+    )
+    if unit is None:
+        raise NotFound("Organizational unit not found")
+    changes = body.model_dump(exclude_unset=True)
+    if "parent_id" in changes and changes["parent_id"] is not None:
+        if changes["parent_id"] == unit.id:
+            raise Conflict("Unit cannot be its own parent", code="org_unit_cycle")
+        parent = db.scalar(
+            select(OrgUnit).where(
+                OrgUnit.organization_id == ctx.org_id, OrgUnit.id == changes["parent_id"]
+            )
+        )
+        if parent is None:
+            raise NotFound("Parent organizational unit not found")
+    for k, v in changes.items():
+        setattr(unit, k, v)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise Conflict("Organizational unit name already taken", code="org_unit_exists") from None
+    _audit(db, ctx, "org_unit.updated", "org_unit", unit.id, changes)
+    db.commit()
+    return unit
+
+
+@router.delete("/organizations/current/org-units/{unit_id}", status_code=204)
+def delete_org_unit(unit_id: uuid.UUID, ctx: Tenant, db: DbSession):
+    ctx.require(Perm.ORGANIZATION_MANAGE)
+    unit = db.scalar(
+        select(OrgUnit)
+        .where(OrgUnit.organization_id == ctx.org_id, OrgUnit.id == unit_id)
+        .with_for_update()
+    )
+    if unit is None:
+        raise NotFound("Organizational unit not found")
+    has_children = db.scalar(
+        select(OrgUnit.id).where(
+            OrgUnit.organization_id == ctx.org_id, OrgUnit.parent_id == unit.id
+        )
+    )
+    if has_children is not None:
+        raise Conflict("Organizational unit has child units", code="org_unit_has_children")
+    db.delete(unit)
+    _audit(db, ctx, "org_unit.deleted", "org_unit", unit_id, {"name": unit.name})
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.get(
+    "/organizations/current/org-units/{unit_id}/members",
+    response_model=list[OrgUnitMemberOut],
+)
+def list_org_unit_members(unit_id: uuid.UUID, ctx: Tenant, db: DbSession):
+    unit = db.scalar(
+        select(OrgUnit).where(OrgUnit.organization_id == ctx.org_id, OrgUnit.id == unit_id)
+    )
+    if unit is None:
+        raise NotFound("Organizational unit not found")
+    rows = db.execute(
+        select(OrgUnitMember, User.full_name)
+        .join(User, User.id == OrgUnitMember.user_id)
+        .where(
+            OrgUnitMember.organization_id == ctx.org_id,
+            OrgUnitMember.org_unit_id == unit.id,
+        )
+        .order_by(User.full_name)
+    ).all()
+    return [
+        OrgUnitMemberOut(
+            org_unit_id=m.org_unit_id,
+            user_id=m.user_id,
+            full_name=name,
+            role_in_unit=m.role_in_unit,
+            created_at=m.created_at,
+        )
+        for m, name in rows
+    ]
+
+
+@router.post(
+    "/organizations/current/org-units/{unit_id}/members",
+    status_code=201,
+    response_model=OrgUnitMemberOut,
+)
+def add_org_unit_member(unit_id: uuid.UUID, body: OrgUnitMemberIn, ctx: Tenant, db: DbSession):
+    ctx.require(Perm.ORGANIZATION_MANAGE)
+    unit = db.scalar(
+        select(OrgUnit).where(OrgUnit.organization_id == ctx.org_id, OrgUnit.id == unit_id)
+    )
+    if unit is None:
+        raise NotFound("Organizational unit not found")
+    member = db.scalar(
+        select(Membership).where(
+            Membership.organization_id == ctx.org_id,
+            Membership.user_id == body.user_id,
+            Membership.status == "ACTIVE",
+            Membership.kind == "MEMBER",
+        )
+    )
+    if member is None:
+        raise NotFound("Member not found")
+    existing = db.get(OrgUnitMember, (unit.id, body.user_id))
+    if existing is None:
+        existing = OrgUnitMember(
+            organization_id=ctx.org_id,
+            org_unit_id=unit.id,
+            user_id=body.user_id,
+            role_in_unit=body.role_in_unit,
+        )
+        db.add(existing)
+    else:
+        existing.role_in_unit = body.role_in_unit
+    db.flush()
+    user = db.get(User, body.user_id)
+    _audit(
+        db,
+        ctx,
+        "org_unit.member_added",
+        "org_unit",
+        unit.id,
+        {"user_id": str(body.user_id), "role_in_unit": body.role_in_unit},
+    )
+    db.commit()
+    return OrgUnitMemberOut(
+        org_unit_id=existing.org_unit_id,
+        user_id=existing.user_id,
+        full_name=user.full_name if user else "",
+        role_in_unit=existing.role_in_unit,
+        created_at=existing.created_at,
+    )
+
+
+@router.delete("/organizations/current/org-units/{unit_id}/members/{user_id}", status_code=204)
+def remove_org_unit_member(unit_id: uuid.UUID, user_id: uuid.UUID, ctx: Tenant, db: DbSession):
+    ctx.require(Perm.ORGANIZATION_MANAGE)
+    m = db.scalar(
+        select(OrgUnitMember).where(
+            OrgUnitMember.organization_id == ctx.org_id,
+            OrgUnitMember.org_unit_id == unit_id,
+            OrgUnitMember.user_id == user_id,
+        )
+    )
+    if m is None:
+        raise NotFound("Organizational unit member not found")
+    db.delete(m)
+    _audit(db, ctx, "org_unit.member_removed", "org_unit", unit_id, {"user_id": str(user_id)})
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.patch("/modules/{module_id}", response_model=ModuleOut)
@@ -961,4 +1189,4 @@ def list_audit(
     items = db.scalars(
         stmt.order_by(AuditEvent.id.desc()).limit(paging.limit).offset(paging.offset)
     ).all()
-    return Page(items=items, total=total, limit=paging.limit, offset=paging.offset)
+    return Page(items=list(items), total=int(total or 0), limit=paging.limit, offset=paging.offset)

@@ -98,9 +98,9 @@ class MockCalendarProvider(CalendarProvider):
         self.db = db
         self.conn = connection
 
-    def _calendar(self, calendar_id: str, *, create: bool = True) -> MockCalendar:
+    def _calendar(self, calendar_id: str) -> MockCalendar:
         cal = self.db.get(MockCalendar, (self.conn.id, calendar_id))
-        if cal is None and create:
+        if cal is None:
             cal = MockCalendar(connection_id=self.conn.id, calendar_id=calendar_id, token_floor=0)
             self.db.add(cal)
             self.db.flush()
@@ -257,7 +257,7 @@ def service_account_assertion(creds: dict, now: int | None = None) -> str:
         + _b64url(json.dumps(claims, separators=(",", ":")).encode())
     )
     key = serialization.load_pem_private_key(creds["private_key"].encode(), password=None)
-    sig = key.sign(signing_input.encode(), padding.PKCS1v15(), hashes.SHA256())  # type: ignore[call-arg,union-attr]
+    sig = key.sign(signing_input.encode(), padding.PKCS1v15(), hashes.SHA256())  # type: ignore[arg-type,call-arg,union-attr]
     return signing_input + "." + _b64url(sig)
 
 

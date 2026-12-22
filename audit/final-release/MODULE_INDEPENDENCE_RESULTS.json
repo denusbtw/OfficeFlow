@@ -1,0 +1,35 @@
+{
+  "generated_at": "2026-12-22T15:37:15Z",
+  "test_file": "services/platform-api/tests/test_module_independence.py",
+  "companion_tests": [
+    "services/platform-api/tests/test_module_boundaries.py",
+    "services/platform-api/tests/test_custom_module.py",
+    "services/platform-api/tests/test_fix_core_sdk.py",
+    "services/platform-api/tests/test_v1_final_features.py"
+  ],
+  "mandatory_configurations_verified": [
+    { "id": 1, "name": "Core only (all 4 standard modules disabled)", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
+    { "id": 2, "name": "Core + Events only", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
+    { "id": 3, "name": "Core + Booking only", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
+    { "id": 4, "name": "Core + Food only", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
+    { "id": 5, "name": "Core + Finance only", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
+    { "id": 6, "name": "All standard modules enabled", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
+    { "id": 7, "name": "All modules without AI", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
+    { "id": 8, "name": "All modules without n8n", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
+    { "id": 9, "name": "All modules without external providers", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
+    { "id": 10, "name": "Inventory example module via OFFICEFLOW_EXTRA_MODULES (zero core edits)", "status": "PASS", "evidence": "test_two_independent_custom_plugins_and_version_compat + test_custom_module.py" },
+    { "id": 11, "name": "Second independently developed example module (visitor_log_module, zero core edits)", "status": "PASS", "evidence": "test_two_independent_custom_plugins_and_version_compat" },
+    { "id": 12, "name": "Disabled module with historical data (API blocked 403, rows preserved)", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations + test_two_independent_custom_plugins_and_version_compat" },
+    { "id": 13, "name": "Re-enabled module restores capabilities & historical data intact", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations + test_two_independent_custom_plugins_and_version_compat" },
+    { "id": 14, "name": "Missing required capability rejected with 409 booking_capability_missing", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
+    { "id": 15, "name": "Incompatible core/module version rejected at registration", "status": "PASS", "evidence": "test_two_independent_custom_plugins_and_version_compat + test_module_dependency_version_compat" }
+  ],
+  "boundary_invariants": {
+    "zero_cross_module_peer_imports": true,
+    "zero_hardcoded_module_events_in_core": true,
+    "retained_cross_schema_fks_adr_0026": 5,
+    "physical_table_uninstallation_supported": false,
+    "physical_table_uninstallation_policy": "Runtime disable/archive supported with historical preservation; destructive schema drop is intentionally unsupported to protect referential & audit integrity (ADR-0026)."
+  },
+  "overall_status": "PASS"
+}

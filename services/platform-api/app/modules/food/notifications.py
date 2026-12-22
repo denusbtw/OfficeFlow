@@ -95,6 +95,8 @@ def _dropped(db: Session, ev: OutboxEvent) -> list[Message]:
             .where(SharedItem.session_id == g.session_id, SharedItem.vendor_id == g.vendor_id)
         )
     )
+    if s is None or v is None:
+        return []
     return [
         Message(
             u,

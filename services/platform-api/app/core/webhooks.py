@@ -166,10 +166,10 @@ def reencrypt(sub: "WebhookSubscription") -> bool:
         sub.secret = crypto.encrypt(plain_secret(sub), _aad(sub, "secret"))
         changed = True
     if crypto.needs_reencrypt(sub.previous_secret):
-        sub.previous_secret = crypto.encrypt(
-            plain_previous_secret(sub), _aad(sub, "previous_secret")
-        )
-        changed = True
+        prev = plain_previous_secret(sub)
+        if prev is not None:
+            sub.previous_secret = crypto.encrypt(prev, _aad(sub, "previous_secret"))
+            changed = True
     return changed
 
 
@@ -190,7 +190,9 @@ def signature_header(
         and sub.previous_secret_expires_at
         and sub.previous_secret_expires_at > now
     ):
-        sigs.append(sign(plain_previous_secret(sub), msg_id, timestamp, body))
+        prev = plain_previous_secret(sub)
+        if prev is not None:
+            sigs.append(sign(prev, msg_id, timestamp, body))
     return " ".join(sigs)
 
 
@@ -198,7 +200,7 @@ def signature_header(
 
 
 def _resolve(host: str) -> list[str]:  # patched in tests
-    return [ai[4][0] for ai in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)]
+    return [str(ai[4][0]) for ai in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)]
 
 
 def check_url(url: str) -> None:

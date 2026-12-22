@@ -88,7 +88,7 @@ def _status(db, user_id) -> TelegramStatusOut:
             first_name=claim.claimed_first_name,
             claimed_at=claim.claimed_at,
         )
-        if claim
+        if claim and claim.claimed_at is not None
         else None,
     )
 
@@ -344,4 +344,4 @@ def group_messages(
     items = db.scalars(
         stmt.order_by(telegram.TelegramMessage.created_at.desc()).limit(limit).offset(offset)
     ).all()
-    return Page(items=items, total=total, limit=limit, offset=offset)
+    return Page(items=list(items), total=int(total or 0), limit=limit, offset=offset)

@@ -10,13 +10,16 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core import csvio
+from app.core.config import get_settings
 from app.core.errors import Conflict, Forbidden, InvalidState, NotFound, UnprocessableEntity
 from app.core.models import Membership, User
 from app.core.schemas import Strict
+from app.core.security import new_token, token_digest
 from app.modules.events import service
 from app.modules.events.models import (
     Event,
     EventAttendance,
+    EventCheckInToken,
     EventGuest,
     EventParticipant,
     EventSession,
@@ -111,6 +114,191 @@ def check_in(db, ctx, event_id) -> str:
     _record(db, ev, ctx.user_id, status, "SELF_CHECK_IN", ctx.user_id, now)
     service._audit(db, ctx, "event.check_in", ev.id, {"status": status})
     return status
+
+
+class QrCheckInCodeIn(Strict):
+    ttl_minutes: int = Field(120, ge=5, le=1440)
+
+
+class QrCheckInCodeOut(BaseModel):
+    event_id: uuid.UUID
+    token: str
+    check_in_url: str
+    expires_at: datetime
+
+
+class QrCheckInIn(Strict):
+    token: str = Field(min_length=16, max_length=200)
+    user_id: uuid.UUID | None = None
+
+
+class QrCheckInOut(BaseModel):
+    event_id: uuid.UUID
+    user_id: uuid.UUID
+    status: str
+    method: str
+    already_checked_in: bool
+
+
+def issue_qr_code(db, ctx, event_id, body: QrCheckInCodeIn | None = None) -> QrCheckInCodeOut:
+    """Issue a time-bounded QR check-in token for the event, revoking older active codes."""
+    ev = service.get_visible(db, ctx, event_id, lock=True)
+    if not service._can_manage(ctx, ev):
+        raise Forbidden("Only the organizer can issue QR check-in codes", code="permission_denied")
+    if S(ev.status) not in (S.APPROVED, S.SCHEDULED, S.ACTIVE):
+        raise InvalidState(f"Cannot issue check-in code for an event in status {ev.status}")
+    now = datetime.now(UTC)
+    ttl = body.ttl_minutes if body else 120
+    # Cap expiry at event end + 15m or now + ttl, whichever is later than now.
+    expires_at = min(now + timedelta(minutes=ttl), max(ev.ends_at, now + timedelta(minutes=5)))
+    active_tokens = db.scalars(
+        select(EventCheckInToken).where(
+            EventCheckInToken.event_id == ev.id,
+            EventCheckInToken.revoked_at.is_(None),
+        )
+    ).all()
+    for t in active_tokens:
+        t.revoked_at = now
+    raw = new_token()
+    tok = EventCheckInToken(
+        organization_id=ev.organization_id,
+        event_id=ev.id,
+        token_hash=token_digest(raw),
+        expires_at=expires_at,
+        created_by_user_id=ctx.user_id,
+    )
+    db.add(tok)
+    db.flush()
+    service._audit(
+        db,
+        ctx,
+        "event.qr_code_issued",
+        ev.id,
+        {"token_id": str(tok.id), "expires_at": expires_at.isoformat()},
+    )
+    base = get_settings().public_web_url.rstrip("/")
+    return QrCheckInCodeOut(
+        event_id=ev.id,
+        token=raw,
+        check_in_url=f"{base}/events/{ev.id}?checkin={raw}",
+        expires_at=expires_at,
+    )
+
+
+def qr_check_in(db, ctx, event_id, body: QrCheckInIn) -> QrCheckInOut:
+    """Server-validated QR check-in with expiry, duplicate prevention, and capacity check."""
+    ev = service.get_visible(db, ctx, event_id, lock=True)
+    now = datetime.now(UTC)
+    if S(ev.status) not in (S.SCHEDULED, S.ACTIVE) or not (
+        ev.starts_at - CHECK_IN_OPENS <= now < ev.ends_at
+    ):
+        raise InvalidState("Check-in is not open for this event", code="check_in_closed")
+    tok = db.scalar(
+        select(EventCheckInToken).where(
+            EventCheckInToken.organization_id == ev.organization_id,
+            EventCheckInToken.event_id == ev.id,
+            EventCheckInToken.token_hash == token_digest(body.token),
+        )
+    )
+    if tok is None or tok.revoked_at is not None or tok.expires_at <= now:
+        raise UnprocessableEntity("Invalid or expired QR check-in code", code="invalid_qr_token")
+    target_user_id = body.user_id or ctx.user_id
+    if target_user_id != ctx.user_id:
+        if not service._can_manage(ctx, ev):
+            raise Forbidden(
+                "Only the organizer can check in another user", code="permission_denied"
+            )
+        member = db.scalar(
+            select(Membership.id).where(
+                Membership.organization_id == ctx.org_id,
+                Membership.user_id == target_user_id,
+                Membership.status == "ACTIVE",
+                Membership.kind == "MEMBER",
+            )
+        )
+        if member is None:
+            raise NotFound("User not found in organization")
+    p = db.scalar(
+        select(EventParticipant).where(
+            EventParticipant.event_id == ev.id, EventParticipant.user_id == target_user_id
+        )
+    )
+    if p is not None and p.rsvp_status in ("DECLINED", "CANCELLED"):
+        raise Forbidden("Participant declined or was removed from this event", code="not_attending")
+    if p is not None and p.rsvp_status == "WAITLISTED":
+        raise Conflict("Participant is currently on the waitlist", code="waitlisted")
+    if p is None and ev.visibility == "INVITE_ONLY":
+        raise Forbidden("This event is invitation-only", code="not_invited")
+    existing = db.scalar(
+        select(EventAttendance).where(
+            EventAttendance.event_id == ev.id, EventAttendance.user_id == target_user_id
+        )
+    )
+    if existing is not None:
+        return QrCheckInOut(
+            event_id=ev.id,
+            user_id=target_user_id,
+            status=existing.status,
+            method=existing.method,
+            already_checked_in=True,
+        )
+    if ev.capacity is not None and (p is None or p.rsvp_status != "ACCEPTED"):
+        if service._accepted_count(db, ev.id) >= ev.capacity:
+            raise Conflict("Event is at capacity", code="capacity_reached")
+    status = "LATE" if now > ev.starts_at + LATE_AFTER else "PRESENT"
+    _record(db, ev, target_user_id, status, "QR_CODE", ctx.user_id, now)
+    service._audit(
+        db,
+        ctx,
+        "event.qr_check_in",
+        ev.id,
+        {"user_id": str(target_user_id), "status": status},
+    )
+    return QrCheckInOut(
+        event_id=ev.id,
+        user_id=target_user_id,
+        status=status,
+        method="QR_CODE",
+        already_checked_in=False,
+    )
+
+
+def event_ics(db, ctx, event_id) -> str:
+    """RFC 5545 VCALENDAR export for a single event (EV-15)."""
+    ev = service.get_visible(db, ctx, event_id)
+
+    def _esc(val: str) -> str:
+        return (
+            val.replace("\\", "\\\\")
+            .replace("\r\n", "\\n")
+            .replace("\n", "\\n")
+            .replace(",", "\\,")
+            .replace(";", "\\;")
+        )
+
+    def _fmt(dt: datetime) -> str:
+        return dt.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+
+    loc = ev.location_text or ev.online_url or ""
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//OfficeFlow//Events 1.0//EN",
+        "CALSCALE:GREGORIAN",
+        "BEGIN:VEVENT",
+        f"UID:event-{ev.id}@officeflow",
+        f"DTSTAMP:{_fmt(datetime.now(UTC))}",
+        f"DTSTART:{_fmt(ev.starts_at)}",
+        f"DTEND:{_fmt(ev.ends_at)}",
+        f"SUMMARY:{_esc(ev.title)}",
+        f"DESCRIPTION:{_esc(ev.description)}",
+        *([] if not loc else [f"LOCATION:{_esc(loc)}"]),
+        f"STATUS:{'CANCELLED' if ev.status == 'CANCELLED' else 'CONFIRMED'}",
+        "END:VEVENT",
+        "END:VCALENDAR",
+        "",
+    ]
+    return "\r\n".join(lines)
 
 
 def record_attendance(db, ctx, event_id, body: AttendanceIn) -> int:

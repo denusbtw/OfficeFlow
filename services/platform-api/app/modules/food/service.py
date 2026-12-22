@@ -22,6 +22,7 @@ import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from typing import Any
 
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -29,10 +30,10 @@ from sqlalchemy.orm import Session
 
 from app.core import audit, contracts, csvio, modules, outbox
 from app.core.errors import Conflict, Forbidden, InvalidState, NotFound, UnprocessableEntity
-from app.core.models import Membership
+from app.core.models import Membership, RoleAssignment
 from app.core.money import format_major, parse_major
 from app.core.org_service import require_department
-from app.core.permissions import Perm
+from app.core.permissions import Perm, Role
 from app.modules.food.allocation import allocate
 from app.modules.food.models import (
     FoodSession,
@@ -375,11 +376,14 @@ def create_session(db, ctx, body: SessionCreate) -> FoodSession:
         if not modules.is_enabled(db, ctx.org_id, "finance"):
             raise UnprocessableEntity("Finance module is disabled", code="module_disabled")
         contracts.finance().require_category(db, ctx.org_id, body.finance_category_id)
+    data = body.model_dump(exclude={"vendor_ids"})
+    if not data.get("timezone"):
+        data["timezone"] = ctx.organization.timezone
     s = FoodSession(
         organization_id=ctx.org_id,
         organizer_user_id=ctx.user_id,
         currency=currency,
-        **body.model_dump(exclude={"vendor_ids"}),
+        **data,
     )
     db.add(s)
     db.flush()
@@ -536,6 +540,7 @@ def set_my_order(db, ctx, session_id, body: MyOrderIn):
                 quantity=ln.quantity,
                 unit_price_minor=price,
                 note=ln.note,
+                dietary_note=ln.dietary_note,
             )
         )
     db.flush()
@@ -662,8 +667,8 @@ def compute(
     uv: dict[tuple[uuid.UUID, uuid.UUID], int] = defaultdict(int)
     for ln in lines:
         uv[(ln.user_id, ln.vendor_id)] += ln.quantity * ln.unit_price_minor
-    for si, parts in shared:
-        for u, _, p in parts:
+    for si, share_parts in shared:
+        for u, _, p in share_parts:
             uv[(u, si.vendor_id)] += p
     b.user_vendor_items = dict(uv)
     for (u, v), amt in uv.items():
@@ -740,6 +745,7 @@ def my_order(db, ctx, session_id) -> dict:
             "unit_price_minor": ln.unit_price_minor,
             "total_minor": ln.quantity * ln.unit_price_minor,
             "note": ln.note,
+            "dietary_note": ln.dietary_note,
         }
         for ln in b.lines
         if ln.user_id == ctx.user_id
@@ -857,7 +863,7 @@ def summary(db, ctx, session_id) -> dict:
     }
 
 
-def session_out(db, s) -> dict:
+def session_out(db, s) -> Any:
     from app.modules.food.schemas import SessionOut
 
     return SessionOut.model_validate(s).model_copy(update={"vendor_ids": vendor_ids(db, s)})
@@ -1529,10 +1535,50 @@ def on_finance_cancelled(db: Session, payload: dict) -> None:
 
 
 def on_member_deactivated(db: Session, payload: dict) -> None:
-    """Offboarding: remove user's open unpaid order lines in OPEN sessions before deadline."""
+    """Offboarding: remove user's open unpaid order lines in OPEN sessions before deadline
+    and hand over active food sessions organized by the leaver (CO-09)."""
     now = datetime.now(UTC)
     org_id = payload["organization_id"]
     uid = payload["user_id"]
+    # Hand over unfinished sessions owned by the leaver to an active office manager or org admin.
+    owned = db.scalars(
+        select(FoodSession)
+        .where(
+            FoodSession.organization_id == org_id,
+            FoodSession.organizer_user_id == uid,
+            FoodSession.status.notin_(("COMPLETED", "CANCELLED")),
+        )
+        .with_for_update()
+    ).all()
+    if owned:
+        replacement = db.scalar(
+            select(Membership.user_id)
+            .join(RoleAssignment, RoleAssignment.membership_id == Membership.id)
+            .where(
+                Membership.organization_id == org_id,
+                Membership.status == "ACTIVE",
+                Membership.kind == "MEMBER",
+                Membership.user_id != uid,
+                RoleAssignment.role.in_((Role.OFFICE_MANAGER.value, Role.ORG_ADMIN.value)),
+            )
+            .order_by(Membership.created_at)
+            .limit(1)
+        )
+        if replacement is None:
+            replacement = payload.get("actor_user_id")
+        if replacement is not None and replacement != uid:
+            for sess in owned:
+                sess.organizer_user_id = replacement
+                audit.record(
+                    db,
+                    action="food.session_reassigned_on_offboarding",
+                    entity_type="food_session",
+                    entity_id=sess.id,
+                    organization_id=org_id,
+                    actor_user_id=payload.get("actor_user_id"),
+                    correlation_id=payload.get("correlation_id"),
+                    data={"from_user_id": str(uid), "to_user_id": str(replacement)},
+                )
     open_session_ids = list(
         db.scalars(
             select(FoodSession.id).where(
@@ -1543,14 +1589,22 @@ def on_member_deactivated(db: Session, payload: dict) -> None:
         )
     )
     if not open_session_ids:
+        db.flush()
         return
-    removed_lines = db.execute(
-        delete(OrderLine).where(
-            OrderLine.session_id.in_(open_session_ids),
-            OrderLine.user_id == uid,
-            OrderLine.status == "ACTIVE",
+    removed_lines = int(
+        getattr(
+            db.execute(
+                delete(OrderLine).where(
+                    OrderLine.session_id.in_(open_session_ids),
+                    OrderLine.user_id == uid,
+                    OrderLine.status == "ACTIVE",
+                )
+            ),
+            "rowcount",
+            0,
         )
-    ).rowcount
+        or 0
+    )
     # Remove their share from shared items in open sessions; drop shared items nobody shares.
     shared_ids = list(
         db.scalars(

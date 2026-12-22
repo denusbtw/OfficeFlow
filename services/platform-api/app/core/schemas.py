@@ -157,6 +157,44 @@ class DepartmentOut(Out):
     parent_id: uuid.UUID | None
 
 
+class OrgUnitCreate(Strict):
+    unit_type: str = Field(pattern=r"^(BRANCH|OFFICE|FLOOR|TEAM)$")
+    name: str = Field(min_length=1, max_length=200)
+    code: str | None = Field(None, min_length=1, max_length=64)
+    parent_id: uuid.UUID | None = None
+    location: str | None = Field(None, max_length=300)
+
+
+class OrgUnitUpdate(Strict):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    code: str | None = Field(None, min_length=1, max_length=64)
+    parent_id: uuid.UUID | None = None
+    location: str | None = Field(None, max_length=300)
+
+
+class OrgUnitOut(Out):
+    id: uuid.UUID
+    unit_type: str
+    name: str
+    code: str | None
+    parent_id: uuid.UUID | None
+    location: str | None
+    created_at: datetime
+
+
+class OrgUnitMemberIn(Strict):
+    user_id: uuid.UUID
+    role_in_unit: str = Field("MEMBER", min_length=1, max_length=40)
+
+
+class OrgUnitMemberOut(BaseModel):
+    org_unit_id: uuid.UUID
+    user_id: uuid.UUID
+    full_name: str
+    role_in_unit: str
+    created_at: datetime
+
+
 class RoleAssignmentIn(Strict):
     role: Role
     department_id: uuid.UUID | None = None

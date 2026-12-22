@@ -1,0 +1,51 @@
+{
+  "generated_at": "2026-12-22T15:40:39.546500+00:00",
+  "database_engine": "PostgreSQL 16 (pgvector/pgvector:pg16)",
+  "head_revision": "0016",
+  "scenarios": [
+    {
+      "name": "fresh_install_to_head_and_drift_check",
+      "status": "PASS",
+      "upgrade_exit": 0,
+      "check_exit": 0,
+      "check_output": "No new upgrade operations detected.\n\nINFO  [alembic.runtime.migration] Context impl PostgresqlImpl.\nINFO  [alembic.runtime.migration] Will assume transactional DDL.\nINFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas\nINFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables\nINFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types\nINFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints\nINFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults\nINFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments\nINFO  [alembic.ddl.postgresql] Detected sequence named 'audit_events_id_seq' as owned by integer column 'audit_events(id)', assuming SERIAL and omitting"
+    },
+    {
+      "name": "upgrade_from_0012_with_historical_records_through_0014_0015_0016",
+      "status": "PASS",
+      "exits": {
+        "0012": 0,
+        "0014": 0,
+        "0015": 0,
+        "0016": 0,
+        "check": 0
+      },
+      "preserved_counts": {
+        "organizations": 1,
+        "events": 1,
+        "bookings": 1,
+        "vendors": 1,
+        "expense_requests": 1,
+        "audit_events": 1,
+        "rls_policy_count": 36,
+        "audit_trigger_count": 1
+      },
+      "check_output": "No new upgrade operations detected.\n\nINFO  [alembic.runtime.migration] Context impl PostgresqlImpl.\nINFO  [alembic.runtime.migration] Will assume transactional DDL.\nINFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas\nINFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables\nINFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types\nINFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints\nINFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults\nINFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments\nINFO  [alembic.ddl.postgresql] Detected sequence named 'audit_events_id_seq' as owned by integer column 'audit_events(id)', assuming SERIAL and omitting"
+    },
+    {
+      "name": "roundtrip_0016_to_0015_to_0016",
+      "status": "PASS",
+      "downgrade_0015_exit": 0,
+      "upgrade_0016_exit": 0,
+      "check_exit": 0
+    },
+    {
+      "name": "full_roundtrip_head_to_base_to_head",
+      "status": "PASS",
+      "downgrade_base_exit": 0,
+      "reupgrade_head_exit": 0,
+      "check_exit": 0
+    }
+  ],
+  "overall_status": "PASS"
+}

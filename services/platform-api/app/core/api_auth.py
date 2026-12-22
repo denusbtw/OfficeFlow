@@ -26,6 +26,7 @@ from app.core.models import (
     User,
     UserSession,
 )
+from app.core.permissions import Role
 from app.core.schemas import (
     LoginIn,
     LoginOut,
@@ -171,7 +172,7 @@ def login(body: LoginIn, db: DbSession, request: Request, response: Response):
 
     user.failed_login_count = 0
     user.locked_until = None
-    if needs_rehash(user.password_hash):
+    if user.password_hash is not None and needs_rehash(user.password_hash):
         user.password_hash = hash_password(body.password)
     return start_session(db, user, request, response, method="password")
 
@@ -214,7 +215,8 @@ def _clear(response: Response) -> None:
 
 @router.post("/logout", status_code=204)
 def logout(principal: CurrentPrincipal, db: DbSession, response: Response):
-    principal.session.revoked_at = datetime.now(UTC)
+    if principal.session is not None:
+        principal.session.revoked_at = datetime.now(UTC)
     db.commit()
     _clear(response)
 
@@ -271,6 +273,8 @@ def change_password(
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+    if user is None:
+        raise Unauthenticated("User not found")
     if user.password_hash is None:
         raise Conflict(
             "This account signs in through an identity provider", code="password_not_set"
@@ -402,7 +406,7 @@ def me(principal: CurrentPrincipal, db: DbSession):
     out = []
     for m, o in rows:
         roles = [
-            RoleAssignmentOut(role=r.role, department_id=r.department_id)
+            RoleAssignmentOut(role=Role(r.role), department_id=r.department_id)
             for r in db.scalars(select(RoleAssignment).where(RoleAssignment.membership_id == m.id))
         ]
         out.append(

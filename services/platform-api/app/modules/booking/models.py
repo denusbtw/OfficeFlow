@@ -97,6 +97,12 @@ class Resource(Base):
         Boolean, nullable=False, default=False, server_default="false"
     )
     max_booking_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=480)
+    requires_approval: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    min_priority: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="ACTIVE")
     # INTERNAL: OfficeFlow owns reservations. EXTERNAL: the mapped provider
     # calendar is authoritative (ADR-0014).
@@ -137,7 +143,7 @@ class Booking(Base):
         ),
         CheckConstraint("ends_at > starts_at", name="period"),
         CheckConstraint(
-            "status IN ('PENDING_EXTERNAL','CONFIRMED','REJECTED',"
+            "status IN ('PENDING_APPROVAL','PENDING_EXTERNAL','CONFIRMED','REJECTED',"
             "'SYNC_ERROR','CANCELLED','NO_SHOW')",
             name="status",
         ),
@@ -188,6 +194,10 @@ class Booking(Base):
     )
     timezone: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="CONFIRMED")
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    approved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("identity.users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approval_comment: Mapped[str | None] = mapped_column(String(500))
     checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("identity.users.id"))
@@ -334,3 +344,45 @@ class MockCalendarEvent(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="confirmed")
     etag: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class DepartmentQuota(Base):
+    """Per-department booking quota (weekly hours and/or concurrent active bookings, BK-07)."""
+
+    __tablename__ = "department_quotas"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "department_id"],
+            ["core.departments.organization_id", "core.departments.id"],
+            ondelete="CASCADE",
+            name="fk_department_quotas_department",
+        ),
+        CheckConstraint(
+            "resource_type IS NULL OR resource_type IN "
+            "('ROOM','EQUIPMENT','WORKSTATION','PARKING','CUSTOM','OTHER')",
+            name="resource_type",
+        ),
+        CheckConstraint("max_hours_per_week IS NULL OR max_hours_per_week > 0", name="max_hours"),
+        CheckConstraint(
+            "max_active_bookings IS NULL OR max_active_bookings > 0", name="max_active"
+        ),
+        Index(
+            "uq_department_quotas_scope",
+            "organization_id",
+            "department_id",
+            "resource_type",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+        {"schema": "booking"},
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
+    department_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    resource_type: Mapped[str | None] = mapped_column(String(20))
+    max_hours_per_week: Mapped[int | None] = mapped_column(Integer)
+    max_active_bookings: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = created_at_col()

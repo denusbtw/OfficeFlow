@@ -105,3 +105,19 @@ groups:
           summary: "The language model endpoint is unreachable; the assistant degrades, the platform is unaffected"
           owner: operator
           runbook: "Check the model server and LLM_BASE_URL; confirm the model is pulled."
+      - alert: OfficeFlowAgedBookingSyncError
+        expr: max(officeflow_calendar_sync_issues_open) > 0
+        for: 4h
+        labels: { severity: page }
+        annotations:
+          summary: "Calendar SYNC_ERROR bookings remain unresolved for over 4 hours (holding resource locks)"
+          owner: integrations
+          runbook: "Inspect open calendar sync issues in Resources -> Calendars; resolve or cancel stuck SYNC_ERROR bookings so exclusive room locks are released safely."
+      - alert: OfficeFlowAiTimeoutsOrBusy
+        expr: sum(rate(officeflow_ai_llm_calls_total{result=~"timeout|busy|error"}[5m])) > 0.05
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Elevated local LLM timeouts, busy rejections, or inference errors (possible 4 GB VRAM saturation or OOM)"
+          owner: operator
+          runbook: "Check Ollama container/host VRAM usage (nvidia-smi), LLM_MAX_CONCURRENT_REQUESTS=1, and model quantization; platform workflows remain unaffected."

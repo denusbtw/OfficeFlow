@@ -8,11 +8,14 @@ the same 404 as a non-existent organization, so organization ids cannot be probe
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
+
+if TYPE_CHECKING:
+    from app.core.api_tokens import ApiToken
 
 from fastapi import Depends, Header, Request, Security
 from fastapi.security import APIKeyCookie, HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -44,7 +47,7 @@ class Principal:
     user: User
     session: UserSession | None
     # Set for API-token callers (ADR-0011); then session is None.
-    token: object | None = None
+    token: "ApiToken | None" = None
 
 
 @dataclass
@@ -211,6 +214,8 @@ def get_tenant(
     membership, org = row
     if org.status != "ACTIVE":
         raise Forbidden("Organization is not active", code="organization_inactive")
+    # Propagate verified tenant id into PostgreSQL transaction-local setting for RLS (DB-06).
+    db.execute(text("SELECT set_config('app.current_org_id', :oid, true)"), {"oid": str(org.id)})
     if token is not None:
         return TenantContext(
             user=principal.user,

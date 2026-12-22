@@ -148,7 +148,7 @@ def create_subscription(body: SubscriptionCreate, ctx: Tenant, db: DbSession):
         .select_from(WebhookSubscription)
         .where(WebhookSubscription.organization_id == ctx.org_id)
     )
-    if count >= webhooks.MAX_SUBSCRIPTIONS_PER_ORG:
+    if (count or 0) >= webhooks.MAX_SUBSCRIPTIONS_PER_ORG:
         raise Conflict(
             "Webhook limit reached",
             code="webhook_limit",
@@ -276,7 +276,10 @@ def list_deliveries(
         .offset(paging.offset)
     )
     return Page(
-        items=[_dout(d) for d in rows], total=total, limit=paging.limit, offset=paging.offset
+        items=[_dout(d) for d in rows],
+        total=int(total or 0),
+        limit=paging.limit,
+        offset=paging.offset,
     )
 
 

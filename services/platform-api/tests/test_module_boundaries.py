@@ -80,3 +80,11 @@ def test_a_missing_provider_is_a_clear_error(monkeypatch):
     monkeypatch.setattr(contracts, "_providers", {})
     with pytest.raises(RuntimeError, match="finance"):
         contracts.finance()
+
+
+def test_core_does_not_hardcode_module_default_group_events():
+    """D-004: Core telegram module must not hardcode domain event names."""
+    core_dir = pathlib.Path(__file__).parents[1] / "app" / "core"
+    src = (core_dir / "telegram.py").read_text()
+    assert "events.event_published" not in src
+    assert "events.event_cancelled" not in src

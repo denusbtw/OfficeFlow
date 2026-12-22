@@ -81,7 +81,10 @@ def list_deliveries(
         .offset(paging.offset)
     ).all()
     return Page(
-        items=[_out(d, e) for d, e in rows], total=total, limit=paging.limit, offset=paging.offset
+        items=[_out(d, e) for d, e in rows],
+        total=int(total or 0),
+        limit=paging.limit,
+        offset=paging.offset,
     )
 
 
@@ -146,7 +149,10 @@ def replay(delivery_id: uuid.UUID, ctx: Tenant, db: DbSession):
         data={"from": before},
     )
     db.commit()
-    return _out(d, db.get(OutboxEvent, d.event_id))
+    ev = db.get(OutboxEvent, d.event_id)
+    if ev is None:
+        raise NotFound("Outbox event not found")
+    return _out(d, ev)
 
 
 @router.post("/deliveries/{delivery_id}/discard", response_model=DeliveryOut)
@@ -173,4 +179,7 @@ def discard(delivery_id: uuid.UUID, ctx: Tenant, db: DbSession):
         correlation_id=ctx.correlation_id,
     )
     db.commit()
-    return _out(d, db.get(OutboxEvent, d.event_id))
+    ev = db.get(OutboxEvent, d.event_id)
+    if ev is None:
+        raise NotFound("Outbox event not found")
+    return _out(d, ev)

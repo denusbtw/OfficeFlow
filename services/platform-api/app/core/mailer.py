@@ -457,7 +457,14 @@ def cleanup(db: Session, now: datetime) -> dict:
         )
         .limit(s.job_batch_size)
     )
-    n = db.execute(
-        delete(EmailMessageRow).where(EmailMessageRow.id.in_(ids.scalar_subquery()))
-    ).rowcount
+    n = int(
+        getattr(
+            db.execute(
+                delete(EmailMessageRow).where(EmailMessageRow.id.in_(ids.scalar_subquery()))
+            ),
+            "rowcount",
+            0,
+        )
+        or 0
+    )
     return {"email_messages": n}

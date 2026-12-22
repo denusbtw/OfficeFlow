@@ -173,7 +173,7 @@ def build_router() -> APIRouter:
 
     def _group_action(name):
         def handler(group_id: uuid.UUID, ctx: Ctx, db: DbSession, body: GroupAction | None = None):
-            b = body or GroupAction()
+            b = body or GroupAction(note=None, external_ref=None)
             if name == "drop":
                 service.drop_group(db, ctx, group_id, b.note)
             elif name == "keep":

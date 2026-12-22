@@ -100,6 +100,8 @@ def _group(prefix: T):
         if event is None or event.visibility != "ORGANIZATION":
             return None
         org = db.get(Organization, event.organization_id)
+        if org is None:
+            return None
         local = event.starts_at.astimezone(ZoneInfo(org.timezone))
         return (
             f"{prefix.render(org.locale)}: {event.title}\n{local:%Y-%m-%d %H:%M} ({org.timezone})"

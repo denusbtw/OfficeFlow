@@ -264,10 +264,66 @@ class ModuleConfiguration(Base):
     lifecycle_state: Mapped[str] = mapped_column(
         String(20), nullable=False, default="ENABLED", server_default="ENABLED"
     )
+    schema_version: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="1.0.0", server_default="1.0.0"
+    )
     settings: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+
+class OrgUnit(Base):
+    """Flexible organizational structure: branches, offices, floors, and teams
+    alongside departments without forcing one rigid tree (CO-05)."""
+
+    __tablename__ = "org_units"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "id", name="uq_org_units_org_id"),
+        UniqueConstraint("organization_id", "unit_type", "name", name="uq_org_units_type_name"),
+        ForeignKeyConstraint(
+            ["organization_id", "parent_id"],
+            ["core.org_units.organization_id", "core.org_units.id"],
+            name="fk_org_units_parent",
+        ),
+        CheckConstraint("unit_type IN ('BRANCH','OFFICE','FLOOR','TEAM')", name="unit_type"),
+        {"schema": "core"},
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
+    unit_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    code: Mapped[str | None] = mapped_column(String(64))
+    parent_id: Mapped[uuid.UUID | None] = mapped_column()
+    location: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class OrgUnitMember(Base):
+    """Many-to-many membership in organizational units (e.g. an employee belongs to
+    an Office AND multiple cross-functional Teams)."""
+
+    __tablename__ = "org_unit_members"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "org_unit_id"],
+            ["core.org_units.organization_id", "core.org_units.id"],
+            ondelete="CASCADE",
+            name="fk_org_unit_members_unit",
+        ),
+        {"schema": "core"},
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    org_unit_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"), primary_key=True)
+    role_in_unit: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="MEMBER", server_default="MEMBER"
+    )
+    created_at: Mapped[datetime] = created_at_col()
 
 
 # ---------------------------------------------------------------- reliability / audit

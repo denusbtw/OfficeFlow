@@ -15,6 +15,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from sqlalchemy import String, and_, case, cast, exists, false, func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
@@ -175,10 +176,11 @@ def check_linked_spend(
         .where(ExpenseRequest.organization_id == org_id, ExpenseRequest.id == request_id)
         .with_for_update()
     )
-    if r is None or r.status != "APPROVED":
+    if r is None or r.status != "APPROVED" or r.approved_amount_minor is None:
         return
     settings = _settings(db, org_id)
-    ceiling = r.approved_amount_minor * (100 + settings.overspend_tolerance_percent) // 100
+    approved = r.approved_amount_minor
+    ceiling = approved * (100 + settings.overspend_tolerance_percent) // 100
     if total_minor > ceiling:
         raise Conflict(
             "This would exceed the approved amount; a new approval is needed",
@@ -186,7 +188,7 @@ def check_linked_spend(
             details={"ceiling_minor": ceiling, "total_minor": total_minor},
         )
     if settings.enforce_budgets:
-        _budget_check(db, org_id, r, max(0, total_minor - r.approved_amount_minor))
+        _budget_check(db, org_id, r, max(0, total_minor - approved))
 
 
 def record_linked_expense(
@@ -469,6 +471,14 @@ def create_budget(db, ctx, body: BudgetCreate) -> Budget:
     ctx.require(Perm.FINANCE_MANAGE_POLICIES)
     if body.category_id:
         _category(db, ctx, body.category_id)
+    if body.cost_center_id is not None:
+        from app.modules.finance import extensions
+
+        extensions.require_cost_center(db, ctx.org_id, body.cost_center_id)
+    if body.project_id is not None:
+        from app.modules.finance import extensions
+
+        extensions.require_project(db, ctx.org_id, body.project_id)
     _department(db, ctx, body.department_id)
     b = Budget(organization_id=ctx.org_id, **body.model_dump(mode="json"))
     db.add(b)
@@ -614,7 +624,7 @@ def eligible_users(
     """Users who could act on `step` right now (holders and their active delegates).
     FN5: respects `allow_self_approval` setting."""
     settings = _settings(db, org_id)
-    scope_ok = RoleAssignment.department_id.is_(None)
+    scope_ok: Any = RoleAssignment.department_id.is_(None)
     if step.scope == "REQUEST_DEPARTMENT" and req.department_id is not None:
         scope_ok = or_(scope_ok, RoleAssignment.department_id == req.department_id)
     holders = set(
@@ -891,11 +901,21 @@ def create_request(db, ctx, body: RequestCreate) -> ExpenseRequest:
             )
     if body.event_id:
         _check_event(db, ctx, body.event_id)
+    if body.cost_center_id is not None:
+        from app.modules.finance import extensions
+
+        extensions.require_cost_center(db, ctx.org_id, body.cost_center_id)
+    if body.project_id is not None:
+        from app.modules.finance import extensions
+
+        extensions.require_project(db, ctx.org_id, body.project_id)
     r = ExpenseRequest(
         organization_id=ctx.org_id,
         requester_user_id=ctx.user_id,
         department_id=dept,
         category_id=body.category_id,
+        cost_center_id=body.cost_center_id,
+        project_id=body.project_id,
         event_id=body.event_id,
         kind=body.kind.value,
         title=body.title,
@@ -939,15 +959,17 @@ def import_requests(db, ctx, body: csvio.CsvImportIn) -> csvio.CsvImportOut:
         if category is None:
             raise ValueError(f"category: unknown category {row['category']!r}")
         currency = (row.get("currency") or ctx.organization.currency).upper()
-        return RequestCreate(
-            title=row["title"],
-            description=row.get("description", ""),
-            category_id=category,
-            currency=currency,
-            estimated_amount_minor=parse_major(row["amount"], currency),
-            expected_on=row["expected_on"],
-            **({"kind": row["kind"].upper()} if row.get("kind") else {}),
-        )
+        raw_payload: dict[str, Any] = {
+            "title": row["title"],
+            "description": row.get("description", ""),
+            "category_id": category,
+            "currency": currency,
+            "estimated_amount_minor": parse_major(row["amount"], currency),
+            "expected_on": row["expected_on"],
+        }
+        if row.get("kind"):
+            raw_payload["kind"] = row["kind"].upper()
+        return RequestCreate.model_validate(raw_payload)
 
     rows = csvio.parse(body.csv, required=IMPORT_COLUMNS, optional=IMPORT_OPTIONAL, convert=convert)
     if not body.dry_run:
@@ -971,9 +993,18 @@ def update_request(db, ctx, request_id, body: RequestUpdate, version: int) -> Ex
         if body.category_id is None:
             raise UnprocessableEntity("category_id cannot be null")
         _category(db, ctx, body.category_id)
+    if "cost_center_id" in changes and body.cost_center_id is not None:
+        from app.modules.finance import extensions
+
+        extensions.require_cost_center(db, ctx.org_id, body.cost_center_id)
+    if "project_id" in changes and body.project_id is not None:
+        from app.modules.finance import extensions
+
+        extensions.require_project(db, ctx.org_id, body.project_id)
     # FN4: guard all NOT NULL fields (including description) and catch StaleDataError.
+    nullable = {"cost_center_id", "project_id"}
     for k, v in changes.items():
-        if v is None:
+        if v is None and k not in nullable:
             raise UnprocessableEntity(f"{k} cannot be null")
         setattr(r, k, v)
     try:
@@ -1340,7 +1371,8 @@ def record_expense(db, ctx, request_id, body: ExpenseRecordIn) -> ExpenseRecord:
         )
     settings = _settings(db, ctx.org_id)
     tol = settings.overspend_tolerance_percent
-    ceiling = r.approved_amount_minor * (100 + tol) // 100
+    approved = r.approved_amount_minor or 0
+    ceiling = approved * (100 + tol) // 100
     current = actual_amount(db, r.id)
     total = current + body.amount_minor
     if total > ceiling:
@@ -1348,14 +1380,14 @@ def record_expense(db, ctx, request_id, body: ExpenseRecordIn) -> ExpenseRecord:
             "Recorded expenses would exceed the approved amount",
             code="overspend",
             details={
-                "approved_minor": r.approved_amount_minor,
+                "approved_minor": approved,
                 "ceiling_minor": ceiling,
                 "total_minor": total,
             },
         )
     # FN1: enforce Budget.limit_minor under row lock if actuals push past reserved commitment.
     if settings.enforce_budgets:
-        already_counted = max(r.approved_amount_minor, current)
+        already_counted = max(approved, current)
         delta = max(0, total - already_counted)
         if delta > 0:
             _budget_check(db, ctx.org_id, r, delta)
@@ -1433,7 +1465,8 @@ def record_adjustment(db, ctx, request_id, body: AdjustmentCreate) -> ExpenseAdj
         )
     settings = _settings(db, ctx.org_id)
     if signed > 0:
-        ceiling = r.approved_amount_minor * (100 + settings.overspend_tolerance_percent) // 100
+        approved = r.approved_amount_minor or 0
+        ceiling = approved * (100 + settings.overspend_tolerance_percent) // 100
         if new_total > ceiling:
             raise Conflict(
                 "Adjustment would exceed approved amount tolerance",
@@ -1441,7 +1474,7 @@ def record_adjustment(db, ctx, request_id, body: AdjustmentCreate) -> ExpenseAdj
                 details={"ceiling_minor": ceiling, "total_minor": new_total},
             )
         if settings.enforce_budgets:
-            already = max(r.approved_amount_minor, current) if r.status == "APPROVED" else current
+            already = max(approved, current) if r.status == "APPROVED" else current
             delta = max(0, new_total - already)
             if delta > 0:
                 _budget_check(db, ctx.org_id, r, delta)
@@ -1546,7 +1579,24 @@ def budget_usage(db, b: Budget) -> dict[str, int]:
             func.coalesce(
                 func.sum(case((ExpenseRequest.status == "COMPLETED", actual), else_=0)), 0
             ),
-            func.coalesce(func.sum(actual), 0),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (ExpenseRequest.status.in_(("APPROVED", "COMPLETED")), actual),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (ExpenseRequest.status.in_(OPEN), ExpenseRequest.estimated_amount_minor),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
         )
         .select_from(ExpenseRequest)
         .outerjoin(_REC_SUM, _REC_SUM.c.request_id == ExpenseRequest.id)
@@ -1554,15 +1604,18 @@ def budget_usage(db, b: Budget) -> dict[str, int]:
         .where(
             ExpenseRequest.organization_id == b.organization_id,
             ExpenseRequest.currency == b.currency,
-            ExpenseRequest.status.in_(("APPROVED", "COMPLETED")),
+            ExpenseRequest.status.in_(("APPROVED", "COMPLETED") + OPEN),
             ExpenseRequest.expected_on >= b.period_start,
             ExpenseRequest.expected_on < b.period_end,
             ExpenseRequest.department_id == b.department_id if b.department_id else true(),
             ExpenseRequest.category_id == b.category_id if b.category_id else true(),
+            ExpenseRequest.cost_center_id == b.cost_center_id if b.cost_center_id else true(),
+            ExpenseRequest.project_id == b.project_id if b.project_id else true(),
         )
     ).one()
-    committed, completed_actual, actual_all = (int(x) for x in row)
+    committed, completed_actual, actual_all, pending = (int(x) for x in row)
     return {
+        "pending_minor": pending,
         "committed_minor": committed,
         "actual_minor": actual_all,
         "used_minor": committed + completed_actual,
@@ -1944,15 +1997,22 @@ def on_member_deactivated(db: Session, payload: dict) -> None:
     now = datetime.now(UTC)
     org_id = payload["organization_id"]
     uid = payload["user_id"]
-    revoked = db.execute(
-        update(Delegation)
-        .where(
-            Delegation.organization_id == org_id,
-            Delegation.revoked_at.is_(None),
-            or_(Delegation.delegator_user_id == uid, Delegation.delegate_user_id == uid),
+    revoked = int(
+        getattr(
+            db.execute(
+                update(Delegation)
+                .where(
+                    Delegation.organization_id == org_id,
+                    Delegation.revoked_at.is_(None),
+                    or_(Delegation.delegator_user_id == uid, Delegation.delegate_user_id == uid),
+                )
+                .values(revoked_at=now)
+            ),
+            "rowcount",
+            0,
         )
-        .values(revoked_at=now)
-    ).rowcount
+        or 0
+    )
     if revoked:
         audit.record(
             db,

@@ -16,12 +16,15 @@ from app.modules.booking.schemas import (
     AvailabilityOut,
     BlockCreate,
     BookingCreate,
+    BookingDecisionIn,
     BookingOut,
     BookingReschedule,
     CalendarConnectionCreate,
     CalendarConnectionOut,
     CancelIn,
     ConnectionTestIn,
+    DepartmentQuotaCreate,
+    DepartmentQuotaOut,
     FloorPlanCreate,
     FloorPlanOut,
     MockCalendarIn,
@@ -142,7 +145,9 @@ def build_router() -> APIRouter:
         mine: bool = False,
         status: Annotated[
             str | None,
-            Query(pattern="^(PENDING_EXTERNAL|CONFIRMED|REJECTED|SYNC_ERROR|CANCELLED|NO_SHOW)$"),
+            Query(
+                pattern="^(PENDING_APPROVAL|PENDING_EXTERNAL|CONFIRMED|REJECTED|SYNC_ERROR|CANCELLED|NO_SHOW)$"
+            ),
         ] = None,
         starts_from: Annotated[AwareDatetime | None, Query(alias="from")] = None,
         starts_to: Annotated[AwareDatetime | None, Query(alias="to")] = None,
@@ -277,6 +282,48 @@ def build_router() -> APIRouter:
         db.commit()
         response.headers["ETag"] = f'"{b.version}"'
         return b
+
+    @r.post("/bookings/{booking_id}/approve", response_model=BookingOut)
+    def approve_booking(
+        booking_id: uuid.UUID,
+        ctx: Ctx,
+        db: DbSession,
+        response: Response,
+        body: BookingDecisionIn | None = None,
+    ):
+        b = service.approve_booking(db, ctx, booking_id, body.comment if body else None)
+        db.commit()
+        response.headers["ETag"] = f'"{b.version}"'
+        return b
+
+    @r.post("/bookings/{booking_id}/reject", response_model=BookingOut)
+    def reject_booking(
+        booking_id: uuid.UUID,
+        ctx: Ctx,
+        db: DbSession,
+        response: Response,
+        body: BookingDecisionIn | None = None,
+    ):
+        b = service.reject_booking(db, ctx, booking_id, body.comment if body else None)
+        db.commit()
+        response.headers["ETag"] = f'"{b.version}"'
+        return b
+
+    @r.get("/booking/quotas", response_model=list[DepartmentQuotaOut])
+    def list_quotas(ctx: Ctx, db: DbSession):
+        return service.list_department_quotas(db, ctx)
+
+    @r.put("/booking/quotas", response_model=DepartmentQuotaOut)
+    def upsert_quota(body: DepartmentQuotaCreate, ctx: Ctx, db: DbSession):
+        q = service.upsert_department_quota(db, ctx, body)
+        db.commit()
+        return q
+
+    @r.delete("/booking/quotas/{quota_id}", status_code=204)
+    def delete_quota(quota_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        service.delete_department_quota(db, ctx, quota_id)
+        db.commit()
+        return Response(status_code=204)
 
     @r.post("/bookings/{booking_id}/retry-sync", response_model=BookingOut)
     def retry_sync(booking_id: uuid.UUID, ctx: Ctx, db: DbSession):

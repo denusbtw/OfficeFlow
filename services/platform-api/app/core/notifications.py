@@ -9,7 +9,7 @@ cross-tenant delivery) and inserts with ON CONFLICT DO NOTHING on
 
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -63,11 +63,17 @@ class Message:
     locale: str = ""  # filled in by `build`
 
 
+@dataclass
+class RenderedMessage(Message):
+    title: str
+    body: str = ""
+
+
 Builder = Callable[[Session, outbox.OutboxEvent], list[Message]]
 _builders: dict[str, Builder] = {}
 
 
-def build(db: Session, event: outbox.OutboxEvent) -> list[Message]:
+def build(db: Session, event: outbox.OutboxEvent) -> list[RenderedMessage]:
     """What every channel (in-app, e-mail, Telegram) delivers for an event, each
     message rendered in its recipient's language."""
     builder = _builders.get(event.event_type)
@@ -80,11 +86,17 @@ def build(db: Session, event: outbox.OutboxEvent) -> list[Message]:
             select(User.id, User.locale).where(User.id.in_({m.user_id for m in messages}))
         ).all()
     )
-    out = []
+    out: list[RenderedMessage] = []
     for m in messages:
         locale = resolve(own.get(m.user_id), org)
         out.append(
-            replace(m, title=render(m.title, locale), body=render(m.body, locale), locale=locale)
+            RenderedMessage(
+                user_id=m.user_id,
+                title=render(m.title, locale),
+                body=render(m.body, locale),
+                data=m.data,
+                locale=locale,
+            )
         )
     return out
 
@@ -173,7 +185,7 @@ def list_notifications(
         .limit(paging.limit)
         .offset(paging.offset)
     ).all()
-    return Page(items=items, total=total, limit=paging.limit, offset=paging.offset)
+    return Page(items=list(items), total=int(total or 0), limit=paging.limit, offset=paging.offset)
 
 
 @router.post("/notifications/{notification_id}/read", response_model=NotificationOut)

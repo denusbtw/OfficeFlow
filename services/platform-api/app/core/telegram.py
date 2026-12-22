@@ -211,8 +211,10 @@ def _bot_token() -> str:
 
 def verify_webhook_secret(header: str | None) -> bool:
     secret = get_settings().telegram_webhook_secret
-    return bool(secret and header) and hmac.compare_digest(
-        header.encode(), secret.get_secret_value().encode()
+    return (
+        secret is not None
+        and header is not None
+        and hmac.compare_digest(header.encode(), secret.get_secret_value().encode())
     )
 
 
@@ -422,7 +424,7 @@ def suppress_pending_for_user(db: Session, organization_id: uuid.UUID, user_id: 
     """Suppress queued PENDING Telegram DMs for a deactivated member in an organization."""
     from sqlalchemy import update as sa_update
 
-    return db.execute(
+    res = db.execute(
         sa_update(TelegramMessage)
         .where(
             TelegramMessage.organization_id == organization_id,
@@ -431,7 +433,8 @@ def suppress_pending_for_user(db: Session, organization_id: uuid.UUID, user_id: 
             TelegramMessage.status == "PENDING",
         )
         .values(status="SUPPRESSED")
-    ).rowcount
+    )
+    return int(getattr(res, "rowcount", 0) or 0)
 
 
 def unlink(
@@ -674,7 +677,7 @@ def _connect_group(db: Session, chat: dict, sender: dict, code: str) -> str:
         chat_id=chat["id"],
         title=(chat.get("title") or "")[:300],
         chat_type=chat["type"],
-        event_types=list(DEFAULT_GROUP_EVENTS & set(_group_renderers)),
+        event_types=list(default_group_events() & set(_group_renderers)),
         created_by_user_id=c.user_id,
     )
     db.add(d)
@@ -737,7 +740,27 @@ def _on_membership(db: Session, upd: dict) -> str:
 # registers one only for content suitable for a whole chat (spec 20.4).
 GroupRenderer = Callable[[Session, outbox.OutboxEvent], str | None]
 _group_renderers: dict[str, GroupRenderer] = {}
-DEFAULT_GROUP_EVENTS = frozenset({"events.event_published", "events.event_cancelled"})
+# Registered by domain modules via ModuleSpec.default_group_events (D-004: no
+# hardcoded module event names in Core).
+_default_group_events: dict[str, frozenset[str]] = {}
+
+
+def register_default_group_events(module_id: str, events: tuple[str, ...] | list[str]) -> None:
+    if events:
+        _default_group_events[module_id] = frozenset(events)
+    else:
+        _default_group_events.pop(module_id, None)
+
+
+def unregister_default_group_events(module_id: str) -> None:
+    _default_group_events.pop(module_id, None)
+
+
+def default_group_events() -> frozenset[str]:
+    out: set[str] = set()
+    for evs in _default_group_events.values():
+        out |= evs
+    return frozenset(out)
 
 
 def register_group_renderer(event_type: str, renderer: GroupRenderer) -> None:
@@ -866,6 +889,8 @@ def _send(client: httpx.Client | None, m: TelegramMessage) -> tuple[str, str | N
     }
     if m.reply_markup:
         body["reply_markup"] = m.reply_markup
+    if client is None:
+        return "retry", "http client unavailable", 0
     try:
         # The token is part of the URL: never log the URL or the exception text.
         r = client.post(f"https://api.telegram.org/bot{_bot_token()}/sendMessage", json=body)
@@ -955,6 +980,8 @@ def set_webhook(url: str) -> dict:
     """Operator helper (scripts/telegram_set_webhook.py): register the webhook
     with the secret token and only the update types the bot handles."""
     s = get_settings()
+    if s.telegram_webhook_secret is None:
+        raise RuntimeError("telegram webhook secret is not configured")
     with httpx.Client(timeout=10.0, transport=TRANSPORT) as c:
         r = c.post(
             f"https://api.telegram.org/bot{_bot_token()}/setWebhook",
@@ -968,52 +995,64 @@ def set_webhook(url: str) -> dict:
         return r.json()
 
 
+def _rc(res: Any) -> int:
+    return int(getattr(res, "rowcount", 0) or 0)
+
+
 def cleanup(db: Session, now: datetime) -> dict:
     s = get_settings()
     n = s.job_batch_size
-    replays = db.execute(
-        delete(TelegramAuthReplay).where(
-            TelegramAuthReplay.digest.in_(
-                select(TelegramAuthReplay.digest)
-                .where(TelegramAuthReplay.expires_at < now)
-                .limit(n)
-                .scalar_subquery()
-            )
-        )
-    ).rowcount
-    codes = db.execute(
-        delete(TelegramLinkCode).where(
-            TelegramLinkCode.code_hash.in_(
-                select(TelegramLinkCode.code_hash)
-                .where(TelegramLinkCode.expires_at < now - timedelta(days=1))
-                .limit(n)
-                .scalar_subquery()
-            )
-        )
-    ).rowcount
-    updates = db.execute(
-        delete(TelegramUpdate).where(
-            TelegramUpdate.update_id.in_(
-                select(TelegramUpdate.update_id)
-                .where(TelegramUpdate.received_at < now - timedelta(days=2))
-                .limit(n)
-                .scalar_subquery()
-            )
-        )
-    ).rowcount
-    msgs = db.execute(
-        delete(TelegramMessage).where(
-            TelegramMessage.id.in_(
-                select(TelegramMessage.id)
-                .where(
-                    TelegramMessage.status != "PENDING",
-                    TelegramMessage.created_at < now - timedelta(days=s.outbox_retention_days),
+    replays = _rc(
+        db.execute(
+            delete(TelegramAuthReplay).where(
+                TelegramAuthReplay.digest.in_(
+                    select(TelegramAuthReplay.digest)
+                    .where(TelegramAuthReplay.expires_at < now)
+                    .limit(n)
+                    .scalar_subquery()
                 )
-                .limit(n)
-                .scalar_subquery()
             )
         )
-    ).rowcount
+    )
+    codes = _rc(
+        db.execute(
+            delete(TelegramLinkCode).where(
+                TelegramLinkCode.code_hash.in_(
+                    select(TelegramLinkCode.code_hash)
+                    .where(TelegramLinkCode.expires_at < now - timedelta(days=1))
+                    .limit(n)
+                    .scalar_subquery()
+                )
+            )
+        )
+    )
+    updates = _rc(
+        db.execute(
+            delete(TelegramUpdate).where(
+                TelegramUpdate.update_id.in_(
+                    select(TelegramUpdate.update_id)
+                    .where(TelegramUpdate.received_at < now - timedelta(days=2))
+                    .limit(n)
+                    .scalar_subquery()
+                )
+            )
+        )
+    )
+    msgs = _rc(
+        db.execute(
+            delete(TelegramMessage).where(
+                TelegramMessage.id.in_(
+                    select(TelegramMessage.id)
+                    .where(
+                        TelegramMessage.status != "PENDING",
+                        TelegramMessage.created_at < now - timedelta(days=s.outbox_retention_days),
+                    )
+                    .limit(n)
+                    .scalar_subquery()
+                )
+            )
+        )
+    )
     return {
         "telegram_replays": replays,
         "telegram_link_codes": codes,

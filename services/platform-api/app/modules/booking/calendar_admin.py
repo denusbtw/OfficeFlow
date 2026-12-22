@@ -382,7 +382,8 @@ def _ics_text(v: str) -> str:
 
 def _fold(line: str) -> str:
     """RFC 5545 3.1: lines over 75 octets continue with CRLF + space."""
-    out, cur = [], b""
+    out: list[str] = []
+    cur = b""
     for ch in line:
         enc = ch.encode()
         if len(cur) + len(enc) > (75 if not out else 74):

@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, model_validator
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
@@ -193,7 +193,7 @@ def out(db, s: EventSeries) -> SeriesOut:
         occurrences=[
             OccurrenceOut(
                 id=e.id,
-                occurrence_key=e.occurrence_key,
+                occurrence_key=e.occurrence_key or "",
                 starts_at=e.starts_at,
                 ends_at=e.ends_at,
                 status=e.status,
@@ -249,17 +249,18 @@ def _invite_users(db, s: EventSeries, ev: Event) -> int:
     dept_ids = [uuid.UUID(d) for d in inv.get("department_ids", [])]
     if not user_ids and not dept_ids:
         return 0
-    cond = Membership.user_id.in_(user_ids) if user_ids else None
+    conds = []
+    if user_ids:
+        conds.append(Membership.user_id.in_(user_ids))
     if dept_ids:
-        d = Membership.department_id.in_(dept_ids)
-        cond = d if cond is None else (cond | d)
+        conds.append(Membership.department_id.in_(dept_ids))
     users = set(
         db.scalars(
             select(Membership.user_id).where(
                 Membership.organization_id == s.organization_id,
                 Membership.status == "ACTIVE",
                 Membership.kind == "MEMBER",
-                cond,
+                or_(*conds),
             )
         )
     )
@@ -575,7 +576,7 @@ def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int)
     for ev in _occurrences(db, s):
         if ev.starts_at <= now or S(ev.status) in (S.ACTIVE, S.COMPLETED, S.CANCELLED):
             continue  # never touch the past or running/finished occurrences
-        if ev.occurrence_key < from_key:
+        if from_key is not None and (ev.occurrence_key or "") < from_key:
             continue
         if ev.occurrence_key not in keep:
             service.transition(db, ctx, ev.id, "cancel", "removed from series")

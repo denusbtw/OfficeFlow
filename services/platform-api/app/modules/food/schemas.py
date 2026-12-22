@@ -4,7 +4,7 @@ from enum import StrEnum
 
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
-from app.core.schemas import Currency, Out, Strict
+from app.core.schemas import Currency, Out, Strict, TimeZoneName
 
 
 class FoodSettings(BaseModel):
@@ -16,6 +16,7 @@ class VendorKind(StrEnum):
     RESTAURANT = "RESTAURANT"
     CAFETERIA = "CAFETERIA"
     INTERNAL_KITCHEN = "INTERNAL_KITCHEN"
+    CORPORATE_CANTEEN = "CORPORATE_CANTEEN"
     CATERING = "CATERING"
     OTHER = "OTHER"
 
@@ -87,6 +88,7 @@ class SessionCreate(Strict):
     threshold_percent: int | None = Field(None, ge=1, le=100)
     deadline_at: AwareDatetime
     delivery_at: AwareDatetime | None = None
+    timezone: TimeZoneName | None = None
     audience: str = Field("ORGANIZATION", pattern="^(ORGANIZATION|DEPARTMENT)$")
     department_id: uuid.UUID | None = None
     event_id: uuid.UUID | None = None
@@ -115,6 +117,7 @@ class SessionOut(Out):
     currency: str
     deadline_at: datetime
     delivery_at: datetime | None
+    timezone: str | None = None
     vendor_policy: str
     funding: str
     company_allowance_minor: int | None
@@ -130,6 +133,7 @@ class LineIn(Strict):
     menu_item_id: uuid.UUID
     quantity: int = Field(1, ge=1, le=50)
     note: str = Field("", max_length=300)
+    dietary_note: str = Field("", max_length=300)
 
 
 class MyOrderIn(Strict):
@@ -155,6 +159,7 @@ class LineOut(BaseModel):
     unit_price_minor: int
     total_minor: int
     note: str = ""
+    dietary_note: str = ""
 
 
 class SharedPartOut(BaseModel):

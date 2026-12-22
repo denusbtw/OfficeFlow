@@ -58,6 +58,8 @@ class ResourceCreate(Strict):
     capacity: int | None = Field(None, ge=1, le=10_000)
     is_shared_capacity: bool = False
     max_booking_minutes: int = Field(480, ge=5, le=10080)
+    requires_approval: bool = False
+    min_priority: int = Field(0, ge=0, le=100)
 
     @model_validator(mode="after")
     def _check(self):
@@ -81,6 +83,8 @@ class ResourceUpdate(Strict):
     capacity: int | None = Field(None, ge=1, le=10_000)
     is_shared_capacity: bool | None = None
     max_booking_minutes: int | None = Field(None, ge=5, le=10080)
+    requires_approval: bool | None = None
+    min_priority: int | None = Field(None, ge=0, le=100)
     status: str | None = Field(None, pattern="^(ACTIVE|INACTIVE)$")
 
 
@@ -99,6 +103,8 @@ class ResourceOut(Out):
     capacity: int | None
     is_shared_capacity: bool = False
     max_booking_minutes: int
+    requires_approval: bool = False
+    min_priority: int = 0
     status: str
     calendar_mode: str
     calendar_connection_id: uuid.UUID | None
@@ -130,6 +136,7 @@ class BookingCreate(_Period):
     event_id: uuid.UUID | None = None
     booked_for_user_id: uuid.UUID | None = None
     timezone: TimeZoneName | None = None
+    priority: int = Field(0, ge=0, le=100)
 
 
 class RecurringBookingCreate(_Period):
@@ -138,6 +145,7 @@ class RecurringBookingCreate(_Period):
     attendee_count: int | None = Field(None, ge=1, le=10_000)
     booked_for_user_id: uuid.UUID | None = None
     timezone: TimeZoneName | None = None
+    priority: int = Field(0, ge=0, le=100)
     freq: str = Field(pattern="^(DAILY|WEEKLY)$")
     interval: int = Field(1, ge=1, le=12)
     count: int = Field(ge=1, le=52)
@@ -174,6 +182,32 @@ class CancelIn(Strict):
     reason: str | None = Field(None, max_length=300)
 
 
+class BookingDecisionIn(Strict):
+    comment: str | None = Field(None, max_length=500)
+
+
+class DepartmentQuotaCreate(Strict):
+    department_id: uuid.UUID
+    resource_type: ResourceType | None = None
+    max_hours_per_week: int | None = Field(None, ge=1, le=1000)
+    max_active_bookings: int | None = Field(None, ge=1, le=1000)
+
+    @model_validator(mode="after")
+    def _at_least_one(self):
+        if self.max_hours_per_week is None and self.max_active_bookings is None:
+            raise ValueError("Set max_hours_per_week or max_active_bookings")
+        return self
+
+
+class DepartmentQuotaOut(Out):
+    id: uuid.UUID
+    department_id: uuid.UUID
+    resource_type: str | None
+    max_hours_per_week: int | None
+    max_active_bookings: int | None
+    created_at: datetime
+
+
 class BookingOut(Out):
     id: uuid.UUID
     resource_id: uuid.UUID
@@ -188,6 +222,10 @@ class BookingOut(Out):
     ends_at: datetime
     timezone: str
     status: str
+    priority: int = 0
+    approved_by_user_id: uuid.UUID | None = None
+    approved_at: datetime | None = None
+    approval_comment: str | None = None
     checked_in_at: datetime | None = None
     cancelled_at: datetime | None
     cancel_reason: str | None

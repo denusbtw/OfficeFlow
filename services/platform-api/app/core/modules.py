@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from sqlalchemy import Connection, Engine, func, select
 from sqlalchemy.orm import Session
 
-from app.core import domain_events, observability
+from app.core import domain_events, observability, telegram
 from app.core.context import DbSession, Tenant, TenantContext
 from app.core.errors import Conflict, Forbidden, NotFound, UnprocessableEntity
 from app.core.models import ModuleConfiguration
@@ -112,15 +112,23 @@ class ModuleSpec:
     default_role_grants: dict[Role, frozenset[str]] = field(default_factory=dict, compare=False)
     forbidden_token_scopes: frozenset[str] = frozenset()
     depends_on: tuple[str, ...] = ()
+    # Optional module-to-module semver constraints, e.g. {"events": ">=1.0.0,<2.0.0"} (AR-03).
+    depends_on_versions: dict[str, str] = field(default_factory=dict, compare=False)
     capabilities: tuple[str, ...] = ()
     settings_model: type[BaseModel] = NoSettings
     enabled_by_default: bool = True
     business_events: tuple[str, ...] = ()
+    # Events enabled by default when connecting a Telegram group chat (D-004).
+    default_group_events: tuple[str, ...] = ()
     ai_tools: tuple[dict[str, Any], ...] = ()
     frontend_routes: tuple[dict[str, Any], ...] = ()
     # (metric_name, sql) or (metric_name, doc, sql)
     backlog_queries: tuple[tuple[str, ...], ...] = ()
     secret_reencryptors: tuple[Callable[..., Any], ...] = ()
+    # Optional per-organization module health check (D-001).
+    health_check: Callable[[Session, uuid.UUID], dict[str, Any]] | None = field(
+        default=None, compare=False
+    )
     on_member_deactivated: Callable[[Session, dict[str, Any]], None] | None = field(
         default=None, compare=False
     )
@@ -214,6 +222,12 @@ def register(spec: ModuleSpec) -> None:
     for dep in spec.depends_on:
         if dep not in _REGISTRY:
             raise ValueError(f"Module {spec.id!r} depends on unregistered module {dep!r}")
+        ver_constraint = spec.depends_on_versions.get(dep)
+        if ver_constraint and not check_core_compat(ver_constraint, _REGISTRY[dep].version):
+            raise ValueError(
+                f"Module {spec.id!r} requires {dep!r} {ver_constraint!r}, "
+                f"but installed version is {_REGISTRY[dep].version!r}"
+            )
     _REGISTRY[spec.id] = spec
     register_module_permissions(
         spec.id,
@@ -222,6 +236,8 @@ def register(spec: ModuleSpec) -> None:
         forbidden_token_scopes=spec.forbidden_token_scopes,
     )
     _register_backlog(spec)
+    if spec.default_group_events:
+        telegram.register_default_group_events(spec.id, spec.default_group_events)
     if spec.on_member_deactivated is not None:
         domain_events.subscribe("core.member_deactivated", spec.on_member_deactivated)
     if spec.on_register:
@@ -239,6 +255,7 @@ def unregister(module_id: str) -> None:  # tests only
     if spec is None:
         return
     unregister_module_permissions(module_id)
+    telegram.unregister_default_group_events(module_id)
     for entry in spec.backlog_queries:
         observability.unregister_backlog_query(entry[0])
     if spec.on_member_deactivated is not None:
@@ -373,6 +390,7 @@ def configure(
     if desired_state is not None:
         cfg.lifecycle_state = desired_state
         cfg.enabled = desired_state == ModuleLifecycleState.ENABLED.value
+    cfg.schema_version = spec.version
 
     if settings is not None:
         merged = {**(cfg.settings or {}), **settings}
@@ -454,3 +472,58 @@ def secret_reencryptors() -> list[tuple[str, Callable[..., Any]]]:
         for fn in spec.secret_reencryptors:
             out.append((f"{spec.id}.{fn.__name__}", fn))
     return out
+
+
+def manifest_for_org(db: Session, ctx: TenantContext) -> dict[str, Any]:
+    """Return the full runtime manifest for enabled and registered modules (D-006)."""
+    enabled = set(enabled_modules(db, ctx.org_id))
+    items: list[dict[str, Any]] = []
+    for spec in _REGISTRY.values():
+        is_on = spec.id in enabled
+        cfg = _config(db, ctx.org_id, spec.id)
+        health: dict[str, Any] = {"status": "disabled" if not is_on else "ok"}
+        if is_on and spec.health_check is not None:
+            try:
+                health = spec.health_check(db, ctx.org_id)
+            except Exception as exc:
+                health = {"status": "degraded", "error": type(exc).__name__}
+        routes = []
+        if is_on:
+            for route in spec.frontend_routes:
+                req = route.get("required_permission")
+                if req and not ctx.has_any_scope(req):
+                    continue
+                routes.append(route)
+        tools = []
+        if is_on:
+            for tool in spec.ai_tools:
+                req = tool.get("required_permission")
+                if req and not ctx.has_any_scope(req):
+                    continue
+                tools.append({"module_id": spec.id, **tool})
+        items.append(
+            {
+                "id": spec.id,
+                "version": spec.version,
+                "core_api_compat": spec.core_api_compat,
+                "schema_version": cfg.schema_version if cfg is not None else spec.version,
+                "description": spec.description,
+                "builtin": spec.id in BUILTIN_MODULE_IDS,
+                "enabled": is_on,
+                "lifecycle_state": lifecycle_state(db, ctx.org_id, spec.id),
+                "depends_on": list(spec.depends_on),
+                "depends_on_versions": dict(spec.depends_on_versions),
+                "capabilities": list(spec.capabilities),
+                "permissions": sorted(perm_name(p) for p in spec.permissions),
+                "business_events": list(spec.business_events),
+                "frontend_routes": routes,
+                "ai_tools": tools,
+                "health": health,
+            }
+        )
+    return {
+        "core_api_version": CORE_API_VERSION,
+        "organization_id": str(ctx.org_id),
+        "enabled_modules": sorted(enabled),
+        "modules": items,
+    }

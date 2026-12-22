@@ -359,6 +359,37 @@ def build_router() -> APIRouter:
         db.commit()
         return {"status": status}
 
+    @r.post(
+        "/events/{event_id}/check-in-code", status_code=201, response_model=extras.QrCheckInCodeOut
+    )
+    def issue_qr_code(
+        event_id: uuid.UUID,
+        ctx: Ctx,
+        db: DbSession,
+        body: extras.QrCheckInCodeIn | None = None,
+    ):
+        out = extras.issue_qr_code(db, ctx, event_id, body)
+        db.commit()
+        return out
+
+    @r.post("/events/{event_id}/check-in/qr", response_model=extras.QrCheckInOut)
+    def qr_check_in(event_id: uuid.UUID, body: extras.QrCheckInIn, ctx: Ctx, db: DbSession):
+        out = extras.qr_check_in(db, ctx, event_id, body)
+        db.commit()
+        return out
+
+    @r.get(
+        "/events/{event_id}/export.ics",
+        response_class=Response,
+        responses={200: {"content": {"text/calendar": {}}}},
+    )
+    def export_event_ics(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return Response(
+            extras.event_ics(db, ctx, event_id),
+            media_type="text/calendar; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="event-{event_id}.ics"'},
+        )
+
     @r.put("/events/{event_id}/attendance", response_model=extras.AttendanceReport)
     def record_attendance(event_id: uuid.UUID, body: extras.AttendanceIn, ctx: Ctx, db: DbSession):
         extras.record_attendance(db, ctx, event_id, body)

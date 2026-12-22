@@ -75,9 +75,9 @@ def _local_candidates(rule: Rule, dtstart: datetime) -> Iterator[datetime]:
     elif rule.freq == "MONTHLY":
         n = 0
         while True:
-            d = _add_months(dtstart.date(), n)
-            if d is not None:
-                yield datetime.combine(d, t)
+            dm = _add_months(dtstart.date(), n)
+            if dm is not None:
+                yield datetime.combine(dm, t)
             n += rule.interval
     else:
         raise ValueError(f"unsupported FREQ {rule.freq}")

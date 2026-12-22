@@ -56,7 +56,17 @@ class Vendor(Base):
         UniqueConstraint("organization_id", "id", name="uq_vendors_org_id"),
         UniqueConstraint("organization_id", "name", name="uq_vendors_org_name"),
         CheckConstraint(
-            _in("kind", ("RESTAURANT", "CAFETERIA", "INTERNAL_KITCHEN", "CATERING", "OTHER")),
+            _in(
+                "kind",
+                (
+                    "RESTAURANT",
+                    "CAFETERIA",
+                    "INTERNAL_KITCHEN",
+                    "CORPORATE_CANTEEN",
+                    "CATERING",
+                    "OTHER",
+                ),
+            ),
             name="kind",
         ),
         CheckConstraint("integration IN ('MANUAL','SIMULATED')", name="integration"),
@@ -148,6 +158,7 @@ class FoodSession(Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     delivery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    timezone: Mapped[str | None] = mapped_column(String(64))
     vendor_policy: Mapped[str] = mapped_column(String(20), nullable=False)
     funding: Mapped[str] = mapped_column(String(20), nullable=False)
     company_allowance_minor: Mapped[int | None] = mapped_column(BigInteger)
@@ -198,6 +209,9 @@ class OrderLine(Base):
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     unit_price_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     note: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    dietary_note: Mapped[str] = mapped_column(
+        String(300), nullable=False, default="", server_default=""
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="ACTIVE")
     created_at: Mapped[datetime] = created_at_col()
 

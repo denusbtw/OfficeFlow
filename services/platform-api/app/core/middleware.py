@@ -13,22 +13,31 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.observability import correlation_id
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_W3C_TRACEPARENT = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
 
 
 class CorrelationIdMiddleware(BaseHTTPMiddleware):
-    """Accepts a well-formed X-Request-ID or generates one; echoes it back. Also keeps
-    tenant and personal data out of browser and proxy caches."""
+    """Accepts a well-formed X-Request-ID and W3C traceparent or generates them;
+    echoes them back. Keeps tenant and personal data out of browser and proxy caches."""
 
     async def dispatch(self, request: Request, call_next):
         incoming = request.headers.get("x-request-id", "")
         cid = incoming if _SAFE_ID.match(incoming) else str(uuid.uuid4())
+        incoming_tp = request.headers.get("traceparent", "").strip().lower()
+        traceparent = (
+            incoming_tp
+            if _W3C_TRACEPARENT.match(incoming_tp)
+            else f"00-{uuid.uuid4().hex}-{uuid.uuid4().hex[:16]}-01"
+        )
         request.state.correlation_id = cid
+        request.state.traceparent = traceparent
         token = correlation_id.set(cid)
         try:
             response = await call_next(request)
         finally:
             correlation_id.reset(token)
         response.headers["X-Request-ID"] = cid
+        response.headers["traceparent"] = traceparent
         response.headers.setdefault("Cache-Control", "no-store")
         return response
 

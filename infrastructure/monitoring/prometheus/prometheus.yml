@@ -4,13 +4,10 @@ global:
   scrape_interval: 15s
   evaluation_interval: 30s
 
-# Alertmanager routing placeholder. Uncomment and configure an Alertmanager
-# instance (e.g. alertmanager:9093) in staging/production to deliver page/ticket alerts.
 alerting:
-  alertmanagers: []
-  # alertmanagers:
-  #   - static_configs:
-  #       - targets: ["alertmanager:9093"]
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
 
 rule_files:
   - /etc/prometheus/alerts.yml

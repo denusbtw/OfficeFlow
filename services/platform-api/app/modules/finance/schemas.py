@@ -100,6 +100,8 @@ class BudgetCreate(Strict):
     name: str = Field(min_length=1, max_length=200)
     department_id: uuid.UUID | None = None
     category_id: uuid.UUID | None = None
+    cost_center_id: uuid.UUID | None = None
+    project_id: uuid.UUID | None = None
     currency: Currency
     period_start: date
     period_end: date
@@ -123,6 +125,8 @@ class BudgetOut(Out):
     name: str
     department_id: uuid.UUID | None
     category_id: uuid.UUID | None
+    cost_center_id: uuid.UUID | None = None
+    project_id: uuid.UUID | None = None
     currency: str
     period_start: date
     period_end: date
@@ -130,6 +134,7 @@ class BudgetOut(Out):
 
 
 class BudgetUtilizationOut(BudgetOut):
+    pending_minor: int = 0  # encumbered pipeline: PENDING_APPROVAL / PARTIALLY_APPROVED (D-044)
     committed_minor: int  # approved, not yet completed
     actual_minor: int  # recorded spending of completed and approved requests
     used_minor: int  # committed (approved amount) for open requests + actual for completed
@@ -167,6 +172,8 @@ class RequestCreate(Strict):
     kind: RequestKind = RequestKind.PURCHASE
     category_id: uuid.UUID
     department_id: uuid.UUID | None = None
+    cost_center_id: uuid.UUID | None = None
+    project_id: uuid.UUID | None = None
     event_id: uuid.UUID | None = None
     currency: Currency | None = None  # defaults to the organization currency
     estimated_amount_minor: int = MinorAmount
@@ -177,6 +184,8 @@ class RequestUpdate(Strict):
     title: str | None = Field(None, min_length=1, max_length=200)
     description: str | None = Field(None, max_length=10_000)
     category_id: uuid.UUID | None = None
+    cost_center_id: uuid.UUID | None = None
+    project_id: uuid.UUID | None = None
     estimated_amount_minor: int | None = Field(None, gt=0, le=10**13)
     expected_on: date | None = None
 
@@ -228,6 +237,10 @@ class ExpenseRecordOut(Out):
     external_ref: str | None
     receipt_ref: str | None = None
     receipt_hash: str | None = None
+    reconciliation_status: str = "UNRECONCILED"
+    reconciled_at: datetime | None = None
+    reconciled_by_user_id: uuid.UUID | None = None
+    reconciliation_ref: str | None = None
     recorded_by_user_id: uuid.UUID
     created_at: datetime
 
@@ -339,6 +352,8 @@ class RequestOut(Out):
     requester_user_id: uuid.UUID
     department_id: uuid.UUID | None
     category_id: uuid.UUID
+    cost_center_id: uuid.UUID | None = None
+    project_id: uuid.UUID | None = None
     event_id: uuid.UUID | None
     kind: str
     title: str
@@ -350,6 +365,16 @@ class RequestOut(Out):
     expected_on: date
     status: str
     status_reason: str | None
+    payout_status: str = "UNPAID"
+    reconciled_at: datetime | None = None
+    reconciled_by_user_id: uuid.UUID | None = None
+    reconciliation_ref: str | None = None
+    tax_rule_id: uuid.UUID | None = None
+    tax_rule_version: int | None = None
+    tax_rate_percent: Decimal | None = None
+    tax_amount_minor: int | None = None
+    tax_is_verified_legal: bool | None = None
+    tax_snapshot: dict | None = None
     policy_id: uuid.UUID | None
     approval_round: int
     submitted_at: datetime | None
@@ -357,6 +382,159 @@ class RequestOut(Out):
     version: int
     created_at: datetime
     steps: list[StepOut] = []
+
+
+class CostCenterCreate(Strict):
+    code: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
+    name: str = Field(min_length=1, max_length=200)
+    department_id: uuid.UUID | None = None
+
+
+class CostCenterUpdate(Strict):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    department_id: uuid.UUID | None = None
+    archived: bool | None = None
+
+
+class CostCenterOut(Out):
+    id: uuid.UUID
+    code: str
+    name: str
+    department_id: uuid.UUID | None
+    archived: bool
+    created_at: datetime
+
+
+class ProjectCreate(Strict):
+    code: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
+    name: str = Field(min_length=1, max_length=200)
+    cost_center_id: uuid.UUID | None = None
+    budget_minor: int | None = Field(None, gt=0, le=10**13)
+    currency: Currency | None = None
+
+
+class ProjectUpdate(Strict):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    cost_center_id: uuid.UUID | None = None
+    budget_minor: int | None = Field(None, gt=0, le=10**13)
+    status: Literal["ACTIVE", "ON_HOLD", "CLOSED"] | None = None
+    archived: bool | None = None
+
+
+class ProjectOut(Out):
+    id: uuid.UUID
+    code: str
+    name: str
+    cost_center_id: uuid.UUID | None
+    budget_minor: int | None
+    currency: str | None
+    status: str
+    archived: bool
+    created_at: datetime
+
+
+class InvoiceCreate(Strict):
+    vendor_name: str = Field(min_length=1, max_length=200)
+    invoice_number: str = Field(min_length=1, max_length=120)
+    issue_date: date
+    due_date: date | None = None
+    amount_minor: int = MinorAmount
+    currency: Currency
+    request_id: uuid.UUID | None = None
+    cost_center_id: uuid.UUID | None = None
+    project_id: uuid.UUID | None = None
+    document_ref: str | None = Field(None, max_length=500)
+    notes: str = Field("", max_length=5000)
+
+    @model_validator(mode="after")
+    def _dates(self):
+        if self.due_date is not None and self.due_date < self.issue_date:
+            raise ValueError("due_date cannot be before issue_date")
+        return self
+
+
+class InvoiceTransitionIn(Strict):
+    status: Literal["RECEIVED", "APPROVED", "PAID", "DISPUTED", "VOID"]
+    notes: str | None = Field(None, max_length=1000)
+
+
+class InvoiceOut(Out):
+    id: uuid.UUID
+    request_id: uuid.UUID | None
+    cost_center_id: uuid.UUID | None
+    project_id: uuid.UUID | None
+    vendor_name: str
+    invoice_number: str
+    issue_date: date
+    due_date: date | None
+    amount_minor: int
+    currency: str
+    status: str
+    document_ref: str | None
+    reconciled_at: datetime | None
+    reconciled_by_user_id: uuid.UUID | None
+    notes: str
+    created_by_user_id: uuid.UUID
+    created_at: datetime
+
+
+class ExchangeRateCreate(Strict):
+    base_currency: Currency
+    quote_currency: Currency
+    rate: Decimal = Field(gt=Decimal("0"))
+    effective_date: date
+    source: str = Field("MANUAL", min_length=1, max_length=120)
+
+    @model_validator(mode="after")
+    def _distinct(self):
+        if self.base_currency == self.quote_currency:
+            raise ValueError("base_currency and quote_currency must differ")
+        return self
+
+
+class ExchangeRateOut(Out):
+    id: uuid.UUID
+    base_currency: str
+    quote_currency: str
+    rate: Decimal
+    effective_date: date
+    source: str
+    created_at: datetime
+
+
+class CurrencyConvertIn(Strict):
+    amount_minor: int = MinorAmount
+    from_currency: Currency
+    to_currency: Currency
+    on_date: date
+
+
+class CurrencyConvertOut(BaseModel):
+    amount_minor: int
+    from_currency: str
+    to_currency: str
+    on_date: date
+    rate: str
+    rate_effective_date: date
+    converted_minor: int
+    source: str
+
+
+class ReconcileIn(Strict):
+    status: Literal["RECONCILED", "DISCREPANCY"] = "RECONCILED"
+    reconciliation_ref: str = Field(min_length=1, max_length=120)
+
+
+class PayoutIn(Strict):
+    payout_status: Literal["PAID", "RECONCILED"]
+    reconciliation_ref: str | None = Field(None, max_length=120)
+
+
+class ApplyTaxIn(Strict):
+    country_code: str = Field(pattern=r"^[A-Z]{2}$")
+    regime: str = Field(min_length=1, max_length=64)
+    on_date: date | None = None
+    official_filing: bool = False
 
 
 class SummaryRow(BaseModel):

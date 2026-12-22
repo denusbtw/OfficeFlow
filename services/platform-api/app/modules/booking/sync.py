@@ -112,6 +112,8 @@ def push(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDelivery
     if b is None or b.external_sync != "PENDING":
         return  # already settled (duplicate delivery) or not an external booking
     r = db.get(Resource, b.resource_id)
+    if r is None:
+        return
     conn = (
         db.get(CalendarConnection, r.calendar_connection_id) if r.calendar_connection_id else None
     )
@@ -343,6 +345,8 @@ def pull_resource(db: Session, r: Resource) -> dict:
             .with_for_update()
         ).all()
         for b in missing:
+            if b.external_event_id is None:
+                continue
             _apply_external(
                 db,
                 r,

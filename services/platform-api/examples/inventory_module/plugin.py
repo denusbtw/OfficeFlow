@@ -84,6 +84,20 @@ def ensure_tables(bind) -> None:
     InventoryItem.__table__.create(bind=bind, checkfirst=True)
 
 
+def health_check(db: Session, org_id: uuid.UUID) -> dict[str, object]:
+    from sqlalchemy import func
+
+    total = (
+        db.scalar(
+            select(func.count())
+            .select_from(InventoryItem)
+            .where(InventoryItem.organization_id == org_id)
+        )
+        or 0
+    )
+    return {"status": "ok", "items": int(total)}
+
+
 def on_member_deactivated(db: Session, payload: dict) -> None:
     """Offboarding hook: auto-return/flag items checked out by a deactivated member."""
     org_id = payload["organization_id"]
@@ -265,16 +279,50 @@ SPEC = ModuleSpec(
     capabilities=("asset_tracking", "checkout_return", "offboarding_return"),
     settings_model=InventorySettings,
     business_events=(EV_CHECKED_OUT, EV_RETURNED),
-    frontend_routes=({"path": "/inventory", "label": "Inventory", "icon": "box"},),
+    frontend_routes=(
+        {
+            "path": "/inventory",
+            "label": "Inventory",
+            "label_uk": "Інвентар",
+            "icon": "box",
+            "required_permission": PERM_VIEW,
+            "api_list_path": "inventory/items",
+            "api_create_path": "inventory/items",
+            "create_permission": PERM_MANAGE,
+            "columns": ["asset_tag", "name", "category", "status"],
+            "create_fields": [
+                {"name": "asset_tag", "label": "Asset tag", "required": True},
+                {"name": "name", "label": "Name", "required": True},
+                {"name": "category", "label": "Category", "required": False},
+                {"name": "notes", "label": "Notes", "required": False},
+            ],
+            "row_actions": [
+                {
+                    "label": "Check out",
+                    "method": "POST",
+                    "path_template": "inventory/items/{id}/checkout",
+                    "when_status": "AVAILABLE",
+                },
+                {
+                    "label": "Return",
+                    "method": "POST",
+                    "path_template": "inventory/items/{id}/return",
+                    "when_status": "CHECKED_OUT",
+                },
+            ],
+        },
+    ),
     ai_tools=(
         {
             "name": "list_inventory_items",
             "description": "List office inventory equipment and checkout status",
             "method": "GET",
             "path": "/api/v1/inventory/items",
+            "side_effect": "read",
             "required_permission": PERM_VIEW,
         },
     ),
+    health_check=health_check,
     on_member_deactivated=on_member_deactivated,
     migrate=ensure_tables,
 )

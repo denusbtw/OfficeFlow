@@ -54,34 +54,3 @@ ignore_missing_imports = true
 warn_unused_ignores = true
 warn_redundant_casts = true
 no_implicit_optional = true
-
-# Ratchet (ADR-0020): modules that had type errors when mypy was introduced in slice 15.
-# New modules are checked; remove a module from this list once it is clean, never add one.
-[[tool.mypy.overrides]]
-module = [
-    "app.core.api_auth",
-    "app.core.api_org",
-    "app.core.api_outbox",
-    "app.core.api_telegram",
-    "app.core.api_tokens",
-    "app.core.api_webhooks",
-    "app.core.context",
-    "app.core.jobs",
-    "app.core.mailer",
-    "app.core.notifications",
-    "app.core.telegram",
-    "app.core.webhooks",
-    "app.modules.booking.calendar_admin",
-    "app.modules.booking.providers",
-    "app.modules.booking.service",
-    "app.modules.booking.sync",
-    "app.modules.events.notifications",
-    "app.modules.events.recurrence",
-    "app.modules.events.series",
-    "app.modules.finance.router",
-    "app.modules.finance.service",
-    "app.modules.food.notifications",
-    "app.modules.food.router",
-    "app.modules.food.service",
-]
-ignore_errors = true
