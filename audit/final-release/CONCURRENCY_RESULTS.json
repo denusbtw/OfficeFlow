@@ -1,0 +1,245 @@
+{
+  "source_commit": "5bc145e75221f9cf08181dbf1295d4742831138e",
+  "scope": "scripts/verify_concurrency_and_perf.py with only localhost port changed to 18082. Windows Uvicorn, isolated PostgreSQL 16, 0020. Concurrent Ollama workload. Single sample, no soak.",
+  "status": "PASS",
+  "phases": [
+    {
+      "phase": "seed",
+      "workers": 5,
+      "n": 100,
+      "codes": {
+        "201": 100
+      },
+      "rps": 59.04,
+      "seconds": 1.69,
+      "p50_ms": 81.8,
+      "p95_ms": 113.2,
+      "p99_ms": 146.7,
+      "correct": true,
+      "p95_target_ms": 4000,
+      "within_target": true
+    },
+    {
+      "phase": "normal",
+      "workers": 10,
+      "n": 200,
+      "codes": {
+        "200": 150,
+        "201": 50
+      },
+      "rps": 56.65,
+      "seconds": 3.53,
+      "p50_ms": 165.0,
+      "p95_ms": 262.6,
+      "p99_ms": 346.1,
+      "correct": true,
+      "p95_target_ms": 1000,
+      "within_target": true
+    },
+    {
+      "phase": "peak-events",
+      "workers": 100,
+      "n": 200,
+      "codes": {
+        "200": 200
+      },
+      "rps": 36.63,
+      "seconds": 5.46,
+      "p50_ms": 2445.6,
+      "p95_ms": 3091.4,
+      "p99_ms": 3246.0,
+      "correct": true,
+      "p95_target_ms": 4000,
+      "within_target": true
+    },
+    {
+      "phase": "peak-resources",
+      "workers": 100,
+      "n": 200,
+      "codes": {
+        "200": 200
+      },
+      "rps": 56.66,
+      "seconds": 3.53,
+      "p50_ms": 1004.7,
+      "p95_ms": 3289.4,
+      "p99_ms": 3440.2,
+      "correct": true,
+      "p95_target_ms": 4000,
+      "within_target": true
+    },
+    {
+      "phase": "peak-bookings",
+      "workers": 100,
+      "n": 200,
+      "codes": {
+        "201": 200
+      },
+      "rps": 35.05,
+      "seconds": 5.71,
+      "p50_ms": 2524.5,
+      "p95_ms": 2981.7,
+      "p99_ms": 3088.4,
+      "correct": true,
+      "p95_target_ms": 4000,
+      "within_target": true
+    },
+    {
+      "phase": "mixed",
+      "workers": 25,
+      "n": 500,
+      "codes": {
+        "200": 300,
+        "201": 200
+      },
+      "rps": 53.3,
+      "seconds": 9.38,
+      "p50_ms": 478.8,
+      "p95_ms": 645.1,
+      "p99_ms": 729.5,
+      "correct": true,
+      "p95_target_ms": 4000,
+      "within_target": true
+    },
+    {
+      "phase": "race",
+      "workers": 50,
+      "n": 50,
+      "codes": {
+        "201": 1,
+        "409": 49
+      },
+      "rps": 43.09,
+      "seconds": 1.16,
+      "p50_ms": 724.4,
+      "p95_ms": 1091.4,
+      "p99_ms": 1129.5,
+      "correct": true,
+      "p95_target_ms": 4000,
+      "within_target": true
+    }
+  ],
+  "other_environment": {
+    "source_commit": null,
+    "image": "sha256:38571bace8d5ca228c3b161355f7c2fe57207f056fdc97be97fd30d898c35fb8",
+    "status": "FAIL",
+    "scope": "Existing rc-clean Compose on 18081. Different app files. Excluded from candidate verdict.",
+    "phases": [
+      {
+        "phase": "seed",
+        "workers": 5,
+        "n": 100,
+        "codes": {
+          "201": 100
+        },
+        "rps": 31.58,
+        "seconds": 3.17,
+        "p50_ms": 147.2,
+        "p95_ms": 224.7,
+        "p99_ms": 252.4,
+        "correct": true,
+        "p95_target_ms": 4000,
+        "within_target": true
+      },
+      {
+        "phase": "normal",
+        "workers": 10,
+        "n": 200,
+        "codes": {
+          "200": 150,
+          "201": 50
+        },
+        "rps": 39.44,
+        "seconds": 5.07,
+        "p50_ms": 238.3,
+        "p95_ms": 364.9,
+        "p99_ms": 448.8,
+        "correct": true,
+        "p95_target_ms": 1000,
+        "within_target": true
+      },
+      {
+        "phase": "peak-events",
+        "workers": 100,
+        "n": 200,
+        "codes": {
+          "200": 200
+        },
+        "rps": 26.96,
+        "seconds": 7.42,
+        "p50_ms": 3359.3,
+        "p95_ms": 4420.8,
+        "p99_ms": 4534.0,
+        "correct": true,
+        "p95_target_ms": 4000,
+        "within_target": false
+      },
+      {
+        "phase": "peak-resources",
+        "workers": 100,
+        "n": 200,
+        "codes": {
+          "200": 200
+        },
+        "rps": 40.45,
+        "seconds": 4.94,
+        "p50_ms": 1977.8,
+        "p95_ms": 2330.5,
+        "p99_ms": 2367.2,
+        "correct": true,
+        "p95_target_ms": 4000,
+        "within_target": true
+      },
+      {
+        "phase": "peak-bookings",
+        "workers": 100,
+        "n": 200,
+        "codes": {
+          "201": 200
+        },
+        "rps": 25.89,
+        "seconds": 7.73,
+        "p50_ms": 3550.1,
+        "p95_ms": 4145.7,
+        "p99_ms": 4370.0,
+        "correct": true,
+        "p95_target_ms": 4000,
+        "within_target": false
+      },
+      {
+        "phase": "mixed",
+        "workers": 25,
+        "n": 500,
+        "codes": {
+          "200": 300,
+          "201": 200
+        },
+        "rps": 30.46,
+        "seconds": 16.41,
+        "p50_ms": 783.6,
+        "p95_ms": 1190.1,
+        "p99_ms": 1307.6,
+        "correct": true,
+        "p95_target_ms": 4000,
+        "within_target": true
+      },
+      {
+        "phase": "race",
+        "workers": 50,
+        "n": 50,
+        "codes": {
+          "201": 1,
+          "409": 49
+        },
+        "rps": 28.78,
+        "seconds": 1.74,
+        "p50_ms": 1328.7,
+        "p95_ms": 1614.3,
+        "p99_ms": 1652.2,
+        "correct": true,
+        "p95_target_ms": 4000,
+        "within_target": true
+      }
+    ]
+  }
+}

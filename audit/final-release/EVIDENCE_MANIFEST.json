@@ -1,0 +1,38 @@
+{
+  "source_commit": "58bafe5281325bc5674ab496f3cc3e73a71a4b16",
+  "ci_source": "5bc145e75221f9cf08181dbf1295d4742831138e",
+  "ci_checkout": "b503b5a23d8490b7fe6860dec6fd294afbf387e3",
+  "timestamp": "2026-12-22T22:16:47.461521+00:00",
+  "scope": "Release review and targeted rerun. Hashes normalize CRLF to LF. CI artifacts subject to retention. Local results summarized in TEST_EXECUTION_RESULTS.json.",
+  "runs": {
+    "ai-agent": "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028736",
+    "web": "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028704",
+    "deploy-config": "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028683",
+    "platform-api": "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
+    "e2e": "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+  },
+  "sha256": {
+    "QUALITY_MATRIX_200.csv": "0bb5d1e4512691fa34c02c3898b297796146c33c4e09db7b1c13c3bdf098c601",
+    "E2E_RESULTS.json": "1acb55170257e89d31878ca031a582a83eb9de9bcb9cb880561dc2258b574259",
+    "DEFECT_CLOSURE_MATRIX.csv": "a2c68404bac8c86afbc58bc41c8a203ba418345ea3e88d448308e7088eadc4c3",
+    "CONTRADICTION_CLOSURE_MATRIX.csv": "0bf6f856b15173e8c6e4bae5f9c99db8909c758f2865b78aac4c54bf0ad08553",
+    "TEST_EXECUTION_RESULTS.json": "cab8ae963b539b0e43dea371b47fd0f889b9e69dfcded681c5edc5abbfddce4e",
+    "EXECUTION_STATE.json": "afffdb349a2fd29484634350e3d3ba62b6cdfd2eccec03f791dfc2772f3cd322",
+    "NEXT_ACTIONS.md": "bc2107198a18499d6801d250aa0bf24c9093040a7073e7cfa7dbbe911d8ce9ed",
+    "CONCURRENCY_RESULTS.json": "d1ba83e80a6718824cb395a5492b8489c55841e92228c894aac454b63d9c7e61",
+    "VISUAL_REVIEW.md": "06b79acad2f2edca3dc8c599384371607d9a84dd5064ac12255bc6ecc893e877",
+    "INDEPENDENT_FINAL_REVIEW.md": "3967db4da574499282a06ed9d8305c0674b6a6b85986c01e250e192115e862d3",
+    "REMAINING_BLOCKERS.md": "0359c266ec03515debd72f27f82386be91c71c50a44f31dd04665034d946ae03",
+    "FINAL_RELEASE_READINESS.md": "e60c514f1649a448c489fb50f737c1ecccfd0cbe2c0acfcfc2f8a295300ec754"
+  },
+  "ci_sha256": {
+    "ai-fake-evaluation.json": "917da4356643e29ac9b9625af1e0c1c08c1b04279d3f08290d958dcfd9c2c15b",
+    "ai-pytest.xml": "c3882b8c35d352b9abd12387044c3cf418e9fa2ee708de70fa8a3f8a37816f8c",
+    "platform-pytest.xml": "b4a4ddc8a80a6220802b208dd6a4f9abedbe63828a2a14867305a9a4b3ba6971",
+    "rag-fake-evaluation.json": "e191b2fafb20d6eecea3ebab574e45165c7ebed958d70032ffac61626affd699",
+    "ci-evidence/n8n-runtime.txt": "ada297fd6d1677e79a5eac5a2ee9b7311f9f35c8ceb6be9d0f9f1ed15b3b203f",
+    "ci-evidence/playwright-list.txt": "bb313d4e56838b22cc761eae040a2538f06b77906cae3941cf200844c6556fa8",
+    "ci-evidence/recovery.json": "5ddd135fb12a10e1d0fa56a0f6aa84e1f75b1abd770c07931785b8667e508eb1",
+    "audit/final-release/ACCESSIBILITY_RESULTS.json": "cd76a952855a62eeff7b93d0195bb1fa4d3d9a70c727392674ca93671ef46eb2"
+  }
+}

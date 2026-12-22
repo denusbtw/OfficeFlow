@@ -1,12 +1,7 @@
-# OfficeFlow execution next actions
+# Next release checks
 
-Evidence checkpoint: `7f627b81e97d642e92fd81b33d6462677e952a57` (PR #4). This is a work-in-progress release candidate, not production certification.
+Evidence frozen 2026-12-22T22:16:47.461521+00:00 at 58bafe5281325bc5674ab496f3cc3e73a71a4b16. CI artifacts refer to 5bc145e75221f9cf08181dbf1295d4742831138e. Only test fixtures changed between these commits.
 
-1. Ruff formatting and scenario J fixes verified green. Verify onboarding slug generation and exact monetary input changes in new CI.
-2. Record complete canonical acceptance scenario mapping and provenance. Suite success is not independent per-scenario execution proof. Collect structured JUnit/Playwright evidence.
-3. Fix ordinary onboarding slug generation and add regression; evaluate precise financial input parsing and AI ingestion activation ordering in separate bounded changes.
-4. Ensure release-branch CI retains synthetic evidence, then verify full Compose including observability, isolated performance/concurrency, six n8n workflows and separate-target restore.
-5. Preserve historical real-model benchmark (193/200); deterministic 200/200 applies only to fake-model CI. Real Ollama runtime is unavailable on Dot cloud. Improve benchmark diagnostics without modifying expectations or tuning holdout.
-6. Reassess 200 criteria, original 68 defects and nine additions, 35 contradictions, 208 questions and 29 final evidence artifacts individually; operational blockers remain.
-
-Current verified source CI: platform 332 passed, n8n structure checks 41 passed, AI 90 passed, web 126 passed, browser 16 passed. All five workflows succeeded. Same-container DR and two controlled n8n workflow paths succeeded. The full acceptance, quality matrix and evidence package remain incomplete.
+1. Consult [PR #4 checks](https://github.com/denusbtw/OfficeFlow/pull/4/checks) for the replacement run. Preserve the final JUnit and Playwright reports before expiration.
+2. Compare the real model report to kr-04, kr-26, qa-03, qa-04, qa-11, qa-23 and ap-01. Keep the fake CI score separate.
+3. Close the three partial scenarios and remaining quality evidence gaps listed in REMAINING_BLOCKERS.md. Obtain owner and external approvals before production.

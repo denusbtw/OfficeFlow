@@ -1,84 +1,177 @@
 {
-  "source_commit": "7f627b81e97d642e92fd81b33d6462677e952a57",
-  "workflow_checkout_commit": "ab2249ba1d99bd2d4a23e177393e5148a2485728",
-  "status": "PASS",
-  "scope": "Synthetic GitHub PR CI; green workflow status is not complete acceptance or operational verification.",
-  "total_passed": 605,
-  "suites": [
-    {
-      "suite": "platform-api",
-      "passed": 332,
-      "failed": 0,
-      "skipped": 0,
-      "warnings": 1,
-      "seconds": 140.5,
-      "run": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617229/job/157875484024"
-    },
-    {
-      "suite": "AI agent",
-      "passed": 90,
-      "failed": 0,
-      "skipped": 0,
-      "seconds": 20.89,
-      "run": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617173/job/157875484416"
-    },
-    {
-      "suite": "Web Vitest",
-      "passed": 126,
-      "failed": 0,
-      "skipped": 0,
-      "files": 13,
-      "seconds": 6.32,
-      "run": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617633/job/157875484046"
-    },
-    {
-      "suite": "n8n structural",
-      "passed": 41,
-      "failed": 0,
-      "skipped": 0,
-      "seconds": 3.02,
-      "run": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617229/job/157875484024"
-    },
-    {
-      "suite": "Playwright",
-      "passed": 16,
-      "failed": 0,
-      "skipped": 0,
-      "seconds": 54.1,
-      "run": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617198/job/157875483530"
-    }
-  ],
-  "workflows": [
-    {
-      "url": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617229",
-      "conclusion": "success"
-    },
-    {
-      "url": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617173",
-      "conclusion": "success"
-    },
-    {
-      "url": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617633",
-      "conclusion": "success"
-    },
-    {
-      "url": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617180",
-      "conclusion": "success"
-    },
-    {
-      "url": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617198",
-      "conclusion": "success"
-    }
-  ],
-  "deterministic_ai_evaluation": {
-    "status": "PASS",
-    "passed": 200,
-    "total": 200,
-    "scope": "Fake inference/embeddings; not real model."
+  "source_commit": "5bc145e75221f9cf08181dbf1295d4742831138e",
+  "workflow_checkout_commit": "b503b5a23d8490b7fe6860dec6fd294afbf387e3",
+  "status": "PARTIAL",
+  "scope": "PR #4 before second fixture correction. Subsequent runs are tracked on PR #4.",
+  "runs": {
+    "ai-agent": "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028736",
+    "web": "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028704",
+    "deploy-config": "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028683",
+    "platform-api": "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
+    "e2e": "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
   },
-  "limitations": [
-    "No individual JUnit artifacts retained on this revision.",
-    "Real Ollama benchmark unavailable on Dot cloud.",
-    "Browser screenshot/axe artifacts not retained."
-  ]
+  "passed": {
+    "platform": 549,
+    "ai": 170,
+    "web": 260,
+    "playwright": 16
+  },
+  "platform_failures": 4,
+  "platform_setup_errors": 4,
+  "n8n_structure": "not run",
+  "deploy_config": "PASS",
+  "fake_model": "200/200",
+  "local_regression": {
+    "source_commit": "58bafe5281325bc5674ab496f3cc3e73a71a4b16",
+    "scope": "Isolated pgvector PostgreSQL 16. Plugin teardown immediately before finance and tenant tests. Assertions unchanged.",
+    "passed": [
+      "tests.test_module_independence.test_two_independent_custom_plugins_and_version_compat",
+      "tests.test_production_readiness.test_budget_concurrency_race_and_secret_reencrypt_all_modules",
+      "tests.test_scenarios_e2e.test_scenario_06_financial_consistency_idempotency_and_concurrency",
+      "tests.test_scenarios_e2e.test_scenario_07_employee_offboarding_preserves_history",
+      "tests.test_v1_final_features.test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapshot",
+      "tests.test_security_review.test_no_route_serves_an_organization_to_a_stranger",
+      "tests.test_security_review.test_no_route_reads_or_changes_an_object_of_another_organization",
+      "tests.test_security_review.test_no_list_shows_an_object_of_another_organization",
+      "tests.test_security_review.test_no_body_can_refer_to_an_object_of_another_organization"
+    ],
+    "n8n_structure_passed": 41,
+    "platform_openapi": "up to date",
+    "ruff_tests": "lint and format pass"
+  },
+  "recovery": {
+    "ci": {
+      "status": "PASS",
+      "timestamp_utc": "2026-12-22T22:08:40+00:00",
+      "checks": {
+        "tampered_backup_rejected": true,
+        "rejected_restore_changed_nothing": true,
+        "non_empty_target_needs_clean": true,
+        "separate_target_counts_and_heads_match": true,
+        "separate_target_login_read_write": true,
+        "alembic_heads_match": true,
+        "row_counts_match": true,
+        "pgvector_ok": true,
+        "separate_target_pgvector_ok": true,
+        "ai_role_can_write": true,
+        "separate_target_ai_role_can_write": true,
+        "service_roles_kept_out_of_business_db": true,
+        "separate_target_acl_preserved": true,
+        "restored_account_login_and_resource_read_write": true
+      },
+      "backup_seconds": 0.67,
+      "artifacts": [
+        {
+          "file": "officeflow.dump",
+          "sha256": "8524e48956064db90eceea460e107b397582ea9f4ccd32c7282d43c8f294b2cd",
+          "size_bytes": 298148
+        },
+        {
+          "file": "officeflow_ai.dump",
+          "sha256": "91248f8266d72bdac454f67fe8c875db7285738fe441f96699657b5fe27c3f4b",
+          "size_bytes": 28058
+        },
+        {
+          "file": "officeflow_n8n.dump",
+          "sha256": "e3ea5879c81cfa167c8782a5a4b31cfac63ad5143cf988729645d5ae25178831",
+          "size_bytes": 892
+        },
+        {
+          "file": "config-manifests.tar.gz",
+          "sha256": "19f229f45038d0a2d41bd70f31797bea0eca2be0351e4c4ee20b8415cf6141b2",
+          "size_bytes": 14999
+        }
+      ],
+      "restore_seconds": 4.55,
+      "separate_restore_seconds": 4.66,
+      "separate_target": {
+        "platform_head": "0020",
+        "ai_head": "0004",
+        "platform_rows": {
+          "core.organizations": 2,
+          "identity.users": 2,
+          "core.departments": 1,
+          "core.memberships": 2,
+          "events.events": 1,
+          "booking.resources": 2,
+          "booking.bookings": 1,
+          "finance.categories": 1,
+          "finance.expense_requests": 1
+        },
+        "ai_rows": {
+          "knowledge.documents": 1,
+          "knowledge.document_versions": 1,
+          "knowledge.chunks": 1,
+          "ai.conversations": 1
+        }
+      },
+      "before": {
+        "platform_head": "0020",
+        "ai_head": "0004",
+        "platform_rows": {
+          "core.organizations": 2,
+          "identity.users": 2,
+          "core.departments": 1,
+          "core.memberships": 2,
+          "events.events": 1,
+          "booking.resources": 2,
+          "booking.bookings": 1,
+          "finance.categories": 1,
+          "finance.expense_requests": 1
+        },
+        "ai_rows": {
+          "knowledge.documents": 1,
+          "knowledge.document_versions": 1,
+          "knowledge.chunks": 1,
+          "ai.conversations": 1
+        }
+      },
+      "after": {
+        "platform_head": "0020",
+        "ai_head": "0004",
+        "platform_rows": {
+          "core.organizations": 2,
+          "identity.users": 2,
+          "core.departments": 1,
+          "core.memberships": 2,
+          "events.events": 1,
+          "booking.resources": 2,
+          "booking.bookings": 1,
+          "finance.categories": 1,
+          "finance.expense_requests": 1
+        },
+        "ai_rows": {
+          "knowledge.documents": 1,
+          "knowledge.document_versions": 1,
+          "knowledge.chunks": 1,
+          "ai.conversations": 1
+        }
+      },
+      "elapsed_seconds": 37.13
+    },
+    "local": {
+      "officeflow": {
+        "tables": 69,
+        "rows": 30
+      },
+      "officeflow_ai": {
+        "tables": 13,
+        "rows": 341
+      }
+    },
+    "scope": "backup.ps1 and restore.ps1 on distinct pgvector containers. Platform uses postgres, AI uses officeflow_ai. Synthetic data only. Compared sorted JSON row digests. Excludes n8n, roles, files and sequences.",
+    "setup": "Initial invalid FK seed and incorrect AI ownership rejected. Rebuilt using invitation fixture and AI service owner. Preinstalled vector extension retained."
+  },
+  "runtime": {
+    "source_commit": "5bc145e75221f9cf08181dbf1295d4742831138e",
+    "n8n": "e2e.py and --extended passed. Six shipped workflows with mock API and Mailpit.",
+    "observability": "Existing officeflow Compose, 9 healthy services, Prometheus readiness and Grafana health HTTP 200. Image source unknown. Excluded from candidate verification.",
+    "axe_views": 15,
+    "axe_violations": 0
+  },
+  "real_model": {
+    "source_commit": "0b9b51f9c11228b2b5c6364a39de67e5cb320045",
+    "status": "running at evidence freeze",
+    "historical": "193/200 in AI_EVALUATION_RESULTS.json. See PR follow-up for fresh results."
+  }
 }
