@@ -15,6 +15,8 @@ export interface Session {
   /** True if granted org-wide or in any department scope (the server decides per object). */
   can: (perm: string) => boolean;
   canOrgWide: (perm: string) => boolean;
+  /** True in the own department, or with the permission organization-wide or in that department. */
+  canInDepartment: (perm: string, departmentId: string) => boolean;
   moduleOn: (id: string) => boolean;
   hasRole: (role: string) => boolean;
   switchOrg: (id: string) => void;
@@ -106,6 +108,8 @@ export function useAuthState(): AuthState {
       manifestReady: !manifestQ.isPending,
       can: (p) => perms.has(p) || deptPerms.has(p),
       canOrgWide: (p) => perms.has(p),
+      canInDepartment: (p, id) => access?.department_id === id || perms.has(p)
+        || (access?.department_permissions ?? []).some((d) => d.department_id === id && d.permissions.includes(p)),
       moduleOn: (id) => modules.find((m) => m.id === id)?.enabled ?? false,
       hasRole: (r) => (access?.roles ?? []).some((x) => x.role === r),
       switchOrg, signOut, refresh,

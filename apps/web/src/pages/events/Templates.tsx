@@ -5,7 +5,7 @@ import type { Template } from "../../api/types";
 import { useSession } from "../../app/session";
 import { enumLabel, useI18n } from "../../i18n";
 import { Badge, Button, Card, DataTable, Dialog, Forbidden, PageHeader, Query, SelectInput, TextArea, TextInput, useToast } from "../../ui/ui";
-import { CAP_LABEL, type Cap } from "./labels";
+import { CAP_LABEL, type Cap, MAX_DURATION } from "./labels";
 
 export function Templates() {
   const { t, locale } = useI18n();
@@ -21,7 +21,7 @@ export function Templates() {
   });
   const toggle = useMutation({
     mutationFn: (x: Template) => patch(`event-templates/${x.id}`, { archived: !x.archived }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["templates"] }),
+    onSuccess: () => { toast(t("templates.saved")); void qc.invalidateQueries({ queryKey: ["templates"] }); },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   if (!s.can("events.manage_templates")) return <Forbidden />;
@@ -68,7 +68,9 @@ function TemplateDialog({ template, onClose }: { template: Template | null; onCl
     visibility: template?.default_visibility ?? "ORGANIZATION",
   });
   const slug = /^[a-z0-9_]{2,64}$/;
-  const valid = !!f.name.trim() && (!!template || (slug.test(f.key) && slug.test(f.category))) && Number(f.duration) >= 5;
+  const minutes = Number(f.duration);
+  const durationOk = Number.isInteger(minutes) && minutes >= 5 && minutes <= MAX_DURATION;
+  const valid = !!f.name.trim() && (!!template || (slug.test(f.key) && slug.test(f.category))) && durationOk;
   const save = useMutation({
     mutationFn: () => {
       const shared = {
@@ -107,7 +109,8 @@ function TemplateDialog({ template, onClose }: { template: Template | null; onCl
         ))}
       </fieldset>
       <label className="check"><input type="checkbox" checked={f.approval} onChange={(e) => setF({ ...f, approval: e.target.checked })} /> {t("builder.requiresApproval")}</label>
-      <TextInput label={t("templates.duration")} type="number" min={5} value={f.duration} onChange={(e) => setF({ ...f, duration: e.target.value })} />
+      <TextInput label={t("templates.duration")} type="number" min={5} value={f.duration} onChange={(e) => setF({ ...f, duration: e.target.value })}
+        error={durationOk ? null : t("builder.errDuration")} />
       <SelectInput label={t("templates.visibility")} value={f.visibility} onChange={(e) => setF({ ...f, visibility: e.target.value })}>
         <option value="ORGANIZATION">{t("events.visOrganization")}</option>
         <option value="DEPARTMENT">{t("events.visDepartment")}</option>

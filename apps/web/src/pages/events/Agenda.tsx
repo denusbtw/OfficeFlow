@@ -18,7 +18,7 @@ export function Agenda({ ev, canEdit }: { ev: EventT; canEdit: boolean }) {
   const q = useQuery({ queryKey: key, queryFn: () => get<EventSession[]>(`events/${ev.id}/sessions`) });
   const remove = useMutation({
     mutationFn: (id: string) => del(`events/${ev.id}/sessions/${id}`),
-    onSuccess: () => { setDeleting(null); void qc.invalidateQueries({ queryKey: key }); },
+    onSuccess: () => { toast(t("events.sessionDeleted")); setDeleting(null); void qc.invalidateQueries({ queryKey: key }); },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   return (
@@ -62,7 +62,10 @@ function SessionDialog({ ev, session, onClose }: { ev: EventT; session: EventSes
   const [err, setErr] = useState<string | null>(null);
   const starts = zonedToIso(f.start, tz);
   const ends = zonedToIso(f.end, tz);
-  const ok = !!starts && !!ends && ends > starts;
+  const ordered = !!starts && !!ends && ends > starts;
+  const inside = ordered && new Date(starts) >= new Date(ev.starts_at) && new Date(ends) <= new Date(ev.ends_at);
+  const periodError = !ordered ? t("events.endAfterStart") : inside ? null : t("events.sessionOutside");
+  const toast = useToast();
   const save = useMutation({
     mutationFn: () => {
       const body = {
@@ -71,14 +74,14 @@ function SessionDialog({ ev, session, onClose }: { ev: EventT; session: EventSes
       };
       return session ? put(`events/${ev.id}/sessions/${session.id}`, body) : post(`events/${ev.id}/sessions`, body);
     },
-    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["event", ev.id, "sessions"] }); onClose(); },
+    onSuccess: () => { toast(t("events.sessionSaved")); void qc.invalidateQueries({ queryKey: ["event", ev.id, "sessions"] }); onClose(); },
     onError: (e) => setErr(errorMessage(e)),
   });
   return (
     <Dialog open title={session ? t("events.editSession") : t("events.addSession")} onClose={onClose} footer={
       <>
         <Button onClick={onClose}>{t("common.cancel")}</Button>
-        <Button variant="primary" disabled={!f.title.trim() || !ok} busy={save.isPending} onClick={() => save.mutate()}>{t("common.save")}</Button>
+        <Button variant="primary" disabled={!f.title.trim() || !!periodError} busy={save.isPending} onClick={() => save.mutate()}>{t("common.save")}</Button>
       </>
     }>
       {err ? <div className="notice bad" role="alert">{err}</div> : null}
@@ -87,7 +90,7 @@ function SessionDialog({ ev, session, onClose }: { ev: EventT; session: EventSes
       <TextInput label={t("events.fieldPlace")} value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} />
       <TextInput label={t("events.fieldStarts", { tz })} type="datetime-local" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} />
       <TextInput label={t("events.fieldEnds", { tz })} type="datetime-local" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })}
-        error={ok ? null : t("events.endAfterStart")} />
+        error={periodError} />
       <TextArea label={t("events.fieldDescription")} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
     </Dialog>
   );

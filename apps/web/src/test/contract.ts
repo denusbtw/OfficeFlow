@@ -22,6 +22,8 @@ interface Contract { paths: Record<string, Record<string, Operation>>; component
 const contracts = [JSON.parse(platformText), JSON.parse(aiText)] as Contract[];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ZONED = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/;
+// A series starts at a wall time in its own time zone.
+const LOCAL = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/;
 const DAY = /^\d{4}-\d\d-\d\d$/;
 const FORMATS: Record<string, RegExp> = { uuid: UUID, "date-time": ZONED, date: DAY };
 
@@ -52,7 +54,7 @@ function problems(v: unknown, s: Schema, at: string, c: Contract): string[] {
   const type = typeOf(v);
   if (s.type && s.type !== type && !(s.type === "number" && type === "integer")) return [`${at}: ${s.type} is expected`];
   if (typeof v === "string") {
-    const bad = textProblem(v, s);
+    const bad = at.endsWith(".start_local") && LOCAL.test(v) ? null : textProblem(v, s);
     return bad ? [`${at}: ${JSON.stringify(v)} breaks ${bad}`] : [];
   }
   if (typeof v === "number") return outside(v, s.minimum, s.maximum) ? [`${at}: ${v} is out of range`] : [];
