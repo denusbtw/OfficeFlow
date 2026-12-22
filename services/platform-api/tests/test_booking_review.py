@@ -119,6 +119,22 @@ def next_monday():
     return today + timedelta(days=14 - today.weekday())
 
 
+@pytest.mark.parametrize("kind", ["ROOM", "WORKSTATION", "PARKING", "EQUIPMENT", "CUSTOM"])
+def test_every_type_is_listed_booked_and_protected(admin, kind):
+    refused(
+        admin.post("resources", {"resource_type": "CUSTOM", "name": "No type"}),
+        "validation_error",
+        422,
+    )
+    custom = {"custom_type": "Phone booth"} if kind == "CUSTOM" else {}
+    rid = room(admin, "Thing", resource_type=kind, **custom)
+    period = {"from": iso(future(50)), "to": iso(future(51)), "resource_type": kind}
+    (row,) = ok(admin.get("resources/availability", params=period))
+    assert row["available"] and row["resource"]["custom_type"] == custom.get("custom_type")
+    ok(book(admin, rid, future(50)))
+    refused(book(admin, rid, future(50)), "booking_conflict")
+
+
 # ------------------------------------------------------------------ approval
 
 
