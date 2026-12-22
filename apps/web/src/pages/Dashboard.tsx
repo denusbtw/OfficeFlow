@@ -14,12 +14,31 @@ import { Badge, Card, Empty, Loading, PageHeader, Query, Stat } from "../ui/ui";
 const now = () => new Date().toISOString();
 const inDays = (d: number) => new Date(Date.now() + d * 86400000).toISOString();
 
+const CLOSED = ["CANCELLED", "REJECTED", "NO_SHOW"];
+
+/** What is still going to happen: the lists of the API include cancelled items. */
+function withoutClosed<T extends { status: string }>(page: Page<T>) {
+  const open = page.items.filter((x) => !CLOSED.includes(x.status));
+  return { items: open.slice(0, 5), total: page.total - (page.items.length - open.length) };
+}
+
+const useUpcomingEvents = (enabled = true) => useQuery({
+  queryKey: ["events", "upcoming"],
+  queryFn: () => get<Page<EventT>>("events", { from: now(), limit: 50 }),
+  select: withoutClosed<EventT>,
+  enabled,
+});
+
+const useMyUpcomingBookings = (enabled = true) => useQuery({
+  queryKey: ["bookings", "mine", "upcoming"],
+  queryFn: () => get<Page<Booking>>("bookings", { mine: true, from: now(), limit: 50 }),
+  select: withoutClosed<Booking>,
+  enabled,
+});
+
 function UpcomingEvents() {
   const { t } = useI18n();
-  const q = useQuery({
-    queryKey: ["events", "upcoming"],
-    queryFn: () => get<Page<EventT>>("events", { from: now(), limit: 5 }),
-  });
+  const q = useUpcomingEvents();
   return (
     <Card title={t("dash.upcoming")} actions={<Link to="/events">{t("dash.all")}</Link>}>
       <Query q={q} empty={(d) => d.items.length === 0}>
@@ -83,7 +102,7 @@ function OpenFood() {
 
 function MyBookings() {
   const { t } = useI18n();
-  const q = useQuery({ queryKey: ["bookings", "mine", "upcoming"], queryFn: () => get<Page<Booking>>("bookings", { mine: true, from: now(), limit: 5 }) });
+  const q = useMyUpcomingBookings();
   const rq = useQuery({ queryKey: ["resources"], queryFn: () => get<Resource[]>("resources") });
   const name = (id: string) => rq.data?.find((r) => r.id === id)?.name ?? "…";
   return (
@@ -300,16 +319,8 @@ function AdminHealth() {
 function KpiStrip() {
   const { t } = useI18n();
   const s = useSession();
-  const evQ = useQuery({
-    queryKey: ["events", "upcoming"],
-    queryFn: () => get<Page<EventT>>("events", { from: now(), limit: 5 }),
-    enabled: s.moduleOn("events"),
-  });
-  const bkQ = useQuery({
-    queryKey: ["bookings", "mine", "upcoming"],
-    queryFn: () => get<Page<Booking>>("bookings", { mine: true, from: now(), limit: 5 }),
-    enabled: s.moduleOn("booking"),
-  });
+  const evQ = useUpcomingEvents(s.moduleOn("events"));
+  const bkQ = useMyUpcomingBookings(s.moduleOn("booking"));
   const notifQ = useQuery({
     queryKey: ["notifications", "unread"],
     queryFn: () => get<Page<Notification>>("notifications", { unread_only: true, limit: 20 }),
