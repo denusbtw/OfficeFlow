@@ -29,6 +29,21 @@ describe("authentication", () => {
     expect(await screen.findByText("Set up your organization")).toBeInTheDocument();
   });
 
+  it("generates the complete organization slug until the user edits it", async () => {
+    setOrganization(null);
+    mockServer().on("GET /auth/me", { user: { id: "u", email: "a@b.c", full_name: "A" }, memberships: [] });
+    renderApp();
+    const name = await screen.findByLabelText("Organization name");
+    const slug = screen.getByLabelText("Short name (URL)");
+    await userEvent.type(name, "Acme Office");
+    expect(slug).toHaveValue("acme-office");
+    expect(screen.getByRole("button", { name: "Create", exact: true })).toBeEnabled();
+    await userEvent.clear(slug);
+    await userEvent.type(slug, "custom-office");
+    await userEvent.type(name, " HQ");
+    expect(slug).toHaveValue("custom-office");
+  });
+
   it("shows the session-expired notice after a 401 on a signed-in session", async () => {
     const server = signedIn(mockServer()).on("GET /events", error(401, "not_authenticated"));
     renderApp();

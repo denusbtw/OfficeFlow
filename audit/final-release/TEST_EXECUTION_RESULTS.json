@@ -1,0 +1,84 @@
+{
+  "source_commit": "7f627b81e97d642e92fd81b33d6462677e952a57",
+  "workflow_checkout_commit": "ab2249ba1d99bd2d4a23e177393e5148a2485728",
+  "status": "PASS",
+  "scope": "Synthetic GitHub PR CI; green workflow status is not complete acceptance or operational verification.",
+  "total_passed": 605,
+  "suites": [
+    {
+      "suite": "platform-api",
+      "passed": 332,
+      "failed": 0,
+      "skipped": 0,
+      "warnings": 1,
+      "seconds": 140.5,
+      "run": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617229/job/157875484024"
+    },
+    {
+      "suite": "AI agent",
+      "passed": 90,
+      "failed": 0,
+      "skipped": 0,
+      "seconds": 20.89,
+      "run": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617173/job/157875484416"
+    },
+    {
+      "suite": "Web Vitest",
+      "passed": 126,
+      "failed": 0,
+      "skipped": 0,
+      "files": 13,
+      "seconds": 6.32,
+      "run": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617633/job/157875484046"
+    },
+    {
+      "suite": "n8n structural",
+      "passed": 41,
+      "failed": 0,
+      "skipped": 0,
+      "seconds": 3.02,
+      "run": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617229/job/157875484024"
+    },
+    {
+      "suite": "Playwright",
+      "passed": 16,
+      "failed": 0,
+      "skipped": 0,
+      "seconds": 54.1,
+      "run": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617198/job/157875483530"
+    }
+  ],
+  "workflows": [
+    {
+      "url": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617229",
+      "conclusion": "success"
+    },
+    {
+      "url": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617173",
+      "conclusion": "success"
+    },
+    {
+      "url": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617633",
+      "conclusion": "success"
+    },
+    {
+      "url": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617180",
+      "conclusion": "success"
+    },
+    {
+      "url": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617198",
+      "conclusion": "success"
+    }
+  ],
+  "deterministic_ai_evaluation": {
+    "status": "PASS",
+    "passed": 200,
+    "total": 200,
+    "scope": "Fake inference/embeddings; not real model."
+  },
+  "limitations": [
+    "No individual JUnit artifacts retained on this revision.",
+    "Real Ollama benchmark unavailable on Dot cloud.",
+    "Browser screenshot/axe artifacts not retained."
+  ]
+}

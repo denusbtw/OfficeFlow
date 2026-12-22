@@ -3,11 +3,12 @@
   "branch": "release/officeflow-v1-final-candidate",
   "initial_commit": "59350dd51e0ca949ffd8f5f5d10168f9043a3a93",
   "checkpoint": {
-    "source_commit": "53879911a949953296b1f162f971a778cf331f81",
-    "previous_source_commit": "2c9d3a5745c5cabd015e2fb83aa5f340cfa669b6",
+    "source_commit": "7f627b81e97d642e92fd81b33d6462677e952a57",
+    "previous_source_commit": "53879911a949953296b1f162f971a778cf331f81",
     "release_pr": 4,
-    "verification_timestamp": "2026-12-22T17:25:00Z",
-    "note": "Evidence refers to PR workflow checkout/merge ref associated with source commit, not future changes."
+    "workflow_checkout_commit": "ab2249ba1d99bd2d4a23e177393e5148a2485728",
+    "verification_timestamp": "2026-12-22T17:35:46Z",
+    "note": "All five workflows passed; evidence pinned to source SHA and PR merge checkout. New source changes require new CI."
   },
   "current_phase": "IN_PROGRESS",
   "workstreams": [
@@ -18,10 +19,10 @@
       "dependencies": [],
       "description": "Declare SDK dependency constraints; normalize audit UUID values",
       "evidence": [
-        "Platform test job 157869941374: 332 passed, migration roundtrip passed, n8n 41 passed"
+        "Platform run 51123617229: lint/format/Mypy/OpenAPI, 332 tests, migration roundtrip, n8n structural 41 tests, dependency audit and image PASS."
       ],
       "remaining": [
-        "Ruff formatting correction; repeat lint and mypy/OpenAPI"
+        "Review remaining module requirements and separate ordinary business changes."
       ]
     },
     {
@@ -30,10 +31,11 @@
       "status": "VERIFIED",
       "description": "Budget utilization accessibility and truncation notice",
       "evidence": [
-        "Web run 51122040807: 126 tests; lint, typecheck, production build and dependency checks passed"
+        "Web run 51123617633: 126 tests, lint/typecheck/build/contract, audit/image PASS."
       ],
       "remaining": [
-        "Browser full visual and accessibility manual review"
+        "Verify latest onboarding and finance amount proposed changes in CI.",
+        "Retain browser artifacts and complete manual workflow coverage."
       ]
     },
     {
@@ -42,11 +44,10 @@
       "status": "IN_PROGRESS",
       "description": "Canonical 40 scenario mapping recovered; full verification outstanding.",
       "evidence": [
-        "E2E run 51122040762: 15 passed/1 failed (J); DR and n8n runtime skipped"
+        "16/16 browser specs passed on run 51123617198; 40 canonical scenario IDs mapped to 73 verified source references."
       ],
       "remaining": [
-        "Synchronize J with selected conversation and rerun",
-        "Publish 40-scenario traceable evidence"
+        "11 direct PASS under scoped evidence, 29 PARTIAL (including suite-only mapped tests); retain per-test JUnit and reconcile remaining scenarios."
       ]
     },
     {
@@ -55,7 +56,7 @@
       "status": "IN_PROGRESS",
       "description": "Model benchmark quality and ingestion regression",
       "evidence": [
-        "AI run 51122040770: 90 tests, deterministic evaluation 200/200; historical actual model result 193/200"
+        "AI run 51123617173: 90 tests, deterministic 200/200 all thresholds PASS; real-model historical 193/200 remains unchanged."
       ],
       "remaining": [
         "Latest real model benchmark BLOCKED_EXTERNAL: no Ollama/GPU in Dot environment",
@@ -68,13 +69,11 @@
       "status": "IN_PROGRESS",
       "description": "Full Compose, performance and DR evidence",
       "evidence": [
-        "Deploy-config 51122041104 succeeded; E2E core readiness success"
+        "Deployment config 51123617180 PASS; core Compose ready 4s, browser 16/16, same-container restore PASS 24.13s, n8n imports six and executes two controlled workflows."
       ],
       "remaining": [
-        "Observability runtime",
-        "Performance/concurrency",
-        "Separate target restore",
-        "CI artifact capture"
+        "Full runtime observability, performance/concurrency, separate restore target and extended four remaining n8n workflow tests.",
+        "Retain synthetic CI artifacts."
       ]
     },
     {
@@ -111,5 +110,5 @@
     "Independent professional security review",
     "Live Kubernetes verification"
   ],
-  "next_action": "Apply exact Ruff correction and synchronize J scenario with active new conversation; rerun GitHub PR CI."
+  "next_action": "Verify new UI fixes in CI, then implement synthetic evidence retention and run extended n8n, followed by remaining core/AI fixes."
 }

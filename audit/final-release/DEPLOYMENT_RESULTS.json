@@ -1,0 +1,22 @@
+{
+  "source_commit": "7f627b81e97d642e92fd81b33d6462677e952a57",
+  "workflow_checkout_commit": "ab2249ba1d99bd2d4a23e177393e5148a2485728",
+  "status": "PARTIAL",
+  "core_compose": "PASS",
+  "core_ready_seconds": 4,
+  "configuration_lint_helm_render": "PASS",
+  "full_runtime_observability": "NOT VERIFIED",
+  "n8n": {
+    "imported": 6,
+    "executed": 2,
+    "scope": "Controlled event announcement and food order workflows; no live external delivery"
+  },
+  "evidence": [
+    "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617180",
+    "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617198/job/157875483530"
+  ],
+  "limitations": [
+    "Reduced Compose services only",
+    "No representative load, full observability or live Kubernetes"
+  ]
+}

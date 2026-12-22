@@ -9,7 +9,9 @@ export function parseAmount(text: string): number | null {
 export function parseNonNegative(text: string): number | null {
   const norm = text.replace(/\s/g, "").replace(",", ".");
   if (!/^\d+(\.\d{1,2})?$/.test(norm)) return null;
-  return Math.round(Number(norm) * 100);
+  const [whole, fraction = ""] = norm.split(".");
+  const minor = Number(`${whole}${fraction.padEnd(2, "0")}`);
+  return Number.isSafeInteger(minor) ? minor : null;
 }
 
 /** Like parseAmount, but keeps a leading minus sign; null when invalid or zero. */

@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { FinanceRequest } from "../api/types";
-import { parseSigned } from "../pages/finance/amount";
+import { parseAmount, parseNonNegative, parseSigned } from "../pages/finance/amount";
 import { ADMIN, EMPLOYEE, USER_ID, signedIn } from "./fixtures";
 import { renderApp } from "./render";
 import { error, mockServer } from "./server";
@@ -20,6 +20,14 @@ describe("finance", () => {
     expect(parseSigned("-12,50")).toBe(-1250);
     expect(parseSigned("3")).toBe(300);
     expect(parseSigned("-0")).toBeNull();
+  });
+
+  it("preserves exact decimal minor units and rejects unsafe amounts", () => {
+    expect(parseAmount("1 250,50")).toBe(125050);
+    expect(parseAmount("90071992547409.91")).toBe(Number.MAX_SAFE_INTEGER);
+    expect(parseAmount("90071992547409.92")).toBeNull();
+    expect(parseSigned("-90071992547409.92")).toBeNull();
+    expect(parseNonNegative("9".repeat(400))).toBeNull();
   });
 
   it("edits a draft with If-Match and recovers from a concurrent change", async () => {

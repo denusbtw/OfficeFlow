@@ -109,6 +109,7 @@ export function OrgSetup() {
   const qc = useQueryClient();
   const [params] = useSearchParams();
   const [form, setForm] = useState({ name: "", slug: "", timezone: "Europe/Kyiv", currency: "UAH" });
+  const [slugEdited, setSlugEdited] = useState(false);
   const [token, setToken] = useState(params.get("token") ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -161,11 +162,11 @@ export function OrgSetup() {
             <TextInput label={t("org.name")} required value={form.name}
               onChange={(e) => setForm({
                 ...form, name: e.target.value,
-                slug: form.slug || e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+                slug: slugEdited ? form.slug : e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 63).replace(/-$/, ""),
               })} />
             <TextInput label={t("org.slug")} required value={form.slug}
               error={form.slug && !slugOk ? t("org.slugRule") : null}
-              onChange={(e) => setForm({ ...form, slug: e.target.value })} />
+              onChange={(e) => { setSlugEdited(true); setForm({ ...form, slug: e.target.value }); }} />
             <div className="row">
               <label className="field">{t("org.timezone")}
                 <select value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })}>

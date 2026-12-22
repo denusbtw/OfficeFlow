@@ -1,0 +1,19 @@
+{
+  "source_commit": "7f627b81e97d642e92fd81b33d6462677e952a57",
+  "workflow_checkout_commit": "ab2249ba1d99bd2d4a23e177393e5148a2485728",
+  "status": "PARTIAL",
+  "observed_dr_status": "PASS",
+  "evidence": "https://github.com/denusbtw/OfficeFlow/actions/runs/51123617198/job/157875483530",
+  "scope": "Synthetic disposable same-container restore, not separate target.",
+  "backup_seconds": 0.62,
+  "restore_seconds": 4.22,
+  "elapsed_seconds": 24.13,
+  "platform_migration": "0016",
+  "ai_migration": "0003",
+  "checked_row_counts_before_after_equal": true,
+  "restored_login_and_resource_read_write": "PASS",
+  "limitations": [
+    "No separate recovery target",
+    "Zero loss limited to tested snapshot rows; production RPO unverified"
+  ]
+}
