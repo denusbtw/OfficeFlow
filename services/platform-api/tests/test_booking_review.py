@@ -714,3 +714,20 @@ def test_google_free_and_all_day_events(sa_key):  # noqa: F811
     assert items["busy1"].ends_at == datetime(2027, 7, 2, tzinfo=KYIV)
     assert not items["busy1"].cancelled
     assert items["free1"].cancelled  # it holds no time, exactly as the push check sees it
+
+
+def test_a_person_can_leave_the_waiting_list(admin):
+    emp, other = add_member(admin), add_member(admin)
+    rid = room(admin)
+    held = ok(book(admin, rid, future(50)))["id"]
+    entry = ok(wait(emp, rid, future(50)))["id"]
+    ok(wait(other, rid, future(50)))
+    assert other.delete(f"waitlist/{entry}").status_code == 404
+    assert [w["id"] for w in ok(emp.get("waitlist"))] == [entry]
+    for _ in range(2):
+        assert emp.delete(f"waitlist/{entry}").status_code == 204
+    assert ok(emp.get("waitlist")) == []
+    ok(admin.post(f"bookings/{held}/cancel"))
+    assert mine(emp) == [] and mine(other) == ["CONFIRMED"]
+    promoted = other.get(f"resources/{rid}/waitlist")
+    assert ok(promoted) == []

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage, get, patch, post } from "../../api/client";
-import type { Resource } from "../../api/types";
+import type { Resource, WaitEntry } from "../../api/types";
 import { useSession } from "../../app/session";
 import { useI18n } from "../../i18n";
 import { TimeRange } from "../../ui/format";
@@ -9,7 +9,6 @@ import { Badge, Button, Card, DataTable, Dialog, Empty, Query, SelectInput, Text
 import { ResourceTypeOptions, typeName } from "./common";
 
 interface FloorPlan { id: string; name: string }
-interface WaitEntry { id: string; starts_at: string; ends_at: string; purpose: string; status: string }
 
 export function Catalog() {
   const { t } = useI18n();

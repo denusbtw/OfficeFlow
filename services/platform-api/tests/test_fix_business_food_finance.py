@@ -94,7 +94,9 @@ def test_mixed_refund_after_completion_reduces_only_the_company_share(admin):
     ok(admin.post(f"food/groups/{a}/refund", {"refund_minor": 40_00}))
     assert actual(admin, fid) == 120_00  # 160.00 still paid, allowances cover 120.00
     ok(admin.post(f"food/groups/{a}/refund", {"refund_minor": 60_00}))
-    assert actual(admin, fid) == 100_00
+    # Only the second person's order is left. Their allowance is 60.00, so they pay 40.00
+    # themselves; the first person's unused allowance does not cover it.
+    assert actual(admin, fid) == 60_00
 
 
 def test_company_refund_after_completion_is_deducted(admin):

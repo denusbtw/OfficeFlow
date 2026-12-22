@@ -108,8 +108,8 @@ def register() -> None:
         service.EV_EVENT_CANCELLED_WITH_SPEND,
         _requester(
             T(
-                "Event cancelled: money already spent, review this request",
-                "Подію скасовано, а гроші вже витрачено: перегляньте заявку",
+                "Event cancelled: money already spent or owed, review this request",
+                "Подію скасовано, а гроші вже витрачено або винні: перегляньте заявку",
             )
         ),
     )

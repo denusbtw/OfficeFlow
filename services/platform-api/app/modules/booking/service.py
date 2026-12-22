@@ -1267,6 +1267,38 @@ def list_waitlist(db, ctx, resource_id: uuid.UUID) -> list[BookingWaitlist]:
     return list(db.scalars(stmt.order_by(BookingWaitlist.created_at.asc())))
 
 
+def my_waitlist(db: Session, ctx) -> list[BookingWaitlist]:
+    stmt = select(BookingWaitlist).where(
+        BookingWaitlist.organization_id == ctx.org_id,
+        BookingWaitlist.user_id == ctx.user_id,
+        BookingWaitlist.status == "WAITING",
+        BookingWaitlist.ends_at > datetime.now(UTC),
+    )
+    return list(db.scalars(stmt.order_by(BookingWaitlist.starts_at).limit(200)))
+
+
+def leave_waitlist(db: Session, ctx, entry_id: uuid.UUID) -> None:
+    """Idempotent, unless the place has already become a booking."""
+    stmt = select(BookingWaitlist).where(
+        BookingWaitlist.organization_id == ctx.org_id,
+        BookingWaitlist.id == entry_id,
+        BookingWaitlist.user_id == ctx.user_id,
+    )
+    resource_id = db.scalar(stmt.with_only_columns(BookingWaitlist.resource_id))
+    if resource_id is None:
+        raise NotFound("Waiting list entry not found")
+    # Same lock order as a promotion: the resource, then the entry.
+    get_resource(db, ctx, resource_id, lock=True)
+    entry = db.scalars(stmt.with_for_update()).one()
+    if entry.status == "PROMOTED":
+        raise InvalidState("You already have the booking; cancel it instead", code="promoted")
+    if entry.status == "CANCELLED":
+        return
+    entry.status = "CANCELLED"
+    db.flush()
+    audit.record_by(db, ctx, "booking.waitlist_left", "booking_waitlist", entry.id, {})
+
+
 def retry_sync(db, ctx, booking_id) -> Booking:
     """SYNC_ERROR -> PENDING_EXTERNAL and push again; or re-push a failed delete."""
     b = get_booking(db, ctx, booking_id, lock=True)

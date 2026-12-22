@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { downloadFile, errorMessage, get, post } from "../../api/client";
-import type { Booking, Page, Resource } from "../../api/types";
+import { del, downloadFile, errorMessage, get, post } from "../../api/client";
+import type { Booking, Page, Resource, WaitEntry } from "../../api/types";
 import { useOrgFormat } from "../../app/session";
 import { formatDateTime, useI18n, type MessageKey } from "../../i18n";
 import { TimeRange } from "../../ui/format";
@@ -42,6 +42,8 @@ export function MyBookings() {
   }
   const name = (id: string) => resources.data?.find((r) => r.id === id)?.name ?? t("resources.unnamed");
   return (
+    <>
+    <MyWaitlist name={name} />
     <Card>
       <Query q={q} empty={(d) => d.items.length === 0}>
         {(d) => (
@@ -90,6 +92,41 @@ export function MyBookings() {
         )}
       </Query>
       {moving ? <Reschedule booking={moving} onClose={() => setMoving(null)} /> : null}
+    </Card>
+    </>
+  );
+}
+
+/** Shown only to people who wait for something. */
+function MyWaitlist({ name }: { name: (resourceId: string) => string }) {
+  const { t } = useI18n();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const q = useQuery({ queryKey: ["waitlist"], queryFn: () => get<WaitEntry[]>("waitlist") });
+  const leave = useMutation({
+    mutationFn: (id: string) => del(`waitlist/${id}`),
+    onSuccess: () => toast(t("resources.waitlistLeft")),
+    onError: (e) => toast(errorMessage(e), "bad"),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["waitlist"] }),
+  });
+  if (q.data?.length === 0 || q.isPending) return null;
+  return (
+    <Card title={t("resources.myWaitlist")}>
+      <Query q={q}>
+        {(rows) => (
+          <DataTable caption={t("resources.myWaitlist")} rows={rows} rowKey={(w) => w.id} columns={[
+            { header: t("resources.colResource"), cell: (w) => name(w.resource_id) },
+            { header: t("resources.colWhen"), cell: (w) => <TimeRange start={w.starts_at} end={w.ends_at} /> },
+            {
+              header: t("common.actions"),
+              cell: (w) => (
+                <ConfirmButton message={t("resources.leaveWaitlistConfirm")} busy={leave.isPending && leave.variables === w.id}
+                  onConfirm={() => leave.mutate(w.id)}>{t("resources.leaveWaitlist")}</ConfirmButton>
+              ),
+            },
+          ]} />
+        )}
+      </Query>
     </Card>
   );
 }

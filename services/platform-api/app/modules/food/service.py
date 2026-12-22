@@ -627,6 +627,7 @@ class Breakdown:
     user_vendor_items: dict[tuple[uuid.UUID, uuid.UUID], int] = field(default_factory=dict)
     user_items: dict[uuid.UUID, int] = field(default_factory=dict)
     user_fee: dict[uuid.UUID, int] = field(default_factory=dict)
+    user_vendor_fee: dict[tuple[uuid.UUID, uuid.UUID], int] = field(default_factory=dict)
     vendor_fee: dict[uuid.UUID, int] = field(default_factory=dict)
 
 
@@ -683,8 +684,11 @@ def compute(
             ordered, allocate(fee, weights) if sum(weights) else [0] * len(ordered), strict=True
         ):
             b.user_fee[u] = b.user_fee.get(u, 0) + part
+            b.user_vendor_fee[(u, v)] = part
     if s.status != "OPEN":
         _apply_substitutions(db, s, b)
+        if fees:
+            _apply_actual_costs(db, s, b)
     return b
 
 
@@ -722,6 +726,36 @@ def _apply_substitutions(db, s: FoodSession, b: Breakdown) -> None:
             after = allocate(max(0, sum(before) + delta), before)
             for u, was, now in zip(users, before, after, strict=True):
                 b.user_items[u] += now - was
+                b.user_vendor_items[(u, g.vendor_id)] += now - was
+
+
+def _group_cost(g: FulfillmentGroup) -> int:
+    """What the vendor is paid in the end."""
+    billed = g.delivered_amount_minor
+    if billed is None:
+        billed = g.subtotal_minor + g.delivery_fee_minor
+    return max(0, billed - g.refund_minor)
+
+
+def _apply_actual_costs(db, s: FoodSession, b: Breakdown) -> None:
+    """After a partial delivery or a refund, those who ordered from that vendor pay less,
+    in proportion to their orders. The delivery itself is the last thing to become free."""
+    for g in db.scalars(select(FulfillmentGroup).where(FulfillmentGroup.session_id == s.id)):
+        v = g.vendor_id
+        users = sorted(b.vendor_users.get(v, ()), key=str)
+        items = [b.user_vendor_items[(u, v)] for u in users]
+        fees = [b.user_vendor_fee[(u, v)] for u in users]
+        cost = _group_cost(g)
+        if cost >= sum(items) + sum(fees):
+            continue
+        new_fee = min(sum(fees), cost)
+        for total, before, per_user in (
+            (cost - new_fee, items, b.user_items),
+            (new_fee, fees, b.user_fee),
+        ):
+            after = allocate(total, before) if sum(before) else before
+            for u, was, now in zip(users, before, after, strict=True):
+                per_user[u] += now - was
 
 
 def _fees(db, s: FoodSession, vendor_list=None) -> dict[uuid.UUID, int]:
@@ -769,7 +803,7 @@ def my_order(db, ctx, session_id) -> dict:
         m.id: m.name
         for m in db.scalars(select(MenuItem).where(MenuItem.organization_id == ctx.org_id))
     }
-    b = compute(db, s, excluded_vendors=_dropped(db, s))
+    b = compute(db, s, excluded_vendors=_excluded_for_actual(db, s), fees=_fees(db, s))
     lines = [
         {
             "menu_item_id": ln.menu_item_id,
@@ -1165,67 +1199,20 @@ def _set_group(db, ctx, group_id, allowed, to, note=None, ref=None):
     return g
 
 
-def _actual_company_share(db: Session, s: FoodSession, groups: list[FulfillmentGroup]) -> int:
-    """Compute final company spend across delivered/partially-delivered groups."""
+def _company_share(db: Session, s: FoodSession) -> int:
+    """The company's part of what the vendors are paid, person by person: an allowance one
+    person did not use never pays for another."""
     b = compute(db, s, excluded_vendors=_excluded_for_actual(db, s), fees=_fees(db, s))
-    planned_company = sum(c["company_pays_minor"] for c in participant_costs(s, b))
-    planned_total = sum(c["total_minor"] for c in participant_costs(s, b))
-    if planned_company == 0 or planned_total == 0:
-        return 0
-    delivered_groups = [
-        g for g in groups if g.status in ("DELIVERED", "PARTIALLY_DELIVERED", "REFUNDED")
-    ]
-    actual_total = sum(
-        max(
-            0,
-            (
-                g.delivered_amount_minor
-                if g.delivered_amount_minor is not None
-                else g.subtotal_minor + g.delivery_fee_minor
-            )
-            - g.refund_minor,
-        )
-        for g in delivered_groups
-    )
-    if actual_total == planned_total:
-        return planned_company
-    if s.funding == "COMPANY":
-        return actual_total
-    return min(planned_company, actual_total)
-
-
-def _session_company_actual(db: Session, s: FoodSession) -> int:
-    groups = list(
-        db.scalars(
-            select(FulfillmentGroup).where(
-                FulfillmentGroup.session_id == s.id, FulfillmentGroup.status != "DROPPED"
-            )
-        )
-    )
-    return _actual_company_share(db, s, groups)
+    return sum(c["company_pays_minor"] for c in participant_costs(s, b))
 
 
 def _check_funding(db: Session, s: FoodSession) -> None:
     """What the company is about to owe must fit the approved amount and the budget."""
     if not (s.finance_request_id and modules.is_enabled(db, s.organization_id, "finance")):
         return
-    groups = db.scalars(
-        select(FulfillmentGroup).where(
-            FulfillmentGroup.session_id == s.id,
-            FulfillmentGroup.status.not_in(("DROPPED", "FAILED")),
-        )
-    ).all()
-    company = sum(
-        g.delivered_amount_minor
-        if g.delivered_amount_minor is not None
-        else g.subtotal_minor + g.delivery_fee_minor
-        for g in groups
+    contracts.finance().check_linked_spend(
+        db, s.organization_id, s.finance_request_id, _company_share(db, s)
     )
-    if s.funding == "MIXED":
-        b = compute(db, s, excluded_vendors=_excluded_for_actual(db, s), fees=_fees(db, s))
-        allowances = sum(c["company_pays_minor"] for c in participant_costs(s, b))
-        company = min(company, allowances)
-    contracts.finance().check_linked_spend(db, s.organization_id, s.finance_request_id, company)
 
 
 def _maybe_complete(
@@ -1253,7 +1240,7 @@ def _maybe_complete(
     s.status, s.status_reason = "COMPLETED", None
     if s.finance_request_id is None:
         return
-    actual_company = _actual_company_share(db, s, groups)
+    actual_company = _company_share(db, s)
     if actual_company == 0:
         # Release the approved money: nothing is left to pay for.
         _cancel_request(db, s, "nothing was delivered", actor_user_id, correlation_id)
@@ -1407,7 +1394,7 @@ def refund_group(db, ctx, group_id, body: RefundIn) -> FulfillmentGroup:
         )
     # Finance holds actuals only once the session is complete; then the refund's
     # company part is the change in the company's share, not the gross refund.
-    company_before = _session_company_actual(db, s) if s.status == "COMPLETED" else 0
+    company_before = _company_share(db, s) if s.status == "COMPLETED" else 0
     g.refund_minor += body.refund_minor
     # A FAILED group stays FAILED: it never contributed to actual spend.
     if g.refund_minor == base_total and g.status != "FAILED":
@@ -1423,7 +1410,7 @@ def refund_group(db, ctx, group_id, body: RefundIn) -> FulfillmentGroup:
     ]
     g.updated_at = datetime.now(UTC)
     db.flush()
-    company_refund = company_before - _session_company_actual(db, s) if company_before else 0
+    company_refund = company_before - _company_share(db, s) if company_before else 0
     if company_refund > 0 and s.finance_request_id:
         contracts.finance().record_linked_adjustment(
             db,

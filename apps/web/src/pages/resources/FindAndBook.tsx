@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage, get, post } from "../../api/client";
 import type { Availability, Resource } from "../../api/types";
@@ -35,6 +35,7 @@ export function PeriodFields({ p }: { p: ReturnType<typeof usePeriod> }) {
 
 export function FindAndBook() {
   const { t } = useI18n();
+  const qc = useQueryClient();
   const toast = useToast();
   const p = usePeriod();
   const [type, setType] = useState("ROOM");
@@ -49,7 +50,10 @@ export function FindAndBook() {
   });
   const wait = useMutation({
     mutationFn: (r: Resource) => post(`resources/${r.id}/waitlist`, { starts_at: p.startIso, ends_at: p.endIso }),
-    onSuccess: () => toast(t("resources.waitlistJoined")),
+    onSuccess: () => {
+      toast(t("resources.waitlistJoined"));
+      void qc.invalidateQueries({ queryKey: ["waitlist"] });
+    },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   return (

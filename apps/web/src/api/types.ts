@@ -26,6 +26,7 @@ export type AttendanceOut = PS["AttendanceOut"];
 export type EventSession = PS["app__modules__events__extras__SessionOut"];
 export type EventGuest = PS["GuestOut"];
 export type Resource = PS["ResourceOut"];
+export type WaitEntry = PS["WaitlistOut"];
 export type Availability = PS["AvailabilityOut"];
 export type Booking = PS["BookingOut"];
 export type FoodSession = PS["app__modules__food__schemas__SessionOut"];

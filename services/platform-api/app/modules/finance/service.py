@@ -1470,6 +1470,24 @@ def expense_records(db, r) -> list[ExpenseRecord]:
 # ------------------------------------------------------------------ subscriptions
 
 
+def _cancel_for_event(db: Session, r: ExpenseRequest) -> bool:
+    """False if the money is spent, or another module still owes it (an order at a vendor)."""
+    reason = "event cancelled"
+    try:
+        with db.begin_nested():
+            if not _cancel(db, r, reason):
+                return False
+            db.flush()
+            domain_events.publish(
+                db,
+                CANCELLED_EVENT,
+                {"organization_id": r.organization_id, "request_id": r.id, "reason": reason},
+            )
+    except InvalidState:
+        return False
+    return True
+
+
 def on_event_cancelled(db: Session, payload: dict) -> None:
     rows = db.scalars(
         select(ExpenseRequest)
@@ -1481,7 +1499,8 @@ def on_event_cancelled(db: Session, payload: dict) -> None:
         .with_for_update()
     ).all()
     for r in rows:
-        if r.status == "APPROVED" and _money_moved(db, r):
+        cancelled = _cancel_for_event(db, r)
+        if not cancelled:
             outbox.emit(
                 db,
                 organization_id=r.organization_id,
@@ -1489,7 +1508,7 @@ def on_event_cancelled(db: Session, payload: dict) -> None:
                 payload={"request_id": str(r.id)},
                 correlation_id=payload.get("correlation_id"),
             )
-        if _cancel(db, r, "event cancelled"):
+        if cancelled:
             audit.record(
                 db,
                 action="finance.request_cancelled",

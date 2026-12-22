@@ -133,6 +133,16 @@ def build_router() -> APIRouter:
     def list_waitlist(resource_id: uuid.UUID, ctx: Ctx, db: DbSession):
         return service.list_waitlist(db, ctx, resource_id)
 
+    @r.get("/waitlist", response_model=list[WaitlistOut])
+    def my_waitlist(ctx: Ctx, db: DbSession):
+        return service.my_waitlist(db, ctx)
+
+    @r.delete("/waitlist/{entry_id}", status_code=204)
+    def leave_waitlist(entry_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        service.leave_waitlist(db, ctx, entry_id)
+        db.commit()
+        return Response(status_code=204)
+
     # ---------------------------------------------------------------- bookings
 
     @r.get("/bookings", response_model=Page[BookingOut])

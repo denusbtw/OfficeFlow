@@ -66,6 +66,22 @@ describe("resources", () => {
     await userEvent.click(await screen.findByRole("tab", { name: "My bookings" }));
     expect(await screen.findByRole("button", { name: "Cancel" })).toBeInTheDocument();
   });
+
+  it("lets a waiting person see their place and leave the list", async () => {
+    const day = 24 * 3600_000;
+    const entry = {
+      id: "w1", resource_id: "r1", user_id: "u", purpose: "", status: "WAITING", created_at: new Date().toISOString(),
+      starts_at: new Date(Date.now() + day).toISOString(), ends_at: new Date(Date.now() + day + 3600_000).toISOString(),
+    };
+    const server = signedIn(mockServer()).on("GET /resources", [room]).on("GET /resources/availability", [])
+      .on("GET /bookings", { items: [], total: 0, limit: 20, offset: 0 })
+      .on("GET /waitlist", [entry]).on("DELETE /waitlist/w1", null);
+    renderApp("/resources");
+    await userEvent.click(await screen.findByRole("tab", { name: "My bookings" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Leave the list" }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /Confirm|Leave/ }));
+    await waitFor(() => expect(server.called("DELETE", "/waitlist/w1")).toHaveLength(1));
+  });
 });
 
 describe("calendars", () => {

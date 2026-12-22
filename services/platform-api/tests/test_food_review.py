@@ -433,3 +433,36 @@ def test_the_vendors_state_is_kept_apart_from_the_session_state(admin):
     assert status(admin, s["id"]) == "SUBMITTED"
     assert admin.post(f"food/groups/{gid}/submit").status_code == 409
     assert admin.post(f"food/sessions/{s['id']}/cancel").status_code == 409
+
+
+def test_a_partial_delivery_and_a_refund_lower_what_people_pay(admin):
+    s, fid, (a, b), _ = flow(admin, funding="MIXED", allowance=60_00)
+    ok(admin.post(f"food/groups/{a}/partial-deliver", {"delivered_amount_minor": 70_00}))
+    ok(admin.post(f"food/groups/{b}/deliver", {}))
+    ok(admin.post(f"food/groups/{b}/refund", {"refund_minor": 50_00}))
+    summary = ok(admin.get(f"food/sessions/{s['id']}/summary"))
+    shares = sorted(
+        (p["total_minor"], p["company_pays_minor"], p["employee_pays_minor"])
+        for p in summary["participants"]
+    )
+    assert shares == [(50_00, 50_00, 0), (70_00, 60_00, 10_00)]
+    assert summary["company_total_minor"] == actual(admin, fid) == 110_00
+
+
+def test_cancelling_the_event_keeps_the_money_of_an_order_at_the_vendor(admin):
+    start = future(72)
+    event = {
+        "title": "Offsite",
+        "category": "meeting",
+        "starts_at": iso(start),
+        "ends_at": iso(start + timedelta(hours=1)),
+        "capabilities": ["rsvp", "food", "finance"],
+    }
+    ev = ok(admin.post("events", event))
+    _, fid, (a, b), _ = flow(admin, event_id=ev["id"])
+    assert ok(admin.get(f"finance/requests/{fid}"))["event_id"] == ev["id"]
+    ok(admin.post(f"events/{ev['id']}/cancel", {}))
+    assert ok(admin.get(f"finance/requests/{fid}"))["status"] == "APPROVED"
+    for gid in (a, b):
+        ok(admin.post(f"food/groups/{gid}/deliver", {}))
+    assert actual(admin, fid) == 200_00
