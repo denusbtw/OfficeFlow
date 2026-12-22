@@ -533,8 +533,9 @@ def build_router() -> APIRouter:
     def report_budgets(ctx: Ctx, db: DbSession, on: date | None = None):
         budgets = service.list_budgets(db, ctx, on=on)
         out = []
+        reserved = service.reserves_pending(db, ctx.org_id)
         for b in budgets:
-            u = amounts.budget_usage(db, b)
+            u = amounts.budget_usage(db, b, reserve_pending=reserved)
             out.append(
                 BudgetUtilizationOut.model_validate(
                     {

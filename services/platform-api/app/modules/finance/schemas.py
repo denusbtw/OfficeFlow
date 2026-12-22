@@ -18,6 +18,7 @@ class FinanceSettings(BaseModel):
     allow_self_approval: bool = False
     distinct_approvers: bool = True
     enforce_budgets: bool = True
+    reserve_pending: bool = False
     overspend_tolerance_percent: int = Field(0, ge=0, le=100)
 
 

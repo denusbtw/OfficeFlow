@@ -998,6 +998,8 @@ def submit(db, ctx, request_id) -> ExpenseRequest:
         raise UnprocessableEntity(
             "Purchase date is in the past; use a reimbursement", code="expected_date_in_past"
         )
+    if reserves_pending(db, ctx.org_id):
+        _budget_check(db, ctx.org_id, r, r.estimated_amount_minor)
     policy = match_policy(db, ctx, r)
     spec = [(s.role, s.scope) for s in policy_steps(db, policy.id)] if policy else FALLBACK_STEPS
     r.approval_round += 1
@@ -1091,6 +1093,11 @@ def require_within_approval(
         _budget_check(db, org_id, r, total - counted)
 
 
+def reserves_pending(db, org_id: uuid.UUID) -> bool:
+    settings = _settings(db, org_id)
+    return settings.enforce_budgets and settings.reserve_pending
+
+
 def _budget_check(db, org_id: uuid.UUID, r: ExpenseRequest, additional_minor: int) -> None:
     if additional_minor <= 0:
         return
@@ -1109,8 +1116,12 @@ def _budget_check(db, org_id: uuid.UUID, r: ExpenseRequest, additional_minor: in
         .order_by(Budget.id)
         .with_for_update()  # serialises concurrent final approvals & expense recordings
     ).all()
+    reserved = reserves_pending(db, org_id)
     for b in budgets:
-        used = budget_usage(db, b)["used_minor"]
+        used = budget_usage(db, b, reserve_pending=reserved)["used_minor"]
+        # Final approval replaces this request's pending reservation.
+        if reserved and r.status in ("PENDING_APPROVAL", "PARTIALLY_APPROVED"):
+            used -= r.estimated_amount_minor
         if used + additional_minor > b.limit_minor:
             raise Conflict(
                 "This action would exceed a budget",
