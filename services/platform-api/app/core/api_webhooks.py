@@ -238,6 +238,7 @@ def rotate_secret(
         {"sub_id": str(sub_id)},
         _do,
         status_code=200,
+        secret=True,
     )
     headers = {"Idempotent-Replayed": "true"} if replayed else None
     return JSONResponse(payload, status_code=code, headers=headers)

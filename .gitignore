@@ -7,3 +7,4 @@ node_modules/
 coverage.json
 .coverage
 apps/web/coverage/
+backups/

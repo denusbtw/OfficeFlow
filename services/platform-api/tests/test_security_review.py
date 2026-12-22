@@ -202,3 +202,29 @@ def test_addresses_that_lead_back_inside_are_not_public(admin, monkeypatch, ip):
 def test_malformed_webhook_url_is_a_client_error(admin, url):
     r = admin.post("webhooks", {"url": url, "event_types": ["events.event_published"]})
     assert r.status_code == 422, r.text
+
+
+# ------------------------------------------------------------------ secrets at rest, logs
+def test_replayable_answers_do_not_keep_live_secrets_in_clear(admin):
+    r = admin.post(
+        "api-tokens",
+        {"name": "ci", "scopes": ["events.create"], "expires_in_days": 7},
+    )
+    assert r.status_code == 201, r.text
+    key = {"Idempotency-Key": "rotate-1"}
+    url = f"api-tokens/{r.json()['id']}/rotate"
+    first, again = admin.post(url, headers=key), admin.post(url, headers=key)
+    assert first.status_code == 200, first.text
+    assert first.json() == again.json() and again.headers["Idempotent-Replayed"] == "true"
+    stored = str(_rows("SELECT response_body FROM core.idempotency_keys"))
+    assert first.json()["token"] not in stored and "enc:v1:" in stored
+
+
+def test_database_errors_do_not_carry_personal_data(app):
+    with pytest.raises(SQLAlchemyError) as exc, dbmod.session_factory()() as db:
+        db.execute(text("SELECT CAST(:v AS uuid)"), {"v": "maria@example.com"})
+    assert "[SQL parameters hidden" in str(exc.value)
+
+
+def test_api_answers_are_not_sniffed(admin):
+    assert admin.get("auth/me", org=None).headers["x-content-type-options"] == "nosniff"
