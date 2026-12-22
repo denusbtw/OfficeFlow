@@ -19,6 +19,7 @@ export const enums = {
   "enum.CUSTOM": "custom",
   "enum.DAILY": "daily",
   "enum.DEACTIVATED": "deactivated",
+  "enum.DISCARDED": "discarded",
   "enum.DEAD": "dead",
   "enum.DECLINED": "declined",
   "enum.DELETE_FAILED": "delete failed",

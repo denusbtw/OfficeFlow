@@ -4,9 +4,11 @@ import { errorMessage, get, patch, post, del } from "../../api/client";
 import type {
   ApiToken, CalendarConnection, Job, OutboxDelivery, Page, Subscription, SyncIssue, TelegramDestination, WebhookDelivery,
 } from "../../api/types";
+import { isWhole } from "../../app/numbers";
 import { useSession } from "../../app/session";
 import { enumLabel, useI18n } from "../../i18n";
 import { DateTime } from "../../ui/format";
+import { NumberInput } from "../../ui/NumberInput";
 import {
   Badge, Button, Card, ConfirmButton, Dialog, Forbidden, PageHeader, Pagination, Query, Tabs, TextInput, useToast,
 } from "../../ui/ui";
@@ -105,13 +107,13 @@ function Webhooks() {
                     <span className="muted small">{w.event_types.join(", ")} · {t("integrations.secretHint", { hint: w.secret_hint })}</span></span>
                   <span className="row">
                     <Button onClick={() => setOpen(open === w.id ? null : w.id)} aria-expanded={open === w.id}>{t("integrations.deliveries")}</Button>
-                    <Button onClick={() => ping.mutate(w.id)}>{t("integrations.ping")}</Button>
+                    {w.active ? <Button onClick={() => ping.mutate(w.id)}>{t("integrations.ping")}</Button> : null}
                     <Button onClick={() => setEditing(w)}>{t("common.edit")}</Button>
                     <ConfirmButton variant="secondary" message={t("integrations.rotateSecretConfirm")} onConfirm={() => rotate.mutate(w.id)}>{t("integrations.rotateSecret")}</ConfirmButton>
                     <ConfirmButton message={t("integrations.webhookDelete")} onConfirm={() => remove.mutate(w.id)}>{t("common.delete")}</ConfirmButton>
                   </span>
                 </div>
-                {open === w.id ? <Deliveries subId={w.id} /> : null}
+                {open === w.id ? <Deliveries subId={w.id} active={w.active} /> : null}
               </li>
             ))}
           </ul>
@@ -152,7 +154,7 @@ function Webhooks() {
   );
 }
 
-function Deliveries({ subId }: { subId: string }) {
+function Deliveries({ subId, active }: { subId: string; active: boolean }) {
   const { t } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
@@ -173,7 +175,7 @@ function Deliveries({ subId }: { subId: string }) {
                 <td><DateTime iso={x.created_at} /></td><td><code>{x.event_type}</code></td><td><Badge value={x.status} /></td>
                 <td className="num">{x.attempts}</td>
                 <td>{x.last_status_code ?? ""} {x.last_error ? <span className="error-text">{x.last_error}</span> : null}</td>
-                <td>{x.status !== "DELIVERED" ? <Button variant="ghost" onClick={() => redeliver.mutate(x.id)}>{t("integrations.redeliver")}</Button> : null}</td>
+                <td>{active && x.status === "DEAD" ? <Button variant="ghost" onClick={() => redeliver.mutate(x.id)}>{t("integrations.redeliver")}</Button> : null}</td>
               </tr>
             ))}
           </tbody>
@@ -189,12 +191,12 @@ function Tokens() {
   const toast = useToast();
   const [adding, setAdding] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
-  const [f, setF] = useState({ name: "", scopes: [] as string[], days: 90 });
+  const [f, setF] = useState({ name: "", scopes: [] as string[], days: "90" });
   const q = useQuery({ queryKey: ["tokens"], queryFn: () => get<ApiToken[]>("api-tokens") });
   const scopes = useQuery({ queryKey: ["tokens", "scopes"], queryFn: () => get<string[]>("api-tokens/scopes"), enabled: adding });
   const create = useMutation({
-    mutationFn: () => post<ApiToken & { token: string }>("api-tokens", { name: f.name.trim(), scopes: f.scopes, expires_in_days: f.days }),
-    onSuccess: (tk) => { setSecret(tk.token); setAdding(false); void qc.invalidateQueries({ queryKey: ["tokens"] }); },
+    mutationFn: () => post<ApiToken & { token: string }>("api-tokens", { name: f.name.trim(), scopes: f.scopes, expires_in_days: Number(f.days) }),
+    onSuccess: (tk) => { setSecret(tk.token); setAdding(false); setF({ name: "", scopes: [], days: "90" }); void qc.invalidateQueries({ queryKey: ["tokens"] }); },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   const rotate = useMutation({
@@ -220,7 +222,7 @@ function Tokens() {
                     <td>{tk.name} {tk.revoked_at ? <Badge value="REVOKED" /> : null}</td><td><code>{tk.display_prefix}</code></td>
                     <td className="small">{tk.scopes.join(", ")}</td><td><DateTime iso={tk.expires_at} /></td><td><DateTime iso={tk.last_used_at} /></td>
                     <td className="row">
-                      {!tk.revoked_at ? <Button onClick={() => rotate.mutate(tk.id)}>{t("integrations.rotate")}</Button> : null}
+                      {!tk.revoked_at && new Date(tk.expires_at) > new Date() ? <Button onClick={() => rotate.mutate(tk.id)}>{t("integrations.rotate")}</Button> : null}
                       {!tk.revoked_at ? <ConfirmButton message={t("integrations.tokenRevokeConfirm")} onConfirm={() => revoke.mutate(tk.id)}>{t("integrations.revoke")}</ConfirmButton> : null}
                     </td>
                   </tr>
@@ -233,11 +235,11 @@ function Tokens() {
       <Dialog open={adding} title={t("integrations.newTokenTitle")} onClose={() => setAdding(false)} footer={
         <>
           <Button onClick={() => setAdding(false)}>{t("common.cancel")}</Button>
-          <Button variant="primary" disabled={!f.name.trim() || !f.scopes.length} busy={create.isPending} onClick={() => create.mutate()}>{t("common.create")}</Button>
+          <Button variant="primary" disabled={!f.name.trim() || !f.scopes.length || !isWhole(f.days, 1, 365)} busy={create.isPending} onClick={() => create.mutate()}>{t("common.create")}</Button>
         </>
       }>
-        <TextInput label={t("integrations.tokenName")} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-        <TextInput label={t("integrations.expiresDays")} type="number" min={1} max={365} value={f.days} onChange={(e) => setF({ ...f, days: Number(e.target.value) || 90 })} />
+        <TextInput label={t("integrations.tokenName")} maxLength={100} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        <NumberInput label={t("integrations.expiresDays")} min={1} max={365} value={f.days} onChange={(days) => setF({ ...f, days })} />
         <fieldset>
           <legend>{t("integrations.scopesLeast")}</legend>
           <div className="scroll">
@@ -257,11 +259,11 @@ function Calendars() {
   const { t } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
-  const conns = useQuery({ queryKey: ["calendar", "connections"], queryFn: () => get<CalendarConnection[]>("calendar-connections") });
+  const conns = useQuery({ queryKey: ["calendar-connections"], queryFn: () => get<CalendarConnection[]>("calendar-connections") });
   const issues = useQuery({ queryKey: ["calendar", "issues", "OPEN", "list"], queryFn: () => get<Page<SyncIssue>>("calendar-sync-issues", { status: "OPEN", limit: 50 }) });
   const test = useMutation({
     mutationFn: (id: string) => post<CalendarConnection>(`calendar-connections/${id}/test`),
-    onSuccess: (c) => { toast(t("integrations.connectionStatus", { status: enumLabel(c.status) }), c.last_error ? "bad" : "ok"); void qc.invalidateQueries({ queryKey: ["calendar"] }); },
+    onSuccess: (c) => { toast(t("integrations.connectionStatus", { status: enumLabel(c.status) }), c.last_error ? "bad" : "ok"); void qc.invalidateQueries({ queryKey: ["calendar-connections"] }); },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   const resolve = useMutation({
@@ -417,7 +419,7 @@ function Outbox() {
       <ConfirmButton variant="secondary" message={t("integrations.replayAllConfirm")} onConfirm={() => replayAll.mutate()}>{t("integrations.replayAll")}</ConfirmButton>
       <label>{t("common.status")}{" "}
         <select value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0); }}>
-          {["DEAD", "PENDING", "DELIVERED", ""].map((x) => <option key={x} value={x}>{x ? enumLabel(x) : t("integrations.allStatuses")}</option>)}
+          {["DEAD", "PENDING", "DELIVERED", "DISCARDED", ""].map((x) => <option key={x} value={x}>{x ? enumLabel(x) : t("integrations.allStatuses")}</option>)}
         </select>
       </label>
       <Query q={q} empty={(d) => d.items.length === 0}>
