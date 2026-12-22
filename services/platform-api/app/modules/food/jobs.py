@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core import audit, modules
 from app.core.config import get_settings
+from app.core.models import ModuleConfiguration
 from app.core.scheduler import Job, JobContext, register_job
 from app.modules.food import service
 from app.modules.food.models import FoodSession
@@ -19,19 +20,30 @@ EMPTY_REASON = "no orders at deadline"
 
 
 def autoclose(db: Session, ctx: JobContext) -> dict:
-    rows = db.scalars(
-        select(FoodSession)
+    # Left out here, not below: skipped rows would fill the batch on every run.
+    switched_off = select(ModuleConfiguration.organization_id).where(
+        ModuleConfiguration.module_id == service.MODULE_ID, ModuleConfiguration.enabled.is_(False)
+    )
+    due = db.execute(
+        select(FoodSession.id, FoodSession.organization_id)
         .where(
             FoodSession.status == "OPEN",
             FoodSession.deadline_at <= ctx.now,
+            FoodSession.organization_id.not_in(switched_off),
         )
         .order_by(FoodSession.deadline_at)
         .limit(get_settings().job_batch_size)
-        .with_for_update(skip_locked=True)
     ).all()
     locked = cancelled = 0
-    for s in rows:
-        if not modules.is_enabled(db, s.organization_id, "food"):
+    for session_id, org_id in due:
+        service.hold_organization(db, org_id)
+        s = db.scalar(
+            select(FoodSession)
+            .where(FoodSession.id == session_id, FoodSession.status == "OPEN")
+            .where(FoodSession.deadline_at <= ctx.now)
+            .with_for_update(skip_locked=True)
+        )
+        if s is None or not modules.is_enabled(db, org_id, "food"):
             continue
         if not service.compute(db, s).user_items:
             service._cancel(
