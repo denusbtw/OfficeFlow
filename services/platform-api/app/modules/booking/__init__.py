@@ -83,6 +83,10 @@ SPEC = ModuleSpec(
             "booking.no_show_released",
             "booking.event_rescheduled_booking",
             "booking.resource_unavailable",
+            "booking.approved",
+            "booking.rejected",
+            "booking.cancelled",
+            "booking.rescheduled",
         ),
     ),
     frontend_routes=(

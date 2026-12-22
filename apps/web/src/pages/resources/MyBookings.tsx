@@ -76,7 +76,7 @@ export function MyBookings() {
                       {b.sync_error ? <Button busy={busy(b, "retry-sync")} onClick={() => action.mutate({ b, verb: "retry-sync", done: "resources.syncRetried" })}>{t("resources.retrySync")}</Button> : null}
                       <Button variant="ghost" onClick={() => void saveIcs(b.id)}>{t("common.downloadIcs")}</Button>
                       {open && !b.event_id ? <Button onClick={() => setMoving(b)}>{t("resources.reschedule")}</Button> : null}
-                      {["CONFIRMED", "PENDING_EXTERNAL", "PENDING_APPROVAL"].includes(b.status) && new Date(b.ends_at).getTime() > now ? (
+                      {["CONFIRMED", "PENDING_EXTERNAL", "SYNC_ERROR", "PENDING_APPROVAL"].includes(b.status) && new Date(b.ends_at).getTime() > now ? (
                         <ConfirmButton message={t("resources.cancelConfirm")} busy={busy(b, "cancel")}
                           onConfirm={() => action.mutate({ b, verb: "cancel", done: "resources.cancelled" })}>{t("resources.cancel")}</ConfirmButton>
                       ) : null}

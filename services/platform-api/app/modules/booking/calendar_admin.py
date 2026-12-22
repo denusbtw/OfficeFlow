@@ -1,9 +1,10 @@
 """Calendar connections, resource mappings, sync issues, mock controls, ICS (ADR-0014)."""
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.core import audit, crypto
@@ -20,6 +21,7 @@ from app.modules.booking.models import (
     Resource,
 )
 from app.modules.booking.schemas import (
+    BookingOut,
     CalendarConnectionCreate,
     MockEventIn,
     ResourceCalendarIn,
@@ -129,7 +131,7 @@ def revoke_connection(db, ctx, connection_id) -> CalendarConnection:
 
 def set_resource_calendar(db, ctx, resource_id, body: ResourceCalendarIn) -> Resource:
     ctx.require(Perm.CALENDARS_MANAGE)
-    from app.modules.booking.service import get_resource
+    from app.modules.booking.service import get_resource, promote_waitlist
 
     r = get_resource(db, ctx, resource_id, lock=True)
     now = datetime.now(UTC)
@@ -173,7 +175,10 @@ def set_resource_calendar(db, ctx, resource_id, body: ResourceCalendarIn) -> Res
                 .select_from(Booking)
                 .where(
                     Booking.resource_id == r.id,
-                    Booking.status.in_(("PENDING_EXTERNAL", "SYNC_ERROR")),
+                    or_(
+                        Booking.status.in_(("PENDING_EXTERNAL", "SYNC_ERROR")),
+                        Booking.external_sync == "PENDING",  # a deletion is on its way
+                    ),
                 )
             )
             if pending:
@@ -225,6 +230,7 @@ def set_resource_calendar(db, ctx, resource_id, body: ResourceCalendarIn) -> Res
             "external_calendar_id": r.external_calendar_id,
         },
     )
+    promote_waitlist(db, r.id, None, None, ctx.correlation_id)
     return r
 
 
@@ -383,7 +389,9 @@ def _utc(dt: datetime) -> str:
     return dt.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
-def ics(resource: Resource, bookings: list[Booking], host: str = "officeflow") -> str:
+def ics(
+    resource: Resource, bookings: Sequence[Booking | BookingOut], host: str = "officeflow"
+) -> str:
     now = _utc(datetime.now(UTC))
     lines = [
         "BEGIN:VCALENDAR",

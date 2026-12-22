@@ -63,6 +63,8 @@ export const booking = {
   "resources.capacityIs": "Capacity is {count}.",
   "resources.confirm": "Confirm booking",
   "resources.booked": "Booked",
+  "resources.requested": "Request sent; it waits for approval",
+  "resources.priority": "Priority (at least {min})",
   "resources.bookedPending": "Booked; waiting for the external calendar to confirm",
   "resources.repeat": "Repeat",
   "resources.daily": "Daily",

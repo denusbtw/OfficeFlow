@@ -225,8 +225,11 @@ stated gaps. **Not implemented** = nothing in the code.
 | Administrative blocks | Implemented | Refuse to overwrite existing bookings. |
 | Availability search | Implemented | By period, type, minimum capacity. |
 | Rules: capacity, max duration, horizon, past bookings | Implemented | Horizon configurable per organization. |
-| Linking to events, cancel cascade | Implemented | Event cancellation cancels its bookings in the same transaction. |
-| Operating hours, recurring bookings | Not implemented | |
+| Linking to events, cancel cascade | Implemented | Event cancellation cancels its bookings and requests in the same transaction; a moved event moves them. |
+| Recurring bookings | Implemented | Daily or weekly, up to 52; wall-clock time is kept across DST. All or nothing. |
+| Approval, priority, quotas | Implemented | The same on single, recurring and waiting-list bookings. Moving an approved booking to another time asks for approval again. Quota weeks run Monday to Sunday in the organization's time zone. |
+| Waiting list | Implemented | First come, first served; the place is offered when a booking is cancelled, moved or released, and when capacity grows. No endpoint to leave the list. |
+| Operating hours | Not implemented | |
 | External calendar mode | Implemented | ADR-0014. `PENDING_EXTERNAL → CONFIRMED / REJECTED / SYNC_ERROR`; a local insert is never shown as confirmed. |
 | Mock calendar provider | Implemented | DB-backed, shared by API and workers; sync tokens, expiry, outages, auto-decline; control endpoints. |
 | Google Calendar adapter | Implemented, **not run against Google** | Service-account JWT, events insert/update/delete/list, 410 → full resync, rate-limit 403 transient. Needs real credentials. |

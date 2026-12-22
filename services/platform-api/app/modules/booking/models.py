@@ -119,6 +119,8 @@ class Resource(Base):
 # Statuses that hold the slot. SYNC_ERROR keeps holding it: the provider may or
 # may not have the event, and freeing the slot locally could double-book.
 ACTIVE_STATUSES = ("CONFIRMED", "PENDING_EXTERNAL", "SYNC_ERROR")
+# Not settled yet: the above and requests, which hold no slot.
+OPEN_STATUSES = (*ACTIVE_STATUSES, "PENDING_APPROVAL")
 
 
 class Booking(Base):
