@@ -397,25 +397,35 @@ def test_every_route_needs_a_session_unless_listed_as_public(app):
 
 
 @pytest.fixture
-def inventory_schema(database):
-    """Plugin teardown drops its table but leaves the mapper in shared metadata."""
+def plugin_schemas(database):
+    """Plugin teardown drops tables but leaves their mappers in shared metadata."""
     from sqlalchemy import inspect
 
-    from examples.inventory_module import plugin
+    from examples.inventory_module import plugin as inventory
+    from examples.visitor_log_module import plugin as visitors
 
     engine = dbmod.get_engine()
-    table = plugin.InventoryItem.__table__
-    existed = inspect(engine).has_table(table.name, schema=table.schema)
-    plugin.ensure_tables(engine)
+    created = []
+    with engine.begin() as conn:
+        inspector = inspect(conn)
+        for module, model in (
+            (inventory, inventory.InventoryItem),
+            (visitors, visitors.VisitorEntry),
+        ):
+            table = model.__table__
+            if not inspector.has_table(table.name, schema=table.schema):
+                module.ensure_tables(conn)
+                created.append(table)
     try:
         yield
     finally:
-        if not existed:
-            table.drop(engine)
+        with engine.begin() as conn:
+            for table in reversed(created):
+                table.drop(conn)
 
 
 @pytest.fixture
-def strangers(app, inventory_schema):
+def strangers(app, plugin_schemas):
     """The administrator of one organization, and another organization with one of everything."""
     victim, attacker = signup_login(app), signup_login(app)
     create_org(victim)

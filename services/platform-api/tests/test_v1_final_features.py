@@ -4,13 +4,14 @@ Food canteens/dietary/offboarding handover, and Finance cost centers/projects/
 invoices/reconciliation/FX/tax snapshots/pending budgets.
 """
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import text
 
 from app.core import db as core_db
 from app.core import modules
+from app.core.clock import local_today
 from app.core.models import AuditEvent
 from app.core.modules import ModuleSpec
 from tests.conftest import add_member, create_department, create_org, signup_login
@@ -345,7 +346,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
             "project_id": proj.json()["id"],
             "currency": "USD",
             "estimated_amount_minor": 100000,
-            "expected_on": date.today().isoformat(),
+            "expected_on": local_today("Europe/Kyiv").isoformat(),
         },
     )
     assert req.status_code == 201
@@ -380,7 +381,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
         {
             "amount_minor": 95000,
             "currency": "USD",
-            "incurred_on": date.today().isoformat(),
+            "incurred_on": local_today("Europe/Kyiv").isoformat(),
             "note": "Receipt #1",
         },
     ).json()
@@ -421,7 +422,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
             "category_id": cat["id"],
             "currency": "USD",
             "estimated_amount_minor": 100000,
-            "expected_on": date.today().isoformat(),
+            "expected_on": local_today("Europe/Kyiv").isoformat(),
         },
     ).json()["id"]
     assert emp.post(f"finance/requests/{purchase}/submit").status_code == 200

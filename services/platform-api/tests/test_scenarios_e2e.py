@@ -20,6 +20,7 @@ from sqlalchemy import text
 
 from app.core import db as dbmod
 from app.core import modules, webhooks
+from app.core.clock import local_today
 from app.core.config import get_settings
 from app.core.outbox import dispatch_once
 from tests.conftest import (
@@ -585,7 +586,7 @@ def test_scenario_06_financial_consistency_idempotency_and_concurrency(admin):
     )
     emp = add_member(admin, name="Fin Requester")
     cat = admin.post("finance/categories", {"name": "Software"}).json()["id"]
-    today = date.today()
+    today = local_today("Europe/Kyiv")
     period_start = (today - timedelta(days=1)).isoformat()
     period_end = (today + timedelta(days=30)).isoformat()
 
@@ -716,7 +717,7 @@ def test_scenario_07_employee_offboarding_preserves_history(admin):
 
     # 1. Historical completed finance request by leaving employee (must be preserved!)
     cat = admin.post("finance/categories", {"name": "Equipment"}).json()["id"]
-    today = date.today()
+    today = local_today("Europe/Kyiv")
     hist_req = leaving.post(
         "finance/requests",
         {

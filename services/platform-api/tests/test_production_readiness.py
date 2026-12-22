@@ -11,6 +11,7 @@ from sqlalchemy import text, update
 from app import worker
 from app.core import api_auth, mailer, telegram
 from app.core import db as dbmod
+from app.core.clock import local_today
 from app.core.config import get_settings
 from app.core.models import Invitation
 from app.core.scheduler import run_due
@@ -1200,7 +1201,7 @@ def test_budget_concurrency_race_and_secret_reencrypt_all_modules(admin, monkeyp
         {"settings": {"enforce_budgets": True, "overspend_tolerance_percent": 15}},
     )
     cat = admin.post("finance/categories", {"name": "RaceCat"}).json()["id"]
-    today = date.today()
+    today = local_today("Europe/Kyiv")
     month_start = today.replace(day=1).isoformat()
     next_month = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
     month_end = (next_month - timedelta(days=1)).isoformat()
