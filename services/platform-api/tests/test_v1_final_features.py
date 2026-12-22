@@ -516,9 +516,5 @@ def test_finance_reference_updates_persist_and_are_audited(admin):
             ("finance.cost_center_updated", first_id, "department_id", dept),
             ("finance.project_updated", project_id, "cost_center_id", second_id),
         ):
-            event = (
-                db.query(AuditEvent)
-                .filter_by(action=action, entity_id=entity_id)
-                .one()
-            )
+            event = db.query(AuditEvent).filter_by(action=action, entity_id=entity_id).one()
             assert event.data[field] == value
