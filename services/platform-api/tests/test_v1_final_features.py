@@ -518,3 +518,60 @@ def test_finance_reference_updates_persist_and_are_audited(admin):
         ):
             event = db.query(AuditEvent).filter_by(action=action, entity_id=entity_id).one()
             assert event.data[field] == value
+
+
+def test_org_unit_reparenting_persists_parent_and_audit(admin):
+    path = "organizations/current/org-units"
+    first = admin.post(path, {"unit_type": "OFFICE", "name": "First office"})
+    second = admin.post(path, {"unit_type": "OFFICE", "name": "Second office"})
+    assert first.status_code == second.status_code == 201
+    first_id, second_id = first.json()["id"], second.json()["id"]
+    floor = admin.post(path, {"unit_type": "FLOOR", "name": "First floor", "parent_id": first_id})
+    assert floor.status_code == 201, floor.text
+    floor_id = floor.json()["id"]
+    moved = admin.patch(f"{path}/{floor_id}", {"parent_id": second_id})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["parent_id"] == second_id
+    listed = admin.get(path)
+    assert listed.status_code == 200, listed.text
+    assert next(unit for unit in listed.json() if unit["id"] == floor_id)["parent_id"] == second_id
+    with core_db.session_factory()() as db:
+        event = db.query(AuditEvent).filter_by(action="org_unit.updated", entity_id=floor_id).one()
+        assert event.data == {"parent_id": second_id}
+
+
+@pytest.mark.parametrize(
+    ("base", "quote", "rate", "amount_minor", "expected_minor"),
+    [
+        ("USD", "JPY", "150.5", 100, 151),
+        ("JPY", "USD", "0.0067", 100, 67),
+        ("KWD", "USD", "3.25", 1005, 327),
+        ("USD", "KWD", "0.3075", 100, 308),
+    ],
+)
+def test_finance_historical_fx_respects_currency_exponents(
+    admin, base, quote, rate, amount_minor, expected_minor
+):
+    for effective_date, value in (("2026-01-01", rate), ("2026-02-01", "1")):
+        fx = admin.post(
+            "finance/exchange-rates",
+            {
+                "base_currency": base,
+                "quote_currency": quote,
+                "rate": value,
+                "effective_date": effective_date,
+            },
+        )
+        assert fx.status_code == 201, fx.text
+    converted = admin.post(
+        "finance/exchange-rates/convert",
+        {
+            "amount_minor": amount_minor,
+            "from_currency": base,
+            "to_currency": quote,
+            "on_date": "2026-01-15",
+        },
+    )
+    assert converted.status_code == 200, converted.text
+    assert converted.json()["converted_minor"] == expected_minor
+    assert converted.json()["rate_effective_date"] == "2026-01-01"

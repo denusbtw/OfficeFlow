@@ -87,3 +87,26 @@ def test_extension_contract(app, admin):
         assert r.status_code == 409 and r.json()["error"]["code"] == "module_dependency_disabled"
     finally:
         modules.unregister("demo")
+
+
+def test_module_archive_and_uninstall_preserve_historical_resources(admin):
+    created = admin.post(
+        "resources", {"resource_type": "ROOM", "name": "Retained room", "capacity": 6}
+    )
+    assert created.status_code == 201, created.text
+    resource_id = created.json()["id"]
+    for state in ("ARCHIVED", "UNINSTALLED"):
+        changed = admin.patch("modules/booking", {"lifecycle_state": state, "confirm": True})
+        assert changed.status_code == 200, changed.text
+        assert changed.json()["lifecycle_state"] == state
+        blocked = admin.get("resources")
+        assert blocked.status_code == 403
+        assert blocked.json()["error"]["code"] == "module_disabled"
+        restored = admin.patch("modules/booking", {"enabled": True})
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["lifecycle_state"] == "ENABLED"
+        resources = admin.get("resources")
+        assert resources.status_code == 200, resources.text
+        assert any(
+            row["id"] == resource_id and row["name"] == "Retained room" for row in resources.json()
+        )

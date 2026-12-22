@@ -61,7 +61,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen
-      - run: uv run pytest --junitxml=../../ci-evidence/platform-pytest.xml
+      - run: uv run pytest -vv --junitxml=../../ci-evidence/platform-pytest.xml
         env:
           OFFICEFLOW_TEST_ADMIN_URL: postgresql://postgres@localhost:5432/postgres
       - name: Migrations upgrade/downgrade roundtrip

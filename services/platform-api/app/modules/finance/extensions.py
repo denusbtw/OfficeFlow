@@ -3,7 +3,7 @@ historical exchange rates, and persisted tax calculation snapshots (FN-02, FN-09
 
 import uuid
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -13,6 +13,7 @@ from app.core import audit
 from app.core.context import TenantContext
 from app.core.errors import Conflict, Forbidden, InvalidState, NotFound
 from app.core.models import Department
+from app.core.money import exponent
 from app.core.permissions import Perm
 from app.modules.finance import service
 from app.modules.finance.models import (
@@ -451,7 +452,7 @@ def create_exchange_rate(db: Session, ctx: TenantContext, body: ExchangeRateCrea
 def convert_currency(
     db: Session, ctx: TenantContext, body: CurrencyConvertIn
 ) -> CurrencyConvertOut:
-    """Deterministic historical FX conversion using ROUND_HALF_UP (FN-12)."""
+    """Convert a historical major-unit FX quote, rounded in target minor units (FN-12)."""
     if body.from_currency == body.to_currency:
         return CurrencyConvertOut(
             amount_minor=body.amount_minor,
@@ -479,9 +480,13 @@ def convert_currency(
             f"No historical exchange rate for {body.from_currency}/{body.to_currency} "
             f"on or before {body.on_date}"
         )
-    converted = int(
-        (Decimal(body.amount_minor) * fx.rate).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-    )
+    # A rate quotes major units; round once, in the target currency's minor units.
+    with localcontext() as decimal_ctx:
+        decimal_ctx.prec = 40  # amount and stored rate digits, plus margin
+        minor = (Decimal(body.amount_minor) * fx.rate).scaleb(
+            exponent(body.to_currency) - exponent(body.from_currency)
+        )
+        converted = int(minor.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     return CurrencyConvertOut(
         amount_minor=body.amount_minor,
         from_currency=body.from_currency,

@@ -110,18 +110,24 @@
     "Independent professional security review",
     "Live Kubernetes verification"
   ],
-  "next_action": "Add synthetic CI artifacts and extended n8n runtime coverage, verify separate-target DR; then integrate bounded backend/AI/frontend work packages.",
+  "next_action": "Verify organization-unit reparenting audit, mixed-currency historical FX, archive/uninstall data retention and no-show notification tests; collect precise pytest cases from verbose CI.",
   "latest_attempt": {
-    "source_commit": "bff1c3622d368e361f105a60c09e1e40c941ba32",
+    "source_commit": "650a13fb3df6e72cdbc7abbee1703462562b9263",
     "status": "VERIFIED",
-    "verification": "All 5 workflows PASS (API 332, AI 90, web 128, n8n static 41, browser 16; 607 total). Same-container DR 0.49s backup, 3.64s restore, 23.98s elapsed; controlled n8n runtime passes (two workflow paths).",
     "workflow_runs": [
-      51127378226,
-      51127378378,
-      51127378334,
-      51127378229,
-      51127378318
-    ]
+      51129541408,
+      51129541695,
+      51129541222,
+      51129541041,
+      51129541923
+    ],
+    "verification": "All five workflows GREEN, API 332, AI 90, web 128, n8n static 41, browser 16 (607 total). Extended n8n imported and executed all six synthetic paths (3 chat, 3 Mailpit) with reminder/digest/DLQ checks. DR backup 0.67s, restore 4.43s, elapsed 25.94s; same-container only.",
+    "artifacts": {
+      "platform": "https://github.com/denusbtw/OfficeFlow/actions/runs/51129541408/artifacts/17578220456",
+      "ai": "https://github.com/denusbtw/OfficeFlow/actions/runs/51129541695/artifacts/17577567627",
+      "e2e": "https://github.com/denusbtw/OfficeFlow/actions/runs/51129541041/artifacts/17577502275"
+    },
+    "limitations": "Artifacts uploaded and metadata verified; ZIP members not independently inspected in read-only Dot workspace. Real integrations/model and separate DR target remain unverified."
   },
   "quality_review": {
     "source_commit": "7f627b81e97d642e92fd81b33d6462677e952a57",

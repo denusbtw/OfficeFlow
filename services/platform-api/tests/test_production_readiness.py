@@ -673,6 +673,13 @@ def test_booking_universal_types_floor_plans_shared_capacity_concurrency_and_fea
     res = run_due(_sf(), now=now + timedelta(minutes=20), only={"booking.noshow"})
     assert res["booking.noshow"]["released"] == 1
     assert admin.get(f"bookings/{ns_bk}").json()["status"] == "NO_SHOW"
+    drain()
+    notices = u_a.get("notifications")
+    assert notices.status_code == 200
+    assert any(
+        n["kind"] == "booking.no_show_released" and n["data"].get("booking_id") == ns_bk
+        for n in notices.json()["items"]
+    )
 
     # B9: private INVITE_ONLY event purpose masked for non-invited employee
     priv_ev = admin.post(

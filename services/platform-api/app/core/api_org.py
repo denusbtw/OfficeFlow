@@ -983,7 +983,14 @@ def update_org_unit(unit_id: uuid.UUID, body: OrgUnitUpdate, ctx: Tenant, db: Db
     except IntegrityError:
         db.rollback()
         raise Conflict("Organizational unit name already taken", code="org_unit_exists") from None
-    _audit(db, ctx, "org_unit.updated", "org_unit", unit.id, changes)
+    _audit(
+        db,
+        ctx,
+        "org_unit.updated",
+        "org_unit",
+        unit.id,
+        body.model_dump(exclude_unset=True, mode="json"),
+    )
     db.commit()
     return unit
 
