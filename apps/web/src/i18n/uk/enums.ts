@@ -21,6 +21,7 @@ export const enums: Record<keyof typeof source, string> = {
   "enum.CUSTOM": "інший тип",
   "enum.DAILY": "щодня",
   "enum.DEACTIVATED": "деактивовано",
+  "enum.DISCARDED": "відкинуто",
   "enum.DEAD": "не доставлено",
   "enum.DECLINED": "відхилено",
   "enum.DELETE_FAILED": "помилка видалення",

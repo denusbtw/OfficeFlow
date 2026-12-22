@@ -12,7 +12,8 @@ import { addMinutes, isoToZoned, zonedToIso } from "../../app/time";
 import { enumLabel, getLocale, translate, useI18n, type MessageKey } from "../../i18n";
 import { DateTime, Money, TimeRange } from "../../ui/format";
 import { Badge, Button, Card, Loading, PageHeader, Query, SelectInput, TextArea, TextInput } from "../../ui/ui";
-import { approvalForAll, CAP_LABEL, type Cap, WEEKDAYS, weekdayName } from "./labels";
+import { isWhole } from "../../app/numbers";
+import { approvalForAll, CAP_LABEL, type Cap, isWebLink, MAX_DURATION, WEEKDAYS, weekdayName } from "./labels";
 
 type StepId = "template" | "details" | "when" | "room" | "food" | "budget" | "participants" | "review";
 type Freq = "DAILY" | "WEEKLY" | "MONTHLY";
@@ -117,7 +118,7 @@ export function EventBuilder() {
     });
   }
 
-  const errors = validate(draft, step, startIso, currency);
+  const errors = validate(draft, step, startIso, currency, tz);
   const policyApproval = approvalForAll(s.modules);
   const requiresApproval = policyApproval || (template?.requires_approval ?? false) || !!draft.requiresApproval;
 
@@ -327,7 +328,7 @@ export function EventBuilder() {
                 <SelectInput label={t("events.fieldDepartment")} value={draft.departmentId} onChange={(e) => up({ departmentId: e.target.value })}
                   error={!draft.departmentId ? t("builder.errDepartment") : null}>
                   <option value="">—</option>
-                  {(departments.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  {(departments.data ?? []).filter((d) => s.canInDepartment("events.update", d.id)).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </SelectInput>
               ) : null}
               <TextInput label={t("events.fieldCapacity")} type="number" min={1} value={draft.capacity} onChange={(e) => up({ capacity: e.target.value })} />
@@ -419,7 +420,7 @@ export function EventBuilder() {
           <fieldset>
             <legend>{t("builder.food")} <span className="muted small">({t("common.optional")})</span></legend>
             <label className="check"><input type="checkbox" checked={!!draft.food} onChange={(e) => up({
-              food: e.target.checked ? { vendorIds: [], funding: "COMPANY", allowance: "", deadline: startIso ? isoToZoned(addMinutes(startIso, -24 * 60), tz) : "" } : null,
+              food: e.target.checked ? { vendorIds: [], funding: "COMPANY", allowance: "", deadline: startIso ? isoToZoned(defaultDeadline(startIso), tz) : "" } : null,
             })} /> {t("builder.prepareFood")}</label>
             {draft.food ? (
               <>
@@ -524,26 +525,49 @@ export function EventBuilder() {
   );
 }
 
-/** Messages for the current step, in the active language. */
-export function validate(d: Draft, step: StepId, startIso: string | null, currency: string): string[] {
+/** A day before the start, or an hour before it when the event is sooner than that. */
+function defaultDeadline(startIso: string): string {
+  const dayBefore = addMinutes(startIso, -24 * 60);
+  return new Date(dayBefore) > new Date() ? dayBefore : addMinutes(startIso, -60);
+}
+
+function detailErrors(d: Draft): MessageKey[] {
   const e: MessageKey[] = [];
-  if (step === "details") {
-    if (!d.title.trim()) e.push("builder.errTitle");
-    if (d.visibility === "DEPARTMENT" && !d.departmentId) e.push("builder.errDepartment");
-    if (!d.templateId && !/^[a-z0-9_]{2,64}$/.test(d.category)) e.push("builder.errCategory");
-    if (d.capacity && !(Number(d.capacity) >= 1)) e.push("builder.errCapacity");
-  }
-  if (step === "when") {
-    if (!startIso) e.push("builder.errStart");
-    else if (new Date(startIso) <= new Date()) e.push("builder.errFuture");
-    if (!(d.durationMinutes >= 5)) e.push("builder.errDuration");
-    if (d.repeat && !(Number(d.repeat.count) >= 1 && Number(d.repeat.count) <= 500)) e.push("builder.errCount");
-  }
-  if (step === "food" && d.food) {
-    if (!d.food.vendorIds.length) e.push("builder.errVendor");
-    if (!d.food.deadline) e.push("builder.errDeadline");
-    if (d.food.funding === "MIXED" && parseAmount(d.food.allowance, currency) === null) e.push("builder.errAllowance");
-  }
+  if (!d.title.trim()) e.push("builder.errTitle");
+  if (d.visibility === "DEPARTMENT" && !d.departmentId) e.push("builder.errDepartment");
+  if (!d.templateId && !/^[a-z0-9_]{2,64}$/.test(d.category)) e.push("builder.errCategory");
+  if (d.capacity && !isWhole(d.capacity, 1, 100000)) e.push("builder.errCapacity");
+  if (d.locationMode !== "ONSITE" && !isWebLink(d.onlineUrl)) e.push("events.errLink");
+  return e;
+}
+
+function whenErrors(d: Draft, startIso: string | null): MessageKey[] {
+  const e: MessageKey[] = [];
+  if (!startIso) e.push("builder.errStart");
+  else if (new Date(startIso) <= new Date()) e.push("builder.errFuture");
+  if (!isWhole(d.durationMinutes, 5, MAX_DURATION)) e.push("builder.errDuration");
+  if (d.repeat && !isWhole(d.repeat.interval, 1, 52)) e.push("builder.errInterval");
+  if (d.repeat && !isWhole(d.repeat.count, 1, 500)) e.push("builder.errCount");
+  return e;
+}
+
+function foodErrors(d: Draft, startIso: string | null, currency: string, tz: string): MessageKey[] {
+  if (!d.food) return [];
+  const e: MessageKey[] = [];
+  const closes = d.food.deadline ? zonedToIso(d.food.deadline, tz) : "";
+  if (!d.food.vendorIds.length) e.push("builder.errVendor");
+  if (!closes) e.push("builder.errDeadline");
+  else if (new Date(closes) <= new Date() || (startIso && closes > startIso)) e.push("builder.errDeadlineRange");
+  if (d.food.funding === "MIXED" && parseAmount(d.food.allowance, currency) === null) e.push("builder.errAllowance");
+  return e;
+}
+
+/** Messages for the current step, in the active language. */
+export function validate(d: Draft, step: StepId, startIso: string | null, currency: string, tz = "UTC"): string[] {
+  let e: MessageKey[] = [];
+  if (step === "details") e = detailErrors(d);
+  if (step === "when") e = whenErrors(d, startIso);
+  if (step === "food") e = foodErrors(d, startIso, currency, tz);
   if (step === "budget" && d.budget) {
     if (!d.budget.categoryId) e.push("builder.errExpenseCategory");
     if (parseAmount(d.budget.amount, currency) === null) e.push("builder.errAmount");

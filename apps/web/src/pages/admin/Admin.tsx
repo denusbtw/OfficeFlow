@@ -34,7 +34,7 @@ export function Admin() {
     { id: "audit", label: t("admin.audit"), show: s.canOrgWide("organization.manage") },
   ] as { id: Tab; label: string; show: boolean }[]).filter((x) => x.show);
   const [picked, setTab] = useState<Tab>();
-  const tab = picked ?? tabs[0]?.id;
+  const tab = (tabs.find((x) => x.id === picked) ?? tabs[0])?.id;
   if (!tab) return <Forbidden />;
   const Panel = PANELS[tab];
   return (

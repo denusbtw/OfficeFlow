@@ -6,13 +6,14 @@ import { useSession } from "../../app/session";
 import { useI18n } from "../../i18n";
 import { DateTime, Money } from "../../ui/format";
 import { Card, Query } from "../../ui/ui";
+import { useApprover } from "../finance/approver";
 
 /** Everything waiting for this person's decision, from each module that has approvals. */
 export function Approvals() {
   const { t } = useI18n();
   const s = useSession();
   const events = s.moduleOn("events") && s.can("events.approve");
-  const finance = s.moduleOn("finance") && s.can("finance.approve");
+  const finance = useApprover();
   const ev = useQuery({
     queryKey: ["events", "PENDING_APPROVAL"], enabled: events,
     queryFn: () => get<Page<EventT>>("events", { status: "PENDING_APPROVAL", limit: 10 }),

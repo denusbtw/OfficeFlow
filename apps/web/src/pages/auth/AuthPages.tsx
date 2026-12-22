@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { errorMessage, post, setOrganization } from "../../api/client";
 import type { Organization } from "../../api/types";
+import { useSession } from "../../app/session";
 import { useI18n } from "../../i18n";
 import { Button, Card, TextInput } from "../../ui/ui";
 
@@ -199,6 +200,7 @@ export function OrgSetup() {
 export function AcceptInvitation() {
   const { t } = useI18n();
   const qc = useQueryClient();
+  const s = useSession();
   const nav = useNavigate();
   const [params] = useSearchParams();
   const [token, setToken] = useState(params.get("token") ?? "");
@@ -207,10 +209,11 @@ export function AcceptInvitation() {
   async function accept(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
+    setError(null);
     try {
       const r = await post<Organization>("invitations/accept", { token: token.trim() }, { org: false });
-      setOrganization(r.id);
-      await qc.invalidateQueries();
+      await qc.invalidateQueries({ queryKey: ["me"] }); // the new membership first: only a member can switch
+      s.switchOrg(r.id);
       nav("/");
     } catch (err) {
       setError(errorMessage(err));

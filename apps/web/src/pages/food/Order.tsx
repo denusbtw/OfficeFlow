@@ -57,12 +57,22 @@ export function MyOrderEditor({ fs, editable }: { fs: FoodSession; editable: boo
   const dirty = gone.length > 0 || JSON.stringify(cartToLines(cart, dietary)) !== JSON.stringify(cartToLines(saved, savedDietary));
   const save = useMutation({
     mutationFn: () => put<MyOrder>(`food/sessions/${fs.id}/my-order`, { lines: cartToLines(orderable, dietary) }),
-    onSuccess: (o) => { qc.setQueryData(["food", "order", fs.id], o); setCart(null); setDietary(null); toast(t("food.orderSaved")); },
+    onSuccess: (o) => {
+      qc.setQueryData(["food", "order", fs.id], o);
+      void qc.invalidateQueries({ queryKey: ["food", "summary", fs.id] });
+      setCart(null);
+      setDietary(null);
+      toast(t("food.orderSaved"));
+    },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   const unshare = useMutation({
     mutationFn: (id: string) => del(`food/shared-items/${id}`),
-    onSuccess: () => { toast(t("food.sharedRemoved")); void qc.invalidateQueries({ queryKey: ["food", "order", fs.id] }); },
+    onSuccess: () => {
+      toast(t("food.sharedRemoved"));
+      void qc.invalidateQueries({ queryKey: ["food", "order", fs.id] });
+      void qc.invalidateQueries({ queryKey: ["food", "summary", fs.id] });
+    },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   const vendorName = (id: string) => vendors.data?.find((v) => v.id === id)?.name ?? "";
@@ -159,7 +169,12 @@ function ShareDialog({ fs, item, onClose }: { fs: FoodSession; item: MenuItem; o
       const body = { menu_item_id: item.id, quantity: qty, shares: who.map((user_id) => ({ user_id, weight: 1 })) };
       return post<MyOrder>(`food/sessions/${fs.id}/shared-items`, body, { headers: { "Idempotency-Key": keyFor(body) } });
     },
-    onSuccess: (o) => { qc.setQueryData(["food", "order", fs.id], o); toast(t("food.sharedAdded")); onClose(); },
+    onSuccess: (o) => {
+      qc.setQueryData(["food", "order", fs.id], o);
+      void qc.invalidateQueries({ queryKey: ["food", "summary", fs.id] });
+      toast(t("food.sharedAdded"));
+      onClose();
+    },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   return (

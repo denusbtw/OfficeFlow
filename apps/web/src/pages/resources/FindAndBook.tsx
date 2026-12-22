@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage, get, post } from "../../api/client";
 import type { Availability, Resource } from "../../api/types";
-import { useOrgFormat } from "../../app/session";
+import { useOrgFormat, useSession } from "../../app/session";
 import { todayIn, zonedToIso } from "../../app/time";
 import { useI18n } from "../../i18n";
 import { Button, Card, DataTable, Query, SelectInput, TextInput, useToast } from "../../ui/ui";
@@ -37,6 +37,7 @@ export function FindAndBook() {
   const { t } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
+  const s = useSession();
   const p = usePeriod();
   const [type, setType] = useState("ROOM");
   const [minCap, setMinCap] = useState("");
@@ -89,6 +90,7 @@ export function FindAndBook() {
                 header: t("common.actions"),
                 cell: ({ resource: r, available }) => available
                   ? <Button variant="primary" onClick={() => setPicked(r)}>{t("resources.book")}</Button>
+                  : (r.min_priority ?? 0) > 0 && !s.can("bookings.manage_resources") ? null // the list takes no priority
                   : <Button busy={wait.isPending && wait.variables?.id === r.id} onClick={() => wait.mutate(r)}>{t("resources.waitlist")}</Button>,
               },
             ]} />

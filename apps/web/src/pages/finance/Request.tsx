@@ -11,6 +11,7 @@ import {
   Badge, Button, Card, ConfirmButton, DataTable, Dialog, ErrorState, PageHeader, Query, SelectInput, TextArea, TextInput, useToast,
 } from "../../ui/ui";
 import { parseAmount, parseSigned, toInput, useIdempotencyKey } from "./amount";
+import { inDepartment, stepScope, useCanDecide } from "./approver";
 
 interface ExpenseRecord {
   id: string;
@@ -45,8 +46,9 @@ function RequestView({ r }: { r: FinanceRequest }) {
   // The server refuses adjustments from the requester, whatever their role.
   const canAdjust = financeAdmin && !mine;
   const open = r.status === "PENDING_APPROVAL" || r.status === "PARTIALLY_APPROVED";
-  const pendingStep = (r.steps ?? []).find((x) => x.round === r.approval_round && x.status === "PENDING");
-  const canDecide = !!pendingStep && !mine && s.can("finance.approve");
+  const canDecide = useCanDecide(r);
+  // The server takes a changed amount only from the last approver.
+  const lastStep = !(r.steps ?? []).some((x) => x.round === r.approval_round && x.status === "WAITING");
   const spent = r.status === "APPROVED" || r.status === "COMPLETED";
   const expenses = useQuery({
     queryKey: ["finance", "request", r.id, "expenses"],
@@ -100,6 +102,7 @@ function RequestView({ r }: { r: FinanceRequest }) {
     onSuccess: (u) => {
       qc.setQueryData(["finance", "request", r.id], u);
       void qc.invalidateQueries({ queryKey: ["finance", "requests"] });
+      void qc.invalidateQueries({ queryKey: ["finance", "inbox"] });
       toast(t("finance.statusNow", { status: enumLabel(u.status, locale) }));
       setRejecting(false);
       setComment("");
@@ -194,8 +197,10 @@ function RequestView({ r }: { r: FinanceRequest }) {
           {canDecide ? (
             <>
               <TextArea label={t("finance.comment")} value={comment} maxLength={500} onChange={(e) => setComment(e.target.value)} />
-              <TextInput label={t("finance.approvedAmount", { currency: r.currency })} hint={t("finance.approvedAmountHint")} inputMode="decimal"
-                value={approved} onChange={(e) => setApproved(e.target.value)} error={approvedBad ? t("finance.approvedInvalid") : null} />
+              {lastStep ? (
+                <TextInput label={t("finance.approvedAmount", { currency: r.currency })} hint={t("finance.approvedAmountHint")} inputMode="decimal"
+                  value={approved} onChange={(e) => setApproved(e.target.value)} error={approvedBad ? t("finance.approvedInvalid") : null} />
+              ) : null}
             </>
           ) : null}
         </Card>
@@ -390,10 +395,10 @@ function ReassignDialog({ r, onClose }: { r: FinanceRequest; onClose: () => void
   return (
     <Dialog open title={t("finance.reassign")} onClose={onClose}
       footer={<Footer onClose={onClose} ok={!!f.reason.trim()} busy={save.isPending} label={t("finance.reassign")} onSave={() => save.mutate()} />}>
-      <SelectInput label={t("finance.approverRole")} value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}>
+      <SelectInput label={t("finance.approverRole")} value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role, scope: stepScope(e.target.value as Role, f.scope) })}>
         {APPROVER_ROLES.map((x) => <option key={x} value={x}>{roleLabel(x, locale)}</option>)}
       </SelectInput>
-      <SelectInput label={t("finance.scope")} value={f.scope} onChange={(e) => setF({ ...f, scope: e.target.value })}>
+      <SelectInput label={t("finance.scope")} value={f.scope} disabled={inDepartment(f.role)} onChange={(e) => setF({ ...f, scope: e.target.value })}>
         <option value="ORGANIZATION">{enumLabel("ORGANIZATION", locale)}</option>
         <option value="REQUEST_DEPARTMENT">{enumLabel("REQUEST_DEPARTMENT", locale)}</option>
       </SelectInput>

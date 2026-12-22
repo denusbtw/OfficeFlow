@@ -2,12 +2,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { errorMessage, get, patch, post } from "../../api/client";
-import { useOrgFormat } from "../../app/session";
+import type { EventT } from "../../api/types";
+import { useOrgFormat, useSession } from "../../app/session";
 import { enumLabel, useI18n } from "../../i18n";
 import { DateTime, TimeRange } from "../../ui/format";
 import { Badge, Button, Card, ConfirmButton, DataTable, Dialog, PageHeader, Query, TextArea, TextInput, useToast } from "../../ui/ui";
 import { InviteDialog } from "./Participants";
-import { weekdayName } from "./labels";
+import { approvalForAll, MAX_DURATION, weekdayName } from "./labels";
 
 interface Occurrence { id: string; starts_at: string; ends_at: string; status: string; is_exception: boolean }
 interface SeriesOut {
@@ -56,6 +57,25 @@ export function SeriesDetail() {
   return <Query q={q}>{(s) => <SeriesView s={s} />}</Query>;
 }
 
+/** Mirrors the server: drafts that need approval are submitted first, everything else is published. */
+function useSeriesActions(s: SeriesOut) {
+  const { modules } = useSession();
+  const now = new Date().getTime();
+  const open = s.occurrences.filter((o) => new Date(o.starts_at).getTime() > now);
+  const draft = open.find((o) => o.status === "DRAFT");
+  const policy = approvalForAll(modules);
+  // The series does not say whether it needs approval, its occurrences do.
+  const q = useQuery({
+    queryKey: ["event", draft?.id], queryFn: () => get<EventT>(`events/${draft!.id}`), enabled: !!draft && !policy,
+  });
+  if (draft) {
+    const needsApproval = policy || q.data?.requires_approval;
+    return { submit: needsApproval === true, publish: needsApproval === false };
+  }
+  const has = (status: string) => open.some((o) => o.status === status);
+  return { submit: false, publish: has("APPROVED") || (!s.published && !has("PENDING_APPROVAL")) };
+}
+
 function SeriesView({ s }: { s: SeriesOut }) {
   const { t } = useI18n();
   const qc = useQueryClient();
@@ -71,16 +91,15 @@ function SeriesView({ s }: { s: SeriesOut }) {
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   const active = s.status === "ACTIVE";
-  const drafts = s.occurrences.some((o) => o.status === "DRAFT");
-  const publishable = drafts || s.occurrences.some((o) => o.status === "APPROVED") || !s.published;
+  const { submit, publish } = useSeriesActions(s);
   return (
     <>
       <PageHeader title={s.title} actions={active ? (
         <>
           <Button onClick={() => setDialog("edit")}>{t("series.edit")}</Button>
           <Button onClick={() => setDialog("invite")}>{t("series.invite")}</Button>
-          {drafts ? <Button busy={act.isPending} onClick={() => act.mutate("submit")}>{t("series.submit")}</Button> : null}
-          {publishable ? <Button variant="primary" busy={act.isPending} onClick={() => act.mutate("publish")}>{t("series.publish")}</Button> : null}
+          {submit ? <Button busy={act.isPending} onClick={() => act.mutate("submit")}>{t("series.submit")}</Button> : null}
+          {publish ? <Button variant="primary" busy={act.isPending} onClick={() => act.mutate("publish")}>{t("series.publish")}</Button> : null}
           <ConfirmButton message={t("series.endConfirm")} busy={act.isPending} onConfirm={() => act.mutate("end")}>{t("series.end")}</ConfirmButton>
         </>
       ) : null}>
@@ -107,7 +126,10 @@ function EditSeries({ s, onClose }: { s: SeriesOut; onClose: () => void }) {
   const { tz } = useOrgFormat();
   const qc = useQueryClient();
   const [f, setF] = useState({ title: s.title, description: "", time: "", duration: String(s.duration_minutes), fromDate: "" });
+  const toast = useToast();
   const [err, setErr] = useState<string | null>(null);
+  const minutes = Number(f.duration);
+  const durationOk = Number.isInteger(minutes) && minutes >= 5 && minutes <= MAX_DURATION;
   const save = useMutation({
     // Only changed fields: an omitted field keeps each occurrence's value.
     mutationFn: () => patch(`event-series/${s.id}`, {
@@ -117,14 +139,19 @@ function EditSeries({ s, onClose }: { s: SeriesOut; onClose: () => void }) {
       ...(Number(f.duration) !== s.duration_minutes ? { duration_minutes: Number(f.duration) } : {}),
       ...(f.fromDate ? { from_date: f.fromDate } : {}),
     }, { headers: { "If-Match": `"${s.version}"` } }),
-    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["series"] }); void qc.invalidateQueries({ queryKey: ["events"] }); onClose(); },
+    onSuccess: () => {
+      toast(t("series.updated"));
+      void qc.invalidateQueries({ queryKey: ["series"] });
+      void qc.invalidateQueries({ queryKey: ["events"] });
+      onClose();
+    },
     onError: (e) => { setErr(errorMessage(e)); void qc.invalidateQueries({ queryKey: ["series", s.id] }); },
   });
   return (
     <Dialog open title={t("series.edit")} onClose={onClose} footer={
       <>
         <Button onClick={onClose}>{t("common.cancel")}</Button>
-        <Button variant="primary" disabled={!f.title.trim() || !(Number(f.duration) >= 5)} busy={save.isPending} onClick={() => save.mutate()}>{t("common.save")}</Button>
+        <Button variant="primary" disabled={!f.title.trim() || !durationOk} busy={save.isPending} onClick={() => save.mutate()}>{t("common.save")}</Button>
       </>
     }>
       <p className="muted small">{t("series.editHint")}</p>
@@ -132,7 +159,8 @@ function EditSeries({ s, onClose }: { s: SeriesOut; onClose: () => void }) {
       <TextInput label={t("events.fieldTitle")} required value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
       <TextArea label={t("events.fieldDescription")} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
       <TextInput label={t("series.startTime", { tz })} type="time" value={f.time} onChange={(e) => setF({ ...f, time: e.target.value })} />
-      <TextInput label={t("builder.duration")} type="number" min={5} value={f.duration} onChange={(e) => setF({ ...f, duration: e.target.value })} />
+      <TextInput label={t("builder.duration")} type="number" min={5} value={f.duration} onChange={(e) => setF({ ...f, duration: e.target.value })}
+        error={durationOk ? null : t("builder.errDuration")} />
       <TextInput label={t("series.fromDate")} type="date" value={f.fromDate} onChange={(e) => setF({ ...f, fromDate: e.target.value })} />
     </Dialog>
   );

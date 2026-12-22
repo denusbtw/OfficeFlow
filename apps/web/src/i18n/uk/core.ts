@@ -271,6 +271,7 @@ export const core: Record<keyof typeof source, string> = {
   "account.passwordChanged": "Пароль змінено",
   "admin.orgUnits": "Оргпідрозділи",
   "admin.newOrgUnit": "Новий підрозділ",
+  "admin.parentUnit": "Вищий підрозділ",
   "admin.unitType": "Тип підрозділу",
   "admin.unitCode": "Код",
   "admin.unitLocation": "Локація",

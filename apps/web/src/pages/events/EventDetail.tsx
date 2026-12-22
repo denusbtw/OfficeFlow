@@ -8,10 +8,10 @@ import { addMinutes, isoToZoned, zonedToIso } from "../../app/time";
 import { enumLabel, useI18n, type MessageKey } from "../../i18n";
 import { DateTime, Money, TimeRange } from "../../ui/format";
 import {
-  Badge, Button, Card, Dialog, PageHeader, Query, SelectInput, TabPanel, Tabs, TextArea, TextInput, useToast,
+  Badge, Button, Card, Dialog, Loading, PageHeader, Query, SelectInput, TabPanel, Tabs, TextArea, TextInput, useToast,
 } from "../../ui/ui";
 import { Agenda } from "./Agenda";
-import { approvalForAll } from "./labels";
+import { approvalForAll, isWebLink } from "./labels";
 import { Attendance } from "./Attendance";
 import { Guests } from "./Guests";
 import { Participants } from "./Participants";
@@ -261,6 +261,7 @@ function EditEvent({ ev, onClose }: { ev: EventT; onClose: () => void }) {
   const starts = zonedToIso(f.start, tz);
   const ends = zonedToIso(f.end, tz);
   const periodOk = !!starts && !!ends && ends > starts;
+  const linkOk = f.mode === "ONSITE" || isWebLink(f.url);
   const save = useMutation({
     mutationFn: () => patch<EventT>(`events/${ev.id}`, {
       title: f.title.trim(), description: f.description, starts_at: starts, ends_at: ends,
@@ -272,6 +273,7 @@ function EditEvent({ ev, onClose }: { ev: EventT; onClose: () => void }) {
     }, { headers: { "If-Match": `"${ev.version}"` } }),
     onSuccess: (u) => {
       qc.setQueryData(["event", ev.id], u);
+      void qc.invalidateQueries({ queryKey: ["events"] });
       toast(t("events.saved"));
       onClose();
     },
@@ -285,7 +287,7 @@ function EditEvent({ ev, onClose }: { ev: EventT; onClose: () => void }) {
     <Dialog open title={t("events.editTitle")} onClose={onClose} footer={
       <>
         <Button onClick={onClose}>{t("common.cancel")}</Button>
-        <Button variant="primary" busy={save.isPending} disabled={!f.title.trim() || !periodOk} onClick={() => save.mutate()}>{t("common.save")}</Button>
+        <Button variant="primary" busy={save.isPending} disabled={!f.title.trim() || !periodOk || !linkOk} onClick={() => save.mutate()}>{t("common.save")}</Button>
       </>
     }>
       <div className="stack">
@@ -307,20 +309,37 @@ function EditEvent({ ev, onClose }: { ev: EventT; onClose: () => void }) {
           <option value="HYBRID">{t("events.locHybrid")}</option>
         </SelectInput>
         {f.mode !== "ONLINE" ? <TextInput label={t("events.fieldPlace")} value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} /> : null}
-        {f.mode !== "ONSITE" ? <TextInput label={t("events.fieldLink")} type="url" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} /> : null}
+        {f.mode !== "ONSITE" ? <TextInput label={t("events.fieldLink")} type="url" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })}
+          error={linkOk ? null : t("events.errLink")} /> : null}
         {ev.capabilities.includes("rsvp") ? <TextInput label={t("events.fieldDeadline", { tz })} type="datetime-local" value={f.deadline} onChange={(e) => setF({ ...f, deadline: e.target.value })} /> : null}
       </div>
     </Dialog>
   );
 }
 
+/** The list cannot be filtered by person, so read it page by page until the person is found. */
+async function findParticipant(eventId: string, userId: string) {
+  const limit = 200;
+  for (let offset = 0; ; offset += limit) {
+    const p = await get<ParticipantsPage>(`events/${eventId}/participants`, { limit, offset });
+    const me = p.items.find((x) => x.user_id === userId) ?? null;
+    if (me || !p.items.length || offset + limit >= p.total) return { me, summary: p.summary };
+  }
+}
+
 function useMyParticipation(ev: EventT) {
   const s = useSession();
+  const userId = s.me.user.id;
   const q = useQuery({
-    queryKey: ["event", ev.id, "participants", "me"],
-    queryFn: () => get<ParticipantsPage>(`events/${ev.id}/participants`, { limit: 200 }),
+    queryKey: ["event", ev.id, "participants", "me"], queryFn: () => findParticipant(ev.id, userId),
   });
-  return { q, me: q.data?.items.find((p) => p.user_id === s.me.user.id) };
+  return { q, me: q.data?.me };
+}
+
+/** Why this person cannot respond, although responses are open. */
+function rsvpRefusal(ev: EventT, status: string | undefined): MessageKey | null {
+  if (status === "CANCELLED") return "events.participationCancelled";
+  return !status && ev.visibility === "INVITE_ONLY" ? "events.invitedOnly" : null;
 }
 
 type Choice = "ACCEPTED" | "DECLINED" | "TENTATIVE";
@@ -346,6 +365,9 @@ function Rsvp({ ev }: { ev: EventT }) {
   if (new Date(ev.registration_deadline ?? ev.starts_at) <= new Date()) {
     return <Card title={title}>{me ? <p>{t("events.current")} <Badge value={me.rsvp_status} /></p> : null}<p className="muted">{t("events.responsesClosedDeadline")}</p></Card>;
   }
+  if (q.isPending) return <Card title={title}><Loading /></Card>;
+  const refusal = rsvpRefusal(ev, me?.rsvp_status);
+  if (refusal && !q.error) return <Card title={title}><p className="muted">{t(refusal)}</p></Card>;
   const full = ev.capacity != null && (q.data?.summary.ACCEPTED ?? 0) >= ev.capacity && me?.rsvp_status !== "ACCEPTED";
   return (
     <Card title={title}>

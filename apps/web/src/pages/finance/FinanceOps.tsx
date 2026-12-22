@@ -6,7 +6,7 @@ import { useOrgFormat, useSession } from "../../app/session";
 import { todayIn } from "../../app/time";
 import { useI18n } from "../../i18n";
 import { DateOnly, Money } from "../../ui/format";
-import { Badge, Button, Card, DataTable, Pagination, Query, SelectInput, TextInput, useToast } from "../../ui/ui";
+import { Badge, Button, Card, ConfirmButton, DataTable, Pagination, Query, SelectInput, TextInput, useToast } from "../../ui/ui";
 import { parseAmount } from "./amount";
 
 const LIMIT = 20;
@@ -58,6 +58,7 @@ export function FinanceOps() {
   });
 
   const invAmt = parseAmount(inv.amount, invCurrency);
+  const dueBad = !!inv.due && inv.due < inv.issued;
   const addInv = useMutation({
     mutationFn: () => post("finance/invoices", {
       invoice_number: inv.number.trim(), vendor_name: inv.vendor.trim(),
@@ -143,15 +144,20 @@ export function FinanceOps() {
                 { header: t("finance.vendorName"), cell: (x) => x.vendor_name },
                 { header: t("finance.amount"), numeric: true, cell: (x) => <Money minor={x.amount_minor} currency={x.currency} /> },
                 { header: t("finance.issuedOn"), cell: (x) => <DateOnly iso={x.issue_date} /> },
+                { header: t("finance.dueOn"), cell: (x) => <DateOnly iso={x.due_date} /> },
                 { header: t("common.status"), cell: (x) => <Badge value={x.status} /> },
                 { header: t("finance.reconciliationStatus"), cell: (x) => <Badge value={x.reconciled_at ? "RECONCILED" : "UNRECONCILED"} /> },
                 ...(manage ? [{
                   header: t("common.actions"),
                   cell: (x: Invoice) => (
                     <span className="row">
-                      {x.status === "RECEIVED" ? <Button variant="ghost" onClick={() => invTransition.mutate({ id: x.id, status: "APPROVED" })}>{t("common.approve")}</Button> : null}
+                      {x.status === "RECEIVED" || x.status === "DISPUTED" ? <Button variant="ghost" onClick={() => invTransition.mutate({ id: x.id, status: "APPROVED" })}>{t("common.approve")}</Button> : null}
                       {x.status === "APPROVED" ? <Button variant="ghost" onClick={() => invTransition.mutate({ id: x.id, status: "PAID" })}>{t("finance.markPaid")}</Button> : null}
                       {x.status === "PAID" && !x.reconciled_at ? <Button variant="ghost" onClick={() => invReconcile.mutate(x.id)}>{t("finance.reconcile")}</Button> : null}
+                      {x.status !== "PAID" && x.status !== "VOID" ? (
+                        <ConfirmButton message={t("finance.voidConfirm", { number: x.invoice_number })}
+                          onConfirm={() => invTransition.mutate({ id: x.id, status: "VOID" })}>{t("finance.void")}</ConfirmButton>
+                      ) : null}
                     </span>
                   ),
                 }] : []),
@@ -171,7 +177,9 @@ export function FinanceOps() {
                 {(purchases.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
               </SelectInput>
               <TextInput label={t("finance.issuedOn")} type="date" value={inv.issued} onChange={(e) => setInv({ ...inv, issued: e.target.value })} />
-              <Button variant="primary" disabled={!inv.number.trim() || !inv.vendor.trim() || invAmt === null} busy={addInv.isPending} onClick={() => addInv.mutate()}>
+              <TextInput label={t("finance.dueOn")} type="date" value={inv.due} onChange={(e) => setInv({ ...inv, due: e.target.value })}
+                error={dueBad ? t("finance.dueInvalid") : null} />
+              <Button variant="primary" disabled={!inv.number.trim() || !inv.vendor.trim() || invAmt === null || !inv.issued || dueBad} busy={addInv.isPending} onClick={() => addInv.mutate()}>
                 {t("finance.newInvoice")}
               </Button>
             </div>
@@ -202,7 +210,7 @@ export function FinanceOps() {
               <TextInput label={t("finance.rate")} value={fx.rate} onChange={(e) => setFx({ ...fx, rate: e.target.value })} />
               <TextInput label={t("finance.effectiveDate")} type="date" value={fx.date} onChange={(e) => setFx({ ...fx, date: e.target.value })} />
               <TextInput label={t("finance.source")} value={fx.source} onChange={(e) => setFx({ ...fx, source: e.target.value })} />
-              <Button variant="primary" disabled={!fx.from.trim() || !fx.to.trim() || !fx.rate.trim()} busy={addFx.isPending} onClick={() => addFx.mutate()}>
+              <Button variant="primary" disabled={!fx.from.trim() || !fx.to.trim() || !fx.rate.trim() || !fx.date} busy={addFx.isPending} onClick={() => addFx.mutate()}>
                 {t("finance.newRate")}
               </Button>
             </div>

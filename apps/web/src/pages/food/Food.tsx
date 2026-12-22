@@ -78,6 +78,7 @@ function NewSession({ onClose }: { onClose: () => void }) {
   const allowance = parseAmount(f.allowance, currency);
   const threshold = f.threshold === "" ? null : Number(f.threshold);
   const thresholdBad = threshold !== null && !(Number.isInteger(threshold) && threshold >= 1 && threshold <= 100);
+  const deadlineBad = !!f.deadline && new Date(zonedToIso(f.deadline, tz)) <= new Date();
   const deliveryBad = !!f.delivery && !!f.deadline && f.delivery < f.deadline;
   const create = useMutation({
     mutationFn: () => {
@@ -96,7 +97,7 @@ function NewSession({ onClose }: { onClose: () => void }) {
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   const ok = !!f.title.trim() && f.vendorIds.length > 0 && !!f.deadline && (f.funding !== "MIXED" || allowance !== null)
-    && !thresholdBad && !deliveryBad;
+    && !thresholdBad && !deadlineBad && !deliveryBad;
   return (
     <Dialog open title={t("food.newSession")} onClose={onClose} footer={
       <>
@@ -136,7 +137,8 @@ function NewSession({ onClose }: { onClose: () => void }) {
         <option value="">{t("food.everyone")}</option>
         {(departments.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
       </SelectInput>
-      <TextInput label={t("food.deadlineIn", { tz })} required type="datetime-local" value={f.deadline} onChange={(e) => setF({ ...f, deadline: e.target.value })} />
+      <TextInput label={t("food.deadlineIn", { tz })} required type="datetime-local" value={f.deadline} onChange={(e) => setF({ ...f, deadline: e.target.value })}
+        error={deadlineBad ? t("food.deadlineInvalid") : null} />
       <TextInput label={t("food.deliveryIn", { tz })} type="datetime-local" value={f.delivery} onChange={(e) => setF({ ...f, delivery: e.target.value })}
         error={deliveryBad ? t("food.deliveryInvalid") : null} />
       <TextInput label={t("food.threshold")} hint={t("food.thresholdHint")} type="number" min={1} max={100} value={f.threshold}

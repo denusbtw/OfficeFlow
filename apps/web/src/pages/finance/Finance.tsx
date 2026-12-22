@@ -12,6 +12,7 @@ import {
   Badge, Button, Card, DataTable, Dialog, PageHeader, Pagination, Query, SelectInput, TabPanel, Tabs, TextArea, TextInput, useToast,
 } from "../../ui/ui";
 import { parseAmount, useIdempotencyKey } from "./amount";
+import { useApprover } from "./approver";
 import { Budgets } from "./Budgets";
 import { FinanceOps } from "./FinanceOps";
 import { Reports } from "./Reports";
@@ -40,11 +41,12 @@ export function Finance() {
   const { currency } = useOrgFormat();
   const importKey = useIdempotencyKey("fin-import");
   const approve = s.can("finance.approve");
+  const approver = useApprover();
   const reports = s.can("finance.view_reports");
   const policies = s.can("finance.manage_policies");
   const ids: Tab[] = [
     "mine",
-    ...(approve ? (["inbox"] as const) : []),
+    ...(approver ? (["inbox"] as const) : []),
     ...(reports ? (["all"] as const) : []),
     ...(reports || policies ? (["budgets", "ops"] as const) : []),
     ...(reports ? (["reports"] as const) : []),
@@ -53,7 +55,7 @@ export function Finance() {
   ];
   // The tab lives in the URL so links such as /finance?tab=inbox work.
   const asked = params.get("tab") as Tab | null;
-  const tab: Tab = asked && ids.includes(asked) ? asked : approve ? "inbox" : "mine";
+  const tab: Tab = asked && ids.includes(asked) ? asked : approver ? "inbox" : "mine";
   return (
     <>
       <PageHeader title={t("finance.title")}

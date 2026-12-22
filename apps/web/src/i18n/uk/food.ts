@@ -30,6 +30,7 @@ export const food: Record<keyof typeof source, string> = {
   "food.everyone": "Уся організація",
   "food.deadlineIn": "Прийом замовлень до ({tz})",
   "food.deliveryIn": "Час доставки ({tz})",
+  "food.deadlineInvalid": "Замовлення має закриватися в майбутньому.",
   "food.deliveryInvalid": "Доставка не може бути раніше за кінець прийому замовлень.",
   "food.threshold": "Мінімальна участь, %",
   "food.thresholdHint": "Необов’язково.",

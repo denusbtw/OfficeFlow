@@ -88,6 +88,7 @@ export function Knowledge() {
       setFile(null);
       setInputKey((k) => k + 1);
       setTitle("");
+      setApproved(false);
       refresh();
     },
     onError: (e) => toast(aiError(e), "bad"),
@@ -203,7 +204,8 @@ function DocumentBody({ doc, onClose }: { doc: KnowledgeDocument; onClose: () =>
             <Button busy={update.isPending} onClick={() => update.mutate({ status: doc.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" })}>
               {doc.status === "ACTIVE" ? t("kb.deactivate") : t("kb.activate")}
             </Button>
-            <Button busy={reindex.isPending} onClick={() => reindex.mutate()}>{t("kb.reindex")}</Button>
+            {doc.status === "ACTIVE" && doc.active_version_id
+              ? <Button busy={reindex.isPending} onClick={() => reindex.mutate()}>{t("kb.reindex")}</Button> : null}
           </div>
         </>
       ) : null}

@@ -146,6 +146,8 @@ export const booking = {
   "resources.maxHoursWeek": "Max hours / week",
   "resources.maxActive": "Max active bookings",
   "resources.saveQuota": "Save quota",
+  "resources.requester": "Requested by",
+  "resources.quotaEmpty": "Set at least one limit.",
   "resources.quotaSaved": "Department quota saved",
   "resources.quotaDeleted": "Department quota removed",
   "resources.viewMap": "Floor map",

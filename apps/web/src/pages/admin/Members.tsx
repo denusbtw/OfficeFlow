@@ -51,7 +51,12 @@ function EditMember({ m, departments, onClose }: { m: Member; departments: Depar
   const [deptId, setDeptId] = useState(m.department_id ?? "");
   const [roles, setRoles] = useState(m.roles.map((r) => ({ role: r.role, department_id: r.department_id ?? "" })));
   const [confirming, setConfirming] = useState(false);
-  const done = (message: string) => { toast(message); void qc.invalidateQueries({ queryKey: ["members"] }); onClose(); };
+  const other = m.user_id !== s.me.user.id;
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ["members"] });
+    if (!other) void qc.invalidateQueries({ queryKey: ["access"] });
+  };
+  const done = (message: string) => { toast(message); refresh(); onClose(); };
   const fail = (e: unknown) => toast(errorMessage(e), "bad");
   const save = useMutation({
     mutationFn: async () => {
@@ -65,7 +70,8 @@ function EditMember({ m, departments, onClose }: { m: Member; departments: Depar
       }
     },
     onSuccess: () => done(t("admin.memberUpdated")),
-    onError: fail,
+    // The department may be saved although the roles were refused.
+    onError: (e) => { fail(e); refresh(); },
   });
   const status = useMutation({
     mutationFn: (st: string) => patch(`organizations/current/members/${m.membership_id}`, { status: st }),
@@ -78,7 +84,6 @@ function EditMember({ m, departments, onClose }: { m: Member; departments: Depar
     onSuccess: () => toast(t("admin.sessionsRevoked")),
     onError: fail,
   });
-  const other = m.user_id !== s.me.user.id;
   return (
     <>
       <Dialog open={!confirming} title={m.full_name} onClose={onClose} footer={

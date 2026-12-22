@@ -148,6 +148,8 @@ export const booking: Record<keyof typeof source, string> = {
   "resources.maxHoursWeek": "Макс. годин / тиждень",
   "resources.maxActive": "Макс. активних бронювань",
   "resources.saveQuota": "Зберегти квоту",
+  "resources.requester": "Хто просить",
+  "resources.quotaEmpty": "Вкажіть хоча б одне обмеження.",
   "resources.quotaSaved": "Квоту відділу збережено",
   "resources.quotaDeleted": "Квоту відділу видалено",
   "resources.viewMap": "Мапа поверху",

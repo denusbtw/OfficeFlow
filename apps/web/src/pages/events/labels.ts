@@ -12,6 +12,12 @@ export function approvalForAll(modules: Module[]): boolean {
   return modules.find((m) => m.id === "events")?.settings.require_approval_for_all === true;
 }
 
+/** Longest event or series occurrence the server accepts, in minutes. */
+export const MAX_DURATION = 10080;
+
+/** The server wants a full link for online and hybrid events. */
+export const isWebLink = (url: string) => /^https?:\/\/[^\s/]+/i.test(url.trim());
+
 /** Server numbering: 0 = Monday. */
 export const WEEKDAYS = [0, 1, 2, 3, 4, 5, 6];
 

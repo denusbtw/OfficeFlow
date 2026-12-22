@@ -19,7 +19,7 @@ export function Calendars() {
   const act = useMutation({
     mutationFn: ({ id, verb }: { id: string; verb: "test" | "revoke" }) => post<CalendarConnection>(`calendar-connections/${id}/${verb}`),
     onSuccess: (c) => {
-      toast(t("resources.calTested", { status: enumLabel(c.status, locale) }));
+      toast(t("resources.calTested", { status: enumLabel(c.status, locale) }), c.status === "ERROR" ? "bad" : "ok");
       void qc.invalidateQueries({ queryKey: ["calendar-connections"] });
     },
     onError: (e) => toast(errorMessage(e), "bad"),
@@ -114,7 +114,8 @@ function Mapping({ resource, connections, onClose }: { resource: Resource; conne
   const qc = useQueryClient();
   const toast = useToast();
   const [mode, setMode] = useState(resource.calendar_mode);
-  const [connection, setConnection] = useState(resource.calendar_connection_id ?? "");
+  const live = connections.filter((c) => !c.revoked_at);
+  const [connection, setConnection] = useState(live.find((c) => c.id === resource.calendar_connection_id)?.id ?? "");
   const [calendarId, setCalendarId] = useState(resource.external_calendar_id ?? "");
   const external = mode === "EXTERNAL";
   const save = useMutation({
@@ -138,7 +139,7 @@ function Mapping({ resource, connections, onClose }: { resource: Resource; conne
         <>
           <SelectInput label={t("resources.calConnection")} value={connection} onChange={(e) => setConnection(e.target.value)}>
             <option value="">—</option>
-            {connections.filter((c) => !c.revoked_at).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            {live.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </SelectInput>
           <TextInput label={t("resources.calId")} value={calendarId} onChange={(e) => setCalendarId(e.target.value)} />
         </>

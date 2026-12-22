@@ -28,6 +28,7 @@ export const food = {
   "food.everyone": "Whole organization",
   "food.deadlineIn": "Orders close ({tz})",
   "food.deliveryIn": "Delivery time ({tz})",
+  "food.deadlineInvalid": "Orders must close in the future.",
   "food.deliveryInvalid": "Delivery cannot be before the order deadline.",
   "food.threshold": "Minimum participation, %",
   "food.thresholdHint": "Optional.",

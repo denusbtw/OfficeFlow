@@ -15,7 +15,11 @@ export function OrgSettings() {
   const [f, setF] = useState({ name: org.name, timezone: org.timezone, currency: org.currency, locale: org.locale });
   const save = useMutation({
     mutationFn: () => patch<Organization>("organizations/current", f),
-    onSuccess: () => { toast(t("common.saved")); void qc.invalidateQueries({ queryKey: ["org"] }); },
+    onSuccess: () => {
+      toast(t("common.saved"));
+      void qc.invalidateQueries({ queryKey: ["org"] });
+      void qc.invalidateQueries({ queryKey: ["me"] }); // the organization switcher shows the name
+    },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [org.timezone];

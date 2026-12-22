@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage, get, post } from "../../api/client";
+import { isWhole } from "../../app/numbers";
 import { useSession } from "../../app/session";
 import { useI18n } from "../../i18n";
+import { NumberInput } from "../../ui/NumberInput";
 import { Button, Card, DataTable, Dialog, Forbidden, PageHeader, Query, TextInput, useToast } from "../../ui/ui";
 
 interface FloorPlan { id: string; name: string; floor: string; width: number; height: number }
@@ -26,7 +28,7 @@ export function FloorPlans() {
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   if (!s.can("bookings.manage_resources")) return <Forbidden />;
-  const valid = !!f.name.trim() && Number(f.width) >= 100 && Number(f.height) >= 100;
+  const valid = !!f.name.trim() && isWhole(f.width, 100, 20000) && isWhole(f.height, 100, 20000);
   return (
     <>
       <PageHeader title={t("resources.floorPlans")} actions={<Button variant="primary" onClick={() => setAdding(true)}>{t("resources.newPlan")}</Button>} />
@@ -47,11 +49,11 @@ export function FloorPlans() {
           <Button variant="primary" disabled={!valid} busy={create.isPending} onClick={() => create.mutate()}>{t("common.create")}</Button>
         </>
       }>
-        <TextInput label={t("resources.planName")} required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-        <TextInput label={t("resources.floor")} value={f.floor} onChange={(e) => setF({ ...f, floor: e.target.value })} />
+        <TextInput label={t("resources.planName")} required maxLength={200} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        <TextInput label={t("resources.floor")} maxLength={50} value={f.floor} onChange={(e) => setF({ ...f, floor: e.target.value })} />
         <div className="form-row">
-          <TextInput label={t("resources.planWidth")} type="number" min={100} max={20000} value={f.width} onChange={(e) => setF({ ...f, width: e.target.value })} />
-          <TextInput label={t("resources.planHeight")} type="number" min={100} max={20000} value={f.height} onChange={(e) => setF({ ...f, height: e.target.value })} />
+          <NumberInput label={t("resources.planWidth")} min={100} max={20000} value={f.width} onChange={(width) => setF({ ...f, width })} />
+          <NumberInput label={t("resources.planHeight")} min={100} max={20000} value={f.height} onChange={(height) => setF({ ...f, height })} />
         </div>
       </Dialog>
     </>
