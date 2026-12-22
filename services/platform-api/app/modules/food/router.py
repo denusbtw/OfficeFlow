@@ -1,8 +1,9 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, Query
 from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel
 
 from app.core.context import DbSession, TenantContext
 from app.core.csvio import CsvImportIn, CsvImportOut
@@ -29,6 +30,16 @@ from app.modules.food.schemas import (
 )
 
 Ctx = Annotated[TenantContext, Depends(require_enabled(service.MODULE_ID))]
+
+
+def _once(ctx, db, scope: str, key: str | None, body: BaseModel, action) -> Response:
+    """Money moves that add up when repeated: a retried request must not count twice."""
+
+    def run() -> None:
+        action()
+
+    _, _, replayed = run_idempotent(db, ctx, scope, key, body.model_dump(mode="json"), run, 204)
+    return Response(status_code=204, headers={"Idempotent-Replayed": "true"} if replayed else None)
 
 
 def build_router() -> APIRouter:
@@ -85,8 +96,15 @@ def build_router() -> APIRouter:
         return m
 
     @r.get("/sessions", response_model=list[SessionOut])
-    def list_sessions(ctx: Ctx, db: DbSession, status: str | None = None):
-        return [service.session_out(db, s) for s in service.list_sessions(db, ctx, status)]
+    def list_sessions(
+        ctx: Ctx,
+        db: DbSession,
+        status: str | None = None,
+        limit: Annotated[int, Query(ge=1, le=200)] = 200,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ):
+        rows = service.list_sessions(db, ctx, status, limit=limit, offset=offset)
+        return service.sessions_out(db, ctx, rows)
 
     @r.post("/sessions", status_code=201, response_model=SessionOut)
     def create_session(
@@ -101,14 +119,14 @@ def build_router() -> APIRouter:
             "food.sessions.create",
             idempotency_key,
             body.model_dump(mode="json"),
-            lambda: service.session_out(db, service.create_session(db, ctx, body)),
+            lambda: service.session_out(db, ctx, service.create_session(db, ctx, body)),
         )
         headers = {"Idempotent-Replayed": "true"} if replayed else None
         return JSONResponse(payload, status_code=code, headers=headers)
 
     @r.get("/sessions/{session_id}", response_model=SessionOut)
     def get_session(session_id: uuid.UUID, ctx: Ctx, db: DbSession):
-        return service.session_out(db, service.get_session(db, ctx, session_id))
+        return service.session_out(db, ctx, service.get_session(db, ctx, session_id))
 
     @r.get("/sessions/{session_id}/my-order", response_model=MyOrderOut)
     def get_my_order(session_id: uuid.UUID, ctx: Ctx, db: DbSession):
@@ -160,7 +178,7 @@ def build_router() -> APIRouter:
             note = body.note if body else None
             s = fn(db, ctx, session_id, note) if name == "cancel" else fn(db, ctx, session_id)
             db.commit()
-            return service.session_out(db, s)
+            return service.session_out(db, ctx, s)
 
         handler.__name__ = f"{name}_session"
         r.add_api_route(
@@ -196,10 +214,21 @@ def build_router() -> APIRouter:
         _group_action(a)
 
     @r.post("/groups/{group_id}/substitute", status_code=204)
-    def substitute_group(group_id: uuid.UUID, body: SubstituteIn, ctx: Ctx, db: DbSession):
-        service.substitute_group(db, ctx, group_id, body)
-        db.commit()
-        return Response(status_code=204)
+    def substitute_group(
+        group_id: uuid.UUID,
+        body: SubstituteIn,
+        ctx: Ctx,
+        db: DbSession,
+        idempotency_key: Annotated[str | None, Header()] = None,
+    ):
+        return _once(
+            ctx,
+            db,
+            f"food.groups.substitute.{group_id}",
+            idempotency_key,
+            body,
+            lambda: service.substitute_group(db, ctx, group_id, body),
+        )
 
     @r.post("/groups/{group_id}/partial-deliver", status_code=204)
     def partial_deliver_group(group_id: uuid.UUID, body: PartialDeliverIn, ctx: Ctx, db: DbSession):
@@ -208,10 +237,21 @@ def build_router() -> APIRouter:
         return Response(status_code=204)
 
     @r.post("/groups/{group_id}/refund", status_code=204)
-    def refund_group(group_id: uuid.UUID, body: RefundIn, ctx: Ctx, db: DbSession):
-        service.refund_group(db, ctx, group_id, body)
-        db.commit()
-        return Response(status_code=204)
+    def refund_group(
+        group_id: uuid.UUID,
+        body: RefundIn,
+        ctx: Ctx,
+        db: DbSession,
+        idempotency_key: Annotated[str | None, Header()] = None,
+    ):
+        return _once(
+            ctx,
+            db,
+            f"food.groups.refund.{group_id}",
+            idempotency_key,
+            body,
+            lambda: service.refund_group(db, ctx, group_id, body),
+        )
 
     @r.get("/groups/{group_id}/export.csv", response_class=Response)
     def export(group_id: uuid.UUID, ctx: Ctx, db: DbSession):

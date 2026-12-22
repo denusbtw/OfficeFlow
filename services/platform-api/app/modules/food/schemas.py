@@ -197,6 +197,7 @@ class GroupLine(BaseModel):
     quantity: int
     unit_price_minor: int
     total_minor: int
+    notes: list[str] = []
 
 
 class GroupOut(BaseModel):

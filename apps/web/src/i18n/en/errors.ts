@@ -58,6 +58,8 @@ export const errors = {
   "error.invalid_settings": "Invalid settings.",
   "error.invitation_exists": "Invitation exists.",
   "error.invitation_not_pending": "Invitation not pending.",
+  "error.food_order_submitted": "The food order is already with the vendor.",
+  "error.item_not_in_order": "That item is not part of this order.",
   "error.item_not_orderable": "Item not orderable.",
   "error.last_admin": "Last admin.",
   "error.menu_item_exists": "Menu item exists.",

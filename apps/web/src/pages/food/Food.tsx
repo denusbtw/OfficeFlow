@@ -172,7 +172,7 @@ function SessionView({ fs }: { fs: FoodSession }) {
       <PageHeader title={fs.title} actions={manage ? (
         <>
           {fs.status === "OPEN" ? <ConfirmButton variant="secondary" message={t("food.closeConfirm")} busy={act.isPending} onConfirm={() => act.mutate("close")}>{t("food.close")}</ConfirmButton> : null}
-          {fs.status === "LOCKED" ? <Button variant="primary" onClick={() => act.mutate("finalize")} busy={act.isPending}>{t("food.finalize")}</Button> : null}
+          {fs.status === "LOCKED" || (fs.status === "PENDING_APPROVAL" && !s.moduleOn("finance")) ? <Button variant="primary" onClick={() => act.mutate("finalize")} busy={act.isPending}>{t("food.finalize")}</Button> : null}
           {["OPEN", "LOCKED", "PENDING_APPROVAL", "READY_FOR_SUBMISSION"].includes(fs.status)
             ? <ConfirmButton message={t("food.cancelConfirm")} onConfirm={() => act.mutate("cancel")}>{t("food.cancelSession")}</ConfirmButton> : null}
         </>

@@ -50,7 +50,10 @@ export function MyOrderEditor({ fs, editable }: { fs: FoodSession; editable: boo
   // Lines already saved keep the price they were added at.
   const price = (i: MenuItem) => lines.find((l) => l.menu_item_id === i.id)?.unit_price_minor ?? i.price_minor;
   const sharedTotal = order.data?.shared.reduce((a, x) => a + x.my_share_minor, 0) ?? 0;
-  const total = items.reduce((sum, i) => sum + (cart[i.id] ?? 0) * price(i), 0) + sharedTotal;
+  // After ordering closes the server's lines are the order, whatever happened to the menu since.
+  const total = sharedTotal + (editable
+    ? items.reduce((sum, i) => sum + (cart[i.id] ?? 0) * price(i), 0)
+    : lines.reduce((sum, l) => sum + l.total_minor, 0));
   const dirty = gone.length > 0 || JSON.stringify(cartToLines(cart, dietary)) !== JSON.stringify(cartToLines(saved, savedDietary));
   const save = useMutation({
     mutationFn: () => put<MyOrder>(`food/sessions/${fs.id}/my-order`, { lines: cartToLines(orderable, dietary) }),
@@ -102,19 +105,23 @@ export function MyOrderEditor({ fs, editable }: { fs: FoodSession; editable: boo
       <Card title={t("food.myOrder")}>
         {order.isPending ? <Loading /> : (
           <>
-            {gone.length ? (
+            {editable && gone.length ? (
               <div className="notice warn" role="alert">
-                {t(editable ? "food.unavailableRemoved" : "food.unavailable", { names: gone.map((g) => g.name).join(", ") })}
+                {t("food.unavailableRemoved", { names: gone.map((g) => g.name).join(", ") })}
               </div>
             ) : null}
             <ul className="list">
-              {items.filter((i) => (cart[i.id] ?? 0) > 0).map((i) => (
+              {editable ? null : lines.map((l) => (
+                <li key={l.menu_item_id} className="stack">
+                  <div className="row between"><span>{l.quantity} × {l.name}</span><Money minor={l.total_minor} currency={fs.currency} /></div>
+                  {l.dietary_note ? <span className="small muted">{l.dietary_note}</span> : null}
+                </li>
+              ))}
+              {(editable ? items : []).filter((i) => (cart[i.id] ?? 0) > 0).map((i) => (
                 <li key={i.id} className="stack">
                   <div className="row between"><span>{cart[i.id]} × {i.name}</span><Money minor={cart[i.id] * price(i)} currency={fs.currency} /></div>
-                  {editable ? (
-                    <TextInput label={t("food.dietaryNote")} maxLength={300} value={dietary[i.id] ?? ""}
-                      onChange={(e) => setDietary({ ...dietary, [i.id]: e.target.value })} />
-                  ) : dietary[i.id] ? <span className="small muted">{dietary[i.id]}</span> : null}
+                  <TextInput label={t("food.dietaryNote")} maxLength={300} value={dietary[i.id] ?? ""}
+                    onChange={(e) => setDietary({ ...dietary, [i.id]: e.target.value })} />
                 </li>
               ))}
               {order.data?.shared.map((sh) => (

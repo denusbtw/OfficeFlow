@@ -43,6 +43,29 @@ describe("food ordering", () => {
     await waitFor(() => expect(server.called("PUT", "/food/sessions/f1/my-order")[0]?.body).toEqual({ lines: [{ menu_item_id: "m1", quantity: 1 }] }));
   });
 
+  it("keeps showing a closed order in full after its dish left the menu", async () => {
+    setup([line("m1", "Margherita"), line("gone", "Old soup")], session({ status: "COMPLETED" }));
+    renderApp("/food/f1");
+    expect(await screen.findByText(/1 × Old soup/)).toBeInTheDocument();
+    expect(screen.getByText("Items").closest("p")).toHaveTextContent(/500/);
+  });
+
+  it("shows dietary notes to the organizer and sends a refund with a retry key", async () => {
+    const fs = session({ organizer_user_id: USER_ID, status: "COMPLETED" });
+    const dish = { menu_item_id: "m1", name: "Margherita", quantity: 2, unit_price_minor: 25000, total_minor: 50000, notes: ["1 x no nuts"] };
+    const group = { id: "g1", vendor_id: "v1", vendor_name: "Pizza Place", status: "DELIVERED", ineligible_reasons: [], participants: 1, subtotal_minor: 50000, delivery_fee_minor: 0, total_minor: 50000, delivered_amount_minor: 50000, refund_minor: 0, adjustments: [], external_ref: null, lines: [dish] };
+    const server = setup([], fs)
+      .on("GET /food/sessions/f1/summary", { session: fs, participants_total: 1, groups: [group], participants: [], total_minor: 50000, company_total_minor: 0, employee_total_minor: 50000 })
+      .on("POST /food/groups/g1/refund", { status: 204 });
+    renderApp("/food/f1");
+    expect(await screen.findByText("1 x no nuts")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Record refund" }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.type(within(dialog).getByLabelText(/Refund amount/), "100");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(server.called("POST", "/food/groups/g1/refund")[0]?.headers["Idempotency-Key"]).toMatch(/^food-refund-/));
+  });
+
   it("offers only the group actions the server accepts", () => {
     expect(groupActions("LOCKED", "PENDING")).toEqual(["drop"]);
     expect(groupActions("READY_FOR_SUBMISSION", "PENDING")).toEqual(["submit"]);

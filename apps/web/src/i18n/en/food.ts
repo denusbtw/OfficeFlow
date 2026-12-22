@@ -46,7 +46,6 @@ export const food = {
   "food.share": "Share",
   "food.shareName": "Share {name}",
   "food.orderSaved": "Order saved",
-  "food.unavailable": "No longer available: {names}.",
   "food.unavailableRemoved": "No longer available: {names}. Saving removes these items from your order.",
   "food.sharedLine": "Shared: {quantity} × {name} (weight {weight})",
   "food.sharedAdded": "Shared item added",
