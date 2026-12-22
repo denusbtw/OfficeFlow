@@ -12,6 +12,7 @@ Payloads are thin (ids + reason), the same as the outbox payload: receivers fetc
 details through the API. No personal data is pushed to third parties by default.
 """
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -24,7 +25,7 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 import httpx
 from sqlalchemy import (
@@ -57,6 +58,8 @@ MAX_SUBSCRIPTIONS_PER_ORG = 10
 MAX_ATTEMPTS = 8
 SECRET_PREFIX = "whsec_"  # noqa: S105 - format prefix, not a secret
 PREVIOUS_SECRET_GRACE = timedelta(hours=24)
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
 
 
 class WebhookSubscription(Base):
@@ -202,6 +205,23 @@ def _resolve(host: str) -> list[str]:  # patched in tests
     return [str(ai[4][0]) for ai in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)]
 
 
+def _is_public(addr: str) -> bool:
+    ip = ipaddress.ip_address(addr.split("%", 1)[0])
+    if ip.version == 6 and (ip in _NAT64 or ip in _IPV4_COMPATIBLE or ip.is_site_local):
+        return False  # `is_global` calls these public, but they can lead to internal hosts
+    return ip.is_global and not ip.is_multicast
+
+
+def _split(url: str) -> SplitResult:
+    try:
+        parts = urlsplit(url)
+        _ = parts.port
+        (parts.hostname or "").encode("idna")
+    except ValueError:
+        raise UnprocessableEntity("Webhook URL is malformed", code="webhook_url_invalid") from None
+    return parts
+
+
 def check_url(url: str) -> None:
     """Reject URLs that would let a tenant reach internal services (SSRF).
 
@@ -209,7 +229,7 @@ def check_url(url: str) -> None:
     connects to the validated address (see `_pinned`).
     """
     settings = get_settings()
-    parts = urlsplit(url)
+    parts = _split(url)
     if parts.scheme not in {"http", "https"}:
         raise UnprocessableEntity("Webhook URL must use https", code="webhook_url_scheme")
     if (
@@ -233,12 +253,10 @@ def check_url(url: str) -> None:
         raise UnprocessableEntity(
             "Webhook host does not resolve", code="webhook_url_unresolvable"
         ) from None
-    for a in addrs:
-        ip = ipaddress.ip_address(a.split("%", 1)[0])
-        if not ip.is_global or ip.is_multicast:
-            raise UnprocessableEntity(
-                "Webhook URL points to a non-public address", code="webhook_url_forbidden"
-            )
+    if not all(_is_public(a) for a in addrs):
+        raise UnprocessableEntity(
+            "Webhook URL points to a non-public address", code="webhook_url_forbidden"
+        )
 
 
 # ------------------------------------------------------------------ fan-out (outbox consumer)
@@ -314,16 +332,19 @@ def register() -> None:
 
 # ------------------------------------------------------------------ sender (worker)
 
-_transport: httpx.BaseTransport | None = None  # tests inject httpx.MockTransport
+_transport: httpx.AsyncBaseTransport | None = None  # tests inject httpx.MockTransport
 
 
-def _client() -> httpx.Client:
-    return httpx.Client(
-        timeout=get_settings().webhook_timeout_seconds,
-        follow_redirects=False,
-        transport=_transport,
-        headers={"User-Agent": "OfficeFlow-Webhooks/1"},
-    )
+async def _post(url: str, **request: Any) -> int:
+    """The status code. The timeout covers the whole attempt (httpx counts it per read)
+    and the body is not read, so a receiver cannot hold the worker."""
+    seconds = get_settings().webhook_timeout_seconds
+    async with (
+        asyncio.timeout(seconds),
+        httpx.AsyncClient(timeout=seconds, follow_redirects=False, transport=_transport) as client,
+        client.stream("POST", url, **request) as response,
+    ):
+        return response.status_code
 
 
 def _pinned(url: str) -> tuple[str, dict[str, str], dict[str, Any]]:
@@ -343,12 +364,11 @@ def _pinned(url: str) -> tuple[str, dict[str, str], dict[str, Any]]:
         raise UnprocessableEntity(
             "Webhook host does not resolve", code="webhook_url_unresolvable"
         ) from None
-    ip = ipaddress.ip_address(addr)
-    if not ip.is_global or ip.is_multicast:
+    if not _is_public(addr):
         raise UnprocessableEntity(
             "Webhook URL points to a non-public address", code="webhook_url_forbidden"
         )
-    netloc = f"[{addr}]" if ip.version == 6 else addr
+    netloc = f"[{addr}]" if ":" in addr else addr
     if parts.port:
         netloc += f":{parts.port}"
     return (
@@ -359,12 +379,13 @@ def _pinned(url: str) -> tuple[str, dict[str, str], dict[str, Any]]:
 
 
 def _attempt(
-    client: httpx.Client, sub: WebhookSubscription, d: WebhookDelivery, now: datetime
+    sub: WebhookSubscription, d: WebhookDelivery, now: datetime
 ) -> tuple[int | None, str | None, int]:
     body = json.dumps(d.body, separators=(",", ":"), sort_keys=True).encode()
     ts = int(now.timestamp())
     headers = {
         "Content-Type": "application/json",
+        "User-Agent": "OfficeFlow-Webhooks/1",
         "webhook-id": str(d.message_id),
         "webhook-timestamp": str(ts),
         "webhook-signature": signature_header(sub, str(d.message_id), ts, body, now),
@@ -372,17 +393,15 @@ def _attempt(
     started = time.monotonic()
     try:
         url, extra_headers, extensions = _pinned(sub.url)
-        r = client.post(
-            url, content=body, headers={**headers, **extra_headers}, extensions=extensions
+        status = asyncio.run(
+            _post(url, content=body, headers={**headers, **extra_headers}, extensions=extensions)
         )
     except UnprocessableEntity as exc:
         return None, f"blocked: {exc.message}", 0
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, TimeoutError) as exc:
         return None, f"{type(exc).__name__}: {exc}"[:2000], int((time.monotonic() - started) * 1000)
     ms = int((time.monotonic() - started) * 1000)
-    if 200 <= r.status_code < 300:
-        return r.status_code, None, ms
-    return r.status_code, f"HTTP {r.status_code}", ms
+    return status, None if 200 <= status < 300 else f"HTTP {status}", ms
 
 
 def _lease() -> timedelta:
@@ -397,51 +416,54 @@ def send_due(
     a lease and committing, so no lock or transaction is held during the HTTP call and
     parallel workers do not double-send."""
     stats = {"delivered": 0, "retried": 0, "dead": 0}
-    with _client() as client:
-        for _ in range(limit):
-            current = now or datetime.now(UTC)
-            with session_factory() as db:
-                d = db.scalar(
-                    select(WebhookDelivery)
-                    .where(
-                        WebhookDelivery.status == "PENDING",
-                        WebhookDelivery.next_attempt_at <= current,
-                    )
-                    .order_by(WebhookDelivery.next_attempt_at)
-                    .limit(1)
-                    .with_for_update(skip_locked=True)
+    unreachable: set[uuid.UUID] = set()
+    for _ in range(limit):
+        current = now or datetime.now(UTC)
+        with session_factory() as db:
+            d = db.scalar(
+                select(WebhookDelivery)
+                .where(
+                    WebhookDelivery.status == "PENDING",
+                    WebhookDelivery.next_attempt_at <= current,
+                    WebhookDelivery.organization_id.not_in(unreachable),
                 )
-                if d is None:
-                    break
-                sub = db.get(WebhookSubscription, d.subscription_id)
-                d.attempts += 1
-                if sub is None or not sub.active:
-                    d.status, d.last_error = "DEAD", "subscription inactive"
-                    stats["dead"] += 1
-                    db.commit()
-                    continue
-                d.next_attempt_at = current + _lease()
-                db.flush()
-                db.expunge_all()  # keep the loaded values usable after commit
+                .order_by(WebhookDelivery.next_attempt_at)
+                .limit(1)
+                .with_for_update(skip_locked=True)
+            )
+            if d is None:
+                break
+            sub = db.get(WebhookSubscription, d.subscription_id)
+            d.attempts += 1
+            if sub is None or not sub.active:
+                d.status, d.last_error = "DEAD", "subscription inactive"
+                stats["dead"] += 1
                 db.commit()
-            code, error, ms = _attempt(client, sub, d, current)
-            with session_factory() as db:
-                row = db.get(WebhookDelivery, d.id, with_for_update=True)
-                # Gone, finished, or re-claimed after our lease ran out: leave it.
-                if row is None or row.status != "PENDING" or row.attempts != d.attempts:
-                    continue
-                row.last_status_code, row.last_error, row.last_duration_ms = code, error, ms
-                if error is None:
-                    row.status, row.delivered_at = "DELIVERED", current
-                    stats["delivered"] += 1
-                elif row.attempts >= MAX_ATTEMPTS:
-                    row.status = "DEAD"
-                    stats["dead"] += 1
-                    log.error("webhook delivery %s dead: %s", row.id, error)
-                else:
-                    row.next_attempt_at = current + outbox.backoff(row.attempts)
-                    stats["retried"] += 1
-                db.commit()
+                continue
+            d.next_attempt_at = current + _lease()
+            db.flush()
+            db.expunge_all()  # keep the loaded values usable after commit
+            db.commit()
+        code, error, ms = _attempt(sub, d, current)
+        if code is None:  # the other organizations go first, until the next round
+            unreachable.add(d.organization_id)
+        with session_factory() as db:
+            row = db.get(WebhookDelivery, d.id, with_for_update=True)
+            # Gone, finished, or re-claimed after our lease ran out: leave it.
+            if row is None or row.status != "PENDING" or row.attempts != d.attempts:
+                continue
+            row.last_status_code, row.last_error, row.last_duration_ms = code, error, ms
+            if error is None:
+                row.status, row.delivered_at = "DELIVERED", current
+                stats["delivered"] += 1
+            elif row.attempts >= MAX_ATTEMPTS:
+                row.status = "DEAD"
+                stats["dead"] += 1
+                log.error("webhook delivery %s dead: %s", row.id, error)
+            else:
+                row.next_attempt_at = current + outbox.backoff(row.attempts)
+                stats["retried"] += 1
+            db.commit()
     return stats
 
 

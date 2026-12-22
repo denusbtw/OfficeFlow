@@ -107,3 +107,98 @@ def test_metrics_token_with_odd_characters_is_unauthorized(app, monkeypatch):
         get_settings.cache_clear()
     assert client.get("/metrics", headers={"Authorization": b"Bearer \xff"}).status_code == 401
     assert client.get("/metrics", headers={"Authorization": f"Bearer {'m' * 32}"}).is_success
+
+
+# ------------------------------------------------------------------ webhooks
+def _server(answer) -> int:
+    """A receiver that accepts one connection and answers as `answer(connection)`."""
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        conn, _ = listener.accept()
+        with conn, listener:
+            conn.recv(65536)
+            try:
+                answer(conn)
+            except OSError:
+                pass  # the sender hung up, which is what the tests want
+
+    threading.Thread(target=serve, daemon=True).start()
+    return listener.getsockname()[1]
+
+
+def _drip_headers(conn):
+    conn.sendall(b"HTTP/1.1 200 OK\r\n")
+    for i in range(50):
+        conn.sendall(b"X-%d: y\r\n" % i)
+        time.sleep(0.1)
+
+
+def _endless_body(conn):
+    conn.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+    for _ in range(50):
+        conn.sendall(b"x" * 1000)
+        time.sleep(0.1)
+
+
+@pytest.fixture
+def local_receivers(monkeypatch, app):
+    s = get_settings()
+    monkeypatch.setattr(s, "webhook_allow_http", True)
+    monkeypatch.setattr(s, "webhook_allow_private_networks", True)
+    monkeypatch.setattr(s, "webhook_timeout_seconds", 0.5)
+
+
+def _ping(admin, port) -> str:
+    r = admin.post(
+        "webhooks",
+        {"url": f"http://127.0.0.1:{port}/", "event_types": ["events.event_published"]},
+    )
+    assert r.status_code == 201, r.text
+    assert admin.post(f"webhooks/{r.json()['id']}/ping").is_success
+    return r.json()["id"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "stats"),
+    [
+        (_drip_headers, {"delivered": 0, "retried": 1, "dead": 0}),
+        (_endless_body, {"delivered": 1, "retried": 0, "dead": 0}),  # the status is enough
+    ],
+)
+def test_slow_webhook_receiver_cannot_hold_the_worker(admin, local_receivers, answer, stats):
+    _ping(admin, _server(answer))
+    started = time.monotonic()
+    assert webhooks.send_due(dbmod.session_factory()) == stats
+    assert time.monotonic() - started < 2
+
+
+def test_unreachable_receiver_costs_one_timeout_per_round(admin, local_receivers):
+    """Other organizations wait for the same worker."""
+    ports = [_server(_drip_headers) for _ in range(3)]
+    for port in ports:
+        _ping(admin, port)
+    other = signup_login(admin.app)
+    create_org(other)
+    _ping(other, _server(_endless_body))
+    stats = webhooks.send_due(dbmod.session_factory())
+    assert stats == {"delivered": 1, "retried": 1, "dead": 0}
+
+
+@pytest.mark.parametrize(
+    "ip", ["64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "fec0::1", "::7f00:1", "::ffff:127.0.0.1"]
+)
+def test_addresses_that_lead_back_inside_are_not_public(admin, monkeypatch, ip):
+    monkeypatch.setattr(webhooks, "_resolve", lambda host: [ip])
+    r = admin.post("webhooks", {"url": "https://a.example.com/", "event_types": ["x"]})
+    assert r.status_code == 422
+    with pytest.raises(webhooks.UnprocessableEntity, match="non-public"):
+        webhooks.check_url("https://a.example.com/")
+
+
+@pytest.mark.parametrize(
+    "url", ["https://a.example.com:99999/", "https://[::1", f"https://{'a' * 70}.example.com/"]
+)
+def test_malformed_webhook_url_is_a_client_error(admin, url):
+    r = admin.post("webhooks", {"url": url, "event_types": ["events.event_published"]})
+    assert r.status_code == 422, r.text
