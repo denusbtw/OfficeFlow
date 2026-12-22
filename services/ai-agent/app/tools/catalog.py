@@ -550,117 +550,67 @@ def call_dynamic(
         "query_params": query_params,
         "body": body,
     }
-    if not ctx.access.has("ai.use_tools", ctx.access.department_id):
+
+    def trace(status: str, result: str | None, error: str | None, started: float) -> None:
         _trace_raw(
             ctx,
             resolved.name,
             resolved.side_effect,
             trace_args,
-            "DENIED",
-            None,
-            "missing permission ai.use_tools",
-            0,
+            status,
+            result,
+            error,
+            started,
             metric_tool=f"dynamic:{resolved.module}",
         )
-        raise Forbidden("Missing permission ai.use_tools")
-    if not ctx.access.module_enabled(resolved.module):
-        _trace_raw(
-            ctx,
-            resolved.name,
-            resolved.side_effect,
-            trace_args,
-            "DENIED",
-            None,
-            f"module {resolved.module} disabled",
-            0,
-            metric_tool=f"dynamic:{resolved.module}",
-        )
-        raise Forbidden(
-            f"Module {resolved.module} is disabled for this organization", code="module_disabled"
-        )
-    if resolved.permission and not ctx.access.has(
-        resolved.permission, _target_department(ctx, {"body": body})
-    ):
-        _trace_raw(
-            ctx,
-            resolved.name,
-            resolved.side_effect,
-            trace_args,
-            "DENIED",
-            None,
-            f"missing permission {resolved.permission}",
-            0,
-            metric_tool=f"dynamic:{resolved.module}",
-        )
-        raise Forbidden(f"Missing permission {resolved.permission}")
-    if resolved.side_effect == "write" and not confirmed:
-        _trace_raw(
-            ctx,
-            resolved.name,
-            resolved.side_effect,
-            trace_args,
-            "DENIED",
-            None,
-            "confirmation required for dynamic write tool",
-            0,
-            metric_tool=f"dynamic:{resolved.module}",
-        )
-        raise Forbidden(
-            f"Dynamic write tool {resolved.name!r} requires explicit user confirmation",
-            code="confirmation_required",
-        )
+
+    if refusal := _dynamic_refusal(ctx, resolved, body, confirmed):
+        reason, error = refusal
+        trace("DENIED", None, reason, 0)
+        raise error
 
     started = time.monotonic()
     try:
-        rendered_path = _render_dynamic_path(resolved, path_params)
-        clean_params = (
-            {k: v for k, v in query_params.items() if v is not None} if query_params else None
-        )
         result = ctx.platform.request(
             resolved.method,
-            rendered_path,
-            params=clean_params,
+            _render_dynamic_path(resolved, path_params),
+            params={k: v for k, v in (query_params or {}).items() if v is not None} or None,
             json=body,
             idempotency_key=idempotency_key,
         )
     except PlatformError as exc:
-        _trace_raw(
-            ctx,
-            resolved.name,
-            resolved.side_effect,
-            trace_args,
-            "ERROR",
-            None,
-            f"{exc.status} {exc.code}: {exc.message}",
-            started,
-            metric_tool=f"dynamic:{resolved.module}",
-        )
+        trace("ERROR", None, f"{exc.status} {exc.code}: {exc.message}", started)
         raise
     except Exception as exc:
-        _trace_raw(
-            ctx,
-            resolved.name,
-            resolved.side_effect,
-            trace_args,
-            "ERROR",
-            None,
-            type(exc).__name__,
-            started,
-            metric_tool=f"dynamic:{resolved.module}",
-        )
+        trace("ERROR", None, type(exc).__name__, started)
         raise
-    _trace_raw(
-        ctx,
-        resolved.name,
-        resolved.side_effect,
-        trace_args,
-        "OK",
-        _summarize_result(result),
-        None,
-        started,
-        metric_tool=f"dynamic:{resolved.module}",
-    )
+    trace("OK", _summarize_result(result), None, started)
     return result
+
+
+def _dynamic_refusal(
+    ctx: ToolContext, tool: DynamicTool, body: Any, confirmed: bool
+) -> tuple[str, Forbidden] | None:
+    """Why the caller may not use a module tool: the reason for the trace, and the error."""
+    if not ctx.access.has("ai.use_tools", ctx.access.department_id):
+        reason = "missing permission ai.use_tools"
+        return reason, Forbidden("Missing permission ai.use_tools")
+    if not ctx.access.module_enabled(tool.module):
+        return f"module {tool.module} disabled", Forbidden(
+            f"Module {tool.module} is disabled for this organization", code="module_disabled"
+        )
+    if tool.permission and not ctx.access.has(
+        tool.permission, _target_department(ctx, {"body": body})
+    ):
+        return f"missing permission {tool.permission}", Forbidden(
+            f"Missing permission {tool.permission}"
+        )
+    if tool.side_effect == "write" and not confirmed:
+        return "confirmation required for dynamic write tool", Forbidden(
+            f"Dynamic write tool {tool.name!r} requires explicit user confirmation",
+            code="confirmation_required",
+        )
+    return None
 
 
 def call(ctx: ToolContext, name: str, **kwargs: Any) -> Any:

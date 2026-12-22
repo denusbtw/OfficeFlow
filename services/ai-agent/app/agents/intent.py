@@ -168,21 +168,19 @@ def extract(message: str, *, now: datetime, timezone: str, prior: dict[str, Any]
     if prior:
         return merge(Intent.model_validate(prior), new, message=message)
     clears = set(new.clear_fields) | _explicit_clears(message)
-    if clears:
-        data = new.model_dump()
-        if "food" in clears:
-            data["food"] = False
-            data["vendor"] = None
-        if "wants_budget" in clears or "budget" in clears:
-            data["wants_budget"] = False
-            data["budget"] = None
-        if "room" in clears:
-            data["room"] = None
-        if "vendor" in clears:
-            data["vendor"] = None
-        data["clear_fields"] = []
-        return Intent.model_validate(data)
-    return new
+    return _without(new.model_dump(), clears) if clears else new
+
+
+def _without(data: dict[str, Any], clears: set[ClearableField]) -> Intent:
+    """The slots in `data` less what the user took back; no food means no vendor."""
+    if "food" in clears:
+        data.update(food=False, vendor=None)
+    if clears & {"wants_budget", "budget"}:
+        data.update(wants_budget=False, budget=None)
+    for slot in clears & {"room", "vendor"}:
+        data[slot] = None
+    data["clear_fields"] = []
+    return Intent.model_validate(data)
 
 
 def merge(prior: Intent, new: Intent, *, message: str = "") -> Intent:
@@ -203,18 +201,7 @@ def merge(prior: Intent, new: Intent, *, message: str = "") -> Intent:
             data[k] = getattr(new, k)
     data["food"] = prior.food or new.food
     data["wants_budget"] = prior.wants_budget or new.wants_budget
-    if "food" in clears:
-        data["food"] = False
-        data["vendor"] = None
-    if "wants_budget" in clears or "budget" in clears:
-        data["wants_budget"] = False
-        data["budget"] = None
-    if "room" in clears:
-        data["room"] = None
-    if "vendor" in clears:
-        data["vendor"] = None
-    data["clear_fields"] = []
-    return Intent.model_validate(data)
+    return _without(data, clears)
 
 
 def missing(intent: Intent) -> list[str]:
