@@ -1,0 +1,54 @@
+{
+ "date": "2026-12-22",
+ "commit": "728a6ad3e1e5bbb810e87c06266b8aec98edf1c3",
+ "environment": "Windows 11, Docker 29.8.0 (12 CPU, 7.9 GB), Python 3.13 in images, Node 22.23.5, PostgreSQL 16 + pgvector",
+ "results": [
+  {
+   "suite": "platform-api",
+   "command": "uv run pytest",
+   "passed": 292,
+   "failed": 0,
+   "exit_code": 0,
+   "seconds": 456
+  },
+  {
+   "suite": "ai-agent (fake LLM)",
+   "command": "uv run pytest",
+   "passed": 69,
+   "failed": 0
+  },
+  {
+   "suite": "web unit",
+   "command": "npm test",
+   "passed": 114,
+   "failed": 0
+  },
+  {
+   "suite": "n8n workflow checks",
+   "command": "uv run pytest ../../automation/n8n/tests",
+   "passed": 32,
+   "failed": 0
+  },
+  {
+   "suite": "browser scenarios",
+   "command": "npx playwright test",
+   "passed": 11,
+   "failed": 0,
+   "skipped": 1,
+   "skip_reason": "J needs a second AI instance with an offline model"
+  },
+  {
+   "suite": "AI end to end on the real platform (fake LLM)",
+   "command": "scripts/e2e_platform.py",
+   "exit": "E2E PASSED",
+   "note": "run before the last platform fixes"
+  }
+ ],
+ "static": [
+  "ruff, ruff format, mypy (with existing overrides), eslint, tsc, OpenAPI drift: clean"
+ ],
+ "limitations": [
+  "no GitHub Actions run of this branch yet",
+  "no real LLM run after the fixes"
+ ]
+}

@@ -103,8 +103,8 @@ verified only in part. **Not verified** = built, never run against the real depe
 | Docker Compose environment works | Verified | one `docker compose up` with all profiles: 10 services healthy; seed and the 11 E2E scenarios passed against it (`docs/implementation-status.md`) |
 | Migrations run | Verified | test suites build schemas from migrations; roundtrips recorded |
 | Synthetic data seeded | Verified | `make seed`, idempotent (slice 15) |
-| Unit and integration tests run | Verified | platform 297, AI 73, n8n 32, web 115 (2026-12-21) |
-| E2E tests run | Verified locally | 11 of 11 against local processes (2026-12-21); workflow `e2e.yml` runs them on Compose |
+| Unit and integration tests run | Verified locally | see `audit/final/FINAL_RELEASE_READINESS.md` for current counts |
+| E2E tests run | Verified locally | `tests/e2e` against the Compose stack; `.github/workflows/e2e.yml` runs them on `reengineering/*` pull requests |
 | Helm templates validate | Verified | helm lint, template, kubeconform for three profiles; **no cluster install** |
 | Observability operational | Verified locally | Prometheus and Grafana runs in slice 15; no Alertmanager routing, no tracing |
 
@@ -132,6 +132,10 @@ verified only in part. **Not verified** = built, never run against the real depe
 
 ## Known limitations (product)
 
+- No cost centres, projects, invoices, reconciliation or exchange rates; no CSV import.
+- Tax fields are not stored on finance requests; tax rules are not legally verified.
+- Server-written texts (notifications, status reasons) are English only.
+- Recurring series cannot change frequency in place.
 - Offset pagination: pages can skip or repeat rows while others write.
 - Every member sees the names and e-mails of active colleagues (roles and deactivated accounts
   are visible to administrators and organizers only).

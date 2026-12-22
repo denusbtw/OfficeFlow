@@ -32,8 +32,8 @@ services/platform-api/     FastAPI modular monolith (business core)
   app/core/outbox.py       transactional outbox + dispatcher (app/worker.py runs it)
   app/core/scheduler.py    periodic jobs, run by the same worker
   app/core/webhooks.py     outbound webhooks (fan-out consumer + sender in the worker)
-  migrations/              Alembic revisions 0001–0012
-  tests/                   221 tests (API-level + allocation property test) against real PostgreSQL
+  migrations/              Alembic revisions 0001–0014
+  tests/                   API-level and concurrency tests against real PostgreSQL
 services/ai-agent/         AI service: RAG, LangGraph agent, evals (own DB, pgvector)
 apps/web/                  React web app + Telegram Mini App (one origin via proxy)
 packages/api-contracts/    openapi.json (platform) and ai-openapi.json (AI service)

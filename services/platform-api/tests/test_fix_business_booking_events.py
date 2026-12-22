@@ -233,3 +233,26 @@ def test_offboarding_frees_seats_and_reassigns_events(admin):
     assert ok(admin.get(f"events/{theirs['id']}"))["organizer_user_id"] == admin.user_id
     handed = ok(admin.get(f"event-series/{owned_series['id']}"))
     assert handed["organizer_user_id"] == admin.user_id
+
+
+def test_reschedule_keeps_the_events_own_back_to_back_bookings(admin):
+    rid = room(admin)
+    start = future(96)
+    hour = timedelta(hours=1)
+    ev = event(admin, start, ends_at=iso(start + 2 * hour))
+    first = ok(book(admin, rid, start, start + hour, event_id=ev["id"]))
+    second = ok(book(admin, rid, start + hour, start + 2 * hour, event_id=ev["id"]))
+    ok(admin.post(f"events/{ev['id']}/publish"))
+    for new in (start + hour, start):  # later, then back again
+        version = ok(admin.get(f"events/{ev['id']}"))["version"]
+        ok(
+            admin.post(
+                f"events/{ev['id']}/reschedule",
+                {"starts_at": iso(new), "ends_at": iso(new + 2 * hour)},
+                headers={"If-Match": str(version)},
+            )
+        )
+        for booking, offset in ((first, 0), (second, 1)):
+            now = ok(admin.get(f"bookings/{booking['id']}"))
+            assert now["status"] == "CONFIRMED"
+            assert datetime.fromisoformat(now["starts_at"]) == new + offset * hour

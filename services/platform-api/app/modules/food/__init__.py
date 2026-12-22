@@ -20,11 +20,13 @@ def _on_register():
     from app.modules.food import jobs, notifications
     from app.modules.food.service import (
         on_event_cancelled,
+        on_event_rescheduled,
         on_finance_cancelled,
         on_finance_decided,
     )
 
     domain_events.subscribe("events.event_cancelled", on_event_cancelled)
+    domain_events.subscribe("events.event_rescheduled", on_event_rescheduled)
     domain_events.subscribe("finance.request_decided", on_finance_decided)
     domain_events.subscribe("finance.request_cancelled", on_finance_cancelled)
     notifications.register()

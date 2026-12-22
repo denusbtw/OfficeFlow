@@ -1,5 +1,7 @@
+import asyncio
 import re
 import uuid
+from weakref import WeakKeyDictionary
 
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
@@ -74,3 +76,33 @@ class BodySizeLimitMiddleware:
             return message
 
         await self.app(scope, limited, send)
+
+
+UNLIMITED_PATHS = frozenset({"/healthz", "/readyz", "/metrics"})
+
+
+class ConcurrencyLimitMiddleware:
+    """Keeps in-flight requests below the database pool.
+
+    Sync dependencies and endpoints run in separate thread pool steps, so a request
+    can hold a connection while waiting for a thread. With more requests than
+    connections that starves every thread; excess requests wait here instead,
+    holding nothing.
+    """
+
+    def __init__(self, app, limit: int) -> None:
+        self.app = app
+        self.limit = limit
+        # One per event loop: asyncio primitives must not be shared between loops.
+        self._slots: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+            WeakKeyDictionary()
+        )
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or scope["path"] in UNLIMITED_PATHS:
+            await self.app(scope, receive, send)
+            return
+        loop = asyncio.get_running_loop()
+        slots = self._slots.get(loop) or self._slots.setdefault(loop, asyncio.Semaphore(self.limit))
+        async with slots:
+            await self.app(scope, receive, send)

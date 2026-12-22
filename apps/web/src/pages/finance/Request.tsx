@@ -34,6 +34,8 @@ function RequestView({ r }: { r: FinanceRequest }) {
   const mine = r.requester_user_id === s.me.user.id;
   const financeAdmin = s.canOrgWide("finance.manage_policies");
   const canRecord = mine || financeAdmin;
+  // The server refuses adjustments from the requester, whatever their role.
+  const canAdjust = financeAdmin && !mine;
   const open = r.status === "PENDING_APPROVAL" || r.status === "PARTIALLY_APPROVED";
   const pendingStep = (r.steps ?? []).find((x) => x.round === r.approval_round && x.status === "PENDING");
   const canDecide = !!pendingStep && !mine && s.can("finance.approve");
@@ -81,11 +83,11 @@ function RequestView({ r }: { r: FinanceRequest }) {
           {mine && r.status === "DRAFT" ? <Button variant="primary" busy={act.isPending} onClick={() => act.mutate({ action: "submit" })}>{t("common.submit")}</Button> : null}
           {mine && r.status === "REJECTED" ? <Button busy={act.isPending} onClick={() => act.mutate({ action: "revise" })}>{t("finance.revise")}</Button> : null}
           {canRecord && r.status === "APPROVED" ? <Button onClick={() => setDialog("expense")}>{t("finance.recordExpense")}</Button> : null}
-          {canRecord && spent ? <Button onClick={() => setDialog("adjust")}>{t("finance.adjustment")}</Button> : null}
+          {canAdjust && spent ? <Button onClick={() => setDialog("adjust")}>{t("finance.adjustment")}</Button> : null}
           {canRecord && r.status === "APPROVED" && r.actual_amount_minor > 0
             ? <ConfirmButton variant="secondary" message={t("finance.completeConfirm")} onConfirm={() => act.mutate({ action: "complete" })}>{t("finance.complete")}</ConfirmButton> : null}
           {open && s.can("organization.manage") ? <Button onClick={() => setDialog("reassign")}>{t("finance.reassign")}</Button> : null}
-          {canRecord && ["DRAFT", "PENDING_APPROVAL", "PARTIALLY_APPROVED", "REJECTED", "APPROVED"].includes(r.status)
+          {canRecord && ["DRAFT", "PENDING_APPROVAL", "PARTIALLY_APPROVED", "REJECTED", "APPROVED"].includes(r.status) && !(r.actual_amount_minor > 0)
             ? <ConfirmButton message={t("finance.cancelConfirm")} onConfirm={() => act.mutate({ action: "cancel" })}>{t("finance.cancelRequest")}</ConfirmButton> : null}
         </>
       }>

@@ -1096,12 +1096,17 @@ def on_event_rescheduled(db: Session, payload: dict) -> None:
         .order_by(Booking.resource_id, Booking.starts_at)
         .with_for_update()
     ).all()
+    # Moving later: move the last booking first (and the reverse), so the event's own
+    # back-to-back bookings never collide with each other half-way through.
+    if d_start.total_seconds() > 0:
+        rows = list(reversed(rows))
     correlation_id = payload.get("correlation_id")
     for b in rows:
         r = db.scalar(select(Resource).where(Resource.id == b.resource_id).with_for_update())
         old_start, old_end = b.starts_at, b.ends_at
         new_start = old_start + d_start
-        new_end = old_end + d_end
+        # Only a booking that ended with the event follows its new length.
+        new_end = old_end + (d_end if old_end == payload["old_ends_at"] else d_start)
         if new_end <= new_start:
             new_end = new_start + (old_end - old_start)
         moved = False

@@ -1,6 +1,6 @@
 # Implementation status
 
-Last verified: 2026-12-12 (slice 16). Platform `make test` 221 passed (no platform code changed
+Current verification: `audit/final/FINAL_RELEASE_READINESS.md` (2026-12-22). The notes below record slice 16. Platform `make test` 221 passed (no platform code changed
 in slice 16), AI `make test-ai` 40 passed, AI evals pass rate 1.0, n8n checks 23 passed, web 35
 passed; typecheck, ESLint, ruff, OpenAPI drift clean. Browser E2E: 11 scenarios
 (`tests/e2e`), three consecutive green full runs.
@@ -248,7 +248,7 @@ stated gaps. **Not implemented** = nothing in the code.
 | Budgets with limits | Implemented | Enforced at final approval under row lock; concurrency-tested. |
 | Expense records, overspend guard, duplicate guard | Implemented | `external_ref` unique per tenant. |
 | Reports: by category / department / status / event, budget utilization, approval stats | Implemented | Per currency. Period filter on `expected_on`. |
-| Estimated vs actual report | Partial | Summary has estimated/approved/actual columns; no variance view. |
+| Estimated vs actual report | Implemented | Summary columns and a variance view with CSV export. |
 | Food-order expenses | Implemented | Finalizing a company-funded food session creates and submits a finance request. |
 | Attachments (receipts) | Not implemented | Needs file storage and upload security. |
 | Currency conversion | Not implemented | By design; no rates source. |
@@ -308,12 +308,12 @@ stated gaps. **Not implemented** = nothing in the code.
 | Events: list, builder, detail, lifecycle, RSVP, invitations, edit | Implemented | Builder steps follow template capabilities and modules; edits use If-Match. |
 | Resources: availability, booking, conflict feedback, my bookings, reschedule/cancel, catalog | Implemented | 409 `booking_conflict` has its own message. |
 | Food: sessions, menu, my order, shared items, organizer summary and group actions | Implemented | CSV export not linked (needs the org header; download via API). |
-| Finance: my requests, approval inbox, all requests, budgets, detail with approval chain, record expense | Implemented | Policies/categories/delegations admin screens not built (API only). |
+| Finance: my requests, approval inbox, all requests, budgets, detail with approval chain, record expense | Implemented | Budgets, policies, categories, delegations, tax and variance screens included. |
 | AI assistant: chat, citations, proposal review/confirm/reject, tool activity, knowledge upload | Implemented | Test-model label; unavailable state; model failures (`llm_error`) explained. |
 | Administration: organization, departments, members/roles, invitations, modules, audit | Implemented | No invitation list (no API for it). |
 | Integration status: webhooks + deliveries, API tokens, calendars + sync issues, Telegram groups, outbox, jobs | Implemented | Secrets shown once. Jobs need a platform operator. |
 | Account: profile, language, Telegram linking | Implemented | |
-| i18n | Partial | English complete; Ukrainian for navigation and common strings, English fallback. |
+| i18n | Implemented | English and Ukrainian with type-enforced key parity; server-written texts stay English. |
 | Image | Implemented | nginx, unprivileged, CSP; compose service `web` on 127.0.0.1:5173. |
 
 ## Operations (ADR-0019, ADR-0020)
@@ -324,7 +324,7 @@ stated gaps. **Not implemented** = nothing in the code.
 | Alerts and dashboards | Implemented | 8 rules, 3 dashboards; no Alertmanager routing. |
 | Tracing | Not implemented | OpenTelemetry is the next step. |
 | Synthetic demo companies | Implemented | `make seed`, through the API, idempotent; see `data/README.md`. |
-| Browser E2E (spec 28.4) | Implemented | `tests/e2e`, scenarios A to K, `make e2e`; local only, not in CI. |
+| Browser E2E (spec 28.4) | Implemented | `tests/e2e`, scenarios A to K, `make e2e`; run by `.github/workflows/e2e.yml`. |
 | Performance probe (spec 30) | Implemented | `make perf`; results and objectives in `docs/testing.md`. |
 | Backup and restore | Documented, verified locally | `docs/operations.md`. |
 | Helm chart + 3 profiles | Partial | Validated statically and by running images under the same restrictions; never installed in a cluster. |

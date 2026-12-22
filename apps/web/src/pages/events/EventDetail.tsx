@@ -28,6 +28,8 @@ const FROM: Record<Transition, string[]> = {
   cancel: ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "SCHEDULED", "ACTIVE"],
 };
 export const EDITABLE = ["DRAFT", "REJECTED"];
+/** Published and approved events move as a whole, with their bookings and food orders. */
+export const RESCHEDULABLE = ["APPROVED", "SCHEDULED"];
 export const INVITABLE = ["DRAFT", "PENDING_APPROVAL", "APPROVED", "SCHEDULED"];
 
 /**
@@ -81,6 +83,7 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
   const [reasonFor, setReasonFor] = useState<null | "reject" | "cancel">(null);
   const [reason, setReason] = useState("");
   const [editing, setEditing] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [tab, setTab] = useState<Tab>("overview");
   const organizer = ev.organizer_user_id === s.me.user.id;
   const manage = organizer || s.can("events.update");
@@ -113,6 +116,8 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
         <>
           {EDITABLE.includes(ev.status) && manage
             ? <Button onClick={() => setEditing(true)}>{t("common.edit")}</Button> : null}
+          {RESCHEDULABLE.includes(ev.status) && manage
+            ? <Button onClick={() => setMoving(true)}>{t("events.reschedule")}</Button> : null}
           {actions.filter((a) => a !== "cancel" && a !== "reject").map((a) => (
             <Button key={a} variant={a === "approve" || a === "publish" ? "primary" : "secondary"}
               busy={transition.isPending && transition.variables?.action === a}
@@ -124,6 +129,7 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
       }>
         <div className="row"><Badge value={ev.status} /><span className="muted">{ev.category}</span></div>
       </PageHeader>
+      {moving ? <Reschedule ev={ev} onClose={() => setMoving(false)} /> : null}
       {ev.status_reason ? <div className="notice warn">{t("events.statusReason", { reason: ev.status_reason })}</div> : null}
       {ev.series_id ? (
         <div className="notice">
@@ -182,6 +188,42 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
       </Dialog>
       {editing ? <EditEvent ev={ev} onClose={() => setEditing(false)} /> : null}
     </>
+  );
+}
+
+function Reschedule({ ev, onClose }: { ev: EventT; onClose: () => void }) {
+  const { t } = useI18n();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [starts, setStarts] = useState(() => isoToZoned(ev.starts_at, ev.timezone));
+  const [ends, setEnds] = useState(() => isoToZoned(ev.ends_at, ev.timezone));
+  const [reason, setReason] = useState("");
+  const from = starts ? zonedToIso(starts, ev.timezone) : "";
+  const to = ends ? zonedToIso(ends, ev.timezone) : "";
+  const move = useMutation({
+    mutationFn: () => post<EventT>(`events/${ev.id}/reschedule`,
+      { starts_at: from, ends_at: to, reason: reason.trim() || null },
+      { headers: { "If-Match": `"${ev.version}"` } }),
+    onSuccess: (u) => {
+      qc.setQueryData(["event", ev.id], u);
+      void qc.invalidateQueries();
+      toast(t("events.rescheduled"));
+      onClose();
+    },
+    onError: (e) => toast(errorMessage(e), "bad"),
+  });
+  return (
+    <Dialog open title={t("events.reschedule")} onClose={onClose} footer={
+      <>
+        <Button onClick={onClose}>{t("common.cancel")}</Button>
+        <Button variant="primary" busy={move.isPending} disabled={!from || !to || to <= from} onClick={() => move.mutate()}>{t("events.reschedule")}</Button>
+      </>
+    }>
+      <p className="muted">{t("events.rescheduleHint")}</p>
+      <TextInput label={t("events.newStart")} type="datetime-local" value={starts} onChange={(e) => setStarts(e.target.value)} />
+      <TextInput label={t("events.newEnd")} type="datetime-local" value={ends} onChange={(e) => setEnds(e.target.value)} />
+      <TextArea label={t("events.rescheduleReason")} value={reason} onChange={(e) => setReason(e.target.value)} />
+    </Dialog>
   );
 }
 
