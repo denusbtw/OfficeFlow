@@ -48,7 +48,6 @@ export const food: Record<keyof typeof source, string> = {
   "food.share": "Поділити",
   "food.shareName": "Поділити: {name}",
   "food.orderSaved": "Замовлення збережено",
-  "food.unavailable": "Більше недоступно: {names}.",
   "food.unavailableRemoved": "Більше недоступно: {names}. Під час збереження ці позиції буде вилучено з вашого замовлення.",
   "food.sharedLine": "Спільне: {quantity} × {name} (вага {weight})",
   "food.sharedAdded": "Спільну позицію додано",

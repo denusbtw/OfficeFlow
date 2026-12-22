@@ -5,9 +5,10 @@ import type { FoodSession, FoodSummary, Member, Page } from "../../api/types";
 import { useI18n, type MessageKey } from "../../i18n";
 import { Money } from "../../ui/format";
 import { Badge, Button, Card, DataTable, Dialog, Query, SelectInput, Stat, TextInput, useToast } from "../../ui/ui";
-import { parseAmount, parseSigned } from "../finance/amount";
+import { parseAmount, parseSigned, useIdempotencyKey } from "../finance/amount";
 
 type Group = FoodSummary["groups"][number];
+type Line = Group["lines"][number] & { notes?: string[] };
 type Action = "submit" | "confirm" | "substitute" | "deliver" | "partial-deliver" | "fail" | "refund" | "keep" | "drop";
 
 const LABEL: Record<Action, MessageKey> = {
@@ -71,8 +72,8 @@ export function SummaryCard({ fs }: { fs: FoodSession }) {
                 {g.external_ref ? <p className="small muted">{t("food.externalRef")}: {g.external_ref}</p> : null}
                 {g.delivered_amount_minor != null ? <p className="small">{t("food.deliveredAmount")}: <Money minor={g.delivered_amount_minor} currency={fs.currency} /></p> : null}
                 {g.refund_minor ? <p className="small">{t("food.refunded")}: <Money minor={g.refund_minor} currency={fs.currency} /></p> : null}
-                <DataTable caption={g.vendor_name} rows={g.lines} rowKey={(l) => `${l.menu_item_id}-${l.unit_price_minor}`} columns={[
-                  { header: t("food.item"), cell: (l) => l.name },
+                <DataTable caption={g.vendor_name} rows={g.lines as Line[]} rowKey={(l) => `${l.menu_item_id}-${l.unit_price_minor}`} columns={[
+                  { header: t("food.item"), cell: (l) => <>{l.name}{(l.notes ?? []).map((n, i) => <div key={i} className="small muted">{n}</div>)}</> },
                   { header: t("food.quantity"), numeric: true, cell: (l) => l.quantity },
                   { header: t("food.total"), numeric: true, cell: (l) => <Money minor={l.total_minor} currency={fs.currency} /> },
                 ]} />
@@ -123,8 +124,10 @@ function GroupDialog({ fs, group, action, onClose }: { fs: FoodSession; group: G
     ok = amount !== null && amount <= refundable;
     if (f.amount && !ok) amountError = t("food.amountTooHigh");
   }
+  const keyFor = useIdempotencyKey(`food-${action}`);
   const run = useMutation({
-    mutationFn: () => post(`food/groups/${group.id}/${action}`, body),
+    mutationFn: () => post(`food/groups/${group.id}/${action}`, body, action === "refund" || action === "substitute"
+      ? { headers: { "Idempotency-Key": keyFor(body) } } : undefined),
     onSuccess: () => { toast(t("food.updated")); onClose(); void qc.invalidateQueries({ queryKey: ["food"] }); },
     onError: (e) => { toast(errorMessage(e), "bad"); void qc.invalidateQueries({ queryKey: ["food", "summary", fs.id] }); },
   });

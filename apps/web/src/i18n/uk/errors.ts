@@ -60,6 +60,8 @@ export const errors: Record<keyof typeof source, string> = {
   "error.invalid_settings": "Некоректні налаштування.",
   "error.invitation_exists": "Запрошення вже надіслано.",
   "error.invitation_not_pending": "Запрошення вже не активне.",
+  "error.food_order_submitted": "Замовлення їжі вже в постачальника.",
+  "error.item_not_in_order": "Цієї позиції немає в замовленні.",
   "error.item_not_orderable": "Позицію зараз не можна замовити.",
   "error.last_admin": "Не можна прибрати останнього адміністратора.",
   "error.menu_item_exists": "Така позиція меню вже є.",
