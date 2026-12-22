@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { streamMessage } from "../pages/ai/stream";
 import { ADMIN, USER_ID, signedIn } from "./fixtures";
 import { renderApp } from "./render";
-import { mockServer } from "./server";
+import { error, mockServer } from "./server";
 
 const sse = (chunks: string[]) =>
   new Response(new ReadableStream({
@@ -33,6 +33,20 @@ describe("AI message stream", () => {
 });
 
 describe("conversations", () => {
+  it("offers to recover the conversation list after a transient error", async () => {
+    const recovered = { id: "restored", title: "Recovered conversation", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" };
+    const server = signedIn(mockServer(), ADMIN)
+      .on("GET /ai/status", { model: { provider: "ollama", model: "m" }, embedding: {}, can_use_tools: true })
+      .on("GET /ai/conversations", error(503, "temporary_error", "Temporarily unavailable"));
+    renderApp("/assistant");
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    server.on("GET /ai/conversations", [recovered]).on("GET /ai/conversations/restored", { ...recovered, messages: [] });
+    await userEvent.click(retry);
+    expect(await screen.findByRole("button", { name: /Recovered conversation/ })).toBeInTheDocument();
+    expect(server.called("GET", "/ai/conversations")).toHaveLength(2);
+  });
+
+
   it("takes no text for the old conversation while a new one is being created", async () => {
     const conv = (id: string, title: string) => ({ id, title, created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" });
     let created!: () => void;

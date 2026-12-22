@@ -112,22 +112,41 @@
   ],
   "next_action": "Verify organization-unit reparenting audit, mixed-currency historical FX, archive/uninstall data retention and no-show notification tests; collect precise pytest cases from verbose CI.",
   "latest_attempt": {
-    "source_commit": "650a13fb3df6e72cdbc7abbee1703462562b9263",
-    "status": "VERIFIED",
+    "source_commit": "597d12d8be0a60237fb57974622e4ddc13c56ced",
+    "status": "IN_PROGRESS",
     "workflow_runs": [
-      51129541408,
-      51129541695,
-      51129541222,
-      51129541041,
-      51129541923
+      {
+        "name": "e2e",
+        "id": 51131202202,
+        "status": "in_progress",
+        "conclusion": null
+      },
+      {
+        "name": "deploy-config",
+        "id": 51131202294,
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "name": "ai-agent",
+        "id": 51131202429,
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "name": "web",
+        "id": 51131202203,
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "name": "platform-api",
+        "id": 51131202228,
+        "status": "completed",
+        "conclusion": "success"
+      }
     ],
-    "verification": "All five workflows GREEN, API 332, AI 90, web 128, n8n static 41, browser 16 (607 total). Extended n8n imported and executed all six synthetic paths (3 chat, 3 Mailpit) with reminder/digest/DLQ checks. DR backup 0.67s, restore 4.43s, elapsed 25.94s; same-container only.",
-    "artifacts": {
-      "platform": "https://github.com/denusbtw/OfficeFlow/actions/runs/51129541408/artifacts/17578220456",
-      "ai": "https://github.com/denusbtw/OfficeFlow/actions/runs/51129541695/artifacts/17577567627",
-      "e2e": "https://github.com/denusbtw/OfficeFlow/actions/runs/51129541041/artifacts/17577502275"
-    },
-    "limitations": "Artifacts uploaded and metadata verified; ZIP members not independently inspected in read-only Dot workspace. Real integrations/model and separate DR target remain unverified."
+    "verified_evidence": "Platform named tests 338 PASS, n8n structural 41 PASS; 48 mapped platform acceptance references individually observed PASSED; org-unit, FX, archive/uninstall and owner-notification regressions passed. AI, web and deploy-config workflows succeeded; E2E result as recorded in workflow status."
   },
   "quality_review": {
     "source_commit": "7f627b81e97d642e92fd81b33d6462677e952a57",
@@ -139,5 +158,26 @@
       "BLOCKED_EXTERNAL": 5
     },
     "note": "Conservative evidence classification; partial or blocked rows intentionally unscored, original severity and historical values preserved. No final aggregate score claimed."
+  },
+  "stop_checkpoint": {
+    "status": "IMPLEMENTED",
+    "note": "Owner requested stop and upload assembled source work. The checkpoint includes independently reviewed source/test proposals, not fresh runtime verification. No real-model benchmark or new observability workflow was launched. Existing normal repository CI may trigger automatically from push; no manual tests/reruns initiated.",
+    "included": [
+      "services/ai-agent/app/ingestion/pipeline.py",
+      "services/ai-agent/tests/test_final_features.py",
+      "services/ai-agent/app/evaluations/run.py",
+      "apps/web/src/pages/DynamicModulePage.tsx",
+      "apps/web/src/test/v1Final.test.tsx",
+      "apps/web/src/pages/ai/Assistant.tsx",
+      "apps/web/src/test/ai.test.tsx",
+      "services/ai-agent/README.md",
+      "scripts/dr_verify.py"
+    ],
+    "unpublished": [
+      "one-time CPU benchmark workflow (would start a new long-running benchmark)",
+      "new synthetic observability runtime workflow step",
+      "verbose AI test workflow changes"
+    ],
+    "next_action": "Owner-directed stop; resume only upon new owner request. Review/verify checkpoint CI and then address remaining requirements."
   }
 }

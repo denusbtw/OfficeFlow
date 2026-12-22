@@ -148,18 +148,43 @@ def process_version_background(
     *,
     revoke_approval: bool = False,
 ) -> None:
-    """Background worker entrypoint: transitions PENDING -> PROCESSING -> READY/FAILED
-    using its own independent database session."""
+    """Process queued versions without replacing a newer successful version."""
     sessions = get_sessionmaker()
     with sessions() as db:
-        doc = db.get(Document, document_id)
+        locked_doc = select(Document).where(Document.id == document_id).with_for_update()
+        doc = db.scalar(locked_doc)
         version = db.get(DocumentVersion, version_id)
-        if doc is None or version is None or doc.deleted_at is not None:
+        if (
+            doc is None
+            or version is None
+            or version.document_id != document_id
+            or doc.deleted_at is not None
+            or version.status not in {"PENDING", "PROCESSING"}
+        ):
             return
         version.status = "PROCESSING"
         version.error = None
         db.commit()
         try:
+            # Commit visible PROCESSING state, then serialize activation.
+            doc = db.scalar(locked_doc.execution_options(populate_existing=True))
+            version = db.get(DocumentVersion, version_id, populate_existing=True)
+            if (
+                doc is None
+                or version is None
+                or version.document_id != document_id
+                or doc.deleted_at is not None
+                or version.status != "PROCESSING"
+            ):
+                return
+            active = (
+                db.get(DocumentVersion, doc.active_version_id) if doc.active_version_id else None
+            )
+            if active is not None and active.version_no > version.version_no:
+                version.status = "OUTDATED"
+                version.error = None
+                db.commit()
+                return
             index_version(db, doc, version, extracted=None)
             if version.status == "READY" and revoke_approval:
                 doc.approved = False
@@ -167,8 +192,9 @@ def process_version_background(
         except Exception as exc:  # never leave a version stuck in PROCESSING
             logger.exception("Unexpected error during background ingestion for %s", version_id)
             db.rollback()
-            v2 = db.get(DocumentVersion, version_id)
-            if v2 is not None:
+            db.scalar(locked_doc)
+            v2 = db.get(DocumentVersion, version_id, populate_existing=True)
+            if v2 is not None and v2.document_id == document_id and v2.status == "PROCESSING":
                 v2.status = "FAILED"
                 v2.error = f"Background ingestion error: {type(exc).__name__}"[:500]
                 INDEXING.labels(result="failed").inc()

@@ -19,6 +19,7 @@ export function DynamicModulePage({ moduleId, route }: { moduleId: string; route
   const actions = route.actions ?? [];
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState<Record<string, string>>({});
+  const closeCreate = () => { setCreating(false); setForm({}); };
 
   const q = useQuery({
     queryKey: ["plugin", moduleId, apiPath],
@@ -61,7 +62,7 @@ export function DynamicModulePage({ moduleId, route }: { moduleId: string; route
         actions={<Button variant="primary" onClick={() => setCreating(true)}>{t("plugin.newItem")}</Button>}
       />
       <Card>
-        <Query q={q} empty={(rows) => rows.length === 0}>
+        <Query q={q}>
           {(rows) => {
             const first = rows[0] ?? {};
             const keys = Object.keys(first).filter((k) => !["id", "organization_id"].includes(k)).slice(0, 6);
@@ -105,10 +106,10 @@ export function DynamicModulePage({ moduleId, route }: { moduleId: string; route
       <Dialog
         open={creating}
         title={t("plugin.newItem")}
-        onClose={() => setCreating(false)}
+        onClose={closeCreate}
         footer={
           <>
-            <Button onClick={() => setCreating(false)}>{t("common.cancel")}</Button>
+            <Button onClick={closeCreate}>{t("common.cancel")}</Button>
             <Button variant="primary" disabled={!valid} busy={create.isPending} onClick={() => create.mutate()}>
               {t("common.save")}
             </Button>

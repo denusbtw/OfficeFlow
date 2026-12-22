@@ -370,6 +370,17 @@ def run_knowledge(
                 "hallucinated": hallucinated,
                 "cited": cited_unique,
                 "retrieved": list(dict.fromkeys(retrieved_titles)),
+                "answer_text": answer_text,
+                "citation_evidence": [
+                    {
+                        "title": c.get("title"),
+                        "version_no": c.get("version_no"),
+                        "section": c.get("section"),
+                        "chunk_ordinal": c.get("chunk_ordinal"),
+                        "snippet": c.get("snippet"),
+                    }
+                    for c in ans.get("citations", [])
+                ],
                 "conflict": ans.get("conflict"),
                 "seconds": elapsed,
                 "metrics": {
@@ -961,7 +972,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary_out, indent=2, ensure_ascii=False))
     else:
         print(json.dumps(report, indent=2, ensure_ascii=False))
-    return 0 if all(r["passed"] for r in knowledge + agent) else 1
+    all_cases_passed = all(r["passed"] for r in knowledge + agent)
+    return 0 if all_cases_passed and metrics["thresholds"]["all_passed"] else 1
 
 
 if __name__ == "__main__":

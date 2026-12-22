@@ -82,7 +82,7 @@ function Chat() {
       <Card className="convs">
         <Button variant="primary" busy={create.isPending} onClick={() => create.mutate(t("ai.newChat"))}>{t("ai.newChat")}</Button>
         {convs.isPending ? <Loading /> : null}
-        {convs.error ? <ErrorState error={convs.error} /> : null}
+        {convs.error ? <ErrorState error={convs.error} onRetry={() => convs.refetch()} /> : null}
         <ul className="list" aria-label={t("ai.conversations")}>
           {(convs.data ?? []).map((c) => (
             <li key={c.id}>

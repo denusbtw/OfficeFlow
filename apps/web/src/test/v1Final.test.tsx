@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -49,6 +49,7 @@ describe("DynamicModulePage manifest-driven custom plugin UI", () => {
     const rows = [
       { id: "v-1", visitor_name: "Olena Koval", company: "Partner LLC", status: "EXPECTED" },
     ];
+    let createdPayload: unknown;
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const method = init?.method ?? "GET";
@@ -58,6 +59,12 @@ describe("DynamicModulePage manifest-driven custom plugin UI", () => {
       if (method === "POST" && url.includes("visitor-log/entries/v-1/check-in")) {
         rows[0] = { ...rows[0], status: "CHECKED_IN" };
         return new Response(JSON.stringify(rows[0]), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (method === "POST" && url.endsWith("/visitor-log/entries")) {
+        createdPayload = JSON.parse(String(init?.body));
+        const row = { id: "v-2", visitor_name: (createdPayload as { visitor_name: string }).visitor_name, company: "", status: "EXPECTED" };
+        rows.push(row);
+        return new Response(JSON.stringify(row), { status: 201, headers: { "content-type": "application/json" } });
       }
       return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
     });
@@ -88,5 +95,20 @@ describe("DynamicModulePage manifest-driven custom plugin UI", () => {
     await userEvent.click(screen.getByRole("button", { name: "Check In" }));
     expect(await screen.findByText("checked in")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    await userEvent.click(screen.getByRole("button", { name: "New record" }));
+    let dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+    await userEvent.type(dialog.getByLabelText("Visitor Name"), "Discard me");
+    await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await userEvent.click(screen.getByRole("button", { name: "New record" }));
+    dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByLabelText("Visitor Name")).toHaveValue("");
+    expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+    await userEvent.type(dialog.getByLabelText("Visitor Name"), "  Taras Example  ");
+    await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Taras Example")).toBeInTheDocument();
+    expect(createdPayload).toEqual({ visitor_name: "Taras Example" });
+    expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 });

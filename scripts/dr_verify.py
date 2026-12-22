@@ -321,6 +321,7 @@ def run_dr_verification(keep: bool = False) -> dict[str, Any]:
     started = time.perf_counter()
     user = "officeflow"
     name = f"officeflow-dr-{uuid.uuid4().hex[:8]}"
+    target = f"{name}-target"
     report: dict[str, Any] = {
         "status": "FAIL",
         "timestamp_utc": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -385,6 +386,17 @@ def run_dr_verification(keep: bool = False) -> dict[str, Any]:
             _script(name, user, "scripts/restore.sh", backup.as_posix(), "--clean")
             report["restore_seconds"] = round(time.perf_counter() - restore_started, 2)
 
+            target_password, target_port = _start_postgres(target)
+            target_started = time.perf_counter()
+            _script(target, user, "scripts/restore.sh", backup.as_posix())
+            report["separate_restore_seconds"] = round(time.perf_counter() - target_started, 2)
+            report["separate_target"] = _collect(target, user)
+            checks["separate_target_counts_and_heads_match"] = report["separate_target"] == before
+            target_url = f"postgresql+psycopg://{user}:{target_password}@127.0.0.1:{target_port}"
+            target_probe_env = dict(probe_env, OFFICEFLOW_DATABASE_URL=f"{target_url}/officeflow")
+            _run([*probe_cmd, "after"], cwd=PLATFORM_DIR, env=target_probe_env)
+            checks["separate_target_login_read_write"] = True
+
         after = _collect(name, user)
         report["before"], report["after"] = before, after
         checks["alembic_heads_match"] = (before["platform_head"], before["ai_head"]) == (
@@ -401,6 +413,9 @@ def run_dr_verification(keep: bool = False) -> dict[str, Any]:
             f"FROM knowledge.chunks WHERE id = '{ai['chunk_id']}';"
         )
         checks["pgvector_ok"] = _psql(name, user, "officeflow_ai", vec_sql) == "1024|0.0000"
+        checks["separate_target_pgvector_ok"] = (
+            _psql(target, user, "officeflow_ai", vec_sql) == "1024|0.0000"
+        )
         # The service role can write its own data, and still cannot enter the business database.
         _psql(
             name,
@@ -409,6 +424,13 @@ def run_dr_verification(keep: bool = False) -> dict[str, Any]:
             "SET ROLE officeflow_ai; UPDATE ai.conversations SET title = title;",
         )
         checks["ai_role_can_write"] = True
+        _psql(
+            target,
+            user,
+            "officeflow_ai",
+            "SET ROLE officeflow_ai; UPDATE ai.conversations SET title = title;",
+        )
+        checks["separate_target_ai_role_can_write"] = True
         acl = (
             "SELECT has_database_privilege('officeflow_ai', 'officeflow', 'CONNECT'), "
             "has_database_privilege('n8n', 'officeflow', 'CONNECT');"
@@ -416,11 +438,13 @@ def run_dr_verification(keep: bool = False) -> dict[str, Any]:
         checks["service_roles_kept_out_of_business_db"] = (
             _psql(name, user, "postgres", acl) == "f|f"
         )
+        checks["separate_target_acl_preserved"] = _psql(target, user, "postgres", acl) == "f|f"
         _run([*probe_cmd, "after"], cwd=PLATFORM_DIR, env=probe_env)
         checks["restored_account_login_and_resource_read_write"] = True
         report["checks"] = checks
         report["status"] = "PASS" if all(checks.values()) else "FAIL"
     finally:
+        subprocess.run(["docker", "rm", "-f", "-v", target], capture_output=True, check=False)  # noqa: S603, S607
         if not keep:
             subprocess.run(["docker", "rm", "-f", "-v", name], capture_output=True, check=False)  # noqa: S603, S607
         else:

@@ -538,3 +538,38 @@ def test_pgvector_hnsw_1024_index_present():
     assert "using hnsw" in indexdef
     assert "vector_cosine_ops" in indexdef
     assert "embedding_dimension = 1024" in indexdef
+
+
+def test_background_ingestion_preserves_newest_active_version(organizer):
+    uploaded = organizer.upload("Lunch policy", "Team lunches are capped at 300 UAH per person.")
+    assert uploaded.status_code == 201, uploaded.text
+    doc_id = uuid.UUID(uploaded.json()["id"])
+    with get_sessionmaker()() as db:
+        doc = db.get(Document, doc_id)
+        assert doc is not None
+        old = pipeline.create_pending_version(
+            db,
+            doc,
+            "v2.md",
+            b"Team lunches are capped at 450 UAH per person.",
+            uuid.UUID(organizer.user_id),
+        )
+        new = pipeline.create_pending_version(
+            db,
+            doc,
+            "v3.md",
+            b"Team lunches are capped at 600 UAH per person.",
+            uuid.UUID(organizer.user_id),
+        )
+        db.commit()
+        old_id, new_id = old.id, new.id
+    pipeline.process_version_background(doc_id, new_id)
+    first_active = organizer.get(f"knowledge/documents/{doc_id}").json()["active_version"]
+    indexed_at = first_active["indexed_at"]
+    pipeline.process_version_background(doc_id, old_id)
+    pipeline.process_version_background(doc_id, new_id)
+    current = organizer.get(f"knowledge/documents/{doc_id}").json()
+    assert current["active_version_id"] == str(new_id)
+    assert current["active_version"]["version_no"] == 3
+    assert current["active_version"]["indexed_at"] == indexed_at
+    assert [v["status"] for v in current["versions"]] == ["OUTDATED", "OUTDATED", "READY"]
