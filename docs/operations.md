@@ -99,6 +99,16 @@ reading and writing through the API. The measured times are on the run page unde
 They are for a small synthetic database and do not include noticing the failure or preparing a
 machine.
 
+## Erasing a person
+
+After the person was offboarded in every organization, run in the platform container
+`python -m app.core.erasure person@example.com`, then in the AI service the command it prints.
+The first removes the name, address, sign-in, sessions, Telegram link, notifications, e-mails and
+notes on food orders; the second removes the conversations with the assistant. Bookings, orders,
+approvals and money records stay with an account that has no name. Not covered: the append-only audit
+log (it keeps the address in records of the invitation), text other people typed, documents, and
+backups made before; they disappear when the backups expire.
+
 ## Failure recovery
 
 | Failure | What the system does | What an operator does |

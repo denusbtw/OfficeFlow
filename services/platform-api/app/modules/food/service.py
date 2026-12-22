@@ -1505,6 +1505,15 @@ def export_csv(db, ctx, group_id) -> str:
 # ------------------------------------------------------------------ cross-module hooks
 
 
+def on_person_erased(db: Session, payload: dict) -> None:
+    """Notes on an order may tell about health or religion; the order itself is accounting."""
+    db.execute(
+        update(OrderLine)
+        .where(OrderLine.user_id == payload["user_id"])
+        .values(note="", dietary_note="")
+    )
+
+
 def on_event_cancelled(db: Session, payload: dict) -> None:
     for s in db.scalars(
         select(FoodSession)

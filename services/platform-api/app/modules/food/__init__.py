@@ -30,12 +30,14 @@ def _on_register():
         on_event_rescheduled,
         on_finance_cancelled,
         on_finance_decided,
+        on_person_erased,
     )
 
     domain_events.subscribe("events.event_cancelled", on_event_cancelled)
     domain_events.subscribe("events.event_rescheduled", on_event_rescheduled)
     domain_events.subscribe("finance.request_decided", on_finance_decided)
     domain_events.subscribe("finance.request_cancelled", on_finance_cancelled)
+    domain_events.subscribe(domain_events.PERSON_ERASED, on_person_erased)
     notifications.register()
     jobs.register()
 

@@ -8,10 +8,12 @@ import pytest
 from app import manage
 from app.config import get_settings
 from app.db import get_sessionmaker
+from app.evaluations.sandbox_platform import ALL_EMPLOYEE
 from app.ingestion import pipeline
 from app.ingestion.chunking import chunk
 from app.models import Document, DocumentVersion
 from app.providers import embeddings, llm
+from tests.conftest import Api
 
 TEXT = "# Meals\n\nThe company pays 300 UAH per person for food at team events."
 
@@ -207,3 +209,22 @@ def test_expire_reports_what_it_did(capsys):
         "expired 0 proposal(s)",
         "purged 0 deleted document(s)",
     ]
+
+
+def test_erasing_a_person_removes_their_conversations_only(app, platform, organizer, capsys):
+    from sqlalchemy import text
+
+    other = Api(app, platform, ALL_EMPLOYEE)
+    for person in (organizer, other):
+        person.ask(person.conversation(), "Plan a party tomorrow at 10:00 for 5 people")
+    organizer.upload("Meals", TEXT)
+    me = platform.sessions[organizer.token]["user_id"]
+    with get_sessionmaker()() as db:
+        before = db.scalar(text("select count(distinct thread_id) from checkpoints"))
+        manage.erase(str(me))
+        after = db.scalar(text("select count(distinct thread_id) from checkpoints"))
+    assert before - after == 1
+    assert "erased 1 conversation(s)" in capsys.readouterr().out
+    assert organizer.get("ai/conversations").json() == []
+    assert len(other.get("ai/conversations").json()) == 1
+    assert len(organizer.get("knowledge/documents").json()) == 1

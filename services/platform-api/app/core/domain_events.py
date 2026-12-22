@@ -15,6 +15,9 @@ from sqlalchemy.orm import Session
 
 # Published when an employee leaves: modules release what the person holds.
 MEMBER_DEACTIVATED = "core.member_deactivated"
+# Published when an operator erases a person: modules remove what describes the person
+# and is not needed for their records. The payload has `user_id` only.
+PERSON_ERASED = "core.person_erased"
 
 Handler = Callable[[Session, dict[str, Any]], None]
 _subscribers: dict[str, list[Handler]] = defaultdict(list)
