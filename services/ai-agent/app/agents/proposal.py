@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from app.agents.intent import Intent
+from app.money import format_minor, to_minor
 
 DEFAULT_TITLE = "Team building"
 CATEGORY_HINT = re.compile(r"event|team|захід|заход|корпоратив|тімбілд|поді", re.I)
@@ -52,10 +53,6 @@ def period(intent: Intent, tz: str, default_minutes: int) -> tuple[datetime, dat
     )
     minutes = intent.duration_minutes or default_minutes
     return start_local, start_local + timedelta(minutes=minutes)
-
-
-def money(minor: int, currency: str) -> str:
-    return f"{minor / 100:,.2f} {currency}".replace(",", " ")
 
 
 def _name_in(text: str, names: list[str]) -> str | None:
@@ -237,15 +234,15 @@ def build(
         }
 
     # ---------------------------------------------------------------- money
-    budget_minor = round(intent.budget * 100) if intent.budget is not None else None
+    budget_minor = to_minor(intent.budget, currency) if intent.budget is not None else None
     estimate = food["estimated_total_minor"] if food else budget_minor
     if budget_minor is not None and food and food["estimated_total_minor"] > budget_minor:
         return Outcome(
             questions=[
-                f"The food estimate is {money(food['estimated_total_minor'], currency)} "
-                f"({money(food['per_person_minor'], currency)} x {attendees} + delivery), "
-                f"above the budget of {money(budget_minor, currency)}. Raise the budget, reduce "
-                "attendees, or plan without food."
+                f"The food estimate is {format_minor(food['estimated_total_minor'], currency)} "
+                f"({format_minor(food['per_person_minor'], currency)} x {attendees} + delivery), "
+                f"above the budget of {format_minor(budget_minor, currency)}. Raise the budget, "
+                "reduce attendees, or plan without food."
             ],
             problem_code="insufficient_budget",
         )
@@ -352,14 +349,14 @@ def describe(p: dict) -> str:
         f = p["food"]
         lines.append(
             f"- Food: order session with {f['vendor_name']}, about "
-            f"{money(f['per_person_minor'], p['currency'])} per person, estimate "
-            f"{money(f['estimated_total_minor'], p['currency'])}; orders close "
+            f"{format_minor(f['per_person_minor'], p['currency'])} per person, estimate "
+            f"{format_minor(f['estimated_total_minor'], p['currency'])}; orders close "
             f"{datetime.fromisoformat(f['deadline_at']).astimezone(tz):%Y-%m-%d %H:%M}."
         )
     if p["expense"]:
         e = p["expense"]
         lines.append(
-            f"- Expense request: {money(e['estimated_amount_minor'], p['currency'])} "
+            f"- Expense request: {format_minor(e['estimated_amount_minor'], p['currency'])} "
             f"in '{e['category_name']}', sent to Finance for approval."
         )
     if p["template"]["requires_approval"]:

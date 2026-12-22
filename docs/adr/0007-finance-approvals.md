@@ -47,10 +47,18 @@ Status: accepted, 2026-12-09
   tolerance) is refused; `external_ref` (invoice number) is unique per tenant and
   `Idempotency-Key` is supported, so a retried integration call cannot record an
   expense twice.
+- Invoices of a purchase request: an approved invoice reserves its amount, a paid one
+  records the expense (`external_ref = invoice:<id>`), so the payment is entered once.
+  A request with an open invoice can be neither cancelled nor completed.
+- A payout stores the amount it covered (`paid_out_minor`). `owed_minor` is what was
+  spent since; a payout can be reconciled only when nothing is owed.
+- Nobody approves, pays, adjusts or reconciles the money of their own request.
+- The tax snapshot follows the amount until the final decision; afterwards only finance
+  can replace it. It records the rule and version it was calculated with.
 - An AI agent will never hold approval authority: approval requires an
   authenticated human session with a matching role or delegation.
 
 ## State machine
 
-See the docstring of `app/modules/finance/service.py`. `SUBMITTED` from the spec
+See the docstrings of `app/modules/finance/service.py` (requests) and `invoices.py`. `SUBMITTED` from the spec
 is not modelled because submission and step creation are one transaction.

@@ -66,7 +66,7 @@ function RequestView({ r }: { r: FinanceRequest }) {
   const [selectedRule, setSelectedRule] = useState("");
   const applicableRules = (taxRules.data ?? []).filter((rule) =>
     rule.active && (!rule.currency || rule.currency === r.currency) &&
-    rule.effective_from <= r.expected_on && (!rule.effective_to || rule.effective_to >= r.expected_on));
+    rule.effective_from <= r.expected_on && (!rule.effective_to || rule.effective_to > r.expected_on));
   const chosenRule = applicableRules.find((rule) => rule.id === selectedRule);
   const applyTax = useMutation({
     mutationFn: (rule: TaxRule) => post<FinanceRequest>(`finance/requests/${r.id}/apply-tax`, {
@@ -109,7 +109,7 @@ function RequestView({ r }: { r: FinanceRequest }) {
       void qc.invalidateQueries({ queryKey: ["finance", "request", r.id] });
     },
   });
-  const approvedMinor = approved.trim() ? parseAmount(approved) : null;
+  const approvedMinor = approved.trim() ? parseAmount(approved, r.currency) : null;
   const approvedBad = !!approved.trim() && (approvedMinor === null || approvedMinor > r.estimated_amount_minor);
   const approve = () => {
     const body = {
@@ -131,9 +131,9 @@ function RequestView({ r }: { r: FinanceRequest }) {
           {canAdjust && spent ? <Button onClick={() => setDialog("adjust")}>{t("finance.adjustment")}</Button> : null}
           {canRecord && r.status === "APPROVED" && r.actual_amount_minor > 0
             ? <ConfirmButton variant="secondary" message={t("finance.completeConfirm")} onConfirm={() => act.mutate({ action: "complete" })}>{t("finance.complete")}</ConfirmButton> : null}
-          {financeAdmin && spent && r.payout_status === "UNPAID"
+          {canAdjust && spent && r.owed_minor > 0
             ? <Button busy={reconcileReq.isPending} onClick={() => reconcileReq.mutate("PAID")}>{t("finance.markPaid")}</Button> : null}
-          {financeAdmin && spent && r.payout_status === "PAID"
+          {canAdjust && spent && r.payout_status === "PAID" && r.owed_minor === 0
             ? <Button busy={reconcileReq.isPending} onClick={() => reconcileReq.mutate("RECONCILED")}>{t("finance.reconcile")}</Button> : null}
           {open && s.can("organization.manage") ? <Button onClick={() => setDialog("reassign")}>{t("finance.reassign")}</Button> : null}
           {canRecord && ["DRAFT", "PENDING_APPROVAL", "PARTIALLY_APPROVED", "REJECTED", "APPROVED"].includes(r.status) && !(r.actual_amount_minor > 0)
@@ -150,6 +150,8 @@ function RequestView({ r }: { r: FinanceRequest }) {
             <dt>{t("finance.approved")}</dt><dd>{r.approved_amount_minor != null ? <Money minor={r.approved_amount_minor} currency={r.currency} /> : "—"}</dd>
             <dt>{t("finance.actual")}</dt><dd><Money minor={r.actual_amount_minor} currency={r.currency} /></dd>
             {r.payout_status ? <><dt>{t("finance.payoutStatus")}</dt><dd><Badge value={r.payout_status} /></dd></> : null}
+            {spent && r.paid_out_minor != null ? <><dt>{t("finance.paidOut")}</dt><dd><Money minor={r.paid_out_minor} currency={r.currency} /></dd></> : null}
+            {spent && r.owed_minor !== 0 ? <><dt>{t(r.owed_minor > 0 ? "finance.owed" : "finance.overpaid")}</dt><dd><Money minor={Math.abs(r.owed_minor)} currency={r.currency} /></dd></> : null}
             <dt>{t("finance.expectedOn")}</dt><dd><DateOnly iso={r.expected_on} /></dd>
             {r.event_id ? <><dt>{t("finance.event")}</dt><dd><Link to={`/events/${r.event_id}`}>{t("finance.openEvent")}</Link></dd></> : null}
           </dl>
@@ -165,7 +167,7 @@ function RequestView({ r }: { r: FinanceRequest }) {
               ) : null}
             </div>
           ) : null}
-          {(financeAdmin || mine) && applicableRules.length > 0 && r.status !== "CANCELLED" && r.status !== "COMPLETED" ? (
+          {(financeAdmin ? r.status !== "CANCELLED" && r.status !== "COMPLETED" : mine && r.status === "DRAFT") && applicableRules.length > 0 ? (
             <div className="form-row">
               <SelectInput label={t("finance.tax")} value={selectedRule} onChange={(e) => setSelectedRule(e.target.value)}>
                 <option value="">—</option>
@@ -206,7 +208,7 @@ function RequestView({ r }: { r: FinanceRequest }) {
             { header: t("finance.note"), cell: (x) => x.note },
             { header: t("finance.reconciliationStatus"), cell: (x) => <Badge value={x.reconciliation_status ?? "UNRECONCILED"} /> },
             { header: t("finance.amount"), numeric: true, cell: (x) => <Money minor={x.amount_minor} currency={x.currency} /> },
-            ...(financeAdmin ? [{
+            ...(canAdjust ? [{
               header: t("common.actions"),
               cell: (x: ExpenseRecord) => x.reconciliation_status !== "RECONCILED" ? (
                 <div className="row">
@@ -275,7 +277,7 @@ function ExpenseDialog({ r, onClose }: { r: FinanceRequest; onClose: () => void 
   const { tz } = useOrgFormat();
   const [f, setF] = useState({ amount: "", on: todayIn(tz), note: "" });
   const keyFor = useIdempotencyKey("exp");
-  const amount = parseAmount(f.amount);
+  const amount = parseAmount(f.amount, r.currency);
   const done = useDone(t("finance.expenseRecorded"), onClose);
   const save = useMutation({
     mutationFn: () => {
@@ -298,7 +300,7 @@ function ExpenseDialog({ r, onClose }: { r: FinanceRequest; onClose: () => void 
 function AdjustDialog({ r, onClose }: { r: FinanceRequest; onClose: () => void }) {
   const { t, locale } = useI18n();
   const [f, setF] = useState({ kind: "ADJUSTMENT", amount: "", reason: "" });
-  const amount = f.kind === "REFUND" ? parseAmount(f.amount) : parseSigned(f.amount);
+  const amount = f.kind === "REFUND" ? parseAmount(f.amount, r.currency) : parseSigned(f.amount, r.currency);
   const done = useDone(t("finance.adjustmentRecorded"), onClose);
   const save = useMutation({
     mutationFn: () => post(`finance/requests/${r.id}/adjustments`, {
@@ -327,13 +329,13 @@ function EditDialog({ r, onClose }: { r: FinanceRequest; onClose: () => void }) 
   const toast = useToast();
   const cats = useQuery({ queryKey: ["finance", "categories"], queryFn: () => get<Category[]>("finance/categories") });
   const initial = (x: FinanceRequest) => ({
-    title: x.title, description: x.description, category: x.category_id, amount: toInput(x.estimated_amount_minor), expected: x.expected_on,
+    title: x.title, description: x.description, category: x.category_id, amount: toInput(x.estimated_amount_minor, x.currency), expected: x.expected_on,
   });
   const [f, setF] = useState(() => initial(r));
   // The version the form was filled from; the server refuses a stale one.
   const [version, setVersion] = useState(r.version);
   const [conflict, setConflict] = useState(false);
-  const amount = parseAmount(f.amount);
+  const amount = parseAmount(f.amount, r.currency);
   const save = useMutation({
     mutationFn: () => patch<FinanceRequest>(`finance/requests/${r.id}`, {
       title: f.title.trim(), description: f.description, category_id: f.category, estimated_amount_minor: amount, expected_on: f.expected,

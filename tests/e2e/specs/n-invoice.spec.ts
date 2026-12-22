@@ -28,7 +28,7 @@ test("N: an invoice can be reconciled only after approval and payment", async ({
     await expect(row).toBeVisible();
     await expect(reconcile).toHaveCount(0);
     const invoices = await org.owner.get("finance/invoices");
-    const saved = invoices.find((item: { id: string }) => item.id === invoice.id);
+    const saved = invoices.items.find((item: { id: string }) => item.id === invoice.id);
     expect(saved.status).toBe("PAID");
     expect(saved.reconciled_at).toBeTruthy();
   } finally {

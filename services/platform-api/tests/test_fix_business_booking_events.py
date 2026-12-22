@@ -4,6 +4,8 @@
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from tests.conftest import add_member, drain, future, iso
 
 
@@ -182,6 +184,31 @@ def test_published_event_reschedule_moves_or_cancels_bookings(admin):
         headers={"If-Match": str(version)},
     )
     assert stale.status_code == 412
+
+
+@pytest.mark.parametrize("shift", [1, -1])
+def test_back_to_back_bookings_of_an_event_move_together(admin, shift):
+    """The first booking's new slot is the second one's old slot (and the reverse)."""
+    rid = room(admin, "A")
+    start, hour = future(72), timedelta(hours=1)
+    ev = event(admin, start, ends_at=iso(start + 2 * hour))
+    pair = [
+        ok(book(admin, rid, start + i * hour, start + (i + 1) * hour, event_id=ev["id"]))
+        for i in (0, 1)
+    ]
+    ok(admin.post(f"events/{ev['id']}/publish"))
+    version = ok(admin.get(f"events/{ev['id']}"))["version"]
+    new = start + shift * hour
+    ok(
+        admin.post(
+            f"events/{ev['id']}/reschedule",
+            {"starts_at": iso(new), "ends_at": iso(new + 2 * hour)},
+            headers={"If-Match": str(version)},
+        )
+    )
+    after = [ok(admin.get(f"bookings/{b['id']}")) for b in pair]
+    assert [b["status"] for b in after] == ["CONFIRMED", "CONFIRMED"]
+    assert [datetime.fromisoformat(b["starts_at"]) for b in after] == [new, new + hour]
 
 
 def test_series_change_from_a_date_moves_following_occurrences_and_bookings(admin):

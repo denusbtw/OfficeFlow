@@ -75,7 +75,7 @@ function NewSession({ onClose }: { onClose: () => void }) {
     department: "", category: "",
   });
   const keyFor = useIdempotencyKey("food");
-  const allowance = parseAmount(f.allowance);
+  const allowance = parseAmount(f.allowance, currency);
   const threshold = f.threshold === "" ? null : Number(f.threshold);
   const thresholdBad = threshold !== null && !(Number.isInteger(threshold) && threshold >= 1 && threshold <= 100);
   const deliveryBad = !!f.delivery && !!f.deadline && f.delivery < f.deadline;

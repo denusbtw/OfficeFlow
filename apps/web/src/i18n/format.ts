@@ -21,7 +21,19 @@ export function formatTime(iso: string, tz: string, locale: Locale) {
   return new Intl.DateTimeFormat(intlLocale(locale), { timeZone: tz, timeStyle: "short" }).format(new Date(iso));
 }
 
+// ISO 4217, the same lists as the server's app/core/money.py.
+const NO_MINOR_UNIT = new Set("BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX VND VUV XAF XOF XPF".split(" "));
+const THOUSANDTHS = new Set("BHD IQD JOD KWD LYD OMR TND".split(" "));
+
+/** Digits after the decimal point: 2 for UAH, 0 for JPY, 3 for KWD. */
+export function minorDigits(currency: string): number {
+  if (NO_MINOR_UNIT.has(currency)) return 0;
+  return THOUSANDTHS.has(currency) ? 3 : 2;
+}
+
 export function formatMoney(minor: number | null | undefined, currency: string, locale: Locale) {
   if (minor === null || minor === undefined) return "—";
-  return new Intl.NumberFormat(intlLocale(locale), { style: "currency", currency }).format(minor / 100);
+  const digits = minorDigits(currency);
+  return new Intl.NumberFormat(intlLocale(locale), { style: "currency", currency, minimumFractionDigits: digits, maximumFractionDigits: digits })
+    .format(minor / 10 ** digits);
 }

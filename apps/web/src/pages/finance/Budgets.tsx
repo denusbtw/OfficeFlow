@@ -65,9 +65,9 @@ function BudgetDialog({ budget, onClose }: { budget: BudgetUtilization | null; o
   const categories = useQuery({ queryKey: ["finance", "categories"], queryFn: () => get<Category[]>("finance/categories"), enabled: !budget });
   const [f, setF] = useState({
     name: budget?.name ?? "", department: "", category: "", start: budget?.period_start ?? "", end: budget?.period_end ?? "",
-    limit: budget ? toInput(budget.limit_minor) : "",
+    limit: budget ? toInput(budget.limit_minor, budget?.currency ?? currency) : "",
   });
-  const limit = parseAmount(f.limit);
+  const limit = parseAmount(f.limit, budget?.currency ?? currency);
   const periodBad = !!f.start && !!f.end && f.end <= f.start;
   const save = useMutation({
     mutationFn: () => budget

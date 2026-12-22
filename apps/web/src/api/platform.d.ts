@@ -5044,6 +5044,11 @@ export interface components {
             status: "RECEIVED" | "APPROVED" | "PAID" | "DISPUTED" | "VOID";
             /** Notes */
             notes?: string | null;
+            /**
+             * Paid On
+             * @description With PAID; today when left out
+             */
+            paid_on?: string | null;
         };
         /** JobOut */
         JobOut: {
@@ -5776,10 +5781,32 @@ export interface components {
             /** Offset */
             offset: number;
         };
+        /** Page[ExchangeRateOut] */
+        Page_ExchangeRateOut_: {
+            /** Items */
+            items: components["schemas"]["ExchangeRateOut"][];
+            /** Total */
+            total: number;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+        };
         /** Page[GroupMessageOut] */
         Page_GroupMessageOut_: {
             /** Items */
             items: components["schemas"]["GroupMessageOut"][];
+            /** Total */
+            total: number;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+        };
+        /** Page[InvoiceOut] */
+        Page_InvoiceOut_: {
+            /** Items */
+            items: components["schemas"]["InvoiceOut"][];
             /** Total */
             total: number;
             /** Limit */
@@ -6326,6 +6353,10 @@ export interface components {
              * @default UNPAID
              */
             payout_status: string;
+            /** Paid Out Minor */
+            paid_out_minor?: number | null;
+            /** Owed Minor */
+            owed_minor: number;
             /** Reconciled At */
             reconciled_at?: string | null;
             /** Reconciled By User Id */
@@ -16456,6 +16487,8 @@ export interface operations {
             query?: {
                 status?: string | null;
                 request_id?: string | null;
+                limit?: number;
+                offset?: number;
             };
             header?: {
                 "x-organization-id"?: string | null;
@@ -16471,7 +16504,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InvoiceOut"][];
+                    "application/json": components["schemas"]["Page_InvoiceOut_"];
                 };
             };
             /** @description Validation error */
@@ -16723,6 +16756,8 @@ export interface operations {
             query?: {
                 base_currency?: string | null;
                 quote_currency?: string | null;
+                limit?: number;
+                offset?: number;
             };
             header?: {
                 "x-organization-id"?: string | null;
@@ -16738,7 +16773,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ExchangeRateOut"][];
+                    "application/json": components["schemas"]["Page_ExchangeRateOut_"];
                 };
             };
             /** @description Validation error */

@@ -108,10 +108,10 @@ describe("event builder", () => {
     expect(stepsFor(all, (m) => m !== "food")).not.toContain("food");
   });
   it("validates each step", () => {
-    expect(validate(base, "details", null)).toContain("Title is required.");
-    expect(validate({ ...base, title: "x" }, "details", null)).toEqual([]);
-    expect(validate(base, "when", new Date(Date.now() - 60000).toISOString())).toContain("The start must be in the future.");
-    expect(validate({ ...base, budget: { categoryId: "", amount: "0" } }, "budget", null)).toHaveLength(2);
+    expect(validate(base, "details", null, "UAH")).toContain("Title is required.");
+    expect(validate({ ...base, title: "x" }, "details", null, "UAH")).toEqual([]);
+    expect(validate(base, "when", new Date(Date.now() - 60000).toISOString(), "UAH")).toContain("The start must be in the future.");
+    expect(validate({ ...base, budget: { categoryId: "", amount: "0" } }, "budget", null, "UAH")).toHaveLength(2);
   });
   it("walks through the steps and creates the event with an idempotency key", async () => {
     const server = signedIn(mockServer())
@@ -201,10 +201,10 @@ describe("finance approval", () => {
     ...over,
   } as FinanceRequest);
   it("parses amounts into minor units", () => {
-    expect(parseAmount("1 250,50")).toBe(125050);
-    expect(parseAmount("12")).toBe(1200);
-    expect(parseAmount("0")).toBeNull();
-    expect(parseAmount("1.234")).toBeNull();
+    expect(parseAmount("1 250,50", "UAH")).toBe(125050);
+    expect(parseAmount("12", "UAH")).toBe(1200);
+    expect(parseAmount("0", "UAH")).toBeNull();
+    expect(parseAmount("1.234", "UAH")).toBeNull();
   });
   it("approves with an optional comment", async () => {
     const server = signedIn(mockServer(), ADMIN)

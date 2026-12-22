@@ -16594,6 +16594,30 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100000,
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
             "name": "x-organization-id",
             "in": "header",
             "required": false,
@@ -16616,11 +16640,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/InvoiceOut"
-                  },
-                  "title": "Response List Invoices Api V1 Finance Invoices Get"
+                  "$ref": "#/components/schemas/Page_InvoiceOut_"
                 }
               }
             }
@@ -17110,6 +17130,30 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100000,
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
             "name": "x-organization-id",
             "in": "header",
             "required": false,
@@ -17132,11 +17176,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ExchangeRateOut"
-                  },
-                  "title": "Response List Exchange Rates Api V1 Finance Exchange Rates Get"
+                  "$ref": "#/components/schemas/Page_ExchangeRateOut_"
                 }
               }
             }
@@ -24735,6 +24775,19 @@
               }
             ],
             "title": "Notes"
+          },
+          "paid_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid On",
+            "description": "With PAID; today when left out"
           }
         },
         "additionalProperties": false,
@@ -26624,6 +26677,37 @@
         ],
         "title": "Page[EventOut]"
       },
+      "Page_ExchangeRateOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExchangeRateOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[ExchangeRateOut]"
+      },
       "Page_GroupMessageOut_": {
         "properties": {
           "items": {
@@ -26654,6 +26738,37 @@
           "offset"
         ],
         "title": "Page[GroupMessageOut]"
+      },
+      "Page_InvoiceOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InvoiceOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[InvoiceOut]"
       },
       "Page_MemberOut_": {
         "properties": {
@@ -28183,6 +28298,21 @@
             "title": "Payout Status",
             "default": "UNPAID"
           },
+          "paid_out_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Out Minor"
+          },
+          "owed_minor": {
+            "type": "integer",
+            "title": "Owed Minor"
+          },
           "reconciled_at": {
             "anyOf": [
               {
@@ -28361,6 +28491,7 @@
           "expected_on",
           "status",
           "status_reason",
+          "owed_minor",
           "policy_id",
           "approval_round",
           "submitted_at",

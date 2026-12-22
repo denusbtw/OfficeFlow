@@ -47,7 +47,7 @@ function Calculator({ rules }: { rules: TaxRule[] }) {
   const toast = useToast();
   const choices = [...new Set(rules.map((r) => `${r.country_code}|${r.regime}|${r.currency}`))];
   const [f, setF] = useState({ rule: choices[0], amount: "", on: todayIn(tz), filing: false });
-  const amount = parseAmount(f.amount);
+  const amount = parseAmount(f.amount, f.rule.split("|")[2]);
   const calc = useMutation({
     mutationFn: () => {
       const [country_code, regime, currency] = f.rule.split("|");
@@ -87,7 +87,7 @@ function RuleDialog({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   const { currency, tz } = useOrgFormat();
   const [f, setF] = useState({ country: "UA", regime: "", name: "", from: todayIn(tz), to: "", rate: "", fee: "0", verified: false, source: "" });
-  const fee = parseNonNegative(f.fee);
+  const fee = parseNonNegative(f.fee, currency);
   const rate = f.rate.trim().replace(",", ".");
   const rateOk = /^\d{1,3}(\.\d{1,4})?$/.test(rate) && Number(rate) <= 100;
   const periodBad = !!f.to && f.to <= f.from;

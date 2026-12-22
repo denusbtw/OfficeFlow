@@ -95,8 +95,8 @@ function PolicyDialog({ onClose }: { onClose: () => void }) {
   const categories = useQuery({ queryKey: ["finance", "categories"], queryFn: () => get<Category[]>("finance/categories") });
   const [f, setF] = useState({ name: "", priority: "100", min: "0", max: "", category: "", department: "" });
   const [steps, setSteps] = useState([{ role: "finance_approver" as Role, scope: "ORGANIZATION" }]);
-  const min = parseNonNegative(f.min);
-  const max = f.max.trim() ? parseAmount(f.max) : null;
+  const min = parseNonNegative(f.min, currency);
+  const max = f.max.trim() ? parseAmount(f.max, currency) : null;
   const bandBad = (!!f.max.trim() && max === null) || (max !== null && min !== null && max <= min);
   const priority = /^\d+$/.test(f.priority) && Number(f.priority) <= 10000 ? Number(f.priority) : null;
   const save = useSave(onClose);

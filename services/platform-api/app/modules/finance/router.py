@@ -10,10 +10,19 @@ from app.core.csvio import CsvImportIn, CsvImportOut
 from app.core.errors import PreconditionFailed, PreconditionRequired
 from app.core.idempotency import run_idempotent
 from app.core.modules import require_enabled
-from app.core.paging import Paging
+from app.core.paging import Paging, paginate
 from app.core.permissions import Perm
 from app.core.schemas import Page
-from app.modules.finance import extensions, service
+from app.modules.finance import (
+    amounts,
+    dimensions,
+    exchange,
+    invoices,
+    reports,
+    service,
+    settlement,
+    tax,
+)
 from app.modules.finance.models import INVOICE_STATUSES, REQUEST_STATUSES, ExpenseRequest
 from app.modules.finance.schemas import (
     AdjustmentCreate,
@@ -77,13 +86,13 @@ def build_router() -> APIRouter:
         data = {
             c: getattr(x, c)
             for c in RequestOut.model_fields
-            if c not in ("steps", "actual_amount_minor")
+            if c not in ("steps", "actual_amount_minor", "owed_minor")
         }
+        actual = actual_override if actual_override is not None else amounts.actual_amount(db, x.id)
         return RequestOut(
             **data,
-            actual_amount_minor=(
-                actual_override if actual_override is not None else service.actual_amount(db, x.id)
-            ),
+            actual_amount_minor=actual,
+            owed_minor=actual - (x.paid_out_minor or 0),
             steps=[StepOut.model_validate(s) for s in service.steps_of(db, x)]
             if with_steps
             else [],
@@ -204,7 +213,7 @@ def build_router() -> APIRouter:
             limit=paging.limit,
             offset=paging.offset,
         )
-        amap = service.actual_amounts_map(db, [x.id for x in items])
+        amap = amounts.actual_amounts(db, [x.id for x in items])
         return Page(
             items=[req_out(db, x, with_steps=False, actual_override=amap[x.id]) for x in items],
             total=total,
@@ -383,21 +392,22 @@ def build_router() -> APIRouter:
     def list_tax_rules(
         ctx: Ctx, db: DbSession, country_code: str | None = None, regime: str | None = None
     ):
-        return service.list_tax_rules(db, ctx, country_code=country_code, regime=regime)
+        return tax.list_tax_rules(db, ctx, country_code=country_code, regime=regime)
 
     @r.post("/tax-rules", status_code=201, response_model=TaxRuleOut)
     def create_tax_rule(body: TaxRuleCreate, ctx: Ctx, db: DbSession):
-        rule = service.create_tax_rule(db, ctx, body)
+        rule = tax.create_tax_rule(db, ctx, body)
         db.commit()
         return rule
 
     @r.post("/tax/calculate", response_model=TaxCalculateOut)
     def calculate_tax(body: TaxCalculateIn, ctx: Ctx, db: DbSession):
-        return service.calculate_tax(db, ctx, body)
+        return tax.calculate_tax(db, ctx, body)
 
     @r.post("/requests/{request_id}/apply-tax", response_model=RequestOut)
     def apply_tax_to_request(request_id: uuid.UUID, body: ApplyTaxIn, ctx: Ctx, db: DbSession):
-        req = extensions.apply_tax_to_request(db, ctx, request_id, body)
+        found = service.get_visible(db, ctx, request_id, lock=True)
+        req = tax.apply_tax_to_request(db, ctx, found, body)
         db.commit()
         return req_out(db, req)
 
@@ -405,11 +415,11 @@ def build_router() -> APIRouter:
 
     @r.get("/cost-centers", response_model=list[CostCenterOut])
     def list_cost_centers(ctx: Ctx, db: DbSession, include_archived: bool = False):
-        return extensions.list_cost_centers(db, ctx, include_archived=include_archived)
+        return dimensions.list_cost_centers(db, ctx, include_archived=include_archived)
 
     @r.post("/cost-centers", status_code=201, response_model=CostCenterOut)
     def create_cost_center(body: CostCenterCreate, ctx: Ctx, db: DbSession):
-        cc = extensions.create_cost_center(db, ctx, body)
+        cc = dimensions.create_cost_center(db, ctx, body)
         db.commit()
         return cc
 
@@ -417,42 +427,43 @@ def build_router() -> APIRouter:
     def update_cost_center(
         cost_center_id: uuid.UUID, body: CostCenterUpdate, ctx: Ctx, db: DbSession
     ):
-        cc = extensions.update_cost_center(db, ctx, cost_center_id, body)
+        cc = dimensions.update_cost_center(db, ctx, cost_center_id, body)
         db.commit()
         return cc
 
     @r.get("/projects", response_model=list[ProjectOut])
     def list_projects(ctx: Ctx, db: DbSession, include_archived: bool = False):
-        return extensions.list_projects(db, ctx, include_archived=include_archived)
+        return dimensions.list_projects(db, ctx, include_archived=include_archived)
 
     @r.post("/projects", status_code=201, response_model=ProjectOut)
     def create_project(body: ProjectCreate, ctx: Ctx, db: DbSession):
-        p = extensions.create_project(db, ctx, body)
+        p = dimensions.create_project(db, ctx, body)
         db.commit()
         return p
 
     @r.patch("/projects/{project_id}", response_model=ProjectOut)
     def update_project(project_id: uuid.UUID, body: ProjectUpdate, ctx: Ctx, db: DbSession):
-        p = extensions.update_project(db, ctx, project_id, body)
+        p = dimensions.update_project(db, ctx, project_id, body)
         db.commit()
         return p
 
     # ---------------------------------------------------------- invoices (FN-09)
 
-    @r.get("/invoices", response_model=list[InvoiceOut])
+    @r.get("/invoices", response_model=Page[InvoiceOut])
     def list_invoices(
         ctx: Ctx,
         db: DbSession,
+        paging: Paging,
         status: Annotated[
             str | None, Query(pattern="^(" + "|".join(INVOICE_STATUSES) + ")$")
         ] = None,
         request_id: uuid.UUID | None = None,
     ):
-        return extensions.list_invoices(db, ctx, status=status, request_id=request_id)
+        return paginate(db, invoices.select_invoices(ctx, status, request_id), paging)
 
     @r.post("/invoices", status_code=201, response_model=InvoiceOut)
     def create_invoice(body: InvoiceCreate, ctx: Ctx, db: DbSession):
-        inv = extensions.create_invoice(db, ctx, body)
+        inv = invoices.create_invoice(db, ctx, body)
         db.commit()
         return inv
 
@@ -460,13 +471,13 @@ def build_router() -> APIRouter:
     def transition_invoice(
         invoice_id: uuid.UUID, body: InvoiceTransitionIn, ctx: Ctx, db: DbSession
     ):
-        inv = extensions.transition_invoice(db, ctx, invoice_id, body)
+        inv = invoices.transition_invoice(db, ctx, invoice_id, body)
         db.commit()
         return inv
 
     @r.post("/invoices/{invoice_id}/reconcile", response_model=InvoiceOut)
     def reconcile_invoice(invoice_id: uuid.UUID, ctx: Ctx, db: DbSession):
-        inv = extensions.reconcile_invoice(db, ctx, invoice_id)
+        inv = invoices.reconcile_invoice(db, ctx, invoice_id)
         db.commit()
         return inv
 
@@ -474,38 +485,37 @@ def build_router() -> APIRouter:
 
     @r.post("/expenses/{expense_id}/reconcile", response_model=ExpenseRecordOut)
     def reconcile_expense(expense_id: uuid.UUID, body: ReconcileIn, ctx: Ctx, db: DbSession):
-        rec = extensions.reconcile_expense_record(db, ctx, expense_id, body)
+        rec = settlement.reconcile_expense_record(db, ctx, expense_id, body)
         db.commit()
         return rec
 
     @r.post("/requests/{request_id}/payout", response_model=RequestOut)
     def update_payout(request_id: uuid.UUID, body: PayoutIn, ctx: Ctx, db: DbSession):
-        req = extensions.update_request_payout(db, ctx, request_id, body)
+        req = settlement.record_payout(db, ctx, request_id, body)
         db.commit()
         return req_out(db, req)
 
     # ---------------------------------------------------------- exchange rates (FN-12)
 
-    @r.get("/exchange-rates", response_model=list[ExchangeRateOut])
+    @r.get("/exchange-rates", response_model=Page[ExchangeRateOut])
     def list_exchange_rates(
         ctx: Ctx,
         db: DbSession,
+        paging: Paging,
         base_currency: str | None = None,
         quote_currency: str | None = None,
     ):
-        return extensions.list_exchange_rates(
-            db, ctx, base_currency=base_currency, quote_currency=quote_currency
-        )
+        return paginate(db, exchange.select_rates(ctx, base_currency, quote_currency), paging)
 
     @r.post("/exchange-rates", status_code=201, response_model=ExchangeRateOut)
     def create_exchange_rate(body: ExchangeRateCreate, ctx: Ctx, db: DbSession):
-        fx = extensions.create_exchange_rate(db, ctx, body)
+        fx = exchange.create_exchange_rate(db, ctx, body)
         db.commit()
         return fx
 
     @r.post("/exchange-rates/convert", response_model=CurrencyConvertOut)
     def convert_currency(body: CurrencyConvertIn, ctx: Ctx, db: DbSession):
-        return extensions.convert_currency(db, ctx, body)
+        return exchange.convert_currency(db, ctx, body)
 
     # ---------------------------------------------------------- reports
 
@@ -517,14 +527,14 @@ def build_router() -> APIRouter:
         starts: Annotated[date | None, Query(alias="from")] = None,
         ends: Annotated[date | None, Query(alias="to")] = None,
     ):
-        return service.summary(db, ctx, group_by=group_by, starts=starts, ends=ends)
+        return reports.summary(db, ctx, group_by=group_by, starts=starts, ends=ends)
 
     @r.get("/reports/budgets", response_model=list[BudgetUtilizationOut])
     def report_budgets(ctx: Ctx, db: DbSession, on: date | None = None):
         budgets = service.list_budgets(db, ctx, on=on)
         out = []
         for b in budgets:
-            u = service.budget_usage(db, b)
+            u = amounts.budget_usage(db, b)
             out.append(
                 BudgetUtilizationOut.model_validate(
                     {
@@ -544,7 +554,7 @@ def build_router() -> APIRouter:
         starts: Annotated[date | None, Query(alias="from")] = None,
         ends: Annotated[date | None, Query(alias="to")] = None,
     ):
-        return service.approval_stats(db, ctx, starts, ends)
+        return reports.approval_stats(db, ctx, starts, ends)
 
     @r.get("/reports/variance", response_model=list[VarianceRow])
     def report_variance(
@@ -553,7 +563,7 @@ def build_router() -> APIRouter:
         starts: Annotated[date | None, Query(alias="from")] = None,
         ends: Annotated[date | None, Query(alias="to")] = None,
     ):
-        return service.variance_report(db, ctx, starts=starts, ends=ends)
+        return reports.variance_report(db, ctx, starts=starts, ends=ends)
 
     @r.get("/reports/export.csv", response_class=Response)
     def export_csv(
@@ -563,7 +573,7 @@ def build_router() -> APIRouter:
         ends: Annotated[date | None, Query(alias="to")] = None,
     ):
         return Response(
-            service.export_accounting_csv(db, ctx, starts=starts, ends=ends),
+            reports.export_accounting_csv(db, ctx, starts=starts, ends=ends),
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="finance-export.csv"'},
         )

@@ -26,6 +26,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, created_at_col, uuid_pk
 
+# Waiting for a decision.
+OPEN = ("PENDING_APPROVAL", "PARTIALLY_APPROVED")
 REQUEST_STATUSES = (
     "DRAFT",
     "PENDING_APPROVAL",
@@ -231,6 +233,8 @@ class ExpenseRequest(Base):
     payout_status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="UNPAID", server_default="UNPAID"
     )
+    # What was actually paid; later spending is still owed.
+    paid_out_minor: Mapped[int | None] = mapped_column(BigInteger)
     reconciled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reconciled_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("identity.users.id"))
     reconciliation_ref: Mapped[str | None] = mapped_column(String(120))
@@ -512,9 +516,6 @@ class Invoice(Base):
 
     __tablename__ = "invoices"
     __table_args__ = (
-        UniqueConstraint(
-            "organization_id", "vendor_name", "invoice_number", name="uq_invoices_vendor_number"
-        ),
         ForeignKeyConstraint(
             ["organization_id", "request_id"],
             ["finance.expense_requests.organization_id", "finance.expense_requests.id"],
@@ -535,6 +536,16 @@ class Invoice(Base):
         CheckConstraint(_in("status", INVOICE_STATUSES), name="status"),
         CheckConstraint("due_date IS NULL OR due_date >= issue_date", name="due_date"),
         Index("ix_invoices_org_status", "organization_id", "status"),
+        # A voided invoice may be entered again.
+        Index(
+            "uq_invoices_vendor_number",
+            "organization_id",
+            "vendor_name",
+            "invoice_number",
+            unique=True,
+            postgresql_where=text("status <> 'VOID'"),
+        ),
+        Index("ix_invoices_request", "request_id"),
         {"schema": "finance"},
     )
 

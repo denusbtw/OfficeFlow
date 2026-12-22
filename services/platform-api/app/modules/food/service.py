@@ -21,14 +21,16 @@ import hashlib
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import audit, contracts, csvio, modules, outbox
+from app.core.clock import local_today
 from app.core.errors import Conflict, Forbidden, InvalidState, NotFound, UnprocessableEntity
 from app.core.models import Membership, RoleAssignment
 from app.core.money import format_major, parse_major
@@ -71,29 +73,6 @@ def _settings(db, org_id: uuid.UUID) -> FoodSettings:
     return modules.module_settings(db, org_id, MODULE_ID)  # type: ignore[return-value]
 
 
-def _audit(db, ctx, action, entity_type, entity_id, data=None):
-    audit.record(
-        db,
-        action=action,
-        entity_type=entity_type,
-        entity_id=entity_id,
-        organization_id=ctx.org_id,
-        actor_user_id=ctx.user_id,
-        correlation_id=ctx.correlation_id,
-        data=data,
-    )
-
-
-def _emit(db, ctx, event_type, payload):
-    outbox.emit(
-        db,
-        organization_id=ctx.org_id,
-        event_type=event_type,
-        payload=payload,
-        correlation_id=ctx.correlation_id,
-    )
-
-
 # ------------------------------------------------------------------ vendors & menu
 
 
@@ -122,7 +101,7 @@ def create_vendor(db, ctx, body: VendorCreate) -> Vendor:
     except IntegrityError:
         db.rollback()
         raise Conflict("Vendor already exists", code="vendor_exists") from None
-    _audit(db, ctx, "food.vendor_created", "food_vendor", v.id, {"name": v.name})
+    audit.record_by(db, ctx, "food.vendor_created", "food_vendor", v.id, {"name": v.name})
     return v
 
 
@@ -139,7 +118,7 @@ def update_vendor(db, ctx, vendor_id, body: VendorUpdate) -> Vendor:
     except IntegrityError:
         db.rollback()
         raise Conflict("Vendor already exists", code="vendor_exists") from None
-    _audit(db, ctx, "food.vendor_updated", "food_vendor", v.id, changes)
+    audit.record_by(db, ctx, "food.vendor_updated", "food_vendor", v.id, changes)
     return v
 
 
@@ -163,7 +142,7 @@ def add_menu_item(db, ctx, vendor_id, body: MenuItemCreate) -> MenuItem:
     except IntegrityError:
         db.rollback()
         raise Conflict("Menu item already exists", code="menu_item_exists") from None
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "food.menu_item_created",
@@ -193,7 +172,7 @@ def update_menu_item(db, ctx, item_id, body: MenuItemUpdate) -> MenuItem:
     except IntegrityError:
         db.rollback()
         raise Conflict("Menu item already exists", code="menu_item_exists") from None
-    _audit(db, ctx, "food.menu_item_updated", "food_menu_item", m.id, changes)
+    audit.record_by(db, ctx, "food.menu_item_updated", "food_menu_item", m.id, changes)
     return m
 
 
@@ -270,7 +249,7 @@ def import_menu(db, ctx, vendor_id, body: csvio.CsvImportIn) -> csvio.CsvImportO
         raise Conflict(
             "The menu was changed meanwhile; try again", code="menu_item_exists"
         ) from None
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "food.menu_imported",
@@ -390,7 +369,7 @@ def create_session(db, ctx, body: SessionCreate) -> FoodSession:
     for v in vendors:
         db.add(SessionVendor(organization_id=ctx.org_id, session_id=s.id, vendor_id=v.id))
     db.flush()
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "food.session_created",
@@ -545,7 +524,7 @@ def set_my_order(db, ctx, session_id, body: MyOrderIn):
         )
     db.flush()
     _check_subsidy_limit(db, s, [ctx.user_id])
-    _audit(db, ctx, "food.order_set", "food_session", s.id, {"lines": len(items)})
+    audit.record_by(db, ctx, "food.order_set", "food_session", s.id, {"lines": len(items)})
     return s
 
 
@@ -589,7 +568,7 @@ def add_shared_item(db, ctx, session_id, body: SharedItemCreate) -> SharedItem:
         )
     db.flush()
     _check_subsidy_limit(db, s, users)
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "food.shared_item_added",
@@ -614,7 +593,7 @@ def remove_shared_item(db, ctx, shared_item_id) -> None:
     _require_open(s)
     db.delete(si)
     db.flush()
-    _audit(
+    audit.record_by(
         db, ctx, "food.shared_item_removed", "food_session", s.id, {"shared_item_id": str(si.id)}
     )
 
@@ -961,7 +940,7 @@ def drop_group(db, ctx, group_id, note=None):
         .values(status="DROPPED")
     )
     db.flush()
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "food.group_dropped",
@@ -969,7 +948,7 @@ def drop_group(db, ctx, group_id, note=None):
         s.id,
         {"vendor_id": str(g.vendor_id), "note": note},
     )
-    _emit(db, ctx, EV_GROUP_DROPPED, {"group_id": str(g.id), "note": note})
+    outbox.emit_by(db, ctx, EV_GROUP_DROPPED, {"group_id": str(g.id), "note": note})
     return g
 
 
@@ -979,7 +958,7 @@ def keep_group(db, ctx, group_id, note=None):
         raise InvalidState("Only an INELIGIBLE group of a LOCKED session can be kept")
     g.status, g.status_note, g.updated_at = "PENDING", note, datetime.now(UTC)
     db.flush()
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "food.group_kept",
@@ -1011,7 +990,11 @@ def finalize(db, ctx, session_id) -> FoodSession:
     )
     if company > 0 and s.finance_category_id and modules.is_enabled(db, ctx.org_id, "finance"):
         # F5: clamp expected_on to today+, pass event_id & department_id when permitted.
-        day = max((s.delivery_at or s.deadline_at).date(), date.today())
+        zone = ZoneInfo(s.timezone or ctx.organization.timezone)
+        day = max(
+            (s.delivery_at or s.deadline_at).astimezone(zone).date(),
+            local_today(s.timezone or ctx.organization.timezone),
+        )
         link_event_id = None
         if s.event_id and modules.is_enabled(db, ctx.org_id, "events"):
             try:
@@ -1042,7 +1025,7 @@ def finalize(db, ctx, session_id) -> FoodSession:
         s.status = "READY_FOR_SUBMISSION"
     s.status_reason = None
     db.flush()
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "food.session_finalized",
@@ -1060,8 +1043,8 @@ def submit_group(db, ctx, group_id) -> FulfillmentGroup:
     g.status, g.updated_at = "SUBMITTED", datetime.now(UTC)
     s.status = "SUBMITTED"
     db.flush()
-    _audit(db, ctx, "food.group_submitted", "food_session", s.id, {"group_id": str(g.id)})
-    _emit(db, ctx, EV_GROUP_SUBMITTED, {"group_id": str(g.id)})
+    audit.record_by(db, ctx, "food.group_submitted", "food_session", s.id, {"group_id": str(g.id)})
+    outbox.emit_by(db, ctx, EV_GROUP_SUBMITTED, {"group_id": str(g.id)})
     return g
 
 
@@ -1078,7 +1061,7 @@ def _set_group(db, ctx, group_id, allowed, to, note=None, ref=None):
         g.delivered_amount_minor = g.subtotal_minor + g.delivery_fee_minor
     _maybe_complete(db, s, actor_user_id=ctx.user_id, correlation_id=ctx.correlation_id)
     db.flush()
-    _audit(
+    audit.record_by(
         db,
         ctx,
         f"food.group_{to.lower()}",
@@ -1195,7 +1178,7 @@ def _maybe_complete(
                 s.finance_request_id,
                 amount_minor=actual_company,
                 currency=s.currency,
-                incurred_on=date.today(),
+                incurred_on=local_today(s.timezone or "UTC"),
                 note=f"Completed food session: {s.title}",
                 external_ref=f"food-session-{s.id}",
                 actor_user_id=actor_user_id or s.organizer_user_id,
@@ -1239,7 +1222,7 @@ def substitute_group(db, ctx, group_id, body: SubstituteIn) -> FulfillmentGroup:
     db.flush()
     if body.price_delta_minor > 0:
         _check_substitution_funding(db, s)
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "food.group_substituted",
@@ -1280,7 +1263,7 @@ def partial_deliver_group(db, ctx, group_id, body: PartialDeliverIn) -> Fulfillm
     g.updated_at = datetime.now(UTC)
     _maybe_complete(db, s, actor_user_id=ctx.user_id, correlation_id=ctx.correlation_id)
     db.flush()
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "food.group_partially_delivered",
@@ -1346,7 +1329,7 @@ def refund_group(db, ctx, group_id, body: RefundIn) -> FulfillmentGroup:
             correlation_id=ctx.correlation_id,
         )
     db.flush()
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "food.group_refunded",
@@ -1385,7 +1368,7 @@ def cancel(db, ctx, session_id, reason=None) -> FoodSession:
     ):
         raise InvalidState(f"Session in status {s.status} cannot be cancelled")
     db.flush()
-    _audit(db, ctx, "food.session_cancelled", "food_session", s.id, {"reason": reason})
+    audit.record_by(db, ctx, "food.session_cancelled", "food_session", s.id, {"reason": reason})
     return s
 
 

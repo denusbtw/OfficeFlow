@@ -54,19 +54,6 @@ OUTBOX_EVENT_RESCHEDULE = "booking.event_rescheduled_booking"
 OUTBOX_RESOURCE_UNAVAILABLE = "booking.resource_unavailable"
 
 
-def _audit(db, ctx, action, entity_type, entity_id, data=None):
-    audit.record(
-        db,
-        action=action,
-        entity_type=entity_type,
-        entity_id=entity_id,
-        organization_id=ctx.org_id,
-        actor_user_id=ctx.user_id,
-        correlation_id=ctx.correlation_id,
-        data=data,
-    )
-
-
 def _flush_or_conflict(db: Session) -> None:
     try:
         db.flush()
@@ -112,7 +99,7 @@ def create_floor_plan(db, ctx, body: FloorPlanCreate) -> FloorPlan:
     except IntegrityError:
         db.rollback()
         raise Conflict("Floor plan name already exists", code="floor_plan_exists") from None
-    _audit(db, ctx, "floor_plan.created", "floor_plan", fp.id, {"name": fp.name})
+    audit.record_by(db, ctx, "floor_plan.created", "floor_plan", fp.id, {"name": fp.name})
     return fp
 
 
@@ -153,7 +140,7 @@ def create_resource(db, ctx, body: ResourceCreate) -> Resource:
     except IntegrityError:
         db.rollback()
         raise Conflict("Resource name already exists", code="resource_exists") from None
-    _audit(db, ctx, "resource.created", "resource", r.id, {"name": r.name})
+    audit.record_by(db, ctx, "resource.created", "resource", r.id, {"name": r.name})
     return r
 
 
@@ -190,7 +177,7 @@ def update_resource(db, ctx, resource_id, body: ResourceUpdate) -> Resource:
     # Deactivation keeps existing bookings; their owners are told to check them.
     if old_status == "ACTIVE" and r.status != "ACTIVE":
         _notify_resource_unavailable(db, ctx, r)
-    _audit(db, ctx, "resource.updated", "resource", r.id, changes)
+    audit.record_by(db, ctx, "resource.updated", "resource", r.id, changes)
     return r
 
 
@@ -603,7 +590,7 @@ def create_booking(db, ctx, body: BookingCreate) -> Booking:
     _flush_or_conflict(db)
     if b.status != "PENDING_APPROVAL":
         _after_write(db, ctx, r, b)
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "booking.created",
@@ -666,7 +653,7 @@ def create_recurring_bookings(db, ctx, body: RecurringBookingCreate) -> list[Boo
         _flush_or_conflict(db)
         _after_write(db, ctx, r, b)
         created.append(b)
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "booking.recurring_created",
@@ -710,7 +697,7 @@ def approve_booking(db: Session, ctx, booking_id: uuid.UUID, comment: str | None
     b.approval_comment = comment
     _flush_or_conflict(db)
     _after_write(db, ctx, r, b)
-    _audit(db, ctx, "booking.approved", "booking", b.id, {"comment": comment})
+    audit.record_by(db, ctx, "booking.approved", "booking", b.id, {"comment": comment})
     outbox.emit(
         db,
         organization_id=ctx.org_id,
@@ -731,7 +718,7 @@ def reject_booking(db: Session, ctx, booking_id: uuid.UUID, comment: str | None 
     b.approved_at = datetime.now(UTC)
     b.approval_comment = comment
     db.flush()
-    _audit(db, ctx, "booking.rejected", "booking", b.id, {"comment": comment})
+    audit.record_by(db, ctx, "booking.rejected", "booking", b.id, {"comment": comment})
     outbox.emit(
         db,
         organization_id=ctx.org_id,
@@ -785,7 +772,7 @@ def upsert_department_quota(db: Session, ctx, body: DepartmentQuotaCreate) -> De
         existing.max_active_bookings = body.max_active_bookings
         q = existing
     db.flush()
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "booking.department_quota_set",
@@ -811,7 +798,7 @@ def delete_department_quota(db: Session, ctx, quota_id: uuid.UUID) -> None:
     if q is None:
         raise NotFound("Department quota not found")
     db.delete(q)
-    _audit(db, ctx, "booking.department_quota_deleted", "department_quota", quota_id, {})
+    audit.record_by(db, ctx, "booking.department_quota_deleted", "department_quota", quota_id, {})
 
 
 def _check_calendar_available(db, r: Resource) -> None:
@@ -865,7 +852,7 @@ def create_block(db, ctx, body: BlockCreate) -> Booking:
     db.add(b)
     _flush_or_conflict(db)
     _after_write(db, ctx, r, b)
-    _audit(db, ctx, "booking.blocked", "booking", b.id, {"resource_id": str(r.id)})
+    audit.record_by(db, ctx, "booking.blocked", "booking", b.id, {"resource_id": str(r.id)})
     return b
 
 
@@ -1000,7 +987,7 @@ def cancel_booking(
     db.flush()
     if b.external_sync is not None:  # the provider may hold the event: remove it
         sync.request_sync(db, b, ctx.correlation_id)
-    _audit(db, ctx, "booking.cancelled", "booking", b.id, {"reason": reason})
+    audit.record_by(db, ctx, "booking.cancelled", "booking", b.id, {"reason": reason})
     _promote_waitlist(db, b.resource_id, b.starts_at, b.ends_at, ctx.correlation_id)
     return b
 
@@ -1037,7 +1024,7 @@ def reschedule_booking(
         b.status = "PENDING_EXTERNAL"  # the new period needs the calendar's confirmation
     _flush_or_conflict(db)
     _after_write(db, ctx, r, b)
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "booking.rescheduled",
@@ -1063,7 +1050,7 @@ def check_in_booking(db, ctx, booking_id) -> Booking:
     if b.checked_in_at is None:
         b.checked_in_at = now
         db.flush()
-        _audit(db, ctx, "booking.checked_in", "booking", b.id)
+        audit.record_by(db, ctx, "booking.checked_in", "booking", b.id)
     return b
 
 
@@ -1100,7 +1087,7 @@ def join_waitlist(db, ctx, resource_id: uuid.UUID, body: WaitlistCreate) -> Book
     )
     db.add(entry)
     db.flush()
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "booking.waitlist_joined",
@@ -1139,7 +1126,7 @@ def retry_sync(db, ctx, booking_id) -> Booking:
         _check_calendar_available(db, r)
         b.status = "PENDING_EXTERNAL"
     sync.request_sync(db, b, ctx.correlation_id)
-    _audit(db, ctx, "booking.sync_retried", "booking", b.id)
+    audit.record_by(db, ctx, "booking.sync_retried", "booking", b.id)
     return b
 
 

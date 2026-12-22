@@ -7,6 +7,7 @@ import type {
   Template, Vendor,
 } from "../../api/types";
 import { useOrgFormat, useSession } from "../../app/session";
+import { parseAmount } from "../finance/amount";
 import { addMinutes, isoToZoned, zonedToIso } from "../../app/time";
 import { enumLabel, getLocale, translate, useI18n, type MessageKey } from "../../i18n";
 import { DateTime, Money, TimeRange } from "../../ui/format";
@@ -116,7 +117,7 @@ export function EventBuilder() {
     });
   }
 
-  const errors = validate(draft, step, startIso);
+  const errors = validate(draft, step, startIso, currency);
   const requiresApproval = (template?.requires_approval ?? false) || !!draft.requiresApproval;
 
   const common = () => ({
@@ -186,7 +187,7 @@ export function EventBuilder() {
           status: (await post<FoodSession>("food/sessions", {
             title: `${t("builder.food")}: ${draft.title}`.slice(0, 200), vendor_ids: f.vendorIds,
             vendor_policy: f.vendorIds.length === 1 ? "SINGLE" : "MULTIPLE", funding: f.funding,
-            company_allowance_minor: f.funding === "MIXED" ? Math.round(Number(f.allowance) * 100) : null,
+            company_allowance_minor: f.funding === "MIXED" ? parseAmount(f.allowance, currency) : null,
             deadline_at: zonedToIso(f.deadline, tz), delivery_at: startIso, event_id: ev.id,
             audience: draft.visibility === "DEPARTMENT" ? "DEPARTMENT" : "ORGANIZATION",
             department_id: draft.visibility === "DEPARTMENT" ? draft.departmentId : null,
@@ -198,7 +199,7 @@ export function EventBuilder() {
         await attempt("builder.stepExpense", async () => {
           const r = await post<FinanceRequest>("finance/requests", {
             title: `${draft.title}`.slice(0, 200), category_id: b.categoryId, event_id: ev.id,
-            estimated_amount_minor: Math.round(Number(b.amount) * 100), expected_on: draft.start.slice(0, 10),
+            estimated_amount_minor: parseAmount(b.amount, currency), expected_on: draft.start.slice(0, 10),
           }, { headers: { "Idempotency-Key": `builder-${idemKey}-expense` } });
           if (mode !== "draft") return { status: (await post<FinanceRequest>(`finance/requests/${r.id}/submit`)).status };
           return { status: r.status };
@@ -440,7 +441,7 @@ export function EventBuilder() {
                     <option value="EMPLOYEE">{t("builder.fundEmployee")}</option>
                     <option value="MIXED">{t("builder.fundMixed")}</option>
                   </SelectInput>
-                  {draft.food.funding === "MIXED" ? <TextInput label={t("builder.allowance", { currency })} type="number" min={0} value={draft.food.allowance} onChange={(e) => up({ food: { ...draft.food!, allowance: e.target.value } })} /> : null}
+                  {draft.food.funding === "MIXED" ? <TextInput label={t("builder.allowance", { currency })} type="number" min={0} step="any" value={draft.food.allowance} onChange={(e) => up({ food: { ...draft.food!, allowance: e.target.value } })} /> : null}
                   <TextInput label={t("builder.ordersClose", { tz })} type="datetime-local" value={draft.food.deadline} onChange={(e) => up({ food: { ...draft.food!, deadline: e.target.value } })} />
                 </div>
               </>
@@ -458,7 +459,7 @@ export function EventBuilder() {
                   <option value="">—</option>
                   {(categories.data ?? []).filter((c) => !c.archived).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </SelectInput>
-                <TextInput label={t("builder.amount", { currency })} type="number" min={0} step="0.01" value={draft.budget.amount} onChange={(e) => up({ budget: { ...draft.budget!, amount: e.target.value } })} />
+                <TextInput label={t("builder.amount", { currency })} type="number" min={0} step="any" value={draft.budget.amount} onChange={(e) => up({ budget: { ...draft.budget!, amount: e.target.value } })} />
               </div>
             ) : null}
           </fieldset>
@@ -495,7 +496,7 @@ export function EventBuilder() {
             <dt>{t("events.visibility")}</dt><dd>{enumLabel(draft.visibility, locale)}</dd>
             {steps.includes("room") ? <><dt>{t("builder.reviewRoom")}</dt><dd>{availability.data?.find((a) => a.resource.id === draft.roomId)?.resource.name ?? (draft.roomId ? t("builder.reviewSelected") : t("common.none"))}</dd></> : null}
             {steps.includes("food") ? <><dt>{t("builder.food")}</dt><dd>{draft.food ? t("builder.reviewFood", { count: draft.food.vendorIds.length, funding: enumLabel(draft.food.funding, locale) }) : t("common.none")}</dd></> : null}
-            {steps.includes("budget") ? <><dt>{t("builder.budget")}</dt><dd>{draft.budget ? <Money minor={Math.round(Number(draft.budget.amount) * 100)} /> : t("common.none")}</dd></> : null}
+            {steps.includes("budget") ? <><dt>{t("builder.budget")}</dt><dd>{draft.budget ? <Money minor={parseAmount(draft.budget.amount, currency)} /> : t("common.none")}</dd></> : null}
             <dt>{t("builder.stepInvites")}</dt><dd>{t("builder.reviewInvites", { departments: draft.inviteDepartments.length, people: draft.inviteUsers.length })}</dd>
           </dl>
         ) : null}
@@ -523,7 +524,7 @@ export function EventBuilder() {
 }
 
 /** Messages for the current step, in the active language. */
-export function validate(d: Draft, step: StepId, startIso: string | null): string[] {
+export function validate(d: Draft, step: StepId, startIso: string | null, currency: string): string[] {
   const e: MessageKey[] = [];
   if (step === "details") {
     if (!d.title.trim()) e.push("builder.errTitle");
@@ -540,11 +541,11 @@ export function validate(d: Draft, step: StepId, startIso: string | null): strin
   if (step === "food" && d.food) {
     if (!d.food.vendorIds.length) e.push("builder.errVendor");
     if (!d.food.deadline) e.push("builder.errDeadline");
-    if (d.food.funding === "MIXED" && !d.food.allowance) e.push("builder.errAllowance");
+    if (d.food.funding === "MIXED" && parseAmount(d.food.allowance, currency) === null) e.push("builder.errAllowance");
   }
   if (step === "budget" && d.budget) {
     if (!d.budget.categoryId) e.push("builder.errExpenseCategory");
-    if (!(Number(d.budget.amount) > 0)) e.push("builder.errAmount");
+    if (parseAmount(d.budget.amount, currency) === null) e.push("builder.errAmount");
   }
   return e.map((key) => translate(getLocale(), key));
 }

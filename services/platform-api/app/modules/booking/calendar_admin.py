@@ -25,20 +25,6 @@ from app.modules.booking.schemas import (
     ResourceCalendarIn,
 )
 
-
-def _audit(db, ctx, action, entity_type, entity_id, data=None):
-    audit.record(
-        db,
-        action=action,
-        entity_type=entity_type,
-        entity_id=entity_id,
-        organization_id=ctx.org_id,
-        actor_user_id=ctx.user_id,
-        correlation_id=ctx.correlation_id,
-        data=data,
-    )
-
-
 # ------------------------------------------------------------------ connections
 
 
@@ -98,7 +84,7 @@ def create_connection(db, ctx, body: CalendarConnectionCreate) -> CalendarConnec
     if creds is not None:
         c.credentials = crypto.encrypt(json.dumps(creds), providers.credentials_aad(c.id))
         db.flush()
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "calendar_connection.created",
@@ -121,7 +107,9 @@ def test_connection(db, ctx, connection_id, calendar_id: str | None) -> Calendar
         c.status, c.last_error = "ACTIVE", None
     c.last_checked_at = datetime.now(UTC)
     db.flush()
-    _audit(db, ctx, "calendar_connection.tested", "calendar_connection", c.id, {"status": c.status})
+    audit.record_by(
+        db, ctx, "calendar_connection.tested", "calendar_connection", c.id, {"status": c.status}
+    )
     return c
 
 
@@ -132,7 +120,7 @@ def revoke_connection(db, ctx, connection_id) -> CalendarConnection:
     if c.status != "REVOKED":
         c.status, c.credentials, c.revoked_at = "REVOKED", None, datetime.now(UTC)
         db.flush()
-        _audit(db, ctx, "calendar_connection.revoked", "calendar_connection", c.id)
+        audit.record_by(db, ctx, "calendar_connection.revoked", "calendar_connection", c.id)
     return c
 
 
@@ -225,7 +213,7 @@ def set_resource_calendar(db, ctx, resource_id, body: ResourceCalendarIn) -> Res
         r.calendar_mode, r.calendar_connection_id = "INTERNAL", None
         r.external_calendar_id, r.sync_token, r.last_pulled_at = None, None, None
     db.flush()
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "resource.calendar_mapped",
@@ -284,7 +272,7 @@ def resolve_issue(db, ctx, issue_id) -> CalendarSyncIssue:
     if i.status != "RESOLVED":
         i.status, i.resolved_at, i.resolved_by_user_id = "RESOLVED", datetime.now(UTC), ctx.user_id
         db.flush()
-        _audit(db, ctx, "calendar_sync_issue.resolved", "calendar_sync_issue", i.id)
+        audit.record_by(db, ctx, "calendar_sync_issue.resolved", "calendar_sync_issue", i.id)
     return i
 
 

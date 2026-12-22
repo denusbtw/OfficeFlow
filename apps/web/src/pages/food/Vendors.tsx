@@ -72,13 +72,14 @@ function VendorAdmin() {
 
 function VendorDialog({ vendor, onClose }: { vendor: Vendor | null; onClose: () => void }) {
   const { t, locale } = useI18n();
-  const { currency } = useOrgFormat();
+  const org = useOrgFormat();
+  const currency = vendor?.currency ?? org.currency;
   const [f, setF] = useState({
     name: vendor?.name ?? "", kind: vendor?.kind ?? "RESTAURANT", integration: vendor?.integration ?? "MANUAL",
-    min: toInput(vendor?.min_order_minor ?? 0), fee: toInput(vendor?.delivery_fee_minor ?? 0),
+    min: toInput(vendor?.min_order_minor ?? 0, currency), fee: toInput(vendor?.delivery_fee_minor ?? 0, currency),
   });
-  const min = parseNonNegative(f.min);
-  const fee = parseNonNegative(f.fee);
+  const min = parseNonNegative(f.min, currency);
+  const fee = parseNonNegative(f.fee, currency);
   const save = useSave(onClose);
   const submit = () => save.mutate(() => {
     const common = { name: f.name.trim(), min_order_minor: min, delivery_fee_minor: fee };
@@ -105,9 +106,9 @@ function VendorDialog({ vendor, onClose }: { vendor: Vendor | null; onClose: () 
           </SelectInput>
         </>
       ) : null}
-      <TextInput label={`${t("food.minOrder")} (${vendor?.currency ?? currency})`} inputMode="decimal" value={f.min}
+      <TextInput label={`${t("food.minOrder")} (${currency})`} inputMode="decimal" value={f.min}
         onChange={(e) => setF({ ...f, min: e.target.value })} error={min === null ? t("food.priceInvalid") : null} />
-      <TextInput label={`${t("food.deliveryFee")} (${vendor?.currency ?? currency})`} inputMode="decimal" value={f.fee}
+      <TextInput label={`${t("food.deliveryFee")} (${currency})`} inputMode="decimal" value={f.fee}
         onChange={(e) => setF({ ...f, fee: e.target.value })} error={fee === null ? t("food.priceInvalid") : null} />
     </Dialog>
   );
@@ -168,9 +169,9 @@ function ItemDialog({ vendor, item, onClose }: { vendor: Vendor; item: MenuItem 
   const { t } = useI18n();
   const [f, setF] = useState({
     name: item?.name ?? "", category: item?.category ?? "", description: item?.description ?? "",
-    price: item ? toInput(item.price_minor) : "", allergens: (item?.allergens ?? []).join(", "), dietary: (item?.dietary_labels ?? []).join(", "),
+    price: item ? toInput(item.price_minor, vendor.currency) : "", allergens: (item?.allergens ?? []).join(", "), dietary: (item?.dietary_labels ?? []).join(", "),
   });
-  const price = parseAmount(f.price);
+  const price = parseAmount(f.price, vendor.currency);
   const save = useSave(onClose);
   const submit = () => save.mutate(() => {
     const body = {

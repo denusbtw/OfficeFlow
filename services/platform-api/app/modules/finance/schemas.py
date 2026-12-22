@@ -366,6 +366,8 @@ class RequestOut(Out):
     status: str
     status_reason: str | None
     payout_status: str = "UNPAID"
+    paid_out_minor: int | None = None
+    owed_minor: int
     reconciled_at: datetime | None = None
     reconciled_by_user_id: uuid.UUID | None = None
     reconciliation_ref: str | None = None
@@ -456,6 +458,7 @@ class InvoiceCreate(Strict):
 class InvoiceTransitionIn(Strict):
     status: Literal["RECEIVED", "APPROVED", "PAID", "DISPUTED", "VOID"]
     notes: str | None = Field(None, max_length=1000)
+    paid_on: date | None = Field(None, description="With PAID; today when left out")
 
 
 class InvoiceOut(Out):

@@ -413,7 +413,19 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
     assert admin.post(payout_path, {"payout_status": "PAID"}).status_code == 409
     assert admin.post(payout_path, {**same, "reconciliation_ref": "PAY-2"}).status_code == 409
 
-    # 3. Invoice lifecycle (FN-09)
+    # 3. Invoice lifecycle (FN-09): a vendor is paid for a purchase, not for the reimbursement
+    purchase = emp.post(
+        "finance/requests",
+        {
+            "title": "Dev Monitors, second batch",
+            "category_id": cat["id"],
+            "currency": "USD",
+            "estimated_amount_minor": 100000,
+            "expected_on": date.today().isoformat(),
+        },
+    ).json()["id"]
+    assert emp.post(f"finance/requests/{purchase}/submit").status_code == 200
+    assert admin.post(f"finance/requests/{purchase}/approve").status_code == 200
     inv = admin.post(
         "finance/invoices",
         {
@@ -423,7 +435,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
             "due_date": "2026-12-31",
             "amount_minor": 95000,
             "currency": "USD",
-            "request_id": rid,
+            "request_id": purchase,
             "cost_center_id": cc.json()["id"],
             "project_id": proj.json()["id"],
         },

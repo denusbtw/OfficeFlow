@@ -1,13 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage, get, post } from "../../api/client";
-import type { CostCenter, ExchangeRate, Invoice, Project } from "../../api/types";
+import type { CostCenter, ExchangeRate, FinanceRequest, Invoice, Page, Project } from "../../api/types";
 import { useOrgFormat, useSession } from "../../app/session";
 import { todayIn } from "../../app/time";
 import { useI18n } from "../../i18n";
 import { DateOnly, Money } from "../../ui/format";
-import { Badge, Button, Card, DataTable, Query, TextInput, useToast } from "../../ui/ui";
+import { Badge, Button, Card, DataTable, Pagination, Query, SelectInput, TextInput, useToast } from "../../ui/ui";
 import { parseAmount } from "./amount";
+
+const LIMIT = 20;
 
 export function FinanceOps() {
   const { t } = useI18n();
@@ -19,13 +21,29 @@ export function FinanceOps() {
 
   const ccQ = useQuery({ queryKey: ["finance", "cost-centers"], queryFn: () => get<CostCenter[]>("finance/cost-centers") });
   const projQ = useQuery({ queryKey: ["finance", "projects"], queryFn: () => get<Project[]>("finance/projects") });
-  const invQ = useQuery({ queryKey: ["finance", "invoices"], queryFn: () => get<Invoice[]>("finance/invoices") });
-  const fxQ = useQuery({ queryKey: ["finance", "fx"], queryFn: () => get<ExchangeRate[]>("finance/exchange-rates") });
+  const [invOffset, setInvOffset] = useState(0);
+  const [fxOffset, setFxOffset] = useState(0);
+  const invQ = useQuery({
+    queryKey: ["finance", "invoices", invOffset],
+    queryFn: () => get<Page<Invoice>>("finance/invoices", { limit: LIMIT, offset: invOffset }),
+  });
+  const fxQ = useQuery({
+    queryKey: ["finance", "fx", fxOffset],
+    queryFn: () => get<Page<ExchangeRate>>("finance/exchange-rates", { limit: LIMIT, offset: fxOffset }),
+  });
 
   const [cc, setCc] = useState({ code: "", name: "" });
   const [proj, setProj] = useState({ code: "", name: "" });
-  const [inv, setInv] = useState({ number: "", vendor: "", amount: "", issued: todayIn(tz), due: "" });
-  const [fx, setFx] = useState({ from: "USD", to: currency, rate: "41.5000", date: todayIn(tz), source: "NBU" });
+  const [inv, setInv] = useState({ number: "", vendor: "", amount: "", issued: todayIn(tz), due: "", request: "" });
+  const purchases = useQuery({
+    queryKey: ["finance", "requests", "payable"],
+    queryFn: async () => (await get<Page<FinanceRequest>>("finance/requests", { status: "APPROVED", limit: 100 })).items
+      .filter((r) => r.kind === "PURCHASE"),
+    enabled: manage,
+  });
+  const chosen = purchases.data?.find((r) => r.id === inv.request);
+  const invCurrency = chosen?.currency ?? currency;
+  const [fx, setFx] = useState({ from: "", to: currency, rate: "", date: todayIn(tz), source: "" });
 
   const addCc = useMutation({
     mutationFn: () => post("finance/cost-centers", { code: cc.code.trim(), name: cc.name.trim() }),
@@ -39,19 +57,20 @@ export function FinanceOps() {
     onError: (e) => toast(errorMessage(e), "bad"),
   });
 
-  const invAmt = parseAmount(inv.amount);
+  const invAmt = parseAmount(inv.amount, invCurrency);
   const addInv = useMutation({
     mutationFn: () => post("finance/invoices", {
       invoice_number: inv.number.trim(), vendor_name: inv.vendor.trim(),
-      amount_minor: invAmt, currency, issue_date: inv.issued, due_date: inv.due || null,
+      amount_minor: invAmt, currency: invCurrency, issue_date: inv.issued, due_date: inv.due || null,
+      request_id: chosen?.id ?? null,
     }),
-    onSuccess: () => { toast(t("common.saved")); setInv({ number: "", vendor: "", amount: "", issued: todayIn(tz), due: "" }); void qc.invalidateQueries({ queryKey: ["finance", "invoices"] }); },
+    onSuccess: () => { toast(t("common.saved")); setInv({ number: "", vendor: "", amount: "", issued: todayIn(tz), due: "", request: "" }); void qc.invalidateQueries({ queryKey: ["finance", "invoices"] }); },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
 
   const invTransition = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) => post(`finance/invoices/${id}/transition`, { status }),
-    onSuccess: () => { toast(t("common.saved")); void qc.invalidateQueries({ queryKey: ["finance", "invoices"] }); },
+    onSuccess: () => { toast(t("common.saved")); void qc.invalidateQueries({ queryKey: ["finance"] }); },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
 
@@ -64,7 +83,7 @@ export function FinanceOps() {
   const addFx = useMutation({
     mutationFn: () => post("finance/exchange-rates", {
       base_currency: fx.from.trim().toUpperCase(), quote_currency: fx.to.trim().toUpperCase(),
-      rate: fx.rate.trim(), effective_date: fx.date, source: fx.source.trim(),
+      rate: fx.rate.trim().replace(",", "."), effective_date: fx.date, source: fx.source.trim() || undefined,
     }),
     onSuccess: () => { toast(t("common.saved")); void qc.invalidateQueries({ queryKey: ["finance", "fx"] }); },
     onError: (e) => toast(errorMessage(e), "bad"),
@@ -116,9 +135,10 @@ export function FinanceOps() {
 
       <Card title={t("finance.invoices")}>
         <div className="stack">
-          <Query q={invQ} empty={(r) => r.length === 0}>
-            {(rows) => (
-              <DataTable caption={t("finance.invoices")} rows={rows} rowKey={(x) => x.id} columns={[
+          <Query q={invQ} empty={(d) => d.items.length === 0}>
+            {(d) => (
+              <>
+              <DataTable caption={t("finance.invoices")} rows={d.items} rowKey={(x) => x.id} columns={[
                 { header: t("finance.invoiceNumber"), cell: (x) => x.invoice_number },
                 { header: t("finance.vendorName"), cell: (x) => x.vendor_name },
                 { header: t("finance.amount"), numeric: true, cell: (x) => <Money minor={x.amount_minor} currency={x.currency} /> },
@@ -136,13 +156,20 @@ export function FinanceOps() {
                   ),
                 }] : []),
               ]} />
+              <Pagination total={d.total} limit={LIMIT} offset={invOffset} onChange={setInvOffset} />
+              </>
             )}
           </Query>
           {manage ? (
             <div className="form-row">
               <TextInput label={t("finance.invoiceNumber")} value={inv.number} onChange={(e) => setInv({ ...inv, number: e.target.value })} />
               <TextInput label={t("finance.vendorName")} value={inv.vendor} onChange={(e) => setInv({ ...inv, vendor: e.target.value })} />
-              <TextInput label={`${t("finance.amount")} (${currency})`} inputMode="decimal" value={inv.amount} onChange={(e) => setInv({ ...inv, amount: e.target.value })} />
+              <TextInput label={`${t("finance.amount")} (${invCurrency})`} inputMode="decimal" value={inv.amount} onChange={(e) => setInv({ ...inv, amount: e.target.value })} />
+              <SelectInput label={t("finance.invoiceRequest")} hint={t("finance.invoiceRequestHint")} value={inv.request}
+                onChange={(e) => setInv({ ...inv, request: e.target.value })}>
+                <option value="">{t("common.none")}</option>
+                {(purchases.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
+              </SelectInput>
               <TextInput label={t("finance.issuedOn")} type="date" value={inv.issued} onChange={(e) => setInv({ ...inv, issued: e.target.value })} />
               <Button variant="primary" disabled={!inv.number.trim() || !inv.vendor.trim() || invAmt === null} busy={addInv.isPending} onClick={() => addInv.mutate()}>
                 {t("finance.newInvoice")}
@@ -154,15 +181,18 @@ export function FinanceOps() {
 
       <Card title={t("finance.exchangeRates")}>
         <div className="stack">
-          <Query q={fxQ} empty={(r) => r.length === 0}>
-            {(rows) => (
-              <DataTable caption={t("finance.exchangeRates")} rows={rows} rowKey={(x) => x.id} columns={[
+          <Query q={fxQ} empty={(d) => d.items.length === 0}>
+            {(d) => (
+              <>
+              <DataTable caption={t("finance.exchangeRates")} rows={d.items} rowKey={(x) => x.id} columns={[
                 { header: t("finance.fromCurrency"), cell: (x) => x.base_currency },
                 { header: t("finance.toCurrency"), cell: (x) => x.quote_currency },
                 { header: t("finance.rate"), numeric: true, cell: (x) => x.rate },
                 { header: t("finance.effectiveDate"), cell: (x) => <DateOnly iso={x.effective_date} /> },
                 { header: t("finance.source"), cell: (x) => x.source || "—" },
               ]} />
+              <Pagination total={d.total} limit={LIMIT} offset={fxOffset} onChange={setFxOffset} />
+              </>
             )}
           </Query>
           {manage ? (

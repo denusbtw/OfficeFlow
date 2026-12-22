@@ -102,9 +102,9 @@ function GroupDialog({ fs, group, action, onClose }: { fs: FoodSession; group: G
   const [f, setF] = useState({ note: "", ref: "", amount: "", original: group.lines[0]?.menu_item_id ?? "", name: "", delta: "" });
   const planned = group.subtotal_minor + group.delivery_fee_minor;
   const refundable = (group.delivered_amount_minor ?? planned) - group.refund_minor;
-  const amount = parseAmount(f.amount);
+  const amount = parseAmount(f.amount, fs.currency);
   const delivered = f.amount.trim() === "0" ? 0 : amount;
-  const delta = f.delta.trim() === "" || f.delta.trim() === "0" ? 0 : parseSigned(f.delta);
+  const delta = f.delta.trim() === "" || f.delta.trim() === "0" ? 0 : parseSigned(f.delta, fs.currency);
   let body: Record<string, unknown> = { note: f.note.trim() || null };
   let ok = true;
   let amountError: string | null = null;

@@ -252,7 +252,9 @@ stated gaps. **Not implemented** = nothing in the code.
 | Estimated vs actual report | Implemented | Summary columns and a variance view with CSV export. |
 | Food-order expenses | Implemented | Finalizing a company-funded food session creates and submits a finance request. |
 | Attachments (receipts) | Not implemented | Needs file storage and upload security. |
-| Currency conversion | Not implemented | By design; no rates source. |
+| Vendor invoices | Implemented | Received, approved, paid, reconciled, voided. Paying the invoice of a request records its expense. |
+| Payouts and bank reconciliation | Implemented | Entered by hand; the payout keeps the amount it covered. No bank statement import. |
+| Currency conversion | Partial | Converts by rates entered by hand; there is no automatic rate source. Requests and budgets stay in one currency. |
 
 ## Food module
 

@@ -132,7 +132,7 @@ function NewRequest({ onClose }: { onClose: () => void }) {
   const cats = useQuery({ queryKey: ["finance", "categories"], queryFn: () => get<Category[]>("finance/categories") });
   const [f, setF] = useState({ title: "", description: "", kind: "PURCHASE", category: "", amount: "", expected: todayIn(tz), submit: true });
   const keyFor = useIdempotencyKey("fin");
-  const amount = parseAmount(f.amount);
+  const amount = parseAmount(f.amount, currency);
   const create = useMutation({
     mutationFn: async () => {
       const body = {
