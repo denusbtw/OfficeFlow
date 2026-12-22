@@ -536,7 +536,7 @@ def test_error_dlq_handler_redacts_secrets():
                     "id": "exec-42",
                     "lastNodeExecuted": "Get event",
                     "error": {
-                        "message": "401 Unauthorized Bearer oft_secret12345 whsec_abcd1234=="
+                        "message": "401 Bearer oft_secret12345 oft_ab-c_tail6789 whsec_abcd1234=="
                     },
                 },
             }
@@ -545,6 +545,7 @@ def test_error_dlq_handler_redacts_secrets():
     assert r["ok"], r
     text = r["out"][0]["json"]["text"]
     assert "oft_secret12345" not in text
+    assert "tail6789" not in text  # tokens contain - and _
     assert "whsec_abcd1234==" not in text
     assert "[REDACTED]" in text
 
