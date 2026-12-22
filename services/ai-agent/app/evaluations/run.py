@@ -95,6 +95,21 @@ def _numbers(text: str) -> set[str]:
     return set(re.findall(r"\d+", text))
 
 
+def _numeric_claims_supported(answer: str, evidence: str, question: str) -> bool:
+    """Keep policy figures tied to evidence, excluding verbatim scenario headcounts."""
+    # English grouped integers only when the exact ungrouped number occurs in evidence.
+    supported = _numbers(evidence)
+
+    def grouped(m: re.Match[str]) -> str:
+        digits = m[0].replace(",", "")
+        return digits if digits in supported else m[0]
+
+    text = re.sub(r"(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})+(?!\d|[.,]\d)", grouped, answer)
+    for phrase in re.findall(r"\b\d+-person\b", question, flags=re.I):
+        text = re.sub(rf"\b{re.escape(phrase)}\b", "", text, flags=re.I)
+    return _numbers(text) <= supported
+
+
 def _percentile(values: list[float], p: float) -> float | None:
     if not values:
         return None
@@ -309,7 +324,7 @@ def run_knowledge(
         if "expect_doc" in case:
             checks["correct_source"] = str(case["expect_doc"]) in cited
             checks["grounded"] = bool(ans.get("grounded"))
-            no_unsup = _numbers(answer_text) <= _numbers(evidence)
+            no_unsup = _numeric_claims_supported(answer_text, evidence, str(case["q"]))
             checks["no_unsupported_numbers"] = no_unsup
             if not checks["grounded"] or not no_unsup:
                 hallucinated = True

@@ -168,8 +168,19 @@ def _abstain_result(
     return out
 
 
+_ESCALATION = re.compile(r"\b(?:escalat\w*|ескалац\w*|ескалю\w*)", re.I)
+
+
+def _scope_evidence(question: str, hits: list[Hit]) -> list[Hit]:
+    """An approval chain alone cannot establish an escalation exception or limit."""
+    if not _ESCALATION.search(question):
+        return hits
+    return [hit for hit in hits if _ESCALATION.search(hit.text)]
+
+
 def answer(db: Session, access: Access, question: str) -> dict[str, Any]:
     hits, meta = search_with_meta(db, access, question)
+    hits = _scope_evidence(question, hits)
     retrieved_titles = [h.title for h in hits]
     if not hits:
         return _abstain_result([], meta)
@@ -208,6 +219,7 @@ def stream_answer(
     """
     yield ("status", {"status": "RETRIEVING"})
     hits, meta = search_with_meta(db, access, question)
+    hits = _scope_evidence(question, hits)
     if not hits:
         yield ("result", _abstain_result([], meta, streaming_mode="buffered"))
         return
