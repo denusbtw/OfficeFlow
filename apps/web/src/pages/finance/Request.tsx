@@ -60,20 +60,27 @@ function RequestView({ r }: { r: FinanceRequest }) {
   });
   const taxRules = useQuery({
     queryKey: ["finance", "tax-rules"],
-    queryFn: () => get<TaxRule[]>("finance/tax/rules"),
+    queryFn: () => get<TaxRule[]>("finance/tax-rules"),
     enabled: financeAdmin || mine,
   });
   const [selectedRule, setSelectedRule] = useState("");
+  const applicableRules = (taxRules.data ?? []).filter((rule) =>
+    rule.active && (!rule.currency || rule.currency === r.currency) &&
+    rule.effective_from <= r.expected_on && (!rule.effective_to || rule.effective_to >= r.expected_on));
+  const chosenRule = applicableRules.find((rule) => rule.id === selectedRule);
   const applyTax = useMutation({
-    mutationFn: () => post<FinanceRequest>(`finance/requests/${r.id}/apply-tax`, { rule_id: selectedRule, official_filing: false }),
+    mutationFn: (rule: TaxRule) => post<FinanceRequest>(`finance/requests/${r.id}/apply-tax`, {
+      country_code: rule.country_code, regime: rule.regime, on_date: r.expected_on, official_filing: false,
+    }),
     onSuccess: (u) => {
       qc.setQueryData(["finance", "request", r.id], u);
       toast(t("finance.taxApplied"));
     },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
+  const [refs, setRefs] = useState<Record<string, string>>({});
   const reconcileExp = useMutation({
-    mutationFn: (eid: string) => post(`finance/expenses/${eid}/reconcile`, { status: "RECONCILED" }),
+    mutationFn: (eid: string) => post(`finance/expenses/${eid}/reconcile`, { status: "RECONCILED", reconciliation_ref: refs[eid]?.trim() }),
     onSuccess: () => {
       toast(t("finance.reconciled"));
       void qc.invalidateQueries({ queryKey: ["finance", "request", r.id] });
@@ -81,7 +88,7 @@ function RequestView({ r }: { r: FinanceRequest }) {
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   const reconcileReq = useMutation({
-    mutationFn: (payout_status: "PAID" | "RECONCILED") => post<FinanceRequest>(`finance/requests/${r.id}/reconcile`, { payout_status }),
+    mutationFn: (payout_status: "PAID" | "RECONCILED") => post<FinanceRequest>(`finance/requests/${r.id}/payout`, { payout_status }),
     onSuccess: (u) => {
       qc.setQueryData(["finance", "request", r.id], u);
       toast(t("finance.reconciled"));
@@ -158,13 +165,13 @@ function RequestView({ r }: { r: FinanceRequest }) {
               ) : null}
             </div>
           ) : null}
-          {(financeAdmin || mine) && (taxRules.data?.length ?? 0) > 0 && r.status !== "CANCELLED" ? (
+          {(financeAdmin || mine) && applicableRules.length > 0 && r.status !== "CANCELLED" && r.status !== "COMPLETED" ? (
             <div className="form-row">
               <SelectInput label={t("finance.tax")} value={selectedRule} onChange={(e) => setSelectedRule(e.target.value)}>
                 <option value="">—</option>
-                {(taxRules.data ?? []).map((tr) => <option key={tr.id} value={tr.id}>{tr.name} ({tr.country_code})</option>)}
+                {applicableRules.map((tr) => <option key={tr.id} value={tr.id}>{tr.name} ({tr.country_code})</option>)}
               </SelectInput>
-              <Button disabled={!selectedRule} busy={applyTax.isPending} onClick={() => applyTax.mutate()}>
+              <Button disabled={!chosenRule} busy={applyTax.isPending} onClick={() => chosenRule && applyTax.mutate(chosenRule)}>
                 {t("finance.applyTax")}
               </Button>
             </div>
@@ -202,7 +209,11 @@ function RequestView({ r }: { r: FinanceRequest }) {
             ...(financeAdmin ? [{
               header: t("common.actions"),
               cell: (x: ExpenseRecord) => x.reconciliation_status !== "RECONCILED" ? (
-                <Button variant="ghost" busy={reconcileExp.isPending} onClick={() => reconcileExp.mutate(x.id)}>{t("finance.reconcile")}</Button>
+                <div className="row">
+                  <TextInput label={t("finance.reconciliationRef")} maxLength={120} value={refs[x.id] ?? ""}
+                    onChange={(e) => setRefs({ ...refs, [x.id]: e.target.value })} />
+                  <Button variant="ghost" disabled={!refs[x.id]?.trim()} busy={reconcileExp.isPending} onClick={() => reconcileExp.mutate(x.id)}>{t("finance.reconcile")}</Button>
+                </div>
               ) : null,
             }] : []),
           ]} />

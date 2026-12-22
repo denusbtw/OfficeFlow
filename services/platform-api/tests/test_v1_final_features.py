@@ -421,6 +421,12 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
     )
     assert reconciled.status_code == 200 and reconciled.json()["payout_status"] == "RECONCILED"
 
+    payout_path = f"finance/requests/{rid}/payout"
+    same = {"payout_status": "RECONCILED", "reconciliation_ref": "PAY-1"}
+    assert admin.post(payout_path, same).json() == reconciled.json()
+    assert admin.post(payout_path, {"payout_status": "PAID"}).status_code == 409
+    assert admin.post(payout_path, {**same, "reconciliation_ref": "PAY-2"}).status_code == 409
+
     # 3. Invoice lifecycle (FN-09)
     inv = admin.post(
         "finance/invoices",
@@ -444,6 +450,10 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
     assert admin.post(f"finance/invoices/{iid}/transition", {"status": "PAID"}).status_code == 200
     inv_rec = admin.post(f"finance/invoices/{iid}/reconcile")
     assert inv_rec.status_code == 200 and inv_rec.json()["reconciled_at"] is not None
+
+    replay = admin.post(f"finance/invoices/{iid}/reconcile")
+    assert replay.status_code == 200
+    assert replay.json() == inv_rec.json()
 
     # 4. Historical exchange rates & deterministic conversion (FN-12)
     fx = admin.post(

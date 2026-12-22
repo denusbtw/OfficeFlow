@@ -137,6 +137,7 @@ test("v1.0 visual inspection, WCAG 2.2 AA accessibility audit, and end-to-end v1
     expect(new URL(page.url()).pathname).toBe(targetPath);
     await expect(page.locator("#main")).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", locale);
+    if (targetPath === "/") await expect(page.locator("#main .notice.bad")).toHaveCount(0);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
     const axe = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])

@@ -163,6 +163,7 @@ export const finance: Record<keyof typeof source, string> = {
   "finance.vendorName": "Постачальник",
   "finance.issuedOn": "Виставлено",
   "finance.dueOn": "Термін оплати",
+  "finance.reconciliationRef": "Номер документа звірки",
   "finance.reconcile": "Звірити",
   "finance.reconciled": "Звірено",
   "finance.markPaid": "Позначити оплаченим",

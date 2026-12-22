@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { errorMessage, get, patch, post } from "../../api/client";
+import { errorMessage, get, post } from "../../api/client";
 import type { CostCenter, ExchangeRate, Invoice, Project } from "../../api/types";
 import { useOrgFormat, useSession } from "../../app/session";
 import { todayIn } from "../../app/time";
@@ -50,7 +50,7 @@ export function FinanceOps() {
   });
 
   const invTransition = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: string }) => patch(`finance/invoices/${id}`, { status }),
+    mutationFn: ({ id, status }: { id: string; status: string }) => post(`finance/invoices/${id}/transition`, { status }),
     onSuccess: () => { toast(t("common.saved")); void qc.invalidateQueries({ queryKey: ["finance", "invoices"] }); },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
@@ -131,7 +131,7 @@ export function FinanceOps() {
                     <span className="row">
                       {x.status === "RECEIVED" ? <Button variant="ghost" onClick={() => invTransition.mutate({ id: x.id, status: "APPROVED" })}>{t("common.approve")}</Button> : null}
                       {x.status === "APPROVED" ? <Button variant="ghost" onClick={() => invTransition.mutate({ id: x.id, status: "PAID" })}>{t("finance.markPaid")}</Button> : null}
-                      {!x.reconciled_at ? <Button variant="ghost" onClick={() => invReconcile.mutate(x.id)}>{t("finance.reconcile")}</Button> : null}
+                      {x.status === "PAID" && !x.reconciled_at ? <Button variant="ghost" onClick={() => invReconcile.mutate(x.id)}>{t("finance.reconcile")}</Button> : null}
                     </span>
                   ),
                 }] : []),

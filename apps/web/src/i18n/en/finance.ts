@@ -161,6 +161,7 @@ export const finance = {
   "finance.vendorName": "Vendor",
   "finance.issuedOn": "Issued",
   "finance.dueOn": "Due",
+  "finance.reconciliationRef": "Reconciliation reference",
   "finance.reconcile": "Reconcile",
   "finance.reconciled": "Reconciled",
   "finance.markPaid": "Mark paid",

@@ -291,6 +291,8 @@ def reconcile_invoice(db: Session, ctx: TenantContext, invoice_id: uuid.UUID) ->
         raise NotFound("Invoice not found")
     if inv.status != "PAID":
         raise InvalidState("Only PAID invoices can be reconciled", code="invoice_not_paid")
+    if inv.reconciled_at is not None:
+        return inv
     inv.reconciled_at = datetime.now(UTC)
     inv.reconciled_by_user_id = ctx.user_id
     db.flush()
@@ -312,6 +314,11 @@ def reconcile_expense_record(
     )
     if rec is None:
         raise NotFound("Expense record not found")
+    if (
+        rec.reconciliation_status == body.status
+        and rec.reconciliation_ref == body.reconciliation_ref
+    ):
+        return rec
     rec.reconciliation_status = body.status
     rec.reconciled_at = datetime.now(UTC)
     rec.reconciled_by_user_id = ctx.user_id
@@ -349,6 +356,12 @@ def update_request_payout(
         and req.kind == "REIMBURSEMENT"
     ):
         raise InvalidState("Reimbursement must be marked PAID before RECONCILED")
+    if req.payout_status == "RECONCILED":
+        if body.payout_status != "RECONCILED" or body.reconciliation_ref != req.reconciliation_ref:
+            raise InvalidState("Cannot replace a completed payout reconciliation")
+        return req
+    if req.payout_status == body.payout_status:
+        return req
     req.payout_status = body.payout_status
     if body.payout_status == "RECONCILED":
         req.reconciled_at = datetime.now(UTC)
