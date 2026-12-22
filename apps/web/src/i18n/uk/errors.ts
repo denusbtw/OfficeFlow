@@ -96,6 +96,7 @@ export const errors: Record<keyof typeof source, string> = {
   "error.resource_has_upcoming_bookings": "У ресурсу є майбутні бронювання.",
   "error.resource_inactive": "Ресурс неактивний.",
   "error.role_cannot_approve": "Ця роль не може погоджувати.",
+  "error.org_unit_cycle": "Підрозділ не можна вкласти в самого себе.",
   "error.role_needs_department": "Керівник відділу погоджує лише запити свого відділу.",
   "error.role_not_department_scoped": "Ця роль не прив'язується до відділу.",
   "error.role_requires_scope": "Для цієї ролі вкажіть відділ.",

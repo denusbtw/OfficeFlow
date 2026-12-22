@@ -956,6 +956,23 @@ def create_org_unit(body: OrgUnitCreate, ctx: Tenant, db: DbSession):
     return unit
 
 
+def _check_unit_parent(
+    db: Session, ctx: TenantContext, unit: OrgUnit, parent_id: uuid.UUID
+) -> None:
+    """The parent exists and is not the unit itself or one of the units below it."""
+    units = db.scalars(select(OrgUnit).where(OrgUnit.organization_id == ctx.org_id))
+    parents = {u.id: u.parent_id for u in units}
+    if parent_id not in parents:
+        raise NotFound("Parent organizational unit not found")
+    cursor: uuid.UUID | None = parent_id
+    seen = {unit.id}
+    while cursor is not None:
+        if cursor in seen:
+            raise Conflict("Unit cannot be placed below itself", code="org_unit_cycle")
+        seen.add(cursor)
+        cursor = parents[cursor]
+
+
 @router.patch("/organizations/current/org-units/{unit_id}", response_model=OrgUnitOut)
 def update_org_unit(unit_id: uuid.UUID, body: OrgUnitUpdate, ctx: Tenant, db: DbSession):
     ctx.require(Perm.ORGANIZATION_MANAGE)
@@ -967,16 +984,10 @@ def update_org_unit(unit_id: uuid.UUID, body: OrgUnitUpdate, ctx: Tenant, db: Db
     if unit is None:
         raise NotFound("Organizational unit not found")
     changes = body.model_dump(exclude_unset=True)
+    if "name" in changes and body.name is None:
+        raise UnprocessableEntity("name cannot be null")
     if "parent_id" in changes and changes["parent_id"] is not None:
-        if changes["parent_id"] == unit.id:
-            raise Conflict("Unit cannot be its own parent", code="org_unit_cycle")
-        parent = db.scalar(
-            select(OrgUnit).where(
-                OrgUnit.organization_id == ctx.org_id, OrgUnit.id == changes["parent_id"]
-            )
-        )
-        if parent is None:
-            raise NotFound("Parent organizational unit not found")
+        _check_unit_parent(db, ctx, unit, changes["parent_id"])
     for k, v in changes.items():
         setattr(unit, k, v)
     try:

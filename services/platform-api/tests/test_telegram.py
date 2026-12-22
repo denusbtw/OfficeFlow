@@ -351,3 +351,100 @@ def test_live_sender_handles_rate_limit_block_and_never_logs_token(admin, tg, mo
         r[0] for r in _sql("select coalesce(last_error,'') from integration.telegram_messages")
     ]
     assert errors and not any(TOKEN in e for e in errors)
+
+
+# ------------------------------------------------------------------ bot commands
+
+
+def _outcome(api, tg_id, txt):
+    return _update(api, _private(tg_id, txt)).json()["outcome"]
+
+
+def test_bot_commands_of_a_linked_and_an_unlinked_person(admin, tg):
+    assert _outcome(admin, 31, "/unlink") == "not_linked"
+    assert _outcome(admin, 31, "/notifications_off") == "help_unlinked"
+    assert _outcome(admin, 31, "/help") == "help_unlinked"
+    link(admin, 31)
+    assert _outcome(admin, 31, "/help") == "help"
+    for command, enabled in (("notifications_off", False), ("notifications_on", True)):
+        assert _outcome(admin, 31, f"/{command}") == command
+        shown = admin.get("me/telegram", org=None).json()
+        assert shown["linked"]["notifications_enabled"] is enabled
+    assert _messages(31)[-1] == "Notifications on."
+
+
+def _membership(api, chat, status):
+    return _update(
+        api,
+        my_chat_member={
+            "chat": chat,
+            "from": {"id": 1, "is_bot": False},
+            "new_chat_member": {"status": status},
+        },
+    ).json()["outcome"]
+
+
+def test_blocking_the_bot_stops_messages_until_it_is_unblocked(admin, tg):
+    link(admin, 51)
+    chat = {"id": 51, "type": "private"}
+    blocked = (
+        "select blocked_at is not null from identity.telegram_accounts where telegram_user_id=51"
+    )
+    assert _membership(admin, chat, "kicked") == "blocked"
+    assert _sql(blocked) == [(True,)]
+    assert _membership(admin, chat, "member") == "unblocked"
+    assert _sql(blocked) == [(False,)]
+    assert _membership(admin, {"id": -7, "type": "group"}, "member") == "ignored"
+    assert _membership(admin, {"id": 99, "type": "private"}, "kicked") == "blocked"
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected"),
+    [
+        (200, {"ok": True}, "sent"),
+        (200, {"ok": False}, "retry"),
+        (400, {"description": "chat not found"}, "dead"),
+        (403, {"description": "bot was blocked"}, "blocked"),
+        (429, {"parameters": {"retry_after": 33}}, "retry"),
+        (502, "<html>", "retry"),
+    ],
+)
+def test_answers_of_the_bot_api(tg, monkeypatch, status, body, expected):
+    monkeypatch.setattr(get_settings(), "telegram_mode", "live")
+
+    def reply(_request):
+        content = body if isinstance(body, str) else json.dumps(body)
+        return httpx.Response(status, text=content)
+
+    message = telegram.TelegramMessage(chat_id=1, kind="DM", text="Hi", reply_markup={"a": 1})
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        outcome, error, after = telegram._send(client, message)
+    assert outcome == expected and (error is None) == (expected == "sent")
+    assert after == (33 if status == 429 else 0)
+    assert telegram._send(None, message)[0] == "retry"
+
+
+def test_a_network_error_is_retried_without_showing_the_token(tg, monkeypatch):
+    monkeypatch.setattr(get_settings(), "telegram_mode", "live")
+
+    def broken(request):
+        raise httpx.ConnectError(f"cannot reach {request.url}")
+
+    message = telegram.TelegramMessage(chat_id=1, kind="DM", text="Hi")
+    with httpx.Client(transport=httpx.MockTransport(broken)) as client:
+        outcome, error, _ = telegram._send(client, message)
+    assert outcome == "retry" and TOKEN not in error
+
+
+def test_the_webhook_is_registered_with_its_secret(tg):
+    seen = []
+
+    def reply(request):
+        seen.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True})
+
+    telegram.TRANSPORT = httpx.MockTransport(reply)
+    assert telegram.set_webhook("https://example.com/hook") == {"ok": True}
+    path, body = seen[0]
+    assert path.endswith("/setWebhook") and body["secret_token"] == SECRET
+    assert body["allowed_updates"] == ["message", "my_chat_member"]
