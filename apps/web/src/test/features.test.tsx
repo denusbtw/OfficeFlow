@@ -230,7 +230,7 @@ describe("AI confirmation", () => {
     action: {
       id: "a1", status: "PENDING", proposal_hash: "hash123", expires_at: future(1), decided_at: null, results: {},
       proposal: {
-        title: "Team lunch", starts_at: future(3), ends_at: future(3, 12), timezone: "Europe/Kyiv", attendees: 12, visibility: "ORGANIZATION",
+        kind: "plan_event", title: "Team lunch", starts_at: future(3), ends_at: future(3, 12), timezone: "Europe/Kyiv", attendees: 12, visibility: "ORGANIZATION",
         room: { id: "r1", name: "Blue room", capacity: 14 }, food: null, expense: null, budget_minor: null, currency: "UAH",
         steps: ["create_event", "book_room"], warnings: [], policy_references: [], template: { key: "team_lunch", requires_approval: true },
       },
@@ -241,6 +241,7 @@ describe("AI confirmation", () => {
     const server = signedIn(mockServer()).on("POST /ai/actions/a1/confirm", { ...run, status: "DONE" });
     renderWith(<WithSession><ProposalReview run={run} onDone={done} /></WithSession>);
     expect(await screen.findByText(/Nothing has been created yet/)).toBeInTheDocument();
+    expect(screen.getByText(/Blue room/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(done).toHaveBeenCalled());
     expect(server.called("POST", "/ai/actions/a1/confirm")[0].body).toEqual({ proposal_hash: "hash123" });

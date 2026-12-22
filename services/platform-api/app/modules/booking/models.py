@@ -172,6 +172,14 @@ class Booking(Base):
             postgresql_where="external_event_id IS NOT NULL",
         ),
         Index("ix_bookings_org_starts", "organization_id", "starts_at"),
+        # What is taken in a period: without it the whole past of the organization is read.
+        Index("ix_bookings_org_period", "organization_id", "period", postgresql_using="gist"),
+        Index("ix_bookings_user", "user_id", "starts_at"),
+        Index(
+            "ix_bookings_booked_for",
+            "booked_for_user_id",
+            postgresql_where="booked_for_user_id IS NOT NULL",
+        ),
         Index("ix_bookings_event", "event_id"),
         {"schema": "booking"},
     )

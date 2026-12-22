@@ -523,21 +523,18 @@ def test_archive_excludes_from_search_and_retry_recovers_failed_version(
     assert [d["id"] for d in archived_list] == [doc_id]
 
 
-def test_pgvector_hnsw_1024_index_present():
-    with get_engine().connect() as conn:
-        row = conn.execute(
+def test_vector_search_has_no_approximate_index():
+    """It would be read before the organization and visibility filters and could lose
+    chunks the caller may read (ADR-0017)."""
+    with get_sessionmaker()() as db:
+        methods = db.scalars(
             text(
-                "SELECT indexdef FROM pg_indexes "
-                "WHERE schemaname = 'knowledge' "
-                "AND tablename = 'chunks' "
-                "AND indexname = 'ix_chunks_embedding_hnsw_1024'"
+                "SELECT DISTINCT am.amname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid"
+                " JOIN pg_am am ON am.oid = c.relam"
+                " WHERE i.indrelid = 'knowledge.chunks'::regclass"
             )
-        ).first()
-    assert row is not None, "HNSW 1024-dim index must be created by migration 0003"
-    indexdef = row[0].lower()
-    assert "using hnsw" in indexdef
-    assert "vector_cosine_ops" in indexdef
-    assert "embedding_dimension = 1024" in indexdef
+        ).all()
+    assert set(methods) == {"btree", "gin"}
 
 
 def test_background_ingestion_preserves_newest_active_version(organizer):

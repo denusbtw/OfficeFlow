@@ -54,17 +54,45 @@ Recorded 2026-12-12: one uvicorn process (no `--workers`), PostgreSQL 16 on the 
 
 Same-slot race: 50 concurrent attempts, 1 created, 49 rejected with 409. Zero errors elsewhere.
 
-Reading the numbers: throughput is the same sequentially and at 10 concurrent requests, so one
-process is CPU-bound at about 130 to 170 requests per second and the extra latency under
-concurrency is queueing. A 100-person company produces far less load than that. More API
-replicas (the Helm chart's `replicaCount`, or uvicorn `--workers`) scale it linearly until the
-database becomes the limit; that was not measured.
+### Load test, 1 to 100 clients
 
-Objectives derived from these measurements, for a single API replica on comparable hardware:
+`scripts/load_test.py` fills one synthetic company (500 people, 100 resources, 5,000 events,
+20,000 bookings, 5,000 expense requests) and lets every client act as a different employee: about
+85 % reads and 15 % writes on ten endpoints, some clients competing for the same slots. It checks
+afterwards that every accepted write is stored exactly once and that nothing is booked twice.
 
-- p95 below 50 ms for single requests to the endpoints above;
-- p95 below 200 ms with 10 concurrent clients;
-- zero 5xx; conflicting writes always end with exactly one winner.
+Recorded 2026-12-22 on 4 virtual CPUs shared by the client, the API and PostgreSQL 16; latencies
+in ms. "Pause 1 s" is an employee who does something every second; "no pause" is a machine.
+
+| API processes | Clients | Pause | Requests/s | Read p50 / p95 | Write p50 / p95 | p99 of all |
+|---|---|---|---|---|---|---|
+| 1 | 1 | none | 84 | 11 / 18 | 13 / 15 | 20 |
+| 1 | 10 | none | 104 | 94 / 128 | 110 / 142 | 149 |
+| 1 | 25 | none | 110 | 221 / 302 | 254 / 325 | 358 |
+| 1 | 50 | none | 109 | 447 / 579 | 482 / 612 | 650 |
+| 1 | 100 | none | 106 | 928 / 1069 | 980 / 1107 | 1152 |
+| 1 | 25 | 1 s | 24 | 16 / 46 | 16 / 32 | 211 |
+| 1 | 50 | 1 s | 47 | 18 / 56 | 21 / 58 | 411 |
+| 1 | 100 | 1 s | 88 | 71 / 279 | 83 / 328 | 824 |
+| 3 | 50 | none | 270 | 178 / 261 | 196 / 283 | 365 |
+| 3 | 100 | none | 249 | 390 / 557 | 433 / 594 | 657 |
+| 3 | 100 | 1 s | 94 | 16 / 45 | 18 / 46 | 465 |
+
+No 5xx, no lost or duplicated write, no double booking in any run; one keep-alive connection was
+closed under a request (1 of 2,957). Memory of a process stayed between 140 and 175 MB. The full
+output is in `audit/final-release/PERFORMANCE_RESULTS.json`.
+
+Reading the numbers against the targets (read p95 250 ms, write p95 500 ms, p99 1,000 ms):
+
+- One process is bound by one CPU core at about 110 requests per second. The profile is flat
+  (framework and ORM work, no slow query), so more clients only queue longer.
+- One process meets the targets for up to 50 active employees, and with 100 it misses the read
+  target slightly (279 ms). Three processes serve 100 active employees with a p95 of 45 ms.
+- 100 clients that never pause need more CPU than this machine has: three processes reach 250 to
+  270 requests per second and miss the read target.
+- Scale with replicas (Helm `replicas`), one uvicorn process each: metrics and the per-IP sign-in
+  limit live in the process, so `--workers` would split them.
+- `fsync` was off in this PostgreSQL; writes on a real disk take longer.
 
 In production the Prometheus rules (ADR-0019) alert at a 5xx ratio above 5 % and at an overall p95
 above 1 s. The alert threshold is deliberately looser than the objective: it pages on an outage,

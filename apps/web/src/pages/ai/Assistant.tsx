@@ -285,7 +285,7 @@ export function ProposalReview({ run, onDone }: { run: AiRun; onDone: (r: AiRun)
   return (
     <section className="proposal" aria-label={t("ai.review")}>
       <h3>{t("ai.review")}</h3>
-      {"kind" in p ? <ToolCallReview p={p} /> : <PlanReview p={p} />}
+      {p.kind === "module_tool" ? <ToolCallReview p={p} /> : <PlanReview p={p} />}
       <p className="muted small">{t("ai.p.nothingYet")} <DateTime iso={action.expires_at} /></p>
       {err ? <div className="notice bad" role="alert">{err}</div> : null}
       <div className="row">

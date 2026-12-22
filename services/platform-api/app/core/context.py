@@ -123,15 +123,21 @@ def get_principal(
     token = request.cookies.get(settings.session_cookie_name)
     if not token:
         raise Unauthenticated("Authentication required")
-    sess = db.scalar(select(UserSession).where(UserSession.token_hash == token_digest(token)))
+    row = db.execute(
+        select(UserSession, User)
+        .join(User, User.id == UserSession.user_id)
+        .where(UserSession.token_hash == token_digest(token))
+    ).first()
     now = _now()
-    if sess is None or sess.revoked_at is not None or sess.expires_at <= now:
+    if row is None:
+        raise Unauthenticated("Session expired or revoked")
+    sess, user = row
+    if sess.revoked_at is not None or sess.expires_at <= now:
         raise Unauthenticated("Session expired or revoked")
     idle = timedelta(minutes=settings.session_idle_timeout_minutes)
     if sess.last_seen_at + idle <= now:
         raise Unauthenticated("Session expired or revoked")
-    user = db.get(User, sess.user_id)
-    if user is None or user.status != "ACTIVE":
+    if user.status != "ACTIVE":
         raise Unauthenticated("Account is not active")
 
     if request.method not in SAFE_METHODS:

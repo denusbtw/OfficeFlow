@@ -36,4 +36,4 @@ In the baseline repository, all 40 `ai-agent` unit tests and all 19 evaluation c
 
 - **Positive:** Real local GPU/CPU inference works reliably with Qwen3 + mxbai-embed-large; zero connection-pool warnings; citation history survives document retirement; prompt injection risk reduced.
 - **Negative:** Real Ollama inference takes 2–15s per turn (vs ~30ms fake), requiring clear frontend loading UX (`D-063`) and slightly longer eval runtime.
-- **Scaling Note:** At ~100 employees (<10,000 chunks), exact cosine scan over tenant-filtered rows in PostgreSQL is fast (<20ms). Beyond 10k chunks, add a partial expression HNSW index on `((embedding::vector(1024))) WHERE embedding_dimension = 1024`.
+- **Scaling Note:** At ~100 employees (<10,000 chunks), exact cosine scan over tenant-filtered rows in PostgreSQL is fast (<20ms). An HNSW index was added in migration 0003 and dropped in 0004: PostgreSQL never used it (measurements in ADR-0017).

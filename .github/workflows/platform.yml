@@ -36,8 +36,8 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen
-      - run: uv run ruff check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py ../../scripts/dr_verify.py ../../scripts/rotate_secrets.py
-      - run: uv run ruff format --check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py ../../scripts/dr_verify.py ../../scripts/rotate_secrets.py
+      - run: uv run ruff check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py ../../scripts/load_test.py ../../scripts/dr_verify.py ../../scripts/rotate_secrets.py
+      - run: uv run ruff format --check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py ../../scripts/load_test.py ../../scripts/dr_verify.py ../../scripts/rotate_secrets.py
       # Ratchet: modules listed under [[tool.mypy.overrides]] are legacy debt (ADR-0020).
       - run: uv run mypy
       - name: OpenAPI contract is up to date

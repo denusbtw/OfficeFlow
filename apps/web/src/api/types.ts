@@ -131,6 +131,7 @@ export interface StepResult {
 }
 
 export interface Proposal {
+  kind: "plan_event";
   title: string;
   starts_at: string;
   ends_at: string;
