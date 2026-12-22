@@ -6,7 +6,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core import audit, modules, outbox
+from app.core import audit, contracts, modules, outbox
 from app.core.errors import (
     Conflict,
     Forbidden,
@@ -43,7 +43,8 @@ MODULE_ID = "booking"
 EXCLUSION_VIOLATION = "23P01"
 _CLOCK_SKEW = timedelta(minutes=5)
 _CHECKIN_EARLY = timedelta(minutes=15)
-_LINKABLE_EVENT_STATUSES = {"DRAFT", "PENDING_APPROVAL", "APPROVED", "SCHEDULED"}
+# A room for an event that has already started is booked on its own.
+_CLOSED_EVENT_STATUSES = contracts.FINISHED | {"ACTIVE"}
 OUTBOX_WAITLIST_PROMOTED = "booking.waitlist_promoted"
 OUTBOX_NO_SHOW = "booking.no_show_released"
 OUTBOX_EVENT_RESCHEDULE = "booking.event_rescheduled_booking"
@@ -396,22 +397,14 @@ def _check_delegate(db, org_id: uuid.UUID, target_user_id: uuid.UUID) -> None:
 
 
 def _check_event_link(db, ctx, event_id: uuid.UUID) -> None:
-    if not modules.is_enabled(db, ctx.org_id, "events"):
-        raise UnprocessableEntity("Events module is disabled", code="module_disabled")
-    # Public contract of the events module; Booking never touches event internals.
-    from app.modules.events import service as events
-
-    ev = events.get_visible(db, ctx, event_id)  # 404 for foreign / invisible events
-    if not events.can_link_resources(ctx, ev):
-        raise Forbidden(
-            "Only the event organizer can book resources for it", code="permission_denied"
-        )
-    if ev.status not in _LINKABLE_EVENT_STATUSES:
-        raise InvalidState(f"Cannot book resources for an event in status {ev.status}")
-    if "booking" not in ev.capabilities:
-        raise InvalidState(
-            "Event does not have the booking capability", code="booking_capability_missing"
-        )
+    contracts.require_linkable_event(
+        db,
+        ctx,
+        event_id,
+        capability="booking",
+        action="book resources for",
+        refused_statuses=_CLOSED_EVENT_STATUSES,
+    )
 
 
 def _check_shared_capacity(
@@ -452,31 +445,11 @@ def mask_bookings(db: Session, ctx, items: list[Booking]) -> list[BookingOut]:
     if not items:
         return []
     event_ids = {b.event_id for b in items if b.event_id is not None}
-    private_hidden: set[uuid.UUID] = set()
-    if event_ids and not (
-        ctx.has_org_wide(Perm.EVENTS_VIEW_ORGANIZATION) or ctx.has(Perm.BOOKINGS_MANAGE_RESOURCES)
-    ):
-        from app.modules.events.models import Event, EventParticipant
-
-        invite_only = db.execute(
-            select(Event.id, Event.organizer_user_id).where(
-                Event.organization_id == ctx.org_id,
-                Event.id.in_(event_ids),
-                Event.visibility == "INVITE_ONLY",
-            )
-        ).all()
-        if invite_only:
-            inv_ids = {eid for eid, org_uid in invite_only if org_uid != ctx.user_id}
-            if inv_ids:
-                participating = set(
-                    db.scalars(
-                        select(EventParticipant.event_id).where(
-                            EventParticipant.event_id.in_(inv_ids),
-                            EventParticipant.user_id == ctx.user_id,
-                        )
-                    )
-                )
-                private_hidden = inv_ids - participating
+    private_hidden = (
+        set()
+        if ctx.has(Perm.BOOKINGS_MANAGE_RESOURCES)
+        else contracts.events().hidden(db, ctx, event_ids)
+    )
 
     out: list[BookingOut] = []
     for b in items:

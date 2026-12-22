@@ -27,7 +27,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core import audit, csvio, modules, outbox
+from app.core import audit, contracts, csvio, modules, outbox
 from app.core.errors import Conflict, Forbidden, InvalidState, NotFound, UnprocessableEntity
 from app.core.models import Membership
 from app.core.money import format_major, parse_major
@@ -374,9 +374,7 @@ def create_session(db, ctx, body: SessionCreate) -> FoodSession:
     if body.finance_category_id:
         if not modules.is_enabled(db, ctx.org_id, "finance"):
             raise UnprocessableEntity("Finance module is disabled", code="module_disabled")
-        from app.modules.finance import service as fin
-
-        fin.get_active_category(db, ctx.org_id, body.finance_category_id)
+        contracts.finance().require_category(db, ctx.org_id, body.finance_category_id)
     s = FoodSession(
         organization_id=ctx.org_id,
         organizer_user_id=ctx.user_id,
@@ -400,21 +398,9 @@ def create_session(db, ctx, body: SessionCreate) -> FoodSession:
 
 
 def _check_event(db, ctx, event_id):
-    if not modules.is_enabled(db, ctx.org_id, "events"):
-        raise UnprocessableEntity("Events module is disabled", code="module_disabled")
-    from app.modules.events import service as events
-
-    ev = events.get_visible(db, ctx, event_id)
-    if not events.can_link_resources(ctx, ev):
-        raise Forbidden(
-            "Only the event organizer can attach a food session", code="permission_denied"
-        )
-    if ev.status in ("CANCELLED", "COMPLETED", "REJECTED"):
-        raise InvalidState(f"Cannot attach food to an event in status {ev.status}")
-    if "food" not in ev.capabilities:
-        raise InvalidState(
-            "Event does not have the food capability", code="food_capability_missing"
-        )
+    contracts.require_linkable_event(
+        db, ctx, event_id, capability="food", action="attach a food session to"
+    )
 
 
 def _in_audience(db, ctx, s: FoodSession, user_id) -> bool:
@@ -1018,22 +1004,13 @@ def finalize(db, ctx, session_id) -> FoodSession:
         )
     )
     if company > 0 and s.finance_category_id and modules.is_enabled(db, ctx.org_id, "finance"):
-        from app.modules.finance import service as fin
-        from app.modules.finance.schemas import RequestCreate
-
         # F5: clamp expected_on to today+, pass event_id & department_id when permitted.
         day = max((s.delivery_at or s.deadline_at).date(), date.today())
         link_event_id = None
         if s.event_id and modules.is_enabled(db, ctx.org_id, "events"):
-            from app.modules.events import service as events
-
             try:
-                ev = events.get_visible(db, ctx, s.event_id)
-                if "finance" in ev.capabilities and ev.status not in (
-                    "CANCELLED",
-                    "COMPLETED",
-                    "REJECTED",
-                ):
+                ev = contracts.events().ref(db, ctx, s.event_id)
+                if "finance" in ev.capabilities and ev.status not in contracts.FINISHED:
                     link_event_id = s.event_id
             except NotFound:
                 link_event_id = None
@@ -1043,21 +1020,18 @@ def finalize(db, ctx, session_id) -> FoodSession:
             or ctx.has(Perm.FINANCE_MANAGE_POLICIES, s.department_id)
         ):
             link_dept_id = s.department_id
-        req = fin.create_request(
+        s.finance_request_id = contracts.finance().request_approval(
             db,
             ctx,
-            RequestCreate(
-                title=f"Food: {s.title}"[:200],
-                category_id=s.finance_category_id,
-                department_id=link_dept_id,
-                event_id=link_event_id,
-                estimated_amount_minor=company,
-                expected_on=day,
-                description=f"Company share of food session {s.id}",
-            ),
+            title=f"Food: {s.title}",
+            description=f"Company share of food session {s.id}",
+            category_id=s.finance_category_id,
+            department_id=link_dept_id,
+            event_id=link_event_id,
+            amount_minor=company,
+            expected_on=day,
         )
-        fin.submit(db, ctx, req.id)
-        s.finance_request_id, s.status = req.id, "PENDING_APPROVAL"
+        s.status = "PENDING_APPROVAL"
     else:
         s.status = "READY_FOR_SUBMISSION"
     s.status_reason = None
@@ -1172,9 +1146,7 @@ def _check_substitution_funding(db: Session, s: FoodSession) -> None:
         return  # the company part is capped by the allowances already approved
     if total <= sum(c["total_minor"] for c in costs):
         total = min(total, planned_company)
-    from app.modules.finance import service as fin
-
-    fin.check_linked_spend(db, s.organization_id, s.finance_request_id, total)
+    contracts.finance().check_linked_spend(db, s.organization_id, s.finance_request_id, total)
 
 
 def _maybe_complete(
@@ -1197,9 +1169,7 @@ def _maybe_complete(
         s.status = "CANCELLED"
         s.status_reason = "all vendor groups failed"
         if s.finance_request_id and modules.is_enabled(db, s.organization_id, "finance"):
-            from app.modules.finance import service as fin
-
-            fin.cancel_linked_request(
+            contracts.finance().cancel_linked_request(
                 db,
                 s.organization_id,
                 s.finance_request_id,
@@ -1212,10 +1182,8 @@ def _maybe_complete(
     s.status = "COMPLETED"
     if s.finance_request_id and modules.is_enabled(db, s.organization_id, "finance"):
         actual_company = _actual_company_share(db, s, groups)
-        from app.modules.finance import service as fin
-
         if actual_company > 0:
-            fin.record_linked_expense(
+            contracts.finance().record_linked_expense(
                 db,
                 s.organization_id,
                 s.finance_request_id,
@@ -1360,9 +1328,7 @@ def refund_group(db, ctx, group_id, body: RefundIn) -> FulfillmentGroup:
         and s.finance_request_id
         and modules.is_enabled(db, ctx.org_id, "finance")
     ):
-        from app.modules.finance import service as fin
-
-        fin.record_linked_adjustment(
+        contracts.finance().record_linked_adjustment(
             db,
             ctx.org_id,
             s.finance_request_id,
@@ -1390,9 +1356,7 @@ def _cancel(db, s, reason, *, actor_user_id=None, correlation_id=None) -> bool:
         return False
     s.status, s.status_reason = "CANCELLED", reason
     if s.finance_request_id and modules.is_enabled(db, s.organization_id, "finance"):
-        from app.modules.finance import service as fin
-
-        fin.cancel_linked_request(
+        contracts.finance().cancel_linked_request(
             db,
             s.organization_id,
             s.finance_request_id,

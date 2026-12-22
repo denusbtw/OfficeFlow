@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.core import audit, csvio, domain_events, modules, outbox
+from app.core import audit, contracts, csvio, domain_events, modules, outbox
 from app.core.context import TenantContext
 from app.core.errors import (
     Conflict,
@@ -874,21 +874,9 @@ def list_requests(
 
 
 def _check_event(db, ctx, event_id) -> None:
-    if not modules.is_enabled(db, ctx.org_id, "events"):
-        raise UnprocessableEntity("Events module is disabled", code="module_disabled")
-    from app.modules.events import service as events
-
-    ev = events.get_visible(db, ctx, event_id)
-    if not events.can_link_resources(ctx, ev):
-        raise Forbidden(
-            "Only the event organizer can request budget for it", code="permission_denied"
-        )
-    if ev.status in ("CANCELLED", "COMPLETED", "REJECTED"):
-        raise InvalidState(f"Cannot request budget for an event in status {ev.status}")
-    if "finance" not in ev.capabilities:
-        raise InvalidState(
-            "Event does not have the finance capability", code="finance_capability_missing"
-        )
+    contracts.require_linkable_event(
+        db, ctx, event_id, capability="finance", action="request budget for"
+    )
 
 
 def create_request(db, ctx, body: RequestCreate) -> ExpenseRequest:

@@ -10,10 +10,11 @@ def _router():
 
 
 def _on_register():
-    from app.core import domain_events
-    from app.modules.finance import notifications
+    from app.core import contracts, domain_events
+    from app.modules.finance import facade, notifications
     from app.modules.finance.service import on_event_cancelled
 
+    contracts.provide("finance", facade)
     domain_events.subscribe("events.event_cancelled", on_event_cancelled)
     notifications.register()
 
