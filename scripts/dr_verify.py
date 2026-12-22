@@ -317,7 +317,7 @@ def _start_postgres(name: str) -> tuple[str, int]:
     return password, int(mapping.rsplit(":", 1)[1])
 
 
-def run_dr_verification(keep: bool = False) -> dict[str, Any]:
+def run_dr_verification(keep: bool = False, previous_root: Path | None = None) -> dict[str, Any]:
     started = time.perf_counter()
     user = "officeflow"
     name = f"officeflow-dr-{uuid.uuid4().hex[:8]}"
@@ -330,20 +330,29 @@ def run_dr_verification(keep: bool = False) -> dict[str, Any]:
     try:
         password, port = _start_postgres(name)
         url = f"postgresql+psycopg://{user}:{password}@127.0.0.1:{port}"
-        _run(
-            ["uv", "run", "alembic", "upgrade", "head"],
-            cwd=PLATFORM_DIR,
-            env=dict(os.environ, OFFICEFLOW_DATABASE_URL=f"{url}/officeflow"),
-        )
-        # Migrate the AI database as its own role, as the Compose stack does.
-        _psql(name, user, "postgres", "ALTER ROLE officeflow_ai PASSWORD 'dr-drill';\n")
-        ai_url = f"postgresql+psycopg://officeflow_ai:dr-drill@127.0.0.1:{port}/officeflow_ai"
-        _run(
-            ["uv", "run", "python", "-m", "app.manage", "migrate"],
-            cwd=AI_DIR,
-            env=dict(os.environ, AI_DATABASE_URL=ai_url),
-        )
+        initial = previous_root.resolve() if previous_root else REPO_ROOT
+        if previous_root:
+            report["previous_source"] = _run(
+                ["git", "rev-parse", "HEAD"], cwd=initial
+            ).stdout.strip()
 
+        def migrate(root: Path, base_url: str, ai_port: int) -> None:
+            _run(
+                ["uv", "run", "--frozen", "alembic", "upgrade", "head"],
+                cwd=root / "services/platform-api",
+                env=dict(os.environ, OFFICEFLOW_DATABASE_URL=f"{base_url}/officeflow"),
+            )
+            ai_url = (
+                f"postgresql+psycopg://officeflow_ai:dr-drill@127.0.0.1:{ai_port}/officeflow_ai"
+            )
+            _run(
+                ["uv", "run", "--frozen", "python", "-m", "app.manage", "migrate"],
+                cwd=root / "services/ai-agent",
+                env=dict(os.environ, AI_DATABASE_URL=ai_url),
+            )
+
+        _psql(name, user, "postgres", "ALTER ROLE officeflow_ai PASSWORD 'dr-drill';\n")
+        migrate(initial, url, port)
         plat = _seed_platform_data(name, user, "officeflow")
         ai = _seed_ai_data(name, user, "officeflow_ai", plat["org_id"], plat["user_id"])
         probe_env = dict(
@@ -352,7 +361,18 @@ def run_dr_verification(keep: bool = False) -> dict[str, Any]:
             DR_PROBE_PASSWORD=f"{uuid.uuid4().hex}Z9!",
         )
         probe_cmd = [sys.executable, str(REPO_ROOT / "scripts" / "dr_api_probe.py")]
-        _run([*probe_cmd, "before"], cwd=PLATFORM_DIR, env=probe_env)
+        _run(
+            [
+                "uv",
+                "run",
+                "--frozen",
+                "python",
+                str(initial / "scripts/dr_api_probe.py"),
+                "before",
+            ],
+            cwd=initial / "services/platform-api",
+            env=probe_env,
+        )
         before = _collect(name, user)
         checks: dict[str, bool] = {}
 
@@ -365,13 +385,30 @@ def run_dr_verification(keep: bool = False) -> dict[str, Any]:
             manifest = json.loads((backup / "manifest.json").read_text(encoding="utf-8"))
             report["artifacts"] = manifest["artifacts"]
 
+            if previous_root:
+                upgrade_started = time.perf_counter()
+                migrate(REPO_ROOT, url, port)
+                upgraded = _collect(name, user)
+                report["upgraded"] = upgraded
+                checks["upgrade_preserved_counts"] = all(
+                    before[key] == upgraded[key] for key in ("platform_rows", "ai_rows")
+                )
+                _run([*probe_cmd, "after"], cwd=PLATFORM_DIR, env=probe_env)
+                checks["upgrade_login_read_write"] = True
+                report["upgrade_seconds"] = round(time.perf_counter() - upgrade_started, 2)
+
             # Lose data after the backup; the restore must bring it back.
             _psql(name, user, "officeflow", "DELETE FROM booking.bookings;\n")
             dump = backup / "officeflow_ai.dump"
             original = dump.read_bytes()
             dump.write_bytes(original + b"tampered")
             code, out = _script(
-                name, user, "scripts/restore.sh", backup.as_posix(), "--clean", check=False
+                name,
+                user,
+                "scripts/restore.sh",
+                backup.as_posix(),
+                "--clean",
+                check=False,
             )
             checks["tampered_backup_rejected"] = code != 0 and "checksum mismatch" in out
             checks["rejected_restore_changed_nothing"] = (
@@ -393,13 +430,25 @@ def run_dr_verification(keep: bool = False) -> dict[str, Any]:
             report["separate_target"] = _collect(target, user)
             checks["separate_target_counts_and_heads_match"] = report["separate_target"] == before
             target_url = f"postgresql+psycopg://{user}:{target_password}@127.0.0.1:{target_port}"
+            if previous_root:
+                _psql(
+                    target,
+                    user,
+                    "postgres",
+                    "ALTER ROLE officeflow_ai PASSWORD 'dr-drill';\n",
+                )
+                migrate(REPO_ROOT, target_url, target_port)
+                checks["recovered_upgrade_matches"] = _collect(target, user) == upgraded
             target_probe_env = dict(probe_env, OFFICEFLOW_DATABASE_URL=f"{target_url}/officeflow")
             _run([*probe_cmd, "after"], cwd=PLATFORM_DIR, env=target_probe_env)
             checks["separate_target_login_read_write"] = True
 
         after = _collect(name, user)
         report["before"], report["after"] = before, after
-        checks["alembic_heads_match"] = (before["platform_head"], before["ai_head"]) == (
+        checks["alembic_heads_match"] = (
+            before["platform_head"],
+            before["ai_head"],
+        ) == (
             after["platform_head"],
             after["ai_head"],
         )
@@ -456,8 +505,9 @@ def run_dr_verification(keep: bool = False) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="OfficeFlow backup/restore drill.")
     parser.add_argument("--keep", action="store_true", help="Keep the throwaway container")
+    parser.add_argument("--previous-root", type=Path, help="Trusted prior OfficeFlow checkout")
     args = parser.parse_args()
-    result = run_dr_verification(keep=args.keep)
+    result = run_dr_verification(keep=args.keep, previous_root=args.previous_root)
     print(json.dumps(result, indent=2))
     return 0 if result["status"] == "PASS" else 1
 

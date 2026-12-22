@@ -213,7 +213,7 @@ function Tokens() {
     <Card actions={<Button variant="primary" onClick={() => setAdding(true)}>{t("integrations.newToken")}</Button>}>
       <Query q={q} empty={(d) => d.length === 0}>
         {(rows) => (
-          <div className="table-wrap">
+          <div className="table-wrap" role="region" aria-label={t("integrations.tokens")} tabIndex={0}>
             <table>
               <thead><tr><th>{t("integrations.tokenName")}</th><th>{t("integrations.prefix")}</th><th>{t("integrations.scopes")}</th><th>{t("integrations.expires")}</th><th>{t("integrations.lastUsed")}</th><th>{t("common.actions")}</th></tr></thead>
               <tbody>
@@ -425,7 +425,7 @@ function Outbox() {
       <Query q={q} empty={(d) => d.items.length === 0}>
         {(d) => (
           <>
-            <div className="table-wrap">
+            <div className="table-wrap" role="region" aria-label={t("integrations.outbox")} tabIndex={0}>
               <table className="small">
                 <thead><tr><th>{t("integrations.created")}</th><th>{t("integrations.event")}</th><th>{t("integrations.consumer")}</th><th>{t("common.status")}</th><th>{t("integrations.attempts")}</th><th>{t("integrations.error")}</th><th>{t("common.actions")}</th></tr></thead>
                 <tbody>
@@ -460,7 +460,7 @@ function Jobs() {
     <Card>
       <Query q={q} empty={(d) => d.length === 0}>
         {(rows) => (
-          <div className="table-wrap">
+          <div className="table-wrap" role="region" aria-label={t("integrations.jobs")} tabIndex={0}>
             <table className="small">
               <thead><tr><th>{t("integrations.job")}</th><th>{t("integrations.every")}</th><th>{t("integrations.lastRun")}</th><th>{t("common.status")}</th><th>{t("integrations.runs")}</th><th>{t("integrations.nextRun")}</th></tr></thead>
               <tbody>

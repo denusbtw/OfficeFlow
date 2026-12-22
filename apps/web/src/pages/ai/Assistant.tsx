@@ -35,7 +35,7 @@ export function Assistant() {
     return (
       <>
         <PageHeader title={t("ai.title")} />
-        <div className="notice bad" role="alert">{t("ai.unavailable")}</div>
+        <div className="notice bad" role="alert">{aiError(status.error)}</div>
         <ErrorState error={status.error} onRetry={() => status.refetch()} />
       </>
     );

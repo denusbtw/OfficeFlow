@@ -113,7 +113,7 @@ function MonthView({ status, mine, archived }: { status: string; mine: boolean; 
             <>
               {d.total > d.items.length ? <p className="notice warn">{t("events.truncated")}</p> : null}
               {byDay.size === 0 ? <p className="muted">{t("events.noEventsMonth")}</p> : null}
-              <div className="table-wrap">
+              <div className="table-wrap" role="region" aria-label={title} tabIndex={0}>
                 <table className="month">
                   <caption className="sr-only">{title}</caption>
                   <thead><tr>{WEEKDAYS.map((w) => <th key={w} scope="col">{weekdayName(w, locale)}</th>)}</tr></thead>

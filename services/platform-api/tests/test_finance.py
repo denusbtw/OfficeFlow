@@ -588,3 +588,59 @@ def test_cross_tenant(org, app):
         },
     )
     assert r.status_code == 422
+
+
+def test_pending_reservations_serialize_and_convert_once(org):
+    admin = org["admin"]
+    assert admin.patch("modules/finance", {"settings": {"reserve_pending": True}}).is_success
+    for name, scope in [("All", {}), ("Category", {"category_id": org["cat"]})]:
+        assert (
+            admin.post(
+                "finance/budgets",
+                {
+                    "name": name,
+                    "currency": "UAH",
+                    "period_start": DAY,
+                    "period_end": (date.fromisoformat(DAY) + timedelta(days=30)).isoformat(),
+                    "limit_minor": 50000,
+                    **scope,
+                },
+            ).status_code
+            == 201
+        )
+    employee = add_member(admin)
+    ids = [_req(employee, org["cat"], 30000)["id"] for _ in range(2)]
+    barrier = threading.Barrier(2)
+    results = {}
+
+    def submit(rid):
+        client = employee.clone()
+        barrier.wait(timeout=10)
+        results[rid] = client.post(f"finance/requests/{rid}/submit").status_code
+
+    threads = [threading.Thread(target=submit, args=(rid,)) for rid in ids]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(results.values()) == [200, 409]
+    winner, other = sorted(ids, key=results.__getitem__)
+
+    def check(pending, used):
+        reports = admin.get("finance/reports/budgets").json()
+        assert len(reports) == 2
+        for b in reports:
+            assert (b["pending_minor"], b["used_minor"], b["remaining_minor"]) == (
+                pending,
+                used,
+                50000 - used,
+            )
+
+    check(30000, 30000)
+    assert employee.post(f"finance/requests/{winner}/cancel").is_success
+    check(0, 0)
+    _submit(employee, other)
+    assert admin.post(
+        f"finance/requests/{other}/approve", {"approved_amount_minor": 20000}
+    ).is_success
+    check(0, 20000)

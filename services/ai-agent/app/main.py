@@ -1,4 +1,6 @@
+import asyncio
 import hmac
+import logging
 import re
 import uuid
 from contextlib import asynccontextmanager
@@ -18,6 +20,7 @@ from app.api import ai, knowledge
 from app.checkpoints.saver import close_pool
 from app.config import get_settings
 from app.db import get_engine
+from app.ingestion.pipeline import recover_interrupted
 from app.observability import (
     MetricsMiddleware,
     configure_logging,
@@ -91,8 +94,26 @@ class BodySizeLimitMiddleware:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    yield
-    close_pool()  # the LangGraph checkpoint pool
+    stop = asyncio.Event()
+
+    async def recover() -> None:
+        while not stop.is_set():
+            try:
+                await asyncio.to_thread(recover_interrupted)
+            except Exception:
+                logging.getLogger(__name__).exception("Ingestion recovery failed")
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=30)
+            except TimeoutError:
+                continue
+
+    worker = asyncio.create_task(recover())
+    try:
+        yield
+    finally:
+        stop.set()
+        await worker
+        close_pool()
 
 
 def create_app() -> FastAPI:

@@ -253,11 +253,9 @@ async def new_version(
         except RejectedFile as exc:
             db.rollback()
             raise _rejected(exc) from None
+        version.revoke_on_activation = not caller.access.has_org_wide("knowledge.manage_acl")
         db.commit()
-        revoke = not caller.access.has_org_wide("knowledge.manage_acl")
-        background_tasks.add_task(
-            pipeline.process_version_background, doc.id, version.id, revoke_approval=revoke
-        )
+        background_tasks.add_task(pipeline.process_version_background, doc.id, version.id)
         response.status_code = 202
         return _out(db, doc, versions=True)
     try:

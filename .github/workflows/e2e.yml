@@ -26,6 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
+      COMPOSE_PROFILES: ai
       COMPOSE_FILE: infrastructure/compose/docker-compose.yml
       POSTGRES_USER: officeflow
       POSTGRES_PASSWORD: ci-e2e-postgres-password
@@ -50,6 +51,16 @@ jobs:
         id: setup_uv
         with:
           enable-cache: true
+
+      - name: Verify core business workflows before starting AI
+        shell: bash
+        run: |
+          docker compose -f "$COMPOSE_FILE" up --build -d --wait web outbox-worker
+          mkdir -p ci-evidence
+          cd tests/e2e
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test 'specs/[a-e]-' | tee ../../ci-evidence/minimal-playwright.txt
 
       - name: Start Compose stack
         run: |
@@ -78,16 +89,18 @@ jobs:
           docker compose -f "$COMPOSE_FILE" logs --tail=100
           exit 1
 
-      - name: Install Playwright and run E2E suite
+      - name: Run full browser suite with AI enabled
         working-directory: tests/e2e
         shell: bash
         run: |
-          npm ci
-          npx playwright install --with-deps chromium
-          mkdir -p ../../ci-evidence
           npx playwright test | tee ../../ci-evidence/playwright-list.txt
 
       # Both run in their own throwaway containers, not against the stack above.
+      - uses: actions/checkout@v7
+        with:
+          ref: f19bf106351a053fc841d8e9423f307ffd6e284f
+          path: previous-release
+          persist-credentials: false
       - name: Backup/restore drill with the shipped scripts
         if: ${{ !cancelled() && steps.setup_uv.outcome == 'success' }}
         shell: bash
@@ -95,7 +108,7 @@ jobs:
           (cd services/platform-api && uv sync --frozen)
           (cd services/ai-agent && uv sync --frozen)
           mkdir -p ci-evidence
-          uv run --project services/platform-api python scripts/dr_verify.py | tee ci-evidence/recovery.json
+          uv run --project services/platform-api python scripts/dr_verify.py --previous-root previous-release | tee ci-evidence/recovery.json
 
       - name: Show the measured recovery times on the run page
         if: ${{ !cancelled() && steps.setup_uv.outcome == 'success' }}
@@ -132,6 +145,7 @@ jobs:
           name: officeflow-e2e-evidence
           path: |
             ci-evidence/playwright-list.txt
+            ci-evidence/minimal-playwright.txt
             ci-evidence/recovery.json
             ci-evidence/n8n-runtime.txt
             audit/final-release/ACCESSIBILITY_RESULTS.json

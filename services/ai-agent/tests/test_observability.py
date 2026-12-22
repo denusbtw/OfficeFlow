@@ -156,3 +156,13 @@ def test_confirm_and_reject_record_run_metrics(app, organizer, platform):
         _value(after, "officeflow_ai_runs_total", kind="agent", status="rejected")
         == _value(before, "officeflow_ai_runs_total", kind="agent", status="rejected") + 1
     )
+
+
+def test_production_rejects_test_providers():
+    import pytest
+
+    from app.config import Settings
+
+    for llm, embedding in (("fake", "ollama"), ("ollama", "fake")):
+        with pytest.raises(ValueError, match="Production requires real"):
+            Settings(environment="production", llm_provider=llm, embedding_provider=embedding)

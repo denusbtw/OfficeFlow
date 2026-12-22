@@ -30,7 +30,7 @@ def net_actual():
     return func.coalesce(RECORDED.c.amt, 0) + func.coalesce(ADJUSTED.c.amt, 0)
 
 
-def budget_usage(db, b: Budget) -> dict[str, int]:
+def budget_usage(db, b: Budget, *, reserve_pending: bool = False) -> dict[str, int]:
     actual = net_actual()
     row = db.execute(
         select(
@@ -88,7 +88,7 @@ def budget_usage(db, b: Budget) -> dict[str, int]:
         "pending_minor": pending,
         "committed_minor": committed,
         "actual_minor": actual_all,
-        "used_minor": committed + completed_actual,
+        "used_minor": committed + completed_actual + (pending if reserve_pending else 0),
     }
 
 

@@ -13,6 +13,8 @@ export const ai = {
   "ai.figuresOnly": "The sources are in another language: only the figures were checked automatically.",
   "ai.review": "Review the proposed operation",
   "ai.testModel": "Test mode: answers come from a deterministic test implementation, not a language model.",
+  "ai.err.ai_disabled": "AI is disabled for this deployment.",
+  "ai.denied": "You do not have access to this AI feature.",
   "ai.unavailable": "The AI service is not available right now.",
   "ai.model": "Model: {model}",
   "ai.noTools": "planning tools are not available for your role",

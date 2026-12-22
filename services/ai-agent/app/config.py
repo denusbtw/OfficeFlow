@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -63,6 +63,15 @@ class Settings(BaseSettings):
 
     proposal_ttl_minutes: int = 30
     max_message_chars: int = 4000
+
+    @model_validator(mode="after")
+    def require_production_providers(self) -> "Settings":
+        if self.environment == "production" and "fake" in (
+            self.llm_provider,
+            self.embedding_provider,
+        ):
+            raise ValueError("Production requires real generation and embedding providers")
+        return self
 
     @property
     def psycopg_conninfo(self) -> str:
