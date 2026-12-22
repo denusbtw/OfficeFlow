@@ -8,6 +8,7 @@ import { enumLabel, roleLabel, useI18n } from "../../i18n";
 import { DateTime, Money } from "../../ui/format";
 import { Button, Card, ConfirmButton, DataTable, Dialog, Query, SelectInput, TextInput, useToast } from "../../ui/ui";
 import { parseAmount, parseNonNegative } from "./amount";
+import { inDepartment, stepScope } from "./approver";
 
 const STEP_ROLES: Role[] = ["department_manager", "finance_approver", "org_admin"];
 
@@ -128,10 +129,11 @@ function PolicyDialog({ onClose }: { onClose: () => void }) {
       {steps.map((st, i) => (
         <fieldset key={i}>
           <legend>{t("finance.stepNumber", { n: i + 1 })}</legend>
-          <SelectInput label={t("finance.approverRole")} value={st.role} onChange={(e) => setSteps(steps.map((x, j) => j === i ? { ...x, role: e.target.value as Role } : x))}>
+          <SelectInput label={t("finance.approverRole")} value={st.role} 
+            onChange={(e) => { const role = e.target.value as Role; setSteps(steps.map((x, j) => j === i ? { role, scope: stepScope(role, x.scope) } : x)); }}>
             {STEP_ROLES.map((r) => <option key={r} value={r}>{roleLabel(r, locale)}</option>)}
           </SelectInput>
-          <SelectInput label={t("finance.scope")} value={st.scope} onChange={(e) => setSteps(steps.map((x, j) => j === i ? { ...x, scope: e.target.value } : x))}>
+          <SelectInput label={t("finance.scope")} value={st.scope} disabled={inDepartment(st.role)} onChange={(e) => setSteps(steps.map((x, j) => j === i ? { ...x, scope: e.target.value } : x))}>
             <option value="ORGANIZATION">{enumLabel("ORGANIZATION", locale)}</option>
             <option value="REQUEST_DEPARTMENT">{enumLabel("REQUEST_DEPARTMENT", locale)}</option>
           </SelectInput>

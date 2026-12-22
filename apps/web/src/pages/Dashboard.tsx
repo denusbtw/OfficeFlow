@@ -9,6 +9,7 @@ import { useSession } from "../app/session";
 import { formatNumber, useI18n } from "../i18n";
 import { moduleName } from "./admin/moduleName";
 import { DateTime, Money, TimeRange } from "../ui/format";
+import { useApprover } from "./finance/approver";
 import { Badge, Card, Empty, Loading, PageHeader, Query, Stat } from "../ui/ui";
 
 const now = () => new Date().toISOString();
@@ -319,6 +320,7 @@ function AdminHealth() {
 function KpiStrip() {
   const { t } = useI18n();
   const s = useSession();
+  const approver = useApprover();
   const evQ = useUpcomingEvents(s.moduleOn("events"));
   const bkQ = useMyUpcomingBookings(s.moduleOn("booking"));
   const notifQ = useQuery({
@@ -328,13 +330,13 @@ function KpiStrip() {
   const finQ = useQuery({
     queryKey: ["finance", "inbox"],
     queryFn: () => get<Page<FinanceRequest>>("finance/requests", { awaiting_my_approval: true, limit: 10 }),
-    enabled: s.moduleOn("finance") && s.can("finance.approve"),
+    enabled: approver,
   });
   const cards = [
     ...(s.moduleOn("events") && evQ.data ? [{ label: t("dash.kpiEvents"), value: evQ.data.total, to: "/events" }] : []),
     ...(s.moduleOn("booking") && bkQ.data ? [{ label: t("dash.kpiBookings"), value: bkQ.data.total, to: "/resources" }] : []),
     ...(notifQ.data ? [{ label: t("dash.kpiUnread"), value: notifQ.data.total, to: "/activity" }] : []),
-    ...(s.moduleOn("finance") && s.can("finance.approve") && finQ.data ? [{ label: t("dash.kpiApprovals"), value: finQ.data.total, to: "/finance?tab=inbox" }] : []),
+    ...(approver && finQ.data ? [{ label: t("dash.kpiApprovals"), value: finQ.data.total, to: "/finance?tab=inbox" }] : []),
   ];
   if (!cards.length) return null;
   return (
@@ -355,7 +357,8 @@ export function Dashboard() {
   const events = s.moduleOn("events");
   const hr = events && (s.can("events.approve") || s.can("events.view_organization"));
   const office = s.moduleOn("booking") && s.can("bookings.manage_resources");
-  const finance = s.moduleOn("finance") && (s.can("finance.approve") || s.can("finance.view_reports"));
+  const approver = useApprover();
+  const reports = s.moduleOn("finance") && s.can("finance.view_reports");
   const admin = s.can("organization.manage") || s.can("modules.configure");
   return (
     <>
@@ -370,9 +373,9 @@ export function Dashboard() {
         {hr ? <PendingEvents /> : null}
         {hr ? <AttendanceSummaries /> : null}
         {office ? <ResourceUse /> : null}
-        {finance && s.can("finance.approve") ? <Approvals /> : null}
-        {finance && s.can("finance.view_reports") ? <BudgetBars /> : null}
-        {finance && s.can("finance.view_reports") ? <SpendSummary /> : null}
+        {approver ? <Approvals /> : null}
+        {reports ? <BudgetBars /> : null}
+        {reports ? <SpendSummary /> : null}
         {admin ? <AdminHealth /> : null}
       </div>
     </>

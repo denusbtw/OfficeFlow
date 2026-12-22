@@ -107,7 +107,8 @@ function bodyProblems(call: Call, op: Operation, c: Contract): string[] {
   const schema = op.requestBody?.content["application/json"]?.schema;
   if (call.body instanceof FormData) return op.requestBody?.content["multipart/form-data"] ? [] : ["body: a form is not expected"];
   if (call.body === undefined || call.body === null) return op.requestBody?.required ? ["body: is required"] : [];
-  return schema ? problems(call.body, schema, "body", c) : ["body: is not expected"];
+  if (schema) return problems(call.body, schema, "body", c);
+  return Object.keys(call.body).length ? ["body: is not expected"] : [];
 }
 
 export function contractProblems(call: Call): string[] {
