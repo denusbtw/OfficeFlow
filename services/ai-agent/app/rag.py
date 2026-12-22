@@ -74,6 +74,8 @@ _CTRL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _DOC_TAGS = re.compile(r"</?document_data>", re.IGNORECASE)
 _INLINE_REF = re.compile(r"\bS\d+\b")
 _REF_GROUP = re.compile(r"\[\s*S\d+(?:\s*,\s*S\d+)*\s*\]")
+# A small model often stops here, whatever it was told; the reader needs the rule as well.
+_BARE_VERDICT = re.compile(r"(yes|no|так|ні)[.!]?", re.IGNORECASE)
 _INSUFFICIENT_MARKER = "INSUFFICIENT_EVIDENCE"
 _CONFLICT_MARKER = "CONFLICT:"
 
@@ -221,8 +223,11 @@ def _draft(found: Retrieved, correction: str = "") -> Draft:
         else:
             dropped.append(item.ref)
     note = (_sanitize_note(out.conflict_note) or "The sources disagree.") if out.conflict else None
+    text = out.answer.strip()
+    if _BARE_VERDICT.fullmatch(text):
+        text = " ".join([f"{text.rstrip('.!')}.", *proven.values()])
     return Draft(
-        text=out.answer.strip(),
+        text=text,
         refs=tuple(proven),
         dropped=tuple(r for r in dict.fromkeys(dropped) if r not in proven),
         quotes=proven,

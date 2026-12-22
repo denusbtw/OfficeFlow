@@ -198,6 +198,18 @@ def test_answer_with_a_wrong_figure_is_withheld(admin, employee):
     assert a["grounding"]["claims"][0]["unknown_figures"] == ["900"]
 
 
+@pytest.mark.parametrize("word", ["Yes", "yes.", "Так", "Ні!"])
+def test_a_verdict_alone_is_completed_with_the_rule(admin, employee, word):
+    upload(admin, "Meal policy", POLICY, kind="POLICY", approved=True)
+    quote = "The company pays up to 300 UAH per person"
+    llm.OVERRIDE = ScriptedModel(replies=[reply(word, quote)])
+    out = ask(employee)
+    assert out["grounded"] and out["answer"] == f"{word.rstrip('.!')}. {quote}"
+    # Nothing proves it: the verdict is not shown at all.
+    llm.OVERRIDE = ScriptedModel(replies=[reply(word, "Everything is free")])
+    assert ask(employee)["abstained"]
+
+
 def test_valid_citation_with_an_invented_quote_is_not_evidence(admin, employee):
     upload(admin, "Meal policy", POLICY, kind="POLICY", approved=True)
     llm.OVERRIDE = ScriptedModel(replies=[reply("Food is free.", "Food is free for everybody")])
