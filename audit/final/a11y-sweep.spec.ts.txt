@@ -1,0 +1,36 @@
+import AxeBuilder from "@axe-core/playwright";
+import { test } from "@playwright/test";
+import fs from "node:fs";
+
+const OUT = process.env.SHOTS!;
+const PAGES = ["/", "/events", "/events/new", "/resources", "/food", "/finance", "/assistant", "/admin", "/activity", "/account", "/integrations"];
+const VIEWS = [["desktop", 1366, 800], ["tablet", 768, 1024], ["mobile", 375, 812]] as const;
+
+test("a11y and layout sweep", async ({ browser }) => {
+  test.setTimeout(500_000);
+  const results: unknown[] = [];
+  for (const locale of ["en", "uk"]) for (const [view, width, height] of VIEWS) for (const scheme of ["light", "dark"] as const) {
+    if (scheme === "dark" && (view !== "desktop" || locale !== "en")) continue;
+    const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
+    await ctx.addInitScript((l) => localStorage.setItem("officeflow.locale", l), locale);
+    const page = await ctx.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto("/login");
+    await page.locator('input[type="email"]').fill("iryna.melnyk@atlas-digital.example.com");
+    await page.locator('input[type="password"]').fill("Demo-Password-2026!");
+    await page.locator('button[type="submit"]').click();
+    await page.waitForURL((u) => !u.pathname.startsWith("/login"));
+    for (const path of PAGES) {
+      await page.goto(path);
+      await page.waitForLoadState("networkidle");
+      const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      const text = await page.locator("main").innerText().catch(() => "");
+      results.push({ locale, view, scheme, path, overflow, h1: await page.locator("h1").first().innerText().catch(() => null), chars: text.length, violations: axe.violations.map((v) => ({ id: v.id, impact: v.impact, n: v.nodes.length, target: v.nodes[0].target.join(" ") })), errors: errors.splice(0) });
+      if (["/", "/resources", "/finance"].includes(path) && scheme === "light") await page.screenshot({ path: `${OUT}/${locale}-${view}${path.replaceAll("/", "-") || "-home"}.png` });
+    }
+    await ctx.close();
+  }
+  fs.writeFileSync(`${OUT}/a11y.json`, JSON.stringify(results, null, 1));
+});
