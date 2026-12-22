@@ -1,5 +1,8 @@
 import json
+import threading
 import uuid
+from collections import Counter
+from collections.abc import Iterator
 from datetime import datetime
 from typing import Annotated
 
@@ -21,6 +24,32 @@ from app.tools import catalog
 router = APIRouter(prefix="/ai", tags=["ai"])
 Db = Annotated[Session, Depends(get_db)]
 Who = Annotated[Caller, Depends(get_caller)]
+
+MAX_TURNS_PER_PERSON = 2
+_turns: Counter[uuid.UUID] = Counter()
+_turns_lock = threading.Lock()
+
+
+def one_turn(caller: Who) -> Iterator[None]:
+    """The model answers one request at a time and has a short queue for everybody,
+    so one person may only hold a part of it. Ends after a stream was sent."""
+    person = caller.access.user_id
+    with _turns_lock:
+        if _turns[person] >= MAX_TURNS_PER_PERSON:
+            raise ApiError(
+                "Wait for the answers to your previous questions", code="too_many_turns", status=429
+            )
+        _turns[person] += 1
+    try:
+        yield
+    finally:
+        with _turns_lock:
+            _turns[person] -= 1
+            if not _turns[person]:
+                del _turns[person]
+
+
+Turn = Depends(one_turn)
 
 
 class Strict(BaseModel):
@@ -128,7 +157,7 @@ def get_conversation(conversation_id: uuid.UUID, caller: Who, db: Db):
     )
 
 
-@router.post("/conversations/{conversation_id}/messages", status_code=201)
+@router.post("/conversations/{conversation_id}/messages", status_code=201, dependencies=[Turn])
 def post_message(conversation_id: uuid.UUID, body: MessageCreate, caller: Who, db: Db):
     c = service.own_conversation(db, caller, conversation_id)
     run = service.post_message(db, caller, c, body.content)
@@ -145,7 +174,7 @@ def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, default=str, ensure_ascii=False)}\n\n"
 
 
-@router.post("/conversations/{conversation_id}/messages/stream")
+@router.post("/conversations/{conversation_id}/messages/stream", dependencies=[Turn])
 def stream_message(conversation_id: uuid.UUID, body: MessageCreate, caller: Who, db: Db):
     """Server-Sent Events delivery with honest stage status events and genuine token
     streaming for RAG answers when the configured model supports streaming. Non-streaming

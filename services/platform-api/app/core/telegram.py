@@ -45,7 +45,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
-from app.core import audit, outbox
+from app.core import audit, mailer, outbox
 from app.core.config import get_settings
 from app.core.db import Base, created_at_col, uuid_pk
 from app.core.l10n import T, resolve
@@ -271,7 +271,10 @@ def validate_init_data(raw: str, now: datetime | None = None) -> dict:
     s = get_settings()
     if not raw or len(raw) > 8192:
         raise InitDataError("init data missing or too long")
-    pairs = parse_qsl(raw, keep_blank_values=True, strict_parsing=True)
+    try:
+        pairs = parse_qsl(raw, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        raise InitDataError("not a query string") from None
     fields = dict(pairs)
     if len(fields) != len(pairs):
         raise InitDataError("duplicate keys")
@@ -281,14 +284,14 @@ def validate_init_data(raw: str, now: datetime | None = None) -> dict:
     check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
     secret = hmac.new(b"WebAppData", _bot_token().encode(), hashlib.sha256).digest()
     expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, received):
+    if not hmac.compare_digest(expected.encode(), received.encode()):
         raise InitDataError("signature mismatch")
     now = now or datetime.now(UTC)
     try:
         auth_date = datetime.fromtimestamp(int(fields["auth_date"]), UTC)
         user = json.loads(fields["user"])
         tg_id = int(user["id"])
-    except (KeyError, ValueError, TypeError):
+    except (KeyError, ValueError, TypeError, OverflowError):
         raise InitDataError("auth_date or user missing") from None
     if auth_date > now + timedelta(seconds=60):
         raise InitDataError("auth_date in the future")
@@ -404,6 +407,7 @@ def confirm_link(db: Session, user: User, correlation_id: str | None) -> Telegra
         correlation_id=correlation_id,
         data={"telegram_user_id": acc.telegram_user_id},
     )
+    mailer.queue_telegram_linked(db, user)
     queue(
         db,
         chat_id=acc.telegram_user_id,

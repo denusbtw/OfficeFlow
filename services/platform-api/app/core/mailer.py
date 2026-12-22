@@ -287,6 +287,26 @@ def queue_password_changed(db: Session, user: User) -> None:
     )
 
 
+def queue_telegram_linked(db: Session, user: User) -> None:
+    if not enabled():
+        return
+    _queue_account(
+        db,
+        user,
+        T("Telegram was linked to your OfficeFlow account", "До OfficeFlow підключено Telegram"),
+        T(
+            "A Telegram account was linked to your OfficeFlow account and can sign in to it. "
+            "If this was not you, reset the password right away; this also removes the "
+            "Telegram account: {link}",
+            "До вашого облікового запису OfficeFlow підключено Telegram, з якого тепер можна "
+            "входити. Якщо це були не ви, негайно скиньте пароль; це також відключить "
+            "Telegram: {link}",
+            link=f"{get_settings().public_web_url.rstrip('/')}/forgot-password",
+        ),
+        sensitive=False,
+    )
+
+
 # ------------------------------------------------------------------ sender
 
 # Test hook: callable(host, port, timeout, security) -> smtplib.SMTP-like object.

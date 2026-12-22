@@ -344,6 +344,7 @@ def rotate_token(
         req_body.model_dump(mode="json"),
         _do,
         status_code=200,
+        secret=True,
     )
     headers = {"Idempotent-Replayed": "true"} if replayed else None
     return JSONResponse(payload, status_code=code, headers=headers)

@@ -137,7 +137,9 @@ def create_app() -> FastAPI:
     @app.get("/metrics", tags=["health"], include_in_schema=False)
     def metrics(authorization: str | None = Header(default=None)):
         token = settings.metrics_token.get_secret_value() if settings.metrics_token else ""
-        if token and not hmac.compare_digest(authorization or "", f"Bearer {token}"):
+        if token and not hmac.compare_digest(
+            (authorization or "").encode(), f"Bearer {token}".encode()
+        ):
             return Response(status_code=401)
         body, ctype = metrics_payload()
         return Response(body, media_type=ctype)

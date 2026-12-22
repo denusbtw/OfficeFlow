@@ -39,6 +39,7 @@ def get_engine():
         _engine = create_engine(
             settings.database_url,
             pool_pre_ping=True,
+            hide_parameters=True,  # errors are logged and stored; values may be personal data
             pool_size=settings.db_pool_size,
             max_overflow=settings.db_max_overflow,
         )

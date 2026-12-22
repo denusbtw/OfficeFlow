@@ -39,6 +39,7 @@ class CorrelationIdMiddleware(BaseHTTPMiddleware):
         response.headers["X-Request-ID"] = cid
         response.headers["traceparent"] = traceparent
         response.headers.setdefault("Cache-Control", "no-store")
+        response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
 

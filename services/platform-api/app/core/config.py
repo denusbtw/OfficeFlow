@@ -105,6 +105,8 @@ class Settings(BaseSettings):
             self.webhook_allow_http or self.webhook_allow_private_networks
         ):
             raise ValueError("webhook_allow_* switches are for development only")
+        if self.environment not in ("development", "test") and not self.cookie_secure:
+            raise ValueError("OFFICEFLOW_COOKIE_SECURE=false is for development only")
         if self.telegram_mode != "off":
             if not (
                 self.telegram_bot_token

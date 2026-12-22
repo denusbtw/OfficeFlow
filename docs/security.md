@@ -10,10 +10,10 @@ Nothing here has had an external penetration test.
 |---|---|---|
 | Person in the browser | Server-side session; 256-bit random cookie token, only its SHA-256 stored; HttpOnly, SameSite=Lax, Secure outside local development | Idle timeout 12 h, absolute 7 days; logout and logout-all revoke server-side |
 | Same, unsafe methods | CSRF synchronizer token bound to the session, sent as `X-CSRF-Token` | Bearer requests do not need it (browsers never send them automatically) |
-| Passwords | Argon2id, minimum 12 characters, rehash on parameter change | Same 401 and similar timing for unknown e-mail and wrong password; 5 failures lock the account for 15 minutes |
-| Password reset | 256-bit single-use token in the link's fragment (not sent to servers, so not in access logs), only its SHA-256 stored, valid 30 minutes, queued e-mail encrypted | Same 202 answer for unknown, disabled and SSO-only accounts; at most one e-mail a minute per account; all sessions revoked; the owner is told by e-mail. Residual: the answer for a known address takes slightly longer, and signup already reveals registered addresses |
+| Passwords | Argon2id, minimum 12 characters, rehash on parameter change | Same 401 and similar timing for unknown e-mail and wrong password; 5 failures lock the account for 15 minutes. Two hash operations run at a time (64 MiB each) |
+| Password reset | 256-bit single-use token in the link's fragment (not sent to servers, so not in access logs), only its SHA-256 stored, valid 30 minutes, queued e-mail encrypted | Same 202 answer for unknown, disabled and SSO-only accounts; at most one e-mail a minute per account; all sessions revoked and a linked Telegram account removed; the owner is told by e-mail. Residual: the answer for a known address takes slightly longer, and signup already reveals registered addresses |
 | Integration (n8n, scripts) | Organization API token `oft_...`, SHA-256 stored, shown once, bound to one organization and a service account | Scopes, never approvals or administration; cannot mint tokens; rate limited per token |
-| Telegram user | Account linking by one-time code; Mini App `initData` HMAC verified with a maximum age | Bot webhook verified with a 32+ character secret token, constant-time compare |
+| Telegram user | Account linking by one-time code; Mini App `initData` HMAC verified with a maximum age and used once; the owner is told about a new link by e-mail | Bot webhook verified with a 32+ character secret token, constant-time compare |
 | AI service | No credentials of its own: forwards the person's cookie, CSRF token and organization; the platform verifies them | API tokens and `Authorization` headers are refused: the agent acts for people only |
 
 ## HTTP rules shared by both services
@@ -87,19 +87,21 @@ and API credentials, integration secrets, the knowledge base.
 | Tampering | Lost update on concurrent edits | ETag / If-Match (428, 412) | `test_events.py`, `test_finance.py` |
 | Tampering | Ciphertext moved between rows | AES-GCM with row-bound associated data | encryption cases in `test_webhooks.py`, `test_calendar_sync.py`, `test_email.py` |
 | Repudiation | "I did not approve that" | Append-only audit with actor, organization, correlation id; service accounts per token | audit assertions in `test_tenancy.py`, `test_events.py`, `test_api_tokens.py` |
-| Information disclosure | Cross-tenant reads | Membership check per request, query filters, composite foreign keys, 404 | `test_isolation.py`, E2E H |
+| Information disclosure | Cross-tenant reads | Membership check per request, query filters, composite foreign keys, 404 | `test_isolation.py`, `test_security_review.py` (every route of both services), E2E H |
 | Information disclosure | Knowledge leaking to unauthorized roles | Retrieval filtered in SQL by organization, roles, departments before ranking | `test_role_and_department_visibility`, `test_tenant_isolation`, evals, E2E H |
-| Information disclosure | SSRF through webhooks or calendar URLs | https only, every resolved address must be globally routable, no redirects, checked before each send | `test_webhooks.py` |
+| Information disclosure | SSRF through webhooks or calendar URLs | https only, every resolved address must be globally routable, no redirects, checked before each send and pinned | `test_webhooks.py`, `test_security_review.py` |
+| Denial of service | Webhook receiver that answers slowly or without end | One timeout for the whole attempt, the answer body is not read; an organization with an unreachable receiver waits for the next round | `test_security_review.py` |
 | Denial of service | Booking race, duplicate submissions | Exclusion constraint, idempotency keys | E2E D, perf probe race |
-| Denial of service | Large or hostile uploads | Size, page and character limits; signature checks; DOCX zip-bomb and macro checks | `test_rejects_unsupported_and_spoofed_files` (type and signature; the size and zip-bomb limits are in code, see ADR-0017) |
-| Denial of service | Model overload | Per-replica model concurrency limit and timeouts; LLM health separate from readiness | E2E J |
+| Denial of service | Large or hostile uploads | Size, page, character and 30 s time limits, checked while reading; one document parsed at a time; signature checks; DOCX zip-bomb and macro checks | `test_rejects_unsupported_and_spoofed_files`, AI `test_security_review.py` |
+| Denial of service | Model overload | Per-replica model concurrency limit and timeouts; two parallel questions per person (429); LLM health separate from readiness | E2E J |
 | Elevation of privilege | Token or AI agent approving money | Approvals are not grantable to tokens; the agent's confirmation never replaces approval | `test_api_tokens.py`, E2E F |
 | Elevation of privilege | Role escalation | Only `users.assign_roles` assigns roles; token scopes must be held by the creator | `test_employee_cannot_invite_or_assign`, `test_api_tokens.py` |
 
 Web hardening (`apps/web/nginx.conf`): Content-Security-Policy with no inline scripts or styles
 (`script-src 'self' https://telegram.org` for the Mini App SDK), `frame-ancestors 'none'` except
 `mini.html`, which only Telegram's web client may frame; `nosniff`; `Permissions-Policy`;
-containers run as non-root with a read-only root filesystem and no capabilities.
+containers run as non-root. The Helm chart also sets a read-only root filesystem (not for n8n)
+and drops all capabilities; the Compose file, meant for one trusted host, does not.
 
 ## Secret management
 
@@ -110,6 +112,7 @@ containers run as non-root with a read-only root filesystem and no capabilities.
   (`OFFICEFLOW_SECRETS_KEYS`); outside development the keyring is mandatory. Rotation: prepend a
   new key, the re-encryption job rewrites old values, then remove the old key (ADR-0012).
 - Webhook signing secrets and API tokens are shown once; tokens and sessions are stored hashed.
+  The copy an `Idempotency-Key` replays for 24 hours is encrypted.
 - The Helm chart refuses to create secrets itself in production; it references existing ones.
 
 ## AI threat model
