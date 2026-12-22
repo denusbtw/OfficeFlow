@@ -1,13 +1,17 @@
 """Regression tests of the internal security review (see audit/final-release)."""
 
 import io
+import threading
 import time
 import zipfile
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 import docx
 import pytest
 
+from app.agents import service
+from app.errors import ApiError
 from app.ingestion import extract
 from app.ingestion.extract import ExtractionError, RejectedFile
 
@@ -138,3 +142,39 @@ def _odd_heading() -> bytes:
 )
 def test_malformed_file_is_a_client_error_not_a_crash(organizer, name, data, status):
     assert organizer.upload("x", data, filename=name).status_code == status
+
+
+# ------------------------------------------------------------------ shared model
+@pytest.mark.parametrize("path", ["messages", "messages/stream"])
+def test_one_person_cannot_fill_the_queue_of_the_model(organizer, employee, monkeypatch, path):
+    entered, leave = threading.Semaphore(0), threading.Event()
+
+    def slow(*_):
+        entered.release()
+        leave.wait(10)
+        raise ApiError("done", status=409)
+        yield  # makes the stream variant a generator
+
+    def slow_post(*args):
+        next(slow(*args))
+
+    monkeypatch.setattr(service, "post_message", slow_post)
+    monkeypatch.setattr(service, "stream_message", slow)
+
+    def ask(who, conversation):
+        return who.post(f"ai/conversations/{conversation}/{path}", {"content": "hi"}).status_code
+
+    mine, theirs = organizer.conversation(), employee.conversation()
+    answered = 409 if path == "messages" else 200  # a stream reports errors as an event
+    with ThreadPoolExecutor(3) as pool:
+        try:
+            running = [pool.submit(ask, organizer, mine) for _ in range(2)]
+            assert all(entered.acquire(timeout=5) for _ in running)
+            extra = pool.submit(ask, organizer, mine)
+            assert extra.result(timeout=5) == 429
+            other = pool.submit(ask, employee, theirs)
+            assert entered.acquire(timeout=5)
+        finally:
+            leave.set()
+        assert [f.result() for f in [*running, other]] == [answered] * 3
+    assert ask(organizer, mine) == answered
