@@ -17,6 +17,7 @@
 # Environment overrides:
 #   PG_CONTAINER   Docker container running PostgreSQL (default: auto-detect compose postgres)
 #   PG_USER        PostgreSQL superuser (default: officeflow, or POSTGRES_USER from env)
+#   BACKUP_KEY_FILE  File with the passphrase of an encrypted backup
 #   DB_SUFFIX      Optional suffix appended to target DB names (e.g. _restored) for safe drills
 
 set -euo pipefail
@@ -78,10 +79,18 @@ run_psql() {
 run_pg_restore() {
   local db="$1" dump_file="$2"
   if [[ -n "${PG_CONTAINER}" ]]; then
-    docker exec -i "${PG_CONTAINER}" pg_restore -U "${PG_USER}" -d "${db}" --exit-on-error --single-transaction < "${dump_file}"
+    read_dump "${dump_file}" | docker exec -i "${PG_CONTAINER}" pg_restore -U "${PG_USER}" -d "${db}" --exit-on-error --single-transaction
   else
-    pg_restore -U "${PG_USER}" -d "${db}" --exit-on-error --single-transaction "${dump_file}"
+    read_dump "${dump_file}" | pg_restore -U "${PG_USER}" -d "${db}" --exit-on-error --single-transaction
   fi
+}
+
+BACKUP_KEY_FILE="${BACKUP_KEY_FILE:-}"
+read_dump() {
+  case "$1" in
+    *.gpg) gpg --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-file "${BACKUP_KEY_FILE}" --decrypt "$1" ;;
+    *) cat "$1" ;;
+  esac
 }
 
 # ------------------------------------------------------------ 1. verify artifacts
@@ -113,10 +122,23 @@ owner_of() {
   esac
 }
 
+dump_of() {
+  local name
+  for name in "$1.dump" "$1.dump.gpg"; do
+    if [[ "${verified}" == *" ${name} "* ]]; then echo "${name}"; return; fi
+  done
+  return 1
+}
+
 # Everything that can be refused is refused before the first change.
 for db in ${DATABASES}; do
   owner="$(owner_of "${db}")" || die "unknown database in manifest: '${db}'"
-  [[ "${verified}" == *" ${db}.dump "* ]] || die "${db}.dump has no verified checksum"
+  dump="$(dump_of "${db}")" || die "the dump of ${db} has no verified checksum"
+  if [[ "${dump}" == *.gpg ]]; then
+    [[ -s "${BACKUP_KEY_FILE}" ]] || die "the backup is encrypted; set BACKUP_KEY_FILE"
+    command -v gpg >/dev/null 2>&1 || die "an encrypted backup needs gpg"
+    read_dump "${BACKUP_DIR}/${dump}" >/dev/null 2>&1 || die "BACKUP_KEY_FILE does not open ${dump}"
+  fi
   role="$(run_psql postgres -c "SELECT 1 FROM pg_roles WHERE rolname = '${owner}';")"
   [[ "${role}" == "1" ]] || die "role '${owner}' does not exist; create it first (infrastructure/compose/postgres-init)"
   target="${db}${DB_SUFFIX}"
@@ -139,7 +161,8 @@ trap cleanup EXIT
 for db in ${DATABASES}; do
   owner="$(owner_of "${db}")"
   tmp="${db}${DB_SUFFIX}__restoring"
-  echo "[restore] Restoring ${db}.dump into '${tmp}' (owner ${owner})..."
+  dump="$(dump_of "${db}")"
+  echo "[restore] Restoring ${dump} into '${tmp}' (owner ${owner})..."
   run_psql postgres -c "DROP DATABASE IF EXISTS \"${tmp}\" WITH (FORCE);" >/dev/null
   run_psql postgres -c "CREATE DATABASE \"${tmp}\" OWNER \"${owner}\";" >/dev/null
   if [[ "${db}" == "officeflow_ai" ]]; then
@@ -151,7 +174,7 @@ for db in ${DATABASES}; do
     # policies name this one (migration 0017). A new server does not have it yet.
     run_psql postgres -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'officeflow_tenant') THEN CREATE ROLE officeflow_tenant NOLOGIN; END IF; END \$\$; GRANT officeflow_tenant TO \"${owner}\";" >/dev/null
   fi
-  run_pg_restore "${tmp}" "${BACKUP_DIR}/${db}.dump"
+  run_pg_restore "${tmp}" "${BACKUP_DIR}/${dump}"
 done
 
 # ------------------------------------------------------------ 3. verify

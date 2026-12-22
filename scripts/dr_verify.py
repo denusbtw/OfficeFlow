@@ -378,6 +378,9 @@ def run_dr_verification(keep: bool = False, previous_root: Path | None = None) -
 
         with tempfile.TemporaryDirectory(prefix="officeflow-dr-") as tmp:
             root = Path(tmp).as_posix()
+            key = Path(tmp) / "backup.key"
+            key.write_text(uuid.uuid4().hex, encoding="ascii")
+            os.environ["BACKUP_KEY_FILE"] = key.as_posix()
             backup_started = time.perf_counter()
             _script(name, user, "scripts/backup.sh", root)
             report["backup_seconds"] = round(time.perf_counter() - backup_started, 2)
@@ -399,8 +402,11 @@ def run_dr_verification(keep: bool = False, previous_root: Path | None = None) -
 
             # Lose data after the backup; the restore must bring it back.
             _psql(name, user, "officeflow", "DELETE FROM booking.bookings;\n")
-            dump = backup / "officeflow_ai.dump"
+            dump = backup / "officeflow_ai.dump.gpg"
             original = dump.read_bytes()
+            checks["dumps_are_encrypted"] = not any(
+                p.read_bytes().startswith(b"PGDMP") for p in backup.glob("*.dump*")
+            )
             dump.write_bytes(original + b"tampered")
             code, out = _script(
                 name,
@@ -415,6 +421,13 @@ def run_dr_verification(keep: bool = False, previous_root: Path | None = None) -
                 _psql(name, user, "officeflow", "SELECT count(*) FROM booking.bookings;") == "0"
             )
             dump.write_bytes(original)
+
+            key.rename(f"{key}.lost")
+            code, out = _script(
+                name, user, "scripts/restore.sh", backup.as_posix(), "--clean", check=False
+            )
+            checks["restore_needs_the_key"] = code != 0 and "BACKUP_KEY_FILE" in out
+            Path(f"{key}.lost").rename(key)
 
             code, out = _script(name, user, "scripts/restore.sh", backup.as_posix(), check=False)
             checks["non_empty_target_needs_clean"] = code != 0 and "--clean" in out

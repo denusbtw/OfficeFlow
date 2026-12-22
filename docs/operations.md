@@ -71,13 +71,22 @@ AI proposals and platform objects stay consistent, and writes a manifest with SH
 `scripts/restore.sh` verifies the manifest and changes nothing if a file does not match. It also
 creates the roles the dumps need, among them `officeflow_tenant`: without that role row-level
 security, and so every request of an organization, fails. Do not restore with plain `pg_restore`.
-`backup.ps1` and `restore.ps1` do the same on Windows.
+`backup.ps1` and `restore.ps1` do the same on Windows, without encryption.
+
+The dumps hold personal data and password hashes. Set `BACKUP_KEY_FILE` to a file with a long random
+passphrase and they are encrypted with gpg (AES-256) before they reach the disk; `restore.sh` reads
+the same variable. Without it the script warns and writes plain dumps. Store a copy of the
+passphrase away from the server and the backups: nobody can restore an encrypted backup without it.
+
+```bash
+install -d -m 700 /etc/officeflow && (umask 077; openssl rand -base64 48 > /etc/officeflow/backup.key)
+```
 
 A dump is a copy of one moment: what was written after it is lost. For a recovery point of 15
 minutes run it from cron, and copy the folder to another machine or bucket:
 
 ```cron
-*/15 * * * * cd /opt/officeflow && ./scripts/backup.sh /var/backups/officeflow && find /var/backups/officeflow -maxdepth 1 -name 'officeflow-backup-*' -mmin +2880 -exec rm -rf {} +
+*/15 * * * * cd /opt/officeflow && BACKUP_KEY_FILE=/etc/officeflow/backup.key ./scripts/backup.sh /var/backups/officeflow && find /var/backups/officeflow -maxdepth 1 -name 'officeflow-backup-*' -mmin +2880 -exec rm -rf {} +
 ```
 
 A larger installation should use its provider's point-in-time recovery instead. Keep the

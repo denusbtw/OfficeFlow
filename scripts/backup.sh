@@ -10,6 +10,8 @@
 #   PG_CONTAINER   Docker container running PostgreSQL (default: auto-detect compose postgres or officeflow-postgres-1)
 #   PG_USER        PostgreSQL superuser (default: officeflow, or POSTGRES_USER from env)
 #   PGHOST/PGPORT  When PG_CONTAINER is empty and pg_dump is installed locally, connect directly.
+#   BACKUP_KEY_FILE  File with a passphrase. The dumps are then encrypted (gpg, AES-256) before
+#                  they reach the disk. Keep a copy of it elsewhere: without it there is no restore.
 
 set -euo pipefail
 
@@ -43,13 +45,27 @@ run_psql() {
 
 run_pg_dump() {
   local db="$1"
-  local dest="$2"
   if [[ -n "${PG_CONTAINER}" ]]; then
-    docker exec "${PG_CONTAINER}" pg_dump -U "${PG_USER}" -Fc -d "${db}" > "${dest}"
+    docker exec "${PG_CONTAINER}" pg_dump -U "${PG_USER}" -Fc -d "${db}"
   else
-    pg_dump -U "${PG_USER}" -Fc -d "${db}" -f "${dest}"
+    pg_dump -U "${PG_USER}" -Fc -d "${db}"
   fi
 }
+
+BACKUP_KEY_FILE="${BACKUP_KEY_FILE:-}"
+DUMP_SUFFIX=".dump"
+protect() { cat; }
+if [[ -n "${BACKUP_KEY_FILE}" ]]; then
+  [[ -s "${BACKUP_KEY_FILE}" ]] || { echo "[backup] ERROR: BACKUP_KEY_FILE is missing or empty" >&2; exit 1; }
+  command -v gpg >/dev/null 2>&1 || { echo "[backup] ERROR: encryption needs gpg" >&2; exit 1; }
+  DUMP_SUFFIX=".dump.gpg"
+  protect() {
+    gpg --batch --quiet --no-symkey-cache --pinentry-mode loopback \
+      --passphrase-file "${BACKUP_KEY_FILE}" --cipher-algo AES256 --compress-algo none --symmetric
+  }
+else
+  echo "[backup] WARNING: BACKUP_KEY_FILE is not set; the dumps are not encrypted." >&2
+fi
 
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -70,12 +86,11 @@ DUMPED_DBS=()
 ARTIFACTS=()
 
 for db in officeflow officeflow_ai officeflow_n8n; do
-  if printf '%s\n' "${EXISTING_DBS}" | grep -qx "${db}"; then
-    dump_file="${OUT_DIR}/${db}.dump"
-    echo "[backup] Dumping database '${db}' -> ${db}.dump"
-    run_pg_dump "${db}" "${dump_file}"
+  if grep -qx "${db}" <<< "${EXISTING_DBS}"; then
+    echo "[backup] Dumping database '${db}' -> ${db}${DUMP_SUFFIX}"
+    run_pg_dump "${db}" | protect > "${OUT_DIR}/${db}${DUMP_SUFFIX}"
     DUMPED_DBS+=("${db}")
-    ARTIFACTS+=("${db}.dump")
+    ARTIFACTS+=("${db}${DUMP_SUFFIX}")
   else
     if [[ "${db}" == "officeflow_n8n" ]]; then
       echo "[backup] Optional database '${db}' not present; skipping."
