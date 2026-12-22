@@ -146,4 +146,6 @@ export const finance = {
   "finance.revoke": "Revoke",
   "finance.revoked": "revoked",
   "finance.revokeConfirm": "Revoke this delegation?",
+  "finance.importRequests": "Import requests",
+  "finance.importNote": "Each row becomes your draft request. Amounts such as 1250.50 are in {currency} unless the row names a currency; dates look like 2027-01-31.",
 } as const;

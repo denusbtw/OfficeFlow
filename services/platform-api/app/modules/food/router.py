@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Header
 from fastapi.responses import JSONResponse, Response
 
 from app.core.context import DbSession, TenantContext
+from app.core.csvio import CsvImportIn, CsvImportOut
 from app.core.idempotency import run_idempotent
 from app.core.modules import require_enabled
 from app.modules.food import service
@@ -58,6 +59,24 @@ def build_router() -> APIRouter:
         m = service.add_menu_item(db, ctx, vendor_id, body)
         db.commit()
         return m
+
+    @r.post("/vendors/{vendor_id}/menu/import", response_model=CsvImportOut)
+    def import_menu(vendor_id: uuid.UUID, body: CsvImportIn, ctx: Ctx, db: DbSession):
+        out = service.import_menu(db, ctx, vendor_id, body)
+        db.commit()
+        return out
+
+    @r.get(
+        "/vendors/{vendor_id}/menu.csv",
+        response_class=Response,
+        responses={200: {"content": {"text/csv": {}}}},
+    )
+    def export_menu(vendor_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return Response(
+            service.export_menu(db, ctx, vendor_id),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="menu.csv"'},
+        )
 
     @r.patch("/menu-items/{item_id}", response_model=MenuItemOut)
     def update_item(item_id: uuid.UUID, body: MenuItemUpdate, ctx: Ctx, db: DbSession):

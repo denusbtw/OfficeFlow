@@ -137,4 +137,12 @@ export const errors = {
   "error.proposal_expired": "Proposal expired.",
   "error.error": "Something went wrong.",
   "error.network_error": "Network error: the server could not be reached.",
+  "error.wrong_password": "The current password is wrong.",
+  "error.password_unchanged": "Choose a password different from the current one.",
+  "error.password_not_set": "This account signs in through an identity provider and has no password.",
+  "error.reset_token_invalid": "The link is invalid, already used or expired. Ask for a new one.",
+  "error.csv_header_invalid": "The column names do not match the expected ones.",
+  "error.csv_too_many_rows": "The file has too many rows.",
+  "error.csv_empty": "The file has no rows.",
+  "error.csv_rows_invalid": "Some rows cannot be imported. Nothing was changed.",
 } as const;

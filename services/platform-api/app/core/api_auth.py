@@ -4,20 +4,36 @@ from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Request, Response
-from pydantic import BaseModel
-from sqlalchemy import select, update
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 
-from app.core import audit
+from app.core import audit, mailer
 from app.core.config import get_settings
 from app.core.context import CurrentPrincipal, DbSession
-from app.core.errors import AppError, Conflict, RateLimited, Unauthenticated
-from app.core.models import Membership, Organization, RoleAssignment, User, UserSession
+from app.core.errors import (
+    AppError,
+    Conflict,
+    RateLimited,
+    Unauthenticated,
+    UnprocessableEntity,
+)
+from app.core.models import (
+    Membership,
+    Organization,
+    PasswordResetToken,
+    RoleAssignment,
+    User,
+    UserSession,
+)
 from app.core.schemas import (
     LoginIn,
     LoginOut,
     MembershipSummary,
     MeOut,
+    PasswordChangeIn,
+    PasswordResetConfirmIn,
+    PasswordResetIn,
     RoleAssignmentOut,
     SignupIn,
     UserOut,
@@ -131,10 +147,17 @@ def _set_cookies(response: Response, token: str, csrf: str, max_age: int) -> Non
     )
 
 
+def _count_failure(user: User, now: datetime) -> None:
+    s = get_settings()
+    user.failed_login_count += 1
+    if user.failed_login_count >= s.login_max_failures:
+        user.locked_until = now + timedelta(minutes=s.login_lockout_minutes)
+        user.failed_login_count = 0
+
+
 @router.post("/login", response_model=LoginOut)
 def login(body: LoginIn, db: DbSession, request: Request, response: Response):
     check_auth_rate_limit(request, "login")
-    s = get_settings()
     now = datetime.now(UTC)
     user = db.scalar(select(User).where(User.email == body.email).with_for_update())
     if user is not None and user.locked_until is not None and user.locked_until > now:
@@ -142,10 +165,7 @@ def login(body: LoginIn, db: DbSession, request: Request, response: Response):
     ok = verify_password(user.password_hash if user else None, body.password)
     if not ok or user is None or user.status != "ACTIVE":
         if user is not None:
-            user.failed_login_count += 1
-            if user.failed_login_count >= s.login_max_failures:
-                user.locked_until = now + timedelta(minutes=s.login_lockout_minutes)
-                user.failed_login_count = 0
+            _count_failure(user, now)
             db.commit()
         raise Unauthenticated("Invalid email or password", code="invalid_credentials")
 
@@ -210,25 +230,165 @@ def logout_all(principal: CurrentPrincipal, db: DbSession, response: Response):
     _clear(response)
 
 
+def _set_password(
+    db, user: User, password: str, *, action: str, request: Request, keep: UserSession | None = None
+) -> None:
+    """Store the new password and end every session but `keep`: whoever knew the
+    old password must not stay signed in. The owner is told by e-mail."""
+    now = datetime.now(UTC)
+    user.password_hash = hash_password(password)
+    user.failed_login_count = 0
+    user.locked_until = None
+    db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
+    others = update(UserSession).where(
+        UserSession.user_id == user.id, UserSession.revoked_at.is_(None)
+    )
+    if keep is not None:
+        others = others.where(UserSession.id != keep.id)
+    db.execute(others.values(revoked_at=now))
+    audit.record(
+        db,
+        action=action,
+        entity_type="user",
+        entity_id=user.id,
+        organization_id=None,
+        actor_user_id=user.id,
+        correlation_id=request.state.correlation_id,
+    )
+    mailer.queue_password_changed(db, user)
+
+
+@router.post("/me/password", status_code=204)
+def change_password(
+    body: PasswordChangeIn, principal: CurrentPrincipal, db: DbSession, request: Request
+):
+    """Ends all other sessions; this one stays signed in."""
+    check_auth_rate_limit(request, "password")
+    now = datetime.now(UTC)
+    user = db.scalar(
+        select(User)
+        .where(User.id == principal.user.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if user.password_hash is None:
+        raise Conflict(
+            "This account signs in through an identity provider", code="password_not_set"
+        )
+    if user.locked_until is not None and user.locked_until > now:
+        raise TooManyAttempts("Too many failed attempts; try again later")
+    if not verify_password(user.password_hash, body.current_password):
+        # A stolen session must not become a way to guess the password. Not a 401:
+        # the session itself is fine.
+        _count_failure(user, now)
+        db.commit()
+        raise UnprocessableEntity("The current password is wrong", code="wrong_password")
+    if body.new_password == body.current_password:
+        raise UnprocessableEntity("Choose a different password", code="password_unchanged")
+    _set_password(
+        db,
+        user,
+        body.new_password,
+        action="user.password_changed",
+        request=request,
+        keep=principal.session,
+    )
+    db.commit()
+
+
+_RESET_INTERVAL = timedelta(minutes=1)
+
+
+class PasswordResetOut(BaseModel):
+    status: str = "accepted"
+
+
+@router.post("/password-reset", status_code=202, response_model=PasswordResetOut)
+def request_password_reset(body: PasswordResetIn, db: DbSession, request: Request):
+    """Always the same answer, so it does not reveal who has an account. Nothing is
+    sent for unknown, disabled or single-sign-on accounts."""
+    check_auth_rate_limit(request, "password-reset")
+    now = datetime.now(UTC)
+    user = db.scalar(select(User).where(User.email == body.email).with_for_update())
+    if (
+        user is None
+        or user.status != "ACTIVE"
+        or user.password_hash is None
+        or not mailer.enabled()
+    ):
+        return PasswordResetOut()
+    current = db.get(PasswordResetToken, user.id)
+    if current is not None and current.created_at > now - _RESET_INTERVAL:
+        return PasswordResetOut()  # do not let a stranger flood somebody's mailbox
+    token = new_token()
+    expires = now + timedelta(minutes=get_settings().password_reset_ttl_minutes)
+    if current is None:
+        current = PasswordResetToken(user_id=user.id)
+        db.add(current)
+    current.token_hash, current.created_at, current.expires_at = token_digest(token), now, expires
+    audit.record(
+        db,
+        action="user.password_reset_requested",
+        entity_type="user",
+        entity_id=user.id,
+        organization_id=None,
+        actor_user_id=None,
+        correlation_id=request.state.correlation_id,
+    )
+    mailer.queue_password_reset(db, user, token=token, expires_at=expires)
+    db.commit()
+    return PasswordResetOut()
+
+
+@router.post("/password-reset/confirm", status_code=204)
+def confirm_password_reset(body: PasswordResetConfirmIn, db: DbSession, request: Request):
+    check_auth_rate_limit(request, "password-reset-confirm")
+    # Lock the user first, like every other path here, then read the token again.
+    digest = token_digest(body.token)
+    uid = db.scalar(
+        select(PasswordResetToken.user_id).where(PasswordResetToken.token_hash == digest)
+    )
+    user = db.get(User, uid, with_for_update=True) if uid is not None else None
+    row = db.scalar(select(PasswordResetToken).where(PasswordResetToken.token_hash == digest))
+    if (
+        user is None
+        or row is None
+        or row.expires_at <= datetime.now(UTC)
+        or user.status != "ACTIVE"
+        or user.password_hash is None
+    ):
+        raise UnprocessableEntity(
+            "The link is invalid, already used or expired", code="reset_token_invalid"
+        )
+    _set_password(db, user, body.new_password, action="user.password_reset", request=request)
+    db.commit()
+
+
 class PreferencesIn(BaseModel):
+    """Only the fields sent are changed. A null locale follows the organization."""
+
     model_config = {"extra": "forbid"}
-    email_notifications: bool
+    email_notifications: bool = True
+    locale: str | None = Field(None, pattern="^(en|uk)$")
 
 
 class PreferencesOut(BaseModel):
+    model_config = {"from_attributes": True}
     email_notifications: bool
+    locale: str | None
 
 
 @router.get("/me/preferences", response_model=PreferencesOut)
 def get_preferences(principal: CurrentPrincipal):
-    return PreferencesOut(email_notifications=principal.user.email_notifications)
+    return principal.user
 
 
 @router.patch("/me/preferences", response_model=PreferencesOut)
 def set_preferences(body: PreferencesIn, principal: CurrentPrincipal, db: DbSession):
-    principal.user.email_notifications = body.email_notifications
+    for k, v in body.model_dump(exclude_unset=True).items():
+        setattr(principal.user, k, v)
     db.commit()
-    return PreferencesOut(email_notifications=principal.user.email_notifications)
+    return principal.user
 
 
 @router.get("/me", response_model=MeOut)

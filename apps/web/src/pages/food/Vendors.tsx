@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { errorMessage, get, patch, post } from "../../api/client";
+import { downloadFile, errorMessage, get, patch, post } from "../../api/client";
 import type { MenuItem, Vendor } from "../../api/types";
 import { useOrgFormat, useSession } from "../../app/session";
 import { enumLabel, useI18n } from "../../i18n";
+import { CsvImport } from "../../ui/CsvImport";
 import { Money } from "../../ui/format";
 import { Badge, Button, Card, DataTable, Dialog, Forbidden, PageHeader, Query, SelectInput, TextArea, TextInput, useToast } from "../../ui/ui";
 import { parseAmount, parseNonNegative, toInput } from "../finance/amount";
@@ -115,13 +116,22 @@ function VendorDialog({ vendor, onClose }: { vendor: Vendor | null; onClose: () 
 function Menu({ vendor }: { vendor: Vendor }) {
   const { t } = useI18n();
   const [editing, setEditing] = useState<MenuItem | "new" | null>(null);
+  const [importing, setImporting] = useState(false);
+  const qc = useQueryClient();
+  const toast = useToast();
   const q = useQuery({
     queryKey: ["food", "menu", vendor.id, "all"],
     queryFn: () => get<MenuItem[]>(`food/vendors/${vendor.id}/menu`, { include_unavailable: true }),
   });
   const save = useSave();
   return (
-    <Card title={t("food.menuOf", { name: vendor.name })} actions={<Button variant="primary" onClick={() => setEditing("new")}>{t("food.addMenuItem")}</Button>}>
+    <Card title={t("food.menuOf", { name: vendor.name })} actions={
+      <>
+        <Button onClick={() => void downloadFile(`food/vendors/${vendor.id}/menu.csv`, "menu.csv").catch((e) => toast(errorMessage(e), "bad"))}>{t("common.exportCsv")}</Button>
+        <Button onClick={() => setImporting(true)}>{t("common.importCsv")}</Button>
+        <Button variant="primary" onClick={() => setEditing("new")}>{t("food.addMenuItem")}</Button>
+      </>
+    }>
       <Query q={q} empty={(d) => d.length === 0}>
         {(rows) => (
           <DataTable caption={t("food.menuOf", { name: vendor.name })} rows={rows} rowKey={(m) => m.id} columns={[
@@ -141,6 +151,14 @@ function Menu({ vendor }: { vendor: Vendor }) {
           ]} />
         )}
       </Query>
+      {importing ? (
+        <CsvImport title={t("food.importMenu")} path={`food/vendors/${vendor.id}/menu/import`} columns={["name", "price"]}
+          optional={["category", "description", "allergens", "dietary_labels", "available"]} note={t("food.importNote", { currency: vendor.currency })}
+          onClose={() => setImporting(false)} onDone={(r) => {
+            toast(t("csv.done", { created: r.created, updated: r.updated ?? 0 }));
+            void qc.invalidateQueries({ queryKey: ["food"] });
+          }} />
+      ) : null}
       {editing ? <ItemDialog vendor={vendor} item={editing === "new" ? null : editing} onClose={() => setEditing(null)} /> : null}
     </Card>
   );

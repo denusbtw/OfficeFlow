@@ -9,7 +9,7 @@ cross-tenant delivery) and inserts with ON CONFLICT DO NOTHING on
 
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -23,7 +23,8 @@ from app.core import outbox
 from app.core.context import DbSession, Tenant
 from app.core.db import Base, created_at_col, uuid_pk
 from app.core.errors import NotFound
-from app.core.models import Membership
+from app.core.l10n import T, render, resolve
+from app.core.models import Membership, Organization, User
 from app.core.schemas import Page, PageParams, page_params
 
 CONSUMER = "notifications.in_app"
@@ -56,20 +57,40 @@ class Notification(Base):
 @dataclass
 class Message:
     user_id: uuid.UUID
-    title: str
-    body: str = ""
+    title: str | T
+    body: str | T = ""
     data: dict[str, Any] | None = None
+    locale: str = ""  # filled in by `build`
 
 
 Builder = Callable[[Session, outbox.OutboxEvent], list[Message]]
 _builders: dict[str, Builder] = {}
 
 
-def _consume(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDelivery) -> None:
+def build(db: Session, event: outbox.OutboxEvent) -> list[Message]:
+    """What every channel (in-app, e-mail, Telegram) delivers for an event, each
+    message rendered in its recipient's language."""
     builder = _builders.get(event.event_type)
-    if builder is None:
-        return
-    messages = builder(db, event)
+    messages = builder(db, event) if builder is not None else []
+    if not messages:
+        return []
+    org = db.scalar(select(Organization.locale).where(Organization.id == event.organization_id))
+    own = dict(
+        db.execute(
+            select(User.id, User.locale).where(User.id.in_({m.user_id for m in messages}))
+        ).all()
+    )
+    out = []
+    for m in messages:
+        locale = resolve(own.get(m.user_id), org)
+        out.append(
+            replace(m, title=render(m.title, locale), body=render(m.body, locale), locale=locale)
+        )
+    return out
+
+
+def _consume(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDelivery) -> None:
+    messages = build(db, event)
     if not messages:
         return
     allowed = set(

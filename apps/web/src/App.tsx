@@ -5,6 +5,7 @@ import { SessionProvider, useAuthState, useSession } from "./app/session";
 import { useI18n, type MessageKey } from "./i18n";
 import { AppShell } from "./layout/AppShell";
 import { Login, OrgSetup, Signup } from "./pages/auth/AuthPages";
+import { ForgotPassword, ResetPassword } from "./pages/auth/PasswordPages";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { Loading } from "./ui/ui";
 
@@ -19,6 +20,10 @@ function Titled({ title, children }: { title: MessageKey; children: ReactNode })
 
 export function App() {
   const auth = useAuthState();
+  const { pathname } = useLocation();
+  // Reachable with or without a session: the link may open in a signed-in browser.
+  if (pathname === "/forgot-password") return <Titled title="auth.forgotTitle"><ForgotPassword /></Titled>;
+  if (pathname === "/reset-password") return <Titled title="auth.resetTitle"><ResetPassword /></Titled>;
   if (auth.status === "loading") return <div className="auth"><Loading /></div>;
   if (auth.status === "anonymous") {
     return (

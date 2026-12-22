@@ -105,4 +105,13 @@ export const common: Record<keyof typeof source, string> = {
   "count.minutes.few": "{count} хвилини",
   "count.minutes.many": "{count} хвилин",
   "count.minutes.other": "{count} хвилини",
+  "common.import": "Імпортувати",
+  "common.importCsv": "Імпорт CSV",
+  "csv.columns": "Обов’язкові стовпці:",
+  "csv.optional": "Необов’язкові стовпці:",
+  "csv.file": "Файл CSV",
+  "csv.check": "Перевірити файл",
+  "csv.ready": "Файл правильний. Нових: {created}, змінених: {updated}. Ще нічого не збережено.",
+  "csv.done": "Імпортовано. Нових: {created}, змінених: {updated}.",
+  "csv.line": "Рядок {line}",
 };

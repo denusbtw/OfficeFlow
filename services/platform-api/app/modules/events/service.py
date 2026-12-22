@@ -579,6 +579,22 @@ def transition(db, ctx, event_id, action: str, reason: str | None = None) -> Eve
     return ev
 
 
+def set_archived(db, ctx, event_id, archived: bool) -> Event:
+    """Idempotent. Archived events leave the lists; links, reports and money stay."""
+    ev = get_visible(db, ctx, event_id, lock=True)
+    if not _can_manage(ctx, ev):
+        raise Forbidden("Only the organizer can do this", code="permission_denied")
+    if archived and S(ev.status) not in TERMINAL:
+        raise InvalidState(
+            f"Cannot archive an event in status {ev.status}", details={"status": ev.status}
+        )
+    if (ev.archived_at is not None) != archived:
+        ev.archived_at = datetime.now(UTC) if archived else None
+        db.flush()
+        _audit(db, ctx, "event.archived" if archived else "event.unarchived", ev.id)
+    return ev
+
+
 def _authorize_transition(db, ctx, ev: Event, action: str) -> None:
     dept = ev.department_id
     organizer = _is_organizer(ctx, ev)
@@ -608,10 +624,14 @@ def list_events(
     starts_to=None,
     department_id=None,
     mine=False,
+    archived=False,
     limit=50,
     offset=0,
 ):
-    stmt = select(Event).where(visibility_filter(ctx))
+    stmt = select(Event).where(
+        visibility_filter(ctx),
+        Event.archived_at.is_not(None) if archived else Event.archived_at.is_(None),
+    )
     if status:
         stmt = stmt.where(Event.status == status)
     if starts_from:

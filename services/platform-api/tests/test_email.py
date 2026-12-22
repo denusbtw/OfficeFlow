@@ -94,7 +94,10 @@ def test_notification_emails_follow_recipients_and_opt_out(admin, smtp):
     u = add_member(admin)
     quiet = add_member(admin)
     quiet.patch("auth/me/preferences", {"email_notifications": False}, org=None)
-    assert quiet.get("auth/me/preferences", org=None).json() == {"email_notifications": False}
+    assert quiet.get("auth/me/preferences", org=None).json() == {
+        "email_notifications": False,
+        "locale": None,
+    }
     mailer.send_due(_sf())  # invitations
     smtp.sent.clear()
     ev = admin.post(

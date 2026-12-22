@@ -32,6 +32,7 @@ export function Attendance({ ev }: { ev: EventT }) {
     }),
     onSuccess: (r) => {
       qc.setQueryData(["event", ev.id, "attendance"], r);
+      void qc.invalidateQueries({ queryKey: ["event", ev.id, "report"] });
       setMarks({});
       toast(t("events.attendanceSaved"));
     },

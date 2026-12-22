@@ -48,6 +48,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 from app.core import audit, outbox
 from app.core.config import get_settings
 from app.core.db import Base, created_at_col, uuid_pk
+from app.core.l10n import T, resolve
 from app.core.models import Membership, Organization, User
 
 log = logging.getLogger(__name__)
@@ -215,10 +216,11 @@ def verify_webhook_secret(header: str | None) -> bool:
     )
 
 
-def mini_app_markup(label: str = "Open OfficeFlow") -> dict | None:
+def mini_app_markup(locale: str | None = None) -> dict | None:
     url = get_settings().telegram_mini_app_url
     if not url:
         return None
+    label = T("Open OfficeFlow", "Відкрити OfficeFlow").render(locale)
     return {"inline_keyboard": [[{"text": label, "web_app": {"url": url}}]]}
 
 
@@ -405,8 +407,13 @@ def confirm_link(db: Session, user: User, correlation_id: str | None) -> Telegra
         chat_id=acc.telegram_user_id,
         kind="REPLY",
         user_id=user.id,
-        text=f"Linked to OfficeFlow account {user.full_name}. Send /unlink to disconnect.",
-        reply_markup=mini_app_markup(),
+        text=T(
+            "Linked to OfficeFlow account {name}. Send /unlink to disconnect.",
+            "Під’єднано до облікового запису OfficeFlow: {name}. "
+            "Щоб від’єднати, надішліть /unlink.",
+            name=user.full_name,
+        ).render(user.locale),
+        reply_markup=mini_app_markup(user.locale),
     )
     return acc
 
@@ -463,8 +470,17 @@ def unlink(
 _COMMAND = re.compile(r"^/([a-z_]+)(?:@(\w+))?(?:\s+(\S+))?\s*$", re.IGNORECASE)
 
 
-def _reply(db: Session, chat_id: int, text: str, markup=None, user_id=None) -> None:
-    queue(db, chat_id=chat_id, kind="REPLY", text=text, reply_markup=markup, user_id=user_id)
+def _reply(
+    db: Session, chat_id: int, text: T, locale: str | None, markup=None, user_id=None
+) -> None:
+    queue(
+        db,
+        chat_id=chat_id,
+        kind="REPLY",
+        text=text.render(locale),
+        reply_markup=markup,
+        user_id=user_id,
+    )
 
 
 def handle_update(db: Session, update: dict) -> str:
@@ -505,22 +521,46 @@ def handle_update(db: Session, update: dict) -> str:
 def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | None) -> str:
     tg_id = sender["id"]
     acc = db.scalar(select(TelegramAccount).where(TelegramAccount.telegram_user_id == tg_id))
+    owner = db.get(User, acc.user_id) if acc is not None else None
+    # Before an account is linked, the language of the Telegram app is all we know.
+    locale = resolve(owner.locale if owner else None, sender.get("language_code"))
     if command == "start" and arg:
         if acc is not None:
-            _reply(db, chat_id, "This Telegram account is already linked. Send /unlink first.")
+            _reply(
+                db,
+                chat_id,
+                T(
+                    "This Telegram account is already linked. Send /unlink first.",
+                    "Цей обліковий запис Telegram уже під’єднано. Спершу надішліть /unlink.",
+                ),
+                locale,
+            )
             return "already_linked"
         c = _open_code(db, arg, "USER")
         if c is None:
             _reply(
                 db,
                 chat_id,
-                "This link is invalid or expired. Create a new one in "
-                "OfficeFlow: Profile, Telegram.",
+                T(
+                    "This link is invalid or expired. Create a new one in "
+                    "OfficeFlow: Profile, Telegram.",
+                    "Посилання недійсне або прострочене. Створіть нове в "
+                    "OfficeFlow: Профіль, Telegram.",
+                ),
+                locale,
             )
             return "invalid_code"
         if c.claimed_at is not None and c.claimed_telegram_user_id != tg_id:
             # Somebody else already used this link: never let a later claim win.
-            _reply(db, chat_id, "This link was already used. Create a new one in OfficeFlow.")
+            _reply(
+                db,
+                chat_id,
+                T(
+                    "This link was already used. Create a new one in OfficeFlow.",
+                    "Цим посиланням уже скористалися. Створіть нове в OfficeFlow.",
+                ),
+                locale,
+            )
             return "code_taken"
         c.claimed_telegram_user_id, c.claimed_at = tg_id, datetime.now(UTC)
         c.claimed_username = sender.get("username") or None
@@ -529,34 +569,71 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
         _reply(
             db,
             chat_id,
-            "Almost done: confirm the link in the OfficeFlow web app "
-            "(Profile, Telegram). Nothing is shared until you confirm.",
+            T(
+                "Almost done: confirm the link in the OfficeFlow web app "
+                "(Profile, Telegram). Nothing is shared until you confirm.",
+                "Майже готово: підтвердьте під’єднання у вебзастосунку OfficeFlow "
+                "(Профіль, Telegram). До підтвердження нічого не передається.",
+            ),
+            locale,
         )
         return "claimed"
     if command == "unlink":
         if acc is None:
-            _reply(db, chat_id, "This Telegram account is not linked.")
+            _reply(
+                db,
+                chat_id,
+                T(
+                    "This Telegram account is not linked.",
+                    "Цей обліковий запис Telegram не під’єднано.",
+                ),
+                locale,
+            )
             return "not_linked"
         unlink(db, acc.user_id, acc.user_id)
-        _reply(db, chat_id, "Unlinked. You will not receive OfficeFlow messages here.")
+        _reply(
+            db,
+            chat_id,
+            T(
+                "Unlinked. You will not receive OfficeFlow messages here.",
+                "Від’єднано. Повідомлення OfficeFlow сюди більше не надходитимуть.",
+            ),
+            locale,
+        )
         return "unlinked"
     if command in ("notifications_on", "notifications_off") and acc is not None:
         acc.notifications_enabled = command == "notifications_on"
-        _reply(db, chat_id, "Notifications " + ("on." if acc.notifications_enabled else "off."))
+        _reply(
+            db,
+            chat_id,
+            T("Notifications on.", "Сповіщення ввімкнено.")
+            if acc.notifications_enabled
+            else T("Notifications off.", "Сповіщення вимкнено."),
+            locale,
+        )
         return command
     if acc is None:
         _reply(
             db,
             chat_id,
-            "To use OfficeFlow here, link your account: OfficeFlow web app, "
-            "Profile, Telegram, then open the link it gives you.",
+            T(
+                "To use OfficeFlow here, link your account: OfficeFlow web app, "
+                "Profile, Telegram, then open the link it gives you.",
+                "Щоб користуватися OfficeFlow тут, під’єднайте обліковий запис: вебзастосунок "
+                "OfficeFlow, Профіль, Telegram, а потім відкрийте отримане посилання.",
+            ),
+            locale,
         )
         return "help_unlinked"
     _reply(
         db,
         chat_id,
-        "OfficeFlow. Commands: /notifications_on, /notifications_off, /unlink.",
-        mini_app_markup(),
+        T(
+            "OfficeFlow. Commands: /notifications_on, /notifications_off, /unlink.",
+            "OfficeFlow. Команди: /notifications_on, /notifications_off, /unlink.",
+        ),
+        locale,
+        mini_app_markup(locale),
         user_id=acc.user_id,
     )
     return "help"
@@ -565,7 +642,15 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
 def _connect_group(db: Session, chat: dict, sender: dict, code: str) -> str:
     c = _open_code(db, code, "GROUP")
     if c is None:
-        _reply(db, chat["id"], "This connection code is invalid or expired.")
+        _reply(
+            db,
+            chat["id"],
+            T(
+                "This connection code is invalid or expired.",
+                "Код під’єднання недійсний або прострочений.",
+            ),
+            sender.get("language_code"),
+        )
         return "invalid_code"
     active = db.scalar(
         select(TelegramDestination).where(
@@ -573,7 +658,15 @@ def _connect_group(db: Session, chat: dict, sender: dict, code: str) -> str:
         )
     )
     if active is not None:
-        _reply(db, chat["id"], "This chat is already connected to an organization.")
+        _reply(
+            db,
+            chat["id"],
+            T(
+                "This chat is already connected to an organization.",
+                "Цей чат уже під’єднано до організації.",
+            ),
+            sender.get("language_code"),
+        )
         return "already_connected"
     org = db.get(Organization, c.organization_id)
     d = TelegramDestination(
@@ -599,8 +692,12 @@ def _connect_group(db: Session, chat: dict, sender: dict, code: str) -> str:
     _reply(
         db,
         chat["id"],
-        f"Connected to {org.name if org else 'OfficeFlow'}. This chat will "
-        "receive public announcements only.",
+        T(
+            "Connected to {org}. This chat will receive public announcements only.",
+            "Під’єднано до {org}. Сюди надходитимуть лише загальні оголошення.",
+            org=org.name if org else "OfficeFlow",
+        ),
+        org.locale if org else None,
     )
     return "connected"
 
@@ -689,10 +786,7 @@ def _direct(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDeliv
     may see what), restricted to active members with a linked, unblocked account."""
     from app.core import notifications
 
-    builder = notifications._builders.get(event.event_type)
-    if builder is None:
-        return
-    messages = builder(db, event)
+    messages = notifications.build(db, event)
     if not messages:
         return
     rows = db.execute(
@@ -706,7 +800,6 @@ def _direct(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDeliv
         )
     ).all()
     chat_of = dict(rows)
-    markup = mini_app_markup()
     for m in messages:
         if m.user_id in chat_of:
             text = m.title + (f"\n{m.body}" if m.body else "")
@@ -717,7 +810,7 @@ def _direct(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDeliv
                 text=text,
                 user_id=m.user_id,
                 organization_id=event.organization_id,
-                reply_markup=markup,
+                reply_markup=mini_app_markup(m.locale),
                 source_delivery_id=delivery.id,
             )
 

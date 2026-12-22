@@ -154,6 +154,7 @@ class EventOut(Out):
     registration_deadline: datetime | None
     status: str
     status_reason: str | None
+    archived_at: datetime | None = None
     series_id: uuid.UUID | None = None
     occurrence_key: str | None = None
     is_exception: bool = False

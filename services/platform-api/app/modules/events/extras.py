@@ -1,6 +1,7 @@
 """Attendance (actual presence, separate from RSVP) and agenda sessions."""
 
 import uuid
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -8,11 +9,18 @@ from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
+from app.core import csvio
 from app.core.errors import Conflict, Forbidden, InvalidState, NotFound, UnprocessableEntity
 from app.core.models import Membership, User
 from app.core.schemas import Strict
 from app.modules.events import service
-from app.modules.events.models import Event, EventAttendance, EventParticipant, EventSession
+from app.modules.events.models import (
+    Event,
+    EventAttendance,
+    EventGuest,
+    EventParticipant,
+    EventSession,
+)
 from app.modules.events.state import S
 
 CHECK_IN_OPENS = timedelta(minutes=30)  # before start
@@ -181,6 +189,144 @@ def report(db, ctx, event_id) -> AttendanceReport:
             for a, n in rows
         ],
         summary=summary,
+    )
+
+
+class EventReport(BaseModel):
+    """Registration against turnout. Rates are whole percents, null when there is
+    nothing to divide by."""
+
+    event_id: uuid.UUID
+    status: str
+    capacity: int | None
+    invited: int
+    accepted: int
+    tentative: int
+    declined: int
+    waitlisted: int
+    no_answer: int
+    present: int
+    late: int
+    absent: int
+    excused: int
+    # Accepted, but neither present nor excused. Null until the event is completed.
+    no_show: int | None
+    response_rate: int | None
+    turnout_rate: int | None
+    guests: int
+    guests_checked_in: int
+
+
+def _managed(db, ctx, event_id) -> Event:
+    ev = service.get_visible(db, ctx, event_id)
+    if not service._can_manage(ctx, ev):
+        raise Forbidden("Only the organizer can see the report", code="permission_denied")
+    return ev
+
+
+def _percent(part: int, whole: int) -> int | None:
+    return (part * 200 + whole) // (whole * 2) if whole else None
+
+
+def event_report(db, ctx, event_id) -> EventReport:
+    ev = _managed(db, ctx, event_id)
+    rows = db.execute(_people(ev)).all()
+    rsvp = Counter(r.rsvp_status for r in rows)
+    came = Counter(r.attendance for r in rows)
+    # People who withdrew are not part of the audience.
+    invited = sum(n for s, n in rsvp.items() if s is not None and s != "CANCELLED")
+    accepted = [r for r in rows if r.rsvp_status == "ACCEPTED"]
+    kept = sum(r.attendance in ("PRESENT", "LATE") for r in accepted)
+    missed = sum(r.attendance in (None, "ABSENT") for r in accepted)
+    completed = ev.status == S.COMPLETED
+    guests = dict(
+        db.execute(
+            select(EventGuest.status, func.count())
+            .where(EventGuest.event_id == ev.id, EventGuest.status != "CANCELLED")
+            .group_by(EventGuest.status)
+        ).all()
+    )
+    return EventReport(
+        event_id=ev.id,
+        status=ev.status,
+        capacity=ev.capacity,
+        invited=invited,
+        accepted=rsvp["ACCEPTED"],
+        tentative=rsvp["TENTATIVE"],
+        declined=rsvp["DECLINED"],
+        waitlisted=rsvp["WAITLISTED"],
+        no_answer=rsvp["INVITED"],
+        present=came["PRESENT"],
+        late=came["LATE"],
+        absent=came["ABSENT"],
+        excused=came["EXCUSED"],
+        no_show=missed if completed else None,
+        response_rate=_percent(invited - rsvp["INVITED"], invited),
+        turnout_rate=_percent(kept, len(accepted)) if completed else None,
+        guests=sum(guests.values()),
+        guests_checked_in=guests.get("CHECKED_IN", 0),
+    )
+
+
+def _people(ev: Event):
+    """Everyone invited or seen: attendance can exist without an invitation."""
+    ids = (
+        select(EventParticipant.user_id)
+        .where(EventParticipant.event_id == ev.id)
+        .union(select(EventAttendance.user_id).where(EventAttendance.event_id == ev.id))
+        .subquery()
+    )
+    return (
+        select(
+            User.full_name,
+            EventParticipant.rsvp_status,
+            EventParticipant.responded_at,
+            EventAttendance.status.label("attendance"),
+            EventAttendance.recorded_at,
+        )
+        .select_from(ids)
+        .join(User, User.id == ids.c.user_id)
+        .outerjoin(
+            EventParticipant,
+            (EventParticipant.event_id == ev.id) & (EventParticipant.user_id == ids.c.user_id),
+        )
+        .outerjoin(
+            EventAttendance,
+            (EventAttendance.event_id == ev.id) & (EventAttendance.user_id == ids.c.user_id),
+        )
+        .order_by(User.full_name, User.id)
+    )
+
+
+def event_report_csv(db, ctx, event_id) -> str:
+    ev = _managed(db, ctx, event_id)
+
+    def iso(v: datetime | None) -> str:
+        return v.isoformat() if v else ""
+
+    rows = [
+        (
+            "MEMBER",
+            r.full_name,
+            r.rsvp_status,
+            iso(r.responded_at),
+            r.attendance,
+            iso(r.recorded_at),
+        )
+        for r in db.execute(_people(ev))
+    ]
+    rows += [
+        ("GUEST", g.full_name, g.status, "", None, iso(g.checked_in_at))
+        for g in db.scalars(
+            select(EventGuest)
+            .where(EventGuest.event_id == ev.id)
+            .order_by(EventGuest.full_name, EventGuest.id)
+        )
+    ]
+    service._audit(db, ctx, "event.report_exported", ev.id, {"rows": len(rows)})
+    db.commit()
+    return csvio.dump(
+        ["kind", "name", "registration", "responded_at", "attendance", "recorded_at"], rows
     )
 
 

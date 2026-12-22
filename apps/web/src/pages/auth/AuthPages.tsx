@@ -45,6 +45,7 @@ export function Login({ expired }: { expired?: boolean }) {
           {error ? <p className="error-text" role="alert">{error}</p> : null}
           <Button type="submit" variant="primary" busy={busy} disabled={!email || !password}>{t("auth.signin")}</Button>
         </form>
+        <p className="small"><Link to="/forgot-password">{t("auth.forgotLink")}</Link></p>
         <p className="small">{t("auth.noAccount")} <Link to={`/signup${preserved}`}>{t("auth.signup")}</Link></p>
       </Card>
     </div>
@@ -104,7 +105,7 @@ const zoneList = (): string[] => {
 };
 
 export function OrgSetup() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const qc = useQueryClient();
   const [params] = useSearchParams();
   const [form, setForm] = useState({ name: "", slug: "", timezone: "Europe/Kyiv", currency: "UAH" });
@@ -128,7 +129,7 @@ export function OrgSetup() {
     setBusy(true);
     setError(null);
     try {
-      const org = await post<Organization>("organizations", form, { org: false });
+      const org = await post<Organization>("organizations", { ...form, locale }, { org: false });
       setOrganization(org.id);
       await qc.invalidateQueries();
     } catch (err) {

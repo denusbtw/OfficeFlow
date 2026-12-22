@@ -170,6 +170,7 @@ stated gaps. **Not implemented** = nothing in the code.
 | Finance Approver role | Implemented | `finance.approve`, `finance.view_reports`, `finance.manage_policies`. |
 | Session auth (cookie, CSRF, idle and absolute expiry, logout, logout-all) | Implemented | |
 | Password hashing | Implemented | Argon2id (argon2-cffi defaults), rehash on login. |
+| Password change and reset | Implemented | Change needs the current password and ends the other sessions. Reset by e-mail: single-use link, 30 minutes, only the SHA-256 stored, ends every session. Reset needs `OFFICEFLOW_EMAIL_MODE=smtp`; without e-mail nobody can reset a forgotten password. |
 | Login abuse protection | Partial | Per-account lockout after 5 failures for 15 min. No per-IP rate limit; lockout can be abused to lock a victim out. |
 | OIDC/SSO | Not implemented | `password_hash` is nullable to allow SSO-only accounts later. |
 | Telegram identity | Not implemented | |

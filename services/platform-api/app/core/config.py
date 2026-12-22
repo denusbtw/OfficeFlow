@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     trusted_proxy_hops: int = Field(default=1, ge=0, le=5)
 
     invitation_ttl_hours: int = Field(default=7 * 24, ge=1)
+    password_reset_ttl_minutes: int = Field(default=30, ge=5, le=24 * 60)
     max_request_body_bytes: int = Field(default=1_000_000, ge=1024)
 
     # Background jobs (ADR-0009).

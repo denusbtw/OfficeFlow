@@ -21,7 +21,8 @@ const Ctx = createContext<I18n | null>(null);
 const KEY = "officeflow.locale";
 const isLocale = (v: unknown): v is Locale => v === "en" || v === "uk";
 
-function storedLocale(): Locale | null {
+/** The language the person picked in this browser, if any. */
+export function chosenLocale(): Locale | null {
   const v = localStorage.getItem(KEY);
   return isLocale(v) ? v : null;
 }
@@ -31,7 +32,7 @@ function detectLocale(): Locale {
   const tg = (window as { Telegram?: { WebApp?: { initDataUnsafe?: { user?: { language_code?: string } } } } })
     .Telegram?.WebApp?.initDataUnsafe?.user?.language_code;
   const hint = tg ?? navigator.language;
-  return storedLocale() ?? (hint?.toLowerCase().startsWith("uk") ? "uk" : "en");
+  return chosenLocale() ?? (hint?.toLowerCase().startsWith("uk") ? "uk" : "en");
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {
@@ -51,7 +52,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     setLocaleState(l);
   }, []);
   const setDefaultLocale = useCallback((l: string | null | undefined) => {
-    if (isLocale(l) && !storedLocale()) setLocaleState(l);
+    if (isLocale(l) && !chosenLocale()) setLocaleState(l);
   }, []);
   const value = useMemo<I18n>(() => ({
     locale, setLocale, setDefaultLocale,
