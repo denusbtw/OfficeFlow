@@ -345,6 +345,13 @@ def run_dr_verification(keep: bool = False) -> dict[str, Any]:
 
         plat = _seed_platform_data(name, user, "officeflow")
         ai = _seed_ai_data(name, user, "officeflow_ai", plat["org_id"], plat["user_id"])
+        probe_env = dict(
+            os.environ,
+            OFFICEFLOW_DATABASE_URL=f"{url}/officeflow",
+            DR_PROBE_PASSWORD=f"{uuid.uuid4().hex}Z9!",
+        )
+        probe_cmd = [sys.executable, str(REPO_ROOT / "scripts" / "dr_api_probe.py")]
+        _run([*probe_cmd, "before"], cwd=PLATFORM_DIR, env=probe_env)
         before = _collect(name, user)
         checks: dict[str, bool] = {}
 
@@ -409,6 +416,8 @@ def run_dr_verification(keep: bool = False) -> dict[str, Any]:
         checks["service_roles_kept_out_of_business_db"] = (
             _psql(name, user, "postgres", acl) == "f|f"
         )
+        _run([*probe_cmd, "after"], cwd=PLATFORM_DIR, env=probe_env)
+        checks["restored_account_login_and_resource_read_write"] = True
         report["checks"] = checks
         report["status"] = "PASS" if all(checks.values()) else "FAIL"
     finally:

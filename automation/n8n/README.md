@@ -90,3 +90,13 @@ run the Code nodes under Node.js with signatures produced by the platform's own 
 n8n is distributed under the Sustainable Use License, not an OSI open-source
 licence. See `docs/n8n-licensing.md` before offering OfficeFlow as a hosted
 product that includes n8n.
+
+### Controlled runtime checks
+
+From services/platform-api run `uv run python ../../automation/n8n/tests/e2e.py --extended`.
+The disposable Compose project imports all six workflows. Three test copies replace the
+schedule trigger with a manual webhook so execution does not depend on wall-clock time.
+A deliberately failing fixture invokes the original error trigger. The harness checks
+delivery counts, reminder text, the digest total, signature rejection and duplicate handling.
+OfficeFlow responses and chat are local fixtures. Mail goes only to Mailpit.
+Calendar timing and external provider delivery require separate verification.

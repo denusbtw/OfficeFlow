@@ -114,6 +114,64 @@ def signed(msg_id: str, kind: str, data: dict) -> tuple[bytes, dict]:
     }
 
 
+def prepare_probes(tmp: pathlib.Path) -> None:
+    """Only test copies get manual webhook entrypoints instead of waiting for cron."""
+    folder = tmp / "probes"
+    folder.mkdir()
+    for name in ("approval-reminder", "food-deadline-reminder", "integration-failure-digest"):
+        workflow = json.loads(
+            (HERE.parent / "workflows" / f"{name}.json").read_text(encoding="utf8")
+        )
+        trigger = next(n for n in workflow["nodes"] if n["type"].endswith(".scheduleTrigger"))
+        trigger.update(
+            type="n8n-nodes-base.webhook",
+            typeVersion=2,
+            webhookId=str(uuid.uuid4()),
+            parameters={
+                "httpMethod": "POST",
+                "path": name,
+                "responseMode": "onReceived",
+                "options": {},
+            },
+        )
+        (folder / f"{name}.json").write_text(json.dumps(workflow))
+    # A separate failing workflow invokes the original error trigger via n8n itself.
+    trigger = {
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "webhookId": str(uuid.uuid4()),
+        "parameters": {
+            "httpMethod": "POST",
+            "path": "probe-error",
+            "responseMode": "onReceived",
+            "options": {},
+        },
+        "name": "Probe",
+        "position": [0, 0],
+        "id": str(uuid.uuid4()),
+    }
+    fail = {
+        "type": "n8n-nodes-base.stopAndError",
+        "typeVersion": 1,
+        "name": "Fail",
+        "position": [300, 0],
+        "id": str(uuid.uuid4()),
+        "parameters": {"errorType": "errorMessage", "errorMessage": "Controlled failure"},
+    }
+    handler = json.loads(
+        (HERE.parent / "workflows/error-dlq-handler.json").read_text(encoding="utf8")
+    )
+    fixture = {
+        "name": "OfficeFlow - probe failure",
+        "id": "0000testerror123",
+        "nodes": [trigger, fail],
+        "settings": {"executionOrder": "v1", "errorWorkflow": handler["id"]},
+        "active": False,
+        "connections": {"Probe": {"main": [[{"node": "Fail", "type": "main", "index": 0}]]}},
+    }
+    (folder / "failure.json").write_text(json.dumps(fixture))
+
+
 def main() -> int:
     env = environment()
     mock = subprocess.Popen(  # noqa: S603
@@ -149,6 +207,9 @@ def main() -> int:
     tmp.chmod(0o755)
     (tmp / "creds.json").chmod(0o644)
     (tmp / "override.yml").write_text(override(tmp))
+    extended = "--extended" in sys.argv
+    if extended:
+        prepare_probes(tmp)
     compose = [
         "docker", "compose", "-p", PROJECT,
         "-f", str(ROOT / "infrastructure/compose/docker-compose.yml"),
@@ -178,8 +239,18 @@ def main() -> int:
         wait_ready()
         print(n8n("import:credentials", "--input=/e2e/creds.json").stdout.strip()[-200:])
         print(n8n("import:workflow", "--separate", "--input=/workflows").stdout.strip()[-200:])
+        names = ["event announcement", "vendor order"]
+        if extended:
+            n8n("import:workflow", "--separate", "--input=/e2e/probes")
+            names += [
+                "approval reminder",
+                "food deadline",
+                "integration failure",
+                "error dlq",
+                "probe failure",
+            ]
         listed = n8n("list:workflow").stdout
-        for name in ("event announcement", "vendor order"):
+        for name in names:
             wid = next(line.split("|")[0] for line in listed.splitlines() if name in line.lower())
             n8n("publish:workflow", f"--id={wid}")
         run([*compose, "restart", "n8n"], env)
@@ -223,6 +294,32 @@ def main() -> int:
             and subjects == [f"OfficeFlow food order {group}"]
             and not any("unauthorized" in r for r in rec)
         )
+        if ok and extended:
+            for route in (
+                "approval-reminder",
+                "food-deadline-reminder",
+                "integration-failure-digest",
+                "probe-error",
+            ):
+                if post(f"{base}/{route}", b"{}", {}) not in (200, 204):
+                    raise RuntimeError(f"Failed to trigger {route}")
+            for _ in range(30):
+                rec = get_json(f"http://127.0.0.1:{MOCK_PORT}/_received")
+                chats = [r["chat"]["text"] for r in rec if "chat" in r]
+                subjects = [m["Subject"] for m in get_json(mail)["messages"]]
+                if len(chats) >= 3 and len(subjects) >= 3:
+                    break
+                time.sleep(1)
+            print("Extended chat and mail:", chats, subjects)
+            ok = (
+                len(chats) == 3
+                and len(subjects) == 3
+                and any("1 finance request" in c for c in chats)
+                and any("Probe lunch" in c for c in chats)
+                and any("3 integration failures" in s for s in subjects)
+                and any("DLQ alert" in s for s in subjects)
+                and not any("unauthorized" in r for r in rec)
+            )
         if not ok:
             print(run([*compose, "logs", "--tail=80", "n8n"], env, check=False).stdout)
         print("E2E", "PASSED" if ok else "FAILED")
