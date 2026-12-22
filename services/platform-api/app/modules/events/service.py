@@ -26,6 +26,7 @@ from app.core.paging import fetch_page
 from app.core.permissions import Perm
 from app.modules.events.models import (
     Event,
+    EventAttendance,
     EventGuest,
     EventParticipant,
     EventReminder,
@@ -53,6 +54,10 @@ OUTBOX_PUBLISHED = "events.event_published"
 OUTBOX_CANCELLED = "events.event_cancelled"
 OUTBOX_UPDATED = "events.event_updated"
 OUTBOX_WAITLIST_PROMOTED = "events.waitlist_promoted"
+OUTBOX_INVITED = "events.participants_invited"
+OUTBOX_SUBMITTED = "events.event_submitted"
+OUTBOX_APPROVED = "events.event_approved"
+OUTBOX_REJECTED = "events.event_rejected"
 
 
 def _audit(db, ctx: TenantContext, action: str, entity_id, data=None):
@@ -65,6 +70,16 @@ def _audit(db, ctx: TenantContext, action: str, entity_id, data=None):
         actor_user_id=ctx.user_id,
         correlation_id=ctx.correlation_id,
         data=data,
+    )
+
+
+def emit(db, ctx: TenantContext, event_type: str, event_id: uuid.UUID, **data) -> None:
+    outbox.emit(
+        db,
+        organization_id=ctx.org_id,
+        event_type=event_type,
+        payload={"event_id": str(event_id), **data},
+        correlation_id=ctx.correlation_id,
     )
 
 
@@ -85,10 +100,14 @@ def visibility_filter(ctx: TenantContext):
         Perm.EVENTS_APPROVE
     )
     is_participant = exists().where(
-        EventParticipant.event_id == Event.id, EventParticipant.user_id == ctx.user_id
+        EventParticipant.event_id == Event.id,
+        EventParticipant.user_id == ctx.user_id,
+        EventParticipant.rsvp_status != "CANCELLED",
     )
     public = and_(
         Event.status.in_([s.value for s in PUBLIC]),
+        # Cancelling a draft does not publish it.
+        or_(Event.status != S.CANCELLED, Event.published_at.is_not(None)),
         or_(
             Event.visibility == "ORGANIZATION",
             and_(Event.visibility == "DEPARTMENT", Event.department_id == my_dept)
@@ -110,7 +129,8 @@ def visibility_filter(ctx: TenantContext):
 def get_visible(db: Session, ctx: TenantContext, event_id: uuid.UUID, *, lock=False) -> Event:
     stmt = select(Event).where(Event.id == event_id, visibility_filter(ctx))
     if lock:
-        stmt = stmt.with_for_update(of=Event)
+        # What another request committed while this one waited must be seen.
+        stmt = stmt.with_for_update(of=Event).execution_options(populate_existing=True)
     ev = db.scalar(stmt)
     if ev is None:
         raise NotFound("Event not found")
@@ -342,6 +362,15 @@ def _shift_agenda(db, ev: Event, old_starts) -> None:
         sess.starts_at, sess.ends_at = new_s, new_e
 
 
+def send_back_for_approval(ev: Event, settings: EventsSettings) -> bool:
+    """What was approved is no longer what will happen."""
+    needed = ev.requires_approval or settings.require_approval_for_all
+    if not needed or S(ev.status) not in (S.APPROVED, S.SCHEDULED):
+        return False
+    ev.status, ev.approved_by_user_id = S.PENDING_APPROVAL, None
+    return True
+
+
 def reschedule(db, ctx, event_id, body: EventReschedule, if_match_version: int) -> Event:
     """Move a published or approved event. If it needs approval it goes back to
     PENDING_APPROVAL; bookings follow in the same transaction."""
@@ -365,8 +394,7 @@ def reschedule(db, ctx, event_id, body: EventReschedule, if_match_version: int) 
     if ev.series_id is not None:
         ev.is_exception = True
     settings = _settings(db, ctx)
-    if ev.requires_approval or settings.require_approval_for_all:
-        ev.status, ev.approved_by_user_id = S.PENDING_APPROVAL, None
+    send_back_for_approval(ev, settings)
     _validate(ev, settings)
     _shift_agenda(db, ev, old_starts)
     try:
@@ -386,13 +414,9 @@ def reschedule(db, ctx, event_id, body: EventReschedule, if_match_version: int) 
             "reason": body.reason,
         },
     )
-    outbox.emit(
-        db,
-        organization_id=ctx.org_id,
-        event_type=OUTBOX_UPDATED,
-        payload={"event_id": str(ev.id)},
-        correlation_id=ctx.correlation_id,
-    )
+    emit(db, ctx, OUTBOX_UPDATED, ev.id)
+    if ev.status == S.PENDING_APPROVAL:
+        emit(db, ctx, OUTBOX_SUBMITTED, ev.id)
     return ev
 
 
@@ -473,6 +497,17 @@ def on_member_deactivated(db: Session, payload: dict) -> None:
     db.flush()
 
 
+NOT_NULL = (
+    "title",
+    "description",
+    "visibility",
+    "location_mode",
+    "starts_at",
+    "ends_at",
+    "timezone",
+)
+
+
 def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) -> Event:
     ev = get_visible(db, ctx, event_id, lock=True)
     if not _can_manage(ctx, ev):
@@ -484,7 +519,7 @@ def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) ->
     if S(ev.status) not in EDITABLE:
         raise InvalidState(f"Event in status {ev.status} cannot be edited")
     changes = body.model_dump(exclude_unset=True, mode="json")
-    for k in ("title", "visibility", "location_mode", "starts_at", "ends_at", "timezone"):
+    for k in NOT_NULL:
         if k in changes and changes[k] is None:
             raise UnprocessableEntity(f"{k} cannot be null")
     old_starts, old_ends = ev.starts_at, ev.ends_at
@@ -512,19 +547,18 @@ def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) ->
     except StaleDataError:
         raise PreconditionFailed("Event was modified by someone else") from None
     publish_rescheduled(db, ctx, ev, old_starts, old_ends)
+    if "capacity" in changes:
+        fill_free_seats(db, ctx, ev)
     _audit(db, ctx, "event.updated", ev.id, changes)
     if changes:
-        outbox.emit(
-            db,
-            organization_id=ctx.org_id,
-            event_type=OUTBOX_UPDATED,
-            payload={"event_id": str(ev.id)},
-            correlation_id=ctx.correlation_id,
-        )
+        emit(db, ctx, OUTBOX_UPDATED, ev.id)
     return ev
 
 
-def transition(db, ctx, event_id, action: str, reason: str | None = None) -> Event:
+def transition(
+    db, ctx, event_id, action: str, reason: str | None = None, *, announce: bool = True
+) -> Event:
+    """`announce=False`: a series asks its approvers once, not once per occurrence."""
     if action not in TRANSITIONS:
         raise NotFound("Unknown action")
     ev = get_visible(db, ctx, event_id, lock=True)
@@ -556,16 +590,13 @@ def transition(db, ctx, event_id, action: str, reason: str | None = None) -> Eve
         ev.approved_by_user_id = ctx.user_id
     if action == "revise":
         ev.approved_by_user_id = None
+    if action == "publish" and ev.published_at is None:
+        ev.published_at = datetime.now(UTC)
     db.flush()
     _audit(db, ctx, f"event.{action}", ev.id, {"from": before, "to": to, "reason": reason})
-    if to in (S.SCHEDULED, S.CANCELLED):
-        outbox.emit(
-            db,
-            organization_id=ctx.org_id,
-            event_type=OUTBOX_PUBLISHED if to == S.SCHEDULED else OUTBOX_CANCELLED,
-            payload={"event_id": str(ev.id), "reason": reason},
-            correlation_id=ctx.correlation_id,
-        )
+    # Nobody is told that something they never heard of was cancelled.
+    if action in ANNOUNCED and announce and (action != "cancel" or ev.published_at):
+        emit(db, ctx, ANNOUNCED[action], ev.id, reason=reason)
     if to == S.CANCELLED:
         domain_events.publish(
             db,
@@ -578,6 +609,15 @@ def transition(db, ctx, event_id, action: str, reason: str | None = None) -> Eve
             },
         )
     return ev
+
+
+ANNOUNCED = {
+    "submit": OUTBOX_SUBMITTED,
+    "approve": OUTBOX_APPROVED,
+    "reject": OUTBOX_REJECTED,
+    "publish": OUTBOX_PUBLISHED,
+    "cancel": OUTBOX_CANCELLED,
+}
 
 
 def set_archived(db, ctx, event_id, archived: bool) -> Event:
@@ -658,82 +698,131 @@ def _accepted_count(db, event_id) -> int:
     )
 
 
-def invite(db, ctx, event_id, body: InviteIn) -> tuple[int, int]:
+def _active_members(ctx, *conditions):
+    return select(Membership.user_id).where(
+        Membership.organization_id == ctx.org_id,
+        Membership.status == "ACTIVE",
+        Membership.kind == "MEMBER",
+        *conditions,
+    )
+
+
+def resolve_invitees(db, ctx, body: InviteIn) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+    """Who is invited by name and who as part of a department."""
+    named = set(db.scalars(_active_members(ctx, Membership.user_id.in_(body.user_ids))))
+    unknown = set(body.user_ids) - named
+    if unknown:
+        # Users of other tenants look exactly like non-existent users.
+        raise UnprocessableEntity(
+            "Some users are not members of this organization",
+            code="unknown_users",
+            details={"user_ids": sorted(map(str, unknown))},
+        )
+    depts = set(
+        db.scalars(
+            select(Department.id).where(
+                Department.organization_id == ctx.org_id, Department.id.in_(body.department_ids)
+            )
+        )
+    )
+    if depts != set(body.department_ids):
+        raise UnprocessableEntity("Unknown department", code="unknown_department")
+    others = set(db.scalars(_active_members(ctx, Membership.department_id.in_(depts))))
+    return named, others - named
+
+
+def _add_participants(db, ev: Event, users: set[uuid.UUID], *, again: bool) -> set[uuid.UUID]:
+    """Idempotent. `again` also brings back people who had been removed."""
+    if not users:
+        return set()
+    stmt = insert(EventParticipant).values(
+        [
+            {
+                "id": uuid.uuid4(),
+                "organization_id": ev.organization_id,
+                "event_id": ev.id,
+                "user_id": u,
+                "rsvp_status": "INVITED",
+                "source": "INVITATION",
+            }
+            for u in users
+        ]
+    )
+    key = "uq_event_participants_event_user"
+    if again:
+        stmt = stmt.on_conflict_do_update(
+            constraint=key,
+            set_={"rsvp_status": "INVITED", "source": "INVITATION", "responded_at": None},
+            where=EventParticipant.rsvp_status == "CANCELLED",
+        )
+    else:
+        stmt = stmt.on_conflict_do_nothing(constraint=key)
+    return set(db.scalars(stmt.returning(EventParticipant.user_id)))
+
+
+def _invitable(db, ctx, event_id) -> Event:
     ev = get_visible(db, ctx, event_id, lock=True)
     if not _can_manage(ctx, ev):
         raise Forbidden("Only the organizer can invite participants", code="permission_denied")
     if S(ev.status) not in INVITABLE:
         raise InvalidState(f"Cannot invite to an event in status {ev.status}")
-    user_ids: set[uuid.UUID] = set()
-    if body.user_ids:
-        found = set(
-            db.scalars(
-                select(Membership.user_id).where(
-                    Membership.organization_id == ctx.org_id,
-                    Membership.status == "ACTIVE",
-                    Membership.kind == "MEMBER",
-                    Membership.user_id.in_(body.user_ids),
-                )
-            )
-        )
-        unknown = set(body.user_ids) - found
-        if unknown:
-            # Users of other tenants look exactly like non-existent users.
-            raise UnprocessableEntity(
-                "Some users are not members of this organization",
-                code="unknown_users",
-                details={"user_ids": sorted(map(str, unknown))},
-            )
-        user_ids |= found
-    if body.department_ids:
-        depts = set(
-            db.scalars(
-                select(Department.id).where(
-                    Department.organization_id == ctx.org_id, Department.id.in_(body.department_ids)
-                )
-            )
-        )
-        if depts != set(body.department_ids):
-            raise UnprocessableEntity("Unknown department", code="unknown_department")
-        user_ids |= set(
-            db.scalars(
-                select(Membership.user_id).where(
-                    Membership.organization_id == ctx.org_id,
-                    Membership.status == "ACTIVE",
-                    Membership.kind == "MEMBER",
-                    Membership.department_id.in_(depts),
-                )
-            )
-        )
-    if not user_ids:
-        return 0, 0
-    # ON CONFLICT DO NOTHING makes repeated invitations idempotent (no duplicates).
-    res = db.execute(
-        insert(EventParticipant)
-        .values(
-            [
-                {
-                    "id": uuid.uuid4(),
-                    "organization_id": ctx.org_id,
-                    "event_id": ev.id,
-                    "user_id": u,
-                    "rsvp_status": "INVITED",
-                    "source": "INVITATION",
-                }
-                for u in user_ids
-            ]
-        )
-        .on_conflict_do_nothing(constraint="uq_event_participants_event_user")
-        .returning(EventParticipant.user_id)
+    return ev
+
+
+def add_invitees(
+    db, ctx, event_id, named: set[uuid.UUID], others: set[uuid.UUID]
+) -> set[uuid.UUID]:
+    ev = _invitable(db, ctx, event_id)
+    new = _add_participants(db, ev, named, again=True)
+    new |= _add_participants(db, ev, others, again=False)
+    if new:
+        _audit(db, ctx, "event.participants_invited", ev.id, {"invited": len(new)})
+    return new
+
+
+def announce_invitation(db, ctx, ev: Event, users: set[uuid.UUID]) -> None:
+    """Before publication there is nothing to say: publishing tells everybody."""
+    if users and ev.status == S.SCHEDULED:
+        emit(db, ctx, OUTBOX_INVITED, ev.id, user_ids=sorted(map(str, users)))
+
+
+def invite(db, ctx, event_id, body: InviteIn) -> tuple[int, int]:
+    ev = _invitable(db, ctx, event_id)
+    named, others = resolve_invitees(db, ctx, body)
+    new = add_invitees(db, ctx, event_id, named, others)
+    announce_invitation(db, ctx, ev, new)
+    return len(new), len(named | others) - len(new)
+
+
+def _seats_taken(db, event_id, *, besides: uuid.UUID | None = None) -> int:
+    """People who accepted and people who came without an answer."""
+    accepted = select(EventParticipant.user_id).where(
+        EventParticipant.event_id == event_id, EventParticipant.rsvp_status == "ACCEPTED"
     )
-    invited = len(res.all())
-    _audit(db, ctx, "event.participants_invited", ev.id, {"invited": invited})
-    return invited, len(user_ids) - invited
+    came = select(EventAttendance.user_id).where(
+        EventAttendance.event_id == event_id, EventAttendance.status.in_(("PRESENT", "LATE"))
+    )
+    users = set(db.scalars(accepted.union(came)))
+    return len(users - {besides})
+
+
+def has_free_seat(db, ev: Event, user_id: uuid.UUID | None = None) -> bool:
+    return ev.capacity is None or _seats_taken(db, ev.id, besides=user_id) < ev.capacity
+
+
+def require_free_seat(db, ev: Event, user_id: uuid.UUID) -> None:
+    if not has_free_seat(db, ev, user_id):
+        raise Conflict("Event is at capacity", code="capacity_reached")
+
+
+def fill_free_seats(db, ctx, ev: Event) -> None:
+    while _promote_waitlist(db, ctx, ev) is not None:
+        pass
 
 
 def _promote_waitlist(db: Session, ctx: TenantContext, ev: Event) -> EventParticipant | None:
     """Promote the earliest WAITLISTED participant if capacity allows."""
-    if ev.capacity is not None and _accepted_count(db, ev.id) >= ev.capacity:
+    if S(ev.status) in TERMINAL or not has_free_seat(db, ev):
         return None
     nxt = db.scalar(
         select(EventParticipant)
@@ -752,13 +841,7 @@ def _promote_waitlist(db: Session, ctx: TenantContext, ev: Event) -> EventPartic
     nxt.responded_at = datetime.now(UTC)
     db.flush()
     _audit(db, ctx, "event.waitlist_promoted", ev.id, {"user_id": str(nxt.user_id)})
-    outbox.emit(
-        db,
-        organization_id=ctx.org_id,
-        event_type=OUTBOX_WAITLIST_PROMOTED,
-        payload={"event_id": str(ev.id), "user_id": str(nxt.user_id)},
-        correlation_id=ctx.correlation_id,
-    )
+    emit(db, ctx, OUTBOX_WAITLIST_PROMOTED, ev.id, user_id=str(nxt.user_id))
     return nxt
 
 
@@ -785,12 +868,13 @@ def rsvp(db, ctx, event_id, choice: RsvpChoice, *, waitlist: bool = False) -> Ev
         )
     was_accepted = p is not None and p.rsvp_status == "ACCEPTED"
     target_status = choice.value
-    if choice == RsvpChoice.ACCEPTED and ev.capacity is not None and not was_accepted:
-        if _accepted_count(db, ev.id) >= ev.capacity:
-            if waitlist:
-                target_status = "WAITLISTED"
-            else:
-                raise Conflict("Event is at capacity", code="capacity_reached")
+    if choice == RsvpChoice.ACCEPTED and not was_accepted:
+        if waitlist and not has_free_seat(db, ev, ctx.user_id):
+            if p is not None and p.rsvp_status == "WAITLISTED":
+                return p  # asking again does not cost the place in the queue
+            target_status = "WAITLISTED"
+        else:
+            require_free_seat(db, ev, ctx.user_id)
     if p is None:
         p = EventParticipant(
             organization_id=ctx.org_id,

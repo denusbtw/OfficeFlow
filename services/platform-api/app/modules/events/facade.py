@@ -28,7 +28,11 @@ def hidden(db: Session, ctx: TenantContext, event_ids: Collection[uuid.UUID]) ->
         return set()
     invited = (
         select(EventParticipant.id)
-        .where(EventParticipant.event_id == Event.id, EventParticipant.user_id == ctx.user_id)
+        .where(
+            EventParticipant.event_id == Event.id,
+            EventParticipant.user_id == ctx.user_id,
+            EventParticipant.rsvp_status != "CANCELLED",
+        )
         .exists()
     )
     return set(

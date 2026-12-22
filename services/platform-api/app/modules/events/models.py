@@ -148,6 +148,8 @@ class Event(Base):
         Boolean, nullable=False, default=False, server_default="false"
     )
     approved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("identity.users.id"))
+    # First publication. An event cancelled before it was never public.
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Finished events can be put away. Not a status: "completed" and "cancelled"
     # stay true, and reports keep telling them apart.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

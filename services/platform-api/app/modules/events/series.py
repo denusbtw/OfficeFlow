@@ -3,8 +3,9 @@
 Occurrences are ordinary events. The series stores a field snapshot and the
 rule; occurrences are materialized up to a rolling horizon (`HORIZON`) by the
 create call and by the `events.series_horizon` job. Series-level changes touch
-only future occurrences that are not exceptions and are still DRAFT, REJECTED
-or SCHEDULED; ACTIVE, COMPLETED and CANCELLED occurrences are never modified.
+only future occurrences that are not exceptions; ACTIVE, COMPLETED and CANCELLED
+occurrences are never modified. An approved occurrence that changes goes back for
+approval, like a single event that is rescheduled.
 """
 
 import uuid
@@ -44,8 +45,9 @@ from app.modules.events.state import INVITABLE, S
 
 HORIZON = timedelta(days=180)
 MAX_OCCURRENCES = 500
-MUTABLE = (S.DRAFT, S.REJECTED, S.SCHEDULED)
-OUTBOX_UPDATED = "events.event_updated"
+CLOSED = (S.ACTIVE, S.COMPLETED, S.CANCELLED)
+# What a series edit may change in each occurrence, besides its time.
+CONTENT = ("title", "description", "location_mode", "location_text", "online_url", "capacity")
 # Event fields copied from the first occurrence into every new one.
 SNAPSHOT = (
     "department_id",
@@ -125,6 +127,12 @@ class SeriesUpdate(Strict):
     # "This and following": leave occurrences before this local date untouched.
     from_date: date | None = None
 
+    @model_validator(mode="after")
+    def _local(self):
+        if self.start_time is not None and self.start_time.tzinfo is not None:
+            raise ValueError("start_time is a local time without offset")
+        return self
+
 
 class OccurrenceOut(BaseModel):
     id: uuid.UUID
@@ -170,6 +178,18 @@ def _rule(s: EventSeries) -> recurrence.Rule:
 
 def _occurrences(db, s: EventSeries) -> list[Event]:
     return list(db.scalars(select(Event).where(Event.series_id == s.id).order_by(Event.starts_at)))
+
+
+def _open_occurrences(db, s: EventSeries, now: datetime) -> list[Event]:
+    """Future occurrences a series operation may touch, locked until it commits."""
+    rows = db.scalars(
+        select(Event)
+        .where(Event.series_id == s.id, Event.starts_at > now, Event.status.not_in(CLOSED))
+        .order_by(Event.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return sorted(rows, key=lambda e: e.starts_at)
 
 
 def out(db, s: EventSeries) -> SeriesOut:
@@ -295,7 +315,7 @@ def materialize(
         return []
     horizon = now + HORIZON
     occs = recurrence.expand(
-        _rule(s), s.dtstart_local, s.timezone, until=horizon, limit=MAX_OCCURRENCES
+        _rule(s), s.dtstart_local, s.timezone, since=now, until=horizon, limit=MAX_OCCURRENCES
     )
     existing = set(db.scalars(select(Event.occurrence_key).where(Event.series_id == s.id)))
     settings = EventsSettings.model_validate(
@@ -337,7 +357,7 @@ def materialize(
     for ev in created:
         _invite_users(db, s, ev)
         if auto_publish:
-            ev.status = S.SCHEDULED
+            ev.status, ev.published_at = S.SCHEDULED, now
             outbox.emit(
                 db,
                 organization_id=s.organization_id,
@@ -433,22 +453,18 @@ def create_series(db, ctx: TenantContext, body: SeriesCreate) -> EventSeries:
     return s
 
 
-def _future_mutable(db, s, now) -> list[Event]:
-    return [
-        e
-        for e in _occurrences(db, s)
-        if e.starts_at > now and not e.is_exception and S(e.status) in MUTABLE
-    ]
-
-
 def publish_series(db, ctx, series_id) -> EventSeries:
     s = get_series(db, ctx, series_id, lock=True)
     if s.status != "ACTIVE":
         raise InvalidState("Series has ended")
-    now = datetime.now(UTC)
-    for ev in _future_mutable(db, s, now):
-        if ev.status == S.DRAFT:
-            service.transition(db, ctx, ev.id, "publish")
+    occurrences = _open_occurrences(db, s, datetime.now(UTC))
+    ready = [e for e in occurrences if S(e.status) in (S.DRAFT, S.APPROVED)]
+    if not ready and any(e.status == S.PENDING_APPROVAL for e in occurrences):
+        raise InvalidState(
+            "The occurrences are still waiting for approval", code="approval_required"
+        )
+    for ev in ready:
+        service.transition(db, ctx, ev.id, "publish")
     s.published = True
     _audit(db, s, "event_series.published", ctx.user_id, ctx.correlation_id)
     db.flush()
@@ -459,63 +475,34 @@ def submit_series(db, ctx, series_id) -> EventSeries:
     s = get_series(db, ctx, series_id, lock=True)
     if s.status != "ACTIVE":
         raise InvalidState("Series has ended")
-    now = datetime.now(UTC)
-    submitted = 0
-    for ev in _future_mutable(db, s, now):
-        if ev.status == S.DRAFT:
-            service.transition(db, ctx, ev.id, "submit")
-            submitted += 1
+    drafts = [e for e in _open_occurrences(db, s, datetime.now(UTC)) if e.status == S.DRAFT]
+    for i, ev in enumerate(drafts):
+        service.transition(db, ctx, ev.id, "submit", announce=i == 0)
     _audit(
         db,
         s,
         "event_series.submitted",
         ctx.user_id,
         ctx.correlation_id,
-        {"submitted": submitted},
+        {"submitted": len(drafts)},
     )
     db.flush()
     return s
 
 
-def invite_series(db, ctx, series_id, body: InviteIn) -> int:
-    from app.core.models import Department
-
+def invite_series(db, ctx, series_id, body: InviteIn) -> tuple[int, int]:
     s = get_series(db, ctx, series_id, lock=True)
-    # E6: always validate user_ids and department_ids even if no future invitable occurrences exist.
-    if body.user_ids:
-        found = set(
-            db.scalars(
-                select(Membership.user_id).where(
-                    Membership.organization_id == ctx.org_id,
-                    Membership.status == "ACTIVE",
-                    Membership.kind == "MEMBER",
-                    Membership.user_id.in_(body.user_ids),
-                )
-            )
-        )
-        unknown = set(body.user_ids) - found
-        if unknown:
-            raise UnprocessableEntity(
-                "Some users are not members of this organization",
-                code="unknown_users",
-                details={"user_ids": sorted(map(str, unknown))},
-            )
-    if body.department_ids:
-        depts = set(
-            db.scalars(
-                select(Department.id).where(
-                    Department.organization_id == ctx.org_id, Department.id.in_(body.department_ids)
-                )
-            )
-        )
-        if depts != set(body.department_ids):
-            raise UnprocessableEntity("Unknown department", code="unknown_department")
-    now = datetime.now(UTC)
-    targets = [e for e in _occurrences(db, s) if e.starts_at > now and S(e.status) in INVITABLE]
+    # Validated even when no occurrence is left to invite to.
+    named, others = service.resolve_invitees(db, ctx, body)
+    targets = [e for e in _open_occurrences(db, s, datetime.now(UTC)) if S(e.status) in INVITABLE]
     invited = 0
-    for ev in targets:  # validates users/departments like single-event invitations
-        n, _ = service.invite(db, ctx, ev.id, body)
-        invited += n
+    told: set[uuid.UUID] = set()
+    for ev in targets:
+        new = service.add_invitees(db, ctx, ev.id, named, others)
+        invited += len(new)
+        if ev.status == S.SCHEDULED:  # one message a person, about the nearest occurrence
+            service.announce_invitation(db, ctx, ev, new - told)
+            told |= new
     inv = dict(s.invitees or {})
     inv["user_ids"] = sorted(set(inv.get("user_ids", [])) | {str(u) for u in body.user_ids})
     inv["department_ids"] = sorted(
@@ -523,7 +510,73 @@ def invite_series(db, ctx, series_id, body: InviteIn) -> int:
     )
     s.invitees = inv
     db.flush()
-    return invited
+    return invited, len(targets) * len(named | others) - invited
+
+
+def _apply_rule_changes(s: EventSeries, body: SeriesUpdate, changes: dict) -> None:
+    if body.start_time is not None:
+        s.dtstart_local = datetime.combine(s.dtstart_local.date(), body.start_time)
+    if body.duration_minutes is not None:
+        s.duration_minutes = body.duration_minutes
+    if "count" in changes:
+        s.count, s.until = body.count, None if body.count else s.until
+    if "until" in changes:
+        s.until, s.count = body.until, None if body.until else s.count
+
+
+def _expected_keys(s: EventSeries, occurrences: list[Event]) -> set[str]:
+    """Which of the existing occurrences the rule still produces. The range follows the
+    occurrences, not the horizon: one may lie beyond it, and its hour may have moved."""
+    if not occurrences:
+        return set()
+    days = [date.fromisoformat(e.occurrence_key or "") for e in occurrences]
+    first, last = (datetime.combine(d, time(), UTC) for d in (min(days), max(days)))
+    return {
+        o.key
+        for o in recurrence.expand(
+            _rule(s),
+            s.dtstart_local,
+            s.timezone,
+            since=first - timedelta(days=2),
+            until=last + timedelta(days=2),
+        )
+    }
+
+
+def _state(ev: Event) -> tuple:
+    return (ev.starts_at, ev.ends_at, *(getattr(ev, k) for k in CONTENT))
+
+
+def _update_occurrence(db, ctx, s, ev: Event, content: dict, now, settings) -> bool:
+    """True if the occurrence changed."""
+    before = _state(ev)
+    old_starts, old_ends = ev.starts_at, ev.ends_at
+    for k, v in content.items():
+        setattr(ev, k, v)
+    ev.starts_at = recurrence.to_utc(
+        datetime.combine(date.fromisoformat(ev.occurrence_key or ""), s.dtstart_local.time()),
+        s.timezone,
+    )
+    ev.ends_at = ev.starts_at + timedelta(minutes=s.duration_minutes)
+    if _state(ev) == before:
+        return False
+    if ev.starts_at <= now:
+        raise UnprocessableEntity(
+            "The change would move an occurrence into the past", code="event_in_past"
+        )
+    service._validate(ev, settings)
+    if (ev.starts_at, ev.ends_at) != (old_starts, old_ends):
+        service._shift_agenda(db, ev, old_starts)
+    if ev.capacity is not None and ev.capacity < service._accepted_count(db, ev.id):
+        raise Conflict(
+            "capacity is below accepted participants of an occurrence",
+            code="capacity_below_accepted",
+            details={"event_id": str(ev.id)},
+        )
+    service.publish_rescheduled(db, ctx, ev, old_starts, old_ends)
+    if "capacity" in content:
+        service.fill_free_seats(db, ctx, ev)
+    return True
 
 
 def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int) -> EventSeries:
@@ -539,82 +592,30 @@ def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int)
     for non_null in ("title", "description", "location_mode", "duration_minutes", "start_time"):
         if non_null in changes and changes[non_null] is None:
             raise UnprocessableEntity(f"{non_null} cannot be null")
-    if "count" in changes and "until" in changes and body.count and body.until:
+    if body.count and body.until:
         raise UnprocessableEntity("count and until are mutually exclusive")
     now = datetime.now(UTC)
-    t = dict(s.template)
-    content = {
-        k: changes[k]
-        for k in (
-            "title",
-            "description",
-            "location_mode",
-            "location_text",
-            "online_url",
-            "capacity",
-        )
-        if k in changes
-    }
-    t.update(content)
-    s.template = t
-    if body.start_time is not None:
-        s.dtstart_local = datetime.combine(s.dtstart_local.date(), body.start_time)
-    if body.duration_minutes is not None:
-        s.duration_minutes = body.duration_minutes
-    if "count" in changes:
-        s.count, s.until = body.count, None if body.count else s.until
-    if "until" in changes:
-        s.until, s.count = body.until, None if body.until else s.count
-    keep = {
-        o.key: o
-        for o in recurrence.expand(
-            _rule(s), s.dtstart_local, s.timezone, until=now + HORIZON, limit=MAX_OCCURRENCES
-        )
-    }
+    content = {k: changes[k] for k in CONTENT if k in changes}
+    s.template = {**s.template, **content}
+    _apply_rule_changes(s, body, changes)
     settings = service._settings(db, ctx)
-    updated = cancelled = 0
-    for ev in _occurrences(db, s):
-        if ev.starts_at <= now or S(ev.status) in (S.ACTIVE, S.COMPLETED, S.CANCELLED):
-            continue  # never touch the past or running/finished occurrences
-        if from_key is not None and (ev.occurrence_key or "") < from_key:
-            continue
-        if ev.occurrence_key not in keep:
+    occurrences = [e for e in _open_occurrences(db, s, now) if (e.occurrence_key or "") >= from_key]
+    expected = _expected_keys(s, occurrences)
+    updated = cancelled = sent_back = 0
+    for ev in occurrences:
+        if ev.occurrence_key not in expected:
             service.transition(db, ctx, ev.id, "cancel", "removed from series")
             cancelled += 1
             continue
-        if ev.is_exception or S(ev.status) not in MUTABLE:
+        if ev.is_exception or not _update_occurrence(db, ctx, s, ev, content, now, settings):
             continue
-        before = (ev.starts_at, ev.ends_at, ev.title, ev.location_text)
-        old_starts, old_ends = ev.starts_at, ev.ends_at
-        for k, v in content.items():
-            setattr(ev, k, v)
-        o = keep[ev.occurrence_key]
-        new_start = recurrence.to_utc(
-            datetime.combine(date.fromisoformat(o.key), s.dtstart_local.time()), s.timezone
-        )
-        ev.starts_at, ev.ends_at = new_start, new_start + timedelta(minutes=s.duration_minutes)
-        if ev.starts_at <= now:
-            raise UnprocessableEntity(
-                "The change would move an occurrence into the past", code="event_in_past"
-            )
-        service._validate(ev, settings)
-        if ev.capacity is not None and ev.capacity < service._accepted_count(db, ev.id):
-            raise Conflict(
-                "capacity is below accepted participants of an occurrence",
-                code="capacity_below_accepted",
-                details={"event_id": str(ev.id)},
-            )
-        service.publish_rescheduled(db, ctx, ev, old_starts, old_ends)
-        if (ev.starts_at, ev.ends_at, ev.title, ev.location_text) != before:
-            updated += 1
-            if ev.status == S.SCHEDULED:
-                outbox.emit(
-                    db,
-                    organization_id=s.organization_id,
-                    event_type=OUTBOX_UPDATED,
-                    payload={"event_id": str(ev.id)},
-                    correlation_id=ctx.correlation_id,
-                )
+        updated += 1
+        if ev.published_at is not None:
+            service.emit(db, ctx, service.OUTBOX_UPDATED, ev.id)
+        if service.send_back_for_approval(ev, settings):
+            sent_back += 1
+            if sent_back == 1:
+                service.emit(db, ctx, service.OUTBOX_SUBMITTED, ev.id)
     try:
         db.flush()
     except StaleDataError:
@@ -638,10 +639,9 @@ def end_series(db, ctx, series_id) -> EventSeries:
         return s
     now = datetime.now(UTC)
     n = 0
-    for ev in _occurrences(db, s):
-        if ev.starts_at > now and S(ev.status) not in (S.ACTIVE, S.COMPLETED, S.CANCELLED):
-            service.transition(db, ctx, ev.id, "cancel", "series ended")
-            n += 1
+    for ev in _open_occurrences(db, s, now):
+        service.transition(db, ctx, ev.id, "cancel", "series ended")
+        n += 1
     s.status, s.until, s.count = "ENDED", now, None
     _audit(db, s, "event_series.ended", ctx.user_id, ctx.correlation_id, {"cancelled": n})
     db.flush()

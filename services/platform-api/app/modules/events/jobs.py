@@ -138,12 +138,21 @@ def series_horizon(db: Session, ctx: JobContext) -> dict:
     threshold = ctx.now + series_mod.HORIZON - timedelta(days=7)
     rows = db.scalars(
         select(EventSeries)
+        .outerjoin(
+            ModuleConfiguration,
+            and_(
+                ModuleConfiguration.organization_id == EventSeries.organization_id,
+                ModuleConfiguration.module_id == "events",
+            ),
+        )
         .where(
+            _enabled(),
             EventSeries.status == "ACTIVE",
             or_(EventSeries.generated_until.is_(None), EventSeries.generated_until < threshold),
         )
+        .order_by(EventSeries.generated_until.nulls_first(), EventSeries.id)
         .limit(get_settings().job_batch_size)
-        .with_for_update(skip_locked=True)
+        .with_for_update(of=EventSeries, skip_locked=True)
     ).all()
     active_rows = [s for s in rows if modules.is_enabled(db, s.organization_id, "events")]
     created = sum(

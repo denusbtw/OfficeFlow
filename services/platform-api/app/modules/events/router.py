@@ -341,9 +341,9 @@ def build_router() -> APIRouter:
 
     @r.post("/event-series/{series_id}/invitations", response_model=InviteOut)
     def invite_series(series_id: uuid.UUID, body: InviteIn, ctx: Ctx, db: DbSession):
-        n = series.invite_series(db, ctx, series_id, body)
+        invited, already = series.invite_series(db, ctx, series_id, body)
         db.commit()
-        return InviteOut(invited=n, already_participating=0)
+        return InviteOut(invited=invited, already_participating=already)
 
     @r.post("/event-series/{series_id}/end", response_model=series.SeriesOut)
     def end_series(series_id: uuid.UUID, ctx: Ctx, db: DbSession):

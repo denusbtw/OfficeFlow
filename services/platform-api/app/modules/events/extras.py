@@ -107,9 +107,8 @@ def check_in(db, ctx, event_id) -> str:
     )
     if existing is not None:
         return existing.status
-    if ev.capacity is not None and (p is None or p.rsvp_status != "ACCEPTED"):
-        if service._accepted_count(db, ev.id) >= ev.capacity:
-            raise Conflict("Event is at capacity", code="capacity_reached")
+    if p is None or p.rsvp_status != "ACCEPTED":
+        service.require_free_seat(db, ev, ctx.user_id)
     status = "LATE" if now > ev.starts_at + LATE_AFTER else "PRESENT"
     _record(db, ev, ctx.user_id, status, "SELF_CHECK_IN", ctx.user_id, now)
     service._audit(db, ctx, "event.check_in", ev.id, {"status": status})
@@ -242,9 +241,8 @@ def qr_check_in(db, ctx, event_id, body: QrCheckInIn) -> QrCheckInOut:
             method=existing.method,
             already_checked_in=True,
         )
-    if ev.capacity is not None and (p is None or p.rsvp_status != "ACCEPTED"):
-        if service._accepted_count(db, ev.id) >= ev.capacity:
-            raise Conflict("Event is at capacity", code="capacity_reached")
+    if p is None or p.rsvp_status != "ACCEPTED":
+        service.require_free_seat(db, ev, target_user_id)
     status = "LATE" if now > ev.starts_at + LATE_AFTER else "PRESENT"
     _record(db, ev, target_user_id, status, "QR_CODE", ctx.user_id, now)
     service._audit(
@@ -263,6 +261,23 @@ def qr_check_in(db, ctx, event_id, body: QrCheckInIn) -> QrCheckInOut:
     )
 
 
+ICS_STATUS = {
+    **dict.fromkeys((S.SCHEDULED, S.ACTIVE, S.COMPLETED), "CONFIRMED"),
+    S.CANCELLED: "CANCELLED",
+}
+
+
+def _fold(line: str) -> str:
+    """RFC 5545 3.1: at most 75 octets a line; the next one starts with a space."""
+    out, size = "", 0
+    for ch in line:
+        n = len(ch.encode())
+        if size + n > 75:
+            out, size = out + "\r\n ", 1
+        out, size = out + ch, size + n
+    return out
+
+
 def event_ics(db, ctx, event_id) -> str:
     """RFC 5545 VCALENDAR export for a single event (EV-15)."""
     ev = service.get_visible(db, ctx, event_id)
@@ -270,7 +285,8 @@ def event_ics(db, ctx, event_id) -> str:
     def _esc(val: str) -> str:
         return (
             val.replace("\\", "\\\\")
-            .replace("\r\n", "\\n")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
             .replace("\n", "\\n")
             .replace(",", "\\,")
             .replace(";", "\\;")
@@ -293,12 +309,12 @@ def event_ics(db, ctx, event_id) -> str:
         f"SUMMARY:{_esc(ev.title)}",
         f"DESCRIPTION:{_esc(ev.description)}",
         *([] if not loc else [f"LOCATION:{_esc(loc)}"]),
-        f"STATUS:{'CANCELLED' if ev.status == 'CANCELLED' else 'CONFIRMED'}",
+        f"STATUS:{ICS_STATUS.get(S(ev.status), 'TENTATIVE')}",
         "END:VEVENT",
         "END:VCALENDAR",
         "",
     ]
-    return "\r\n".join(lines)
+    return "\r\n".join(_fold(line) for line in lines)
 
 
 def record_attendance(db, ctx, event_id, body: AttendanceIn) -> int:
@@ -354,8 +370,10 @@ def report(db, ctx, event_id) -> AttendanceReport:
     )
     summary.update({f"rsvp_{k.lower()}": v for k, v in rsvp.items()})
     if ev.status == S.COMPLETED:
-        # Said yes, no attendance record at all: the number organizers care about.
-        present = select(EventAttendance.user_id).where(EventAttendance.event_id == ev.id)
+        # Said yes, but neither present nor excused: the same count as in the event report.
+        present = select(EventAttendance.user_id).where(
+            EventAttendance.event_id == ev.id, EventAttendance.status != "ABSENT"
+        )
         summary["no_show"] = db.scalar(
             select(func.count())
             .select_from(EventParticipant)

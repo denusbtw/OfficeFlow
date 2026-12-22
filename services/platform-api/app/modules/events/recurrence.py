@@ -88,11 +88,13 @@ def expand(
     dtstart_local: datetime,
     tz: str,
     *,
+    since: datetime | None = None,
     until: datetime | None = None,
     limit: int = HARD_LIMIT,
 ) -> list[Occurrence]:
     """All occurrences from dtstart up to the rule's end, `until` (aware, an
-    expansion horizon) and `limit`, in order."""
+    expansion horizon) and `limit`, in order. Those before `since` count towards the
+    rule's COUNT but are left out, so an old series does not use up `limit`."""
     out: list[Occurrence] = []
     for i, local in enumerate(_local_candidates(rule, dtstart_local)):
         if rule.count is not None and i >= rule.count:
@@ -104,6 +106,8 @@ def expand(
             break
         if until is not None and start > until:
             break
+        if since is not None and start < since:
+            continue
         out.append(
             Occurrence(index=i, key=local.date().isoformat(), local_start=local, start=start)
         )
