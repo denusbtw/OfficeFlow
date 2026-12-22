@@ -37,7 +37,7 @@ describe("authentication", () => {
     const slug = screen.getByLabelText("Short name (URL)");
     await userEvent.type(name, "Acme Office");
     expect(slug).toHaveValue("acme-office");
-    expect(screen.getByRole("button", { name: "Create", exact: true })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Create$/ })).toBeEnabled();
     await userEvent.clear(slug);
     await userEvent.type(slug, "custom-office");
     await userEvent.type(name, " HQ");
