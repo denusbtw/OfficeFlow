@@ -4,3 +4,6 @@ __pycache__/
 .ruff_cache/
 .env
 node_modules/
+coverage.json
+.coverage
+apps/web/coverage/

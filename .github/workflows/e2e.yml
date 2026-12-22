@@ -97,6 +97,17 @@ jobs:
           mkdir -p ci-evidence
           uv run --project services/platform-api python scripts/dr_verify.py | tee ci-evidence/recovery.json
 
+      - name: Show the measured recovery times on the run page
+        if: ${{ !cancelled() && steps.setup_uv.outcome == 'success' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          text = open("ci-evidence/recovery.json", encoding="utf-8").read()
+          report = json.loads(text[text.index("{"):])
+          shown = {k: v for k, v in report.items() if k.endswith("_seconds") or k in ("status", "platform_migration", "ai_migration")}
+          print("::notice title=Recovery drill::" + json.dumps(shown))
+          PY
+
       - name: n8n workflows with the shipped Compose settings
         if: ${{ !cancelled() && steps.setup_uv.outcome == 'success' }}
         working-directory: services/platform-api

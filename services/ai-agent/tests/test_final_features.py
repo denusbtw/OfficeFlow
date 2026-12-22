@@ -19,7 +19,7 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 from sqlalchemy import select, text
 
 from app.config import get_settings
-from app.db import get_engine, get_sessionmaker
+from app.db import get_sessionmaker
 from app.errors import Forbidden
 from app.evaluations.sandbox_platform import ALL_EMPLOYEE
 from app.ingestion import pipeline

@@ -171,7 +171,7 @@ def fill(db, tag, org, room, event, booking, request, size) -> None:
         " FROM core.memberships WHERE organization_id = %s AND id <> %s",
         (org, member),
     )
-    person = f"(SELECT {{}} FROM people WHERE n = 1 + mod(g, {size['people']}))"
+    person = f"(SELECT {{}} FROM people WHERE n = 1 + mod(g, {size['people']}))"  # noqa: S608
     clone(db, "booking.resources", room, size["resources"] - 1, {"name": "'Room ' || g"})
     db.execute(
         "CREATE TEMP TABLE rooms AS SELECT row_number() OVER () AS n, id FROM booking.resources"
@@ -192,6 +192,7 @@ def fill(db, tag, org, room, event, booking, request, size) -> None:
             "ends_at": f"{hour} + interval '1 hour'",
         },
     )
+    some_room = f"(SELECT id FROM rooms WHERE n = 1 + mod(g, {size['resources']}))"  # noqa: S608
     slot = f"t.starts_at + (1 + g / {size['resources']}) * interval '1 hour'"
     clone(
         db,
@@ -199,7 +200,7 @@ def fill(db, tag, org, room, event, booking, request, size) -> None:
         booking,
         size["bookings"],
         {
-            "resource_id": f"(SELECT id FROM rooms WHERE n = 1 + mod(g, {size['resources']}))",
+            "resource_id": some_room,
             "user_id": person.format("user_id"),
             "starts_at": slot,
             "ends_at": f"{slot} + interval '50 minutes'",

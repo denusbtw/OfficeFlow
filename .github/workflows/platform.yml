@@ -36,8 +36,8 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen
-      - run: uv run ruff check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py ../../scripts/load_test.py ../../scripts/dr_verify.py ../../scripts/rotate_secrets.py
-      - run: uv run ruff format --check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py ../../scripts/load_test.py ../../scripts/dr_verify.py ../../scripts/rotate_secrets.py
+      - run: uv run ruff check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py ../../scripts/load_test.py ../../scripts/dr_verify.py ../../scripts/coverage_notice.py ../../scripts/rotate_secrets.py
+      - run: uv run ruff format --check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py ../../scripts/load_test.py ../../scripts/dr_verify.py ../../scripts/coverage_notice.py ../../scripts/rotate_secrets.py
       # Ratchet: modules listed under [[tool.mypy.overrides]] are legacy debt (ADR-0020).
       - run: uv run mypy
       - name: OpenAPI contract is up to date
@@ -61,9 +61,10 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen
-      - run: uv run pytest -vv --junitxml=../../ci-evidence/platform-pytest.xml
+      - run: uv run pytest -vv --cov=app --cov-branch --cov-report=json --junitxml=../../ci-evidence/platform-pytest.xml
         env:
           OFFICEFLOW_TEST_ADMIN_URL: postgresql://postgres@localhost:5432/postgres
+      - run: python3 ../../scripts/coverage_notice.py coverage.json
       - name: Migrations upgrade/downgrade roundtrip
         env:
           OFFICEFLOW_DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/ci_roundtrip

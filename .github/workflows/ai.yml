@@ -58,9 +58,10 @@ jobs:
           enable-cache: true
       - run: uv sync --frozen
       # LLM_PROVIDER=fake: the labelled deterministic test implementation (ADR-0017).
-      - run: uv run pytest --junitxml=../../ci-evidence/ai-pytest.xml
+      - run: uv run pytest --cov=app --cov-branch --cov-report=json --junitxml=../../ci-evidence/ai-pytest.xml
         env:
           AI_TEST_ADMIN_URL: postgresql://postgres@localhost:5432/postgres
+      - run: python3 ../../scripts/coverage_notice.py coverage.json
       - name: Evaluation suite (deterministic model)
         env:
           AI_DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/ci_eval
