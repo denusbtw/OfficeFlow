@@ -25,6 +25,7 @@ import sys
 import time
 import uuid
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -265,12 +266,16 @@ def _seed_knowledge(client: TestClient, platform: FakePlatform) -> None:
             admin.call("DELETE", f"knowledge/documents/{doc_id}").raise_for_status()
 
 
+OnCase = Callable[[dict[str, Any]], None]
+
+
 def run_knowledge(
     client: TestClient,
     platform: FakePlatform,
     cases: list[dict[str, Any]] | None = None,
     *,
     seed: bool = True,
+    on_case: OnCase | None = None,
 ) -> list[dict[str, Any]]:
     if seed:
         _seed_knowledge(client, platform)
@@ -399,6 +404,8 @@ def run_knowledge(
                 "passed": all(checks.values()),
             }
         )
+        if on_case:
+            on_case(results[-1])
     return results
 
 
@@ -428,6 +435,8 @@ def run_agent(
     client: TestClient,
     platform: FakePlatform,
     cases: list[dict[str, Any]] | None = None,
+    *,
+    on_case: OnCase | None = None,
 ) -> list[dict[str, Any]]:
     selected = cases if cases is not None else dataset.AGENT_CASES
     rooms = {n: platform.room(n, c) for n, c in (("Focus", 6), ("Atrium", 30), ("Hall", 80))}
@@ -619,6 +628,8 @@ def run_agent(
                 "passed": all(checks.values()),
             }
         )
+        if on_case:
+            on_case(results[-1])
     return results
 
 
@@ -886,6 +897,11 @@ def main(argv: list[str] | None = None) -> int:
         choices=("all", "dev", "validation", "holdout"),
         default="all",
     )
+    ap.add_argument("--only", help="Comma-separated scenario ids, to repeat a few of them")
+    ap.add_argument(
+        "--progress",
+        help="Append every finished case to this JSON Lines file, so a stopped run counts",
+    )
     ap.add_argument("--stream-probe", action="store_true", help="Run SSE streaming TTFT probes")
     ap.add_argument(
         "--quiet", action="store_true", help="Print compact summary instead of all cases"
@@ -898,8 +914,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.split == "all"
         else [s for s in dataset.SCENARIOS if s["split"] == args.split]
     )
+    if args.only:
+        wanted = set(args.only.split(","))
+        scenarios = [s for s in scenarios if s["id"] in wanted]
     k_cases = [s for s in scenarios if s["kind"] == "knowledge"]
     a_cases = [s for s in scenarios if s["kind"] == "agent"]
+
+    def on_case(row: dict[str, Any]) -> None:
+        if args.progress:
+            with open(args.progress, "a", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     platform = FakePlatform()
     platform_client.TRANSPORT = platform.transport()
@@ -910,8 +934,8 @@ def main(argv: list[str] | None = None) -> int:
         _seed_knowledge(client, platform)
         if args.stream_probe:
             ttft = _measure_ttft(client, platform)
-        knowledge = run_knowledge(client, platform, cases=k_cases, seed=False)
-        agent = run_agent(client, platform, cases=a_cases)
+        knowledge = run_knowledge(client, platform, cases=k_cases, seed=False, on_case=on_case)
+        agent = run_agent(client, platform, cases=a_cases, on_case=on_case)
     finally:
         close_pool()
     wall_seconds = time.monotonic() - t_wall_start
