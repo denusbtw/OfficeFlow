@@ -22,7 +22,7 @@ export function Integrations() {
     { id: "calendars", label: t("integrations.calendars"), show: s.can("integrations.manage_calendars") },
     { id: "telegram", label: t("integrations.telegram"), show: s.can("integrations.manage_telegram") },
     { id: "outbox", label: t("integrations.outbox"), show: s.can("outbox.operate") },
-    { id: "jobs", label: t("integrations.jobs"), show: s.can("outbox.operate") },
+    { id: "jobs", label: t("integrations.jobs"), show: s.me.is_platform_operator === true },
   ] as { id: Tab; label: string; show: boolean }[]).filter((x) => x.show);
   const [tab, setTab] = useState<Tab | undefined>(tabs[0]?.id);
   if (!tab) return <Forbidden />;

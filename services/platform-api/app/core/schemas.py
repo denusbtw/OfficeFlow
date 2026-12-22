@@ -94,6 +94,7 @@ class MembershipSummary(BaseModel):
 
 
 class MeOut(BaseModel):
+    is_platform_operator: bool
     user: UserOut
     memberships: list[MembershipSummary]
 

@@ -418,4 +418,8 @@ def me(principal: CurrentPrincipal, db: DbSession):
                 roles=roles,
             )
         )
-    return MeOut(user=UserOut.model_validate(principal.user), memberships=out)
+    return MeOut(
+        is_platform_operator=principal.user.is_platform_operator,
+        user=UserOut.model_validate(principal.user),
+        memberships=out,
+    )

@@ -248,10 +248,11 @@ function AdminHealth() {
   const hooks = useQuery({ queryKey: ["webhooks"], queryFn: () => get<Subscription[]>("webhooks"), enabled: canHooks });
   const dead = useQuery({ queryKey: ["outbox", "DEAD"], queryFn: () => get<Page<OutboxDelivery>>("outbox/deliveries", { status: "DEAD", limit: 1 }), enabled: canOutbox });
   const issues = useQuery({ queryKey: ["calendar", "issues", "OPEN"], queryFn: () => get<Page<SyncIssue>>("calendar-sync-issues", { status: "OPEN", limit: 1 }), enabled: canCal });
-  const jobs = useQuery({ queryKey: ["jobs"], queryFn: () => get<Job[]>("platform/jobs"), enabled: canOutbox });
+  const jobs = useQuery({ queryKey: ["jobs"], queryFn: () => get<Job[]>("platform/jobs"), enabled: s.me.is_platform_operator === true });
   const enabledQueries = [
     ...(canHooks ? [hooks] : []),
-    ...(canOutbox ? [dead, jobs] : []),
+    ...(canOutbox ? [dead] : []),
+    ...(s.me.is_platform_operator ? [jobs] : []),
     ...(canCal ? [issues] : []),
   ];
   const anyInitialPending = enabledQueries.some((q) => q.isPending);
@@ -266,7 +267,7 @@ function AdminHealth() {
           {hooks.data ? <Stat label={t("dash.hooks")} value={hooks.data.filter((h) => h.active).length} /> : null}
           {dead.data ? <Stat label={t("dash.dead")} value={dead.data.total} /> : null}
           {issues.data ? <Stat label={t("dash.issues")} value={issues.data.total} /> : null}
-          {jobs.data ? <Stat label={t("dash.failingJobs")} value={jobs.data.filter((j) => j.last_status === "FAILED").length} /> : null}
+          {s.me.is_platform_operator && jobs.data ? <Stat label={t("dash.failingJobs")} value={jobs.data.filter((j) => j.last_status === "FAILED").length} /> : null}
         </div>
         {anyInitialPending && !firstError ? <Loading /> : null}
         {firstError ? (

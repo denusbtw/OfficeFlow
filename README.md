@@ -1,8 +1,8 @@
 # OfficeFlow
 
-Open-source, self-hosted, developer-extensible modular workplace automation platform for organizations of ~10–100 employees.
+Self-hosted, developer-extensible modular workplace automation platform for organizations of ~10–100 employees.
 
-## What Is Built & Verified (v1.0 Release Candidate)
+## OfficeFlow 1.0 candidate scope
 
 - **Core Platform & Module SDK** (`services/platform-api`): Multi-tenant PostgreSQL architecture with Row-Level Security (RLS) across 36 tenant tables, append-only audit trigger, flexible Org Units (`BRANCH|OFFICE|FLOOR|TEAM`), scoped RBAC, atomic employee offboarding, password change & reset, encrypted secret keyring with rotation, W3C `traceparent` + correlation IDs, `GET /api/v1/modules/manifest`, and plug-and-play custom modules (`examples/inventory_module`, `examples/visitor_log_module`) with zero edits to Core.
 - **4 Standard Business Modules** (zero cross-module peer Python imports, ADR-0026):
@@ -12,10 +12,10 @@ Open-source, self-hosted, developer-extensible modular workplace automation plat
   - **Finance & Tax Automation**: cost centers, projects, budgets (with `pending_minor` pipeline), multi-stage approval policies & delegations, immutable expense records + signed adjustments/refunds, invoices & reconciliation, historical FX rates (`Decimal` `ROUND_HALF_UP`), CSV import, deterministic tax adapters with persisted snapshots and legal-verification guardrails.
 - **AI Assistant & RAG** (`services/ai-agent`): Permission-filtered pgvector hybrid search with partial HNSW cosine index, async document ingestion lifecycle, dynamic custom-module AI tool discovery, confirmation-gated LangGraph planner, genuine token streaming, GPU queue bounds (RTX 3050 4 GB VRAM verified), and 200-scenario evaluation verified on real local Ollama (`qwen3:4b-instruct` + `mxbai-embed-large`).
 - **Automation & Integrations** (`automation/n8n`): 6 hardened n8n workflows with bounded SMTP/HTTP timeouts and concurrent-retry in-flight deduplication, signed webhooks, Telegram bot + Mini App, Mailpit/SMTP email delivery.
-- **Web Portal & Telegram Mini App** (`apps/web`): Enterprise React + TypeScript design system (light & dark themes), dynamic manifest-driven custom plugin pages (`DynamicModulePage`), full English & Ukrainian localization (1,515/1,515 keys, 100% parity), and WCAG 2.2 AA accessibility verification.
+- **Web Portal & Telegram Mini App** (`apps/web`): Enterprise React + TypeScript design system (light & dark themes), dynamic manifest-driven custom plugin pages (`DynamicModulePage`), full English & Ukrainian localization (1,515/1,515 keys, 100% parity), and automated accessibility checks.
 - **Operations & Observability**: Docker Compose stack (PostgreSQL 16 + pgvector, migrations, API, worker, AI agent, nginx web, Mailpit, n8n, Prometheus, Alertmanager, Grafana), automated backup/restore DR drill (`scripts/dr_verify.py`), and Helm chart templates.
 
-> **Operational Readiness Boundaries**: OfficeFlow 1.0 is **engineering-complete as a release candidate**. Before production deployment, external prerequisites remain outside this repository: owner authorization of a root `LICENSE` (see [docs/licensing-decision.md](docs/licensing-decision.md)), legal sign-off on local tax rates, live external credentials (Google Calendar, Telegram Bot, production SMTP), live Kubernetes cluster validation if deploying via Helm, and an external security audit. See [audit/final-release/FINAL_RELEASE_READINESS.md](audit/final-release/FINAL_RELEASE_READINESS.md) and [docs/release-readiness.md](docs/release-readiness.md).
+> **Operational Readiness Boundaries**: OfficeFlow 1.0 is **under verification**. Before production deployment, external prerequisites remain outside this repository: owner authorization of a root `LICENSE` (see [docs/licensing-decision.md](docs/licensing-decision.md)), legal sign-off on local tax rates, live external credentials (Google Calendar, Telegram Bot, production SMTP), live Kubernetes cluster validation if deploying via Helm, and an external security audit. See [audit/final-release/FINAL_RELEASE_READINESS.md](audit/final-release/FINAL_RELEASE_READINESS.md) and [docs/release-readiness.md](docs/release-readiness.md).
 
 Documentation: [product](docs/product.md), [architecture](docs/architecture.md), [module development](docs/module-development.md), [database](docs/database.md), [security](docs/security.md), [operations](docs/operations.md), [testing](docs/testing.md), [licensing decision](docs/licensing-decision.md), [ten-minute demo](docs/demo.md), [ADRs](docs/adr/), [CONTRIBUTING](CONTRIBUTING.md), [SECURITY](SECURITY.md), [CHANGELOG](CHANGELOG.md).
 
@@ -63,8 +63,10 @@ Web app (Node 22): `cd apps/web && npm ci && npm run dev` → http://localhost:5
 With Docker:
 
 ```bash
-cp .env.example infrastructure/compose/.env   # set POSTGRES_PASSWORD, AI_DB_PASSWORD (and OFFICEFLOW_SECRETS_KEYS)
-make up             # web: http://localhost:5173, API docs: http://localhost:8000/api/v1/docs
+test -f infrastructure/compose/.env || cp .env.example infrastructure/compose/.env
+# Configure passwords and OFFICEFLOW_SECRETS_KEYS before starting.
+# Set PLATFORM_API_PORT=8001 if 8000 is occupied. Leave the Telegram Mini App URL empty unless HTTPS.
+docker compose -p officeflow -f infrastructure/compose/docker-compose.yml --profile "*" up -d --build --wait
 ```
 
 Demo data: `make seed` (platform and AI service running) loads two synthetic companies;

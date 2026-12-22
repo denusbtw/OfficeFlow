@@ -5065,6 +5065,8 @@ export interface components {
         };
         /** MeOut */
         MeOut: {
+            /** Is Platform Operator */
+            is_platform_operator: boolean;
             user: components["schemas"]["UserOut"];
             /** Memberships */
             memberships: components["schemas"]["MembershipSummary"][];

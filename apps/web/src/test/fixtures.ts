@@ -12,6 +12,7 @@ export const org: Organization = {
 };
 
 export const me: Me = {
+  is_platform_operator: false,
   user: { id: USER_ID, email: "olena@acme.test", full_name: "Olena" },
   memberships: [{ organization_id: ORG_ID, organization_name: "Acme", organization_slug: "acme", membership_id: "m1", roles: [] }],
 };

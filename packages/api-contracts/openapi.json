@@ -24696,6 +24696,10 @@
       },
       "MeOut": {
         "properties": {
+          "is_platform_operator": {
+            "type": "boolean",
+            "title": "Is Platform Operator"
+          },
           "user": {
             "$ref": "#/components/schemas/UserOut"
           },
@@ -24709,6 +24713,7 @@
         },
         "type": "object",
         "required": [
+          "is_platform_operator",
           "user",
           "memberships"
         ],
