@@ -144,10 +144,11 @@ services:
   # /api/v1/knowledge here. LLM_PROVIDER=fake is a labelled deterministic test
   # implementation; set ollama + LLM_BASE_URL for a real model.
   ai-migrate:
+    profiles: ["ai"]
     build: ../../services/ai-agent
     command: ["python", "-m", "app.manage", "migrate"]
     environment:
-      AI_DATABASE_URL: postgresql+psycopg://officeflow_ai:${AI_DB_PASSWORD:?set AI_DB_PASSWORD in .env}@postgres:5432/officeflow_ai
+      AI_DATABASE_URL: postgresql+psycopg://officeflow_ai:${AI_DB_PASSWORD:-}@postgres:5432/officeflow_ai
     depends_on:
       postgres:
         condition: service_healthy
@@ -156,27 +157,28 @@ services:
     cpus: "0.5"
 
   ai-agent:
+    profiles: ["ai"]
     build: ../../services/ai-agent
     environment:
-      AI_DATABASE_URL: postgresql+psycopg://officeflow_ai:${AI_DB_PASSWORD:?set AI_DB_PASSWORD in .env}@postgres:5432/officeflow_ai
+      AI_DATABASE_URL: postgresql+psycopg://officeflow_ai:${AI_DB_PASSWORD:-}@postgres:5432/officeflow_ai
       PLATFORM_API_URL: http://platform-api:8000/api/v1
       ENVIRONMENT: ${OFFICEFLOW_ENVIRONMENT:-development}
       AI_LOG_FORMAT: ${AI_LOG_FORMAT:-json}
       AI_METRICS_TOKEN: ${AI_METRICS_TOKEN:-}
-      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
       LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434}
       LLM_MODEL: ${LLM_MODEL:-qwen3:4b-instruct}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-60}
       LLM_MAX_CONCURRENT_REQUESTS: ${LLM_MAX_CONCURRENT_REQUESTS:-1}
-      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-fake}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-ollama}
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-http://host.docker.internal:11434}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-mxbai-embed-large}
       EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-1024}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
-      - "127.0.0.1:8100:8100"
+      - "127.0.0.1:${AI_PORT:-8100}:8100"
     depends_on:
       ai-migrate:
         condition: service_completed_successfully
@@ -196,12 +198,18 @@ services:
   # so the HttpOnly session cookie and CSRF work unchanged). Open http://localhost:5173.
   web:
     build: ../../apps/web
+    environment:
+      OFFICEFLOW_AI_DISABLED: ${OFFICEFLOW_AI_DISABLED:-false}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        if [ "$$OFFICEFLOW_AI_DISABLED" = true ]; then touch /tmp/ai-disabled; fi
+        exec nginx -g 'daemon off;'
     ports:
-      - "127.0.0.1:5173:8080"
+      - "127.0.0.1:${WEB_PORT:-5173}:8080"
     depends_on:
       platform-api:
-        condition: service_healthy
-      ai-agent:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
@@ -222,7 +230,7 @@ services:
     environment:
       MP_MAX_MESSAGES: 500
     ports:
-      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
 
   # Observability (ADR-0019). Optional: docker compose --profile observability up
   # Prometheus http://localhost:9090, Grafana http://localhost:3000 (dashboards in folder OfficeFlow).
@@ -233,7 +241,7 @@ services:
     volumes:
       - ../monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
     ports:
-      - "127.0.0.1:9093:9093"
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9093/-/healthy >/dev/null || exit 1"]
     restart: unless-stopped
@@ -249,7 +257,7 @@ services:
       - ../monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - promdata:/prometheus
     ports:
-      - "127.0.0.1:9090:9090"
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/healthy >/dev/null || exit 1"]
       interval: 15s
@@ -271,7 +279,7 @@ services:
       - ../monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafanadata:/var/lib/grafana
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     depends_on:
       prometheus:
         condition: service_healthy
@@ -325,7 +333,7 @@ services:
       - n8n_db_password
       - n8n_encryption_key
     ports:
-      - "127.0.0.1:5678:5678"
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
     depends_on:
       postgres:
         condition: service_healthy

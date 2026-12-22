@@ -26,6 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
+      COMPOSE_PROFILES: ai
       COMPOSE_FILE: infrastructure/compose/docker-compose.yml
       POSTGRES_USER: officeflow
       POSTGRES_PASSWORD: ci-e2e-postgres-password
