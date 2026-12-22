@@ -161,30 +161,35 @@ function ResourceUse() {
         if (!page.items.length) break;
         items.push(...page.items);
       }
-      const bk = { items };
-      return res.map((r) => ({
-        r,
-        hours: bk.items.filter((b) => b.resource_id === r.id)
-          .reduce((h, b) => h + (new Date(b.ends_at).getTime() - new Date(b.starts_at).getTime()) / 3600000, 0),
-        count: bk.items.filter((b) => b.resource_id === r.id).length,
-      }));
+      return {
+        truncated: items.length < first.total,
+        rows: res.map((r) => ({
+          r,
+          hours: items.filter((b) => b.resource_id === r.id)
+            .reduce((h, b) => h + (new Date(b.ends_at).getTime() - new Date(b.starts_at).getTime()) / 3600000, 0),
+          count: items.filter((b) => b.resource_id === r.id).length,
+        })),
+      };
     },
   });
   return (
     <Card title={t("dash.resources")} actions={<Link to="/resources">{t("dash.resourcesLink")}</Link>}>
-      <Query q={q} empty={(d) => d.length === 0}>
+      <Query q={q} empty={(d) => d.rows.length === 0 && !d.truncated}>
         {(d) => (
-          <ul className="list" aria-label={t("dash.resource")}>
-            {d.map(({ r, hours, count }) => (
-              <li key={r.id}>
-                <strong>{r.name}</strong>
-                <dl className="dashboard-counts">
-                  <div><dt>{t("dash.bookingCount")}</dt><dd>{count}</dd></div>
-                  <div><dt>{t("dash.hours")}</dt><dd>{formatNumber(hours, locale, { maximumFractionDigits: 1 })}</dd></div>
-                </dl>
-              </li>
-            ))}
-          </ul>
+          <>
+            {d.truncated ? <p className="notice" role="status">{t("dash.truncated")}</p> : null}
+            <ul className="list" aria-label={t("dash.resource")}>
+              {d.rows.map(({ r, hours, count }) => (
+                <li key={r.id}>
+                  <strong>{r.name}</strong>
+                  <dl className="dashboard-counts">
+                    <div><dt>{t("dash.bookingCount")}</dt><dd>{count}</dd></div>
+                    <div><dt>{t("dash.hours")}</dt><dd>{formatNumber(hours, locale, { maximumFractionDigits: 1 })}</dd></div>
+                  </dl>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </Query>
     </Card>
@@ -208,7 +213,7 @@ function Approvals() {
 }
 
 export function BudgetBars() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const q = useQuery({ queryKey: ["finance", "budgets"], queryFn: () => get<BudgetUtilization[]>("finance/reports/budgets") });
   return (
     <Card title={t("dash.budgets")}>
@@ -218,8 +223,8 @@ export function BudgetBars() {
             <li key={b.id}>
               <div className="row between"><span>{b.name}</span><span className="small"><Money minor={b.used_minor} currency={b.currency} /> / <Money minor={b.limit_minor} currency={b.currency} /></span></div>
               <div className={`bar ${b.utilization_percent > 100 ? "over" : ""}`} role="meter" aria-valuemin={0} aria-valuemax={100}
-                aria-valuenow={Math.round(b.utilization_percent)} aria-label={t("dash.usage", { name: b.name })}>
-                <span style={{ width: `${Math.min(100, b.utilization_percent)}%` }} />
+                aria-valuenow={Math.max(0, Math.min(100, Math.round(b.utilization_percent)))} aria-valuetext={formatNumber(b.utilization_percent / 100, locale, { style: "percent", maximumFractionDigits: 1 })} aria-label={t("dash.usage", { name: b.name })}>
+                <span style={{ width: `${Math.max(0, Math.min(100, b.utilization_percent))}%` }} />
               </div>
             </li>
           ))}</ul>

@@ -219,6 +219,12 @@ def register(spec: ModuleSpec) -> None:
             f"Module {spec.id!r} requires core API {spec.core_api_compat!r}, "
             f"but core API is {CORE_API_VERSION!r}"
         )
+    undeclared = sorted(set(spec.depends_on_versions) - set(spec.depends_on))
+    if undeclared:
+        raise ValueError(
+            f"Module {spec.id!r} declares version constraints for "
+            f"undeclared dependencies: {undeclared}"
+        )
     for dep in spec.depends_on:
         if dep not in _REGISTRY:
             raise ValueError(f"Module {spec.id!r} depends on unregistered module {dep!r}")

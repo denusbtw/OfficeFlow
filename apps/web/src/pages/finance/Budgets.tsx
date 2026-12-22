@@ -3,13 +3,13 @@ import { useState } from "react";
 import { del, errorMessage, get, patch, post } from "../../api/client";
 import type { BudgetUtilization, Category, Department } from "../../api/types";
 import { useOrgFormat, useSession } from "../../app/session";
-import { useI18n } from "../../i18n";
+import { formatNumber, useI18n } from "../../i18n";
 import { DateOnly, Money } from "../../ui/format";
 import { Button, Card, ConfirmButton, DataTable, Dialog, Query, SelectInput, TextInput, useToast } from "../../ui/ui";
 import { parseAmount, toInput } from "./amount";
 
 export function Budgets() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const s = useSession();
   const qc = useQueryClient();
   const toast = useToast();
@@ -36,10 +36,10 @@ export function Budgets() {
             { header: t("finance.used"), cell: (b) => (
               <>
                 <div className={`bar ${b.utilization_percent > 100 ? "over" : ""}`} role="meter" aria-valuemin={0} aria-valuemax={100}
-                  aria-valuenow={Math.min(100, Math.round(b.utilization_percent))} aria-label={t("finance.usedOf", { name: b.name })}>
-                  <span style={{ width: `${Math.min(100, b.utilization_percent)}%` }} />
+                  aria-valuenow={Math.max(0, Math.min(100, Math.round(b.utilization_percent)))} aria-valuetext={formatNumber(b.utilization_percent / 100, locale, { style: "percent", maximumFractionDigits: 1 })} aria-label={t("finance.usedOf", { name: b.name })}>
+                  <span style={{ width: `${Math.max(0, Math.min(100, b.utilization_percent))}%` }} />
                 </div>
-                <span className="small num">{b.utilization_percent.toFixed(0)}%</span>
+                <span className="small num">{formatNumber(b.utilization_percent / 100, locale, { style: "percent", maximumFractionDigits: 1 })}</span>
               </>
             ) },
             ...(manage ? [{ header: t("common.actions"), cell: (b: BudgetUtilization) => (

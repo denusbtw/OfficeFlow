@@ -492,3 +492,33 @@ def test_module_to_module_semver_compatibility_rejected():
     )
     with pytest.raises(ValueError, match="requires 'events' '>=2.0.0'"):
         modules.register(bad_spec)
+
+
+def test_finance_reference_updates_persist_and_are_audited(admin):
+    dept = create_department(admin, "Operations")
+    first = admin.post("finance/cost-centers", {"code": "FIRST", "name": "First"})
+    second = admin.post("finance/cost-centers", {"code": "SECOND", "name": "Second"})
+    assert first.status_code == second.status_code == 201
+    first_id, second_id = first.json()["id"], second.json()["id"]
+    project = admin.post(
+        "finance/projects", {"code": "PRJ", "name": "Project", "cost_center_id": first_id}
+    )
+    assert project.status_code == 201
+    project_id = project.json()["id"]
+    updated = admin.patch(f"finance/cost-centers/{first_id}", {"department_id": dept})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["department_id"] == dept
+    moved = admin.patch(f"finance/projects/{project_id}", {"cost_center_id": second_id})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["cost_center_id"] == second_id
+    with core_db.session_factory()() as db:
+        for action, entity_id, field, value in (
+            ("finance.cost_center_updated", first_id, "department_id", dept),
+            ("finance.project_updated", project_id, "cost_center_id", second_id),
+        ):
+            event = (
+                db.query(AuditEvent)
+                .filter_by(action=action, entity_id=entity_id)
+                .one()
+            )
+            assert event.data[field] == value

@@ -39,6 +39,13 @@ def test_unsafe_specs_are_rejected(spec, message):
     assert spec.id not in {s.id for s in modules.registered()}
 
 
+def test_version_constraints_require_declared_dependencies():
+    spec = _spec("versioned", depends_on_versions={"events": ">=1.0.0"})
+    with pytest.raises(ValueError, match="undeclared dependencies"):
+        modules.register(spec)
+    assert spec.id not in {s.id for s in modules.registered()}
+
+
 def test_plugin_reusing_a_builtin_id_stops_discovery(monkeypatch):
     import sys
     import types

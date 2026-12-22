@@ -136,7 +136,14 @@ def update_cost_center(
     for k, v in changes.items():
         setattr(cc, k, v)
     db.flush()
-    _audit(db, ctx, "finance.cost_center_updated", "cost_center", cc.id, changes)
+    _audit(
+        db,
+        ctx,
+        "finance.cost_center_updated",
+        "cost_center",
+        cc.id,
+        body.model_dump(exclude_unset=True, mode="json"),
+    )
     return cc
 
 
@@ -182,7 +189,14 @@ def update_project(
     for k, v in changes.items():
         setattr(proj, k, v)
     db.flush()
-    _audit(db, ctx, "finance.project_updated", "project", proj.id, changes)
+    _audit(
+        db,
+        ctx,
+        "finance.project_updated",
+        "project",
+        proj.id,
+        body.model_dump(exclude_unset=True, mode="json"),
+    )
     return proj
 
 
