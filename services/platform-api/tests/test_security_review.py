@@ -4,17 +4,20 @@ import re
 import socket
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
 from urllib.parse import parse_qsl, urlencode
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import insert, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core import db as dbmod
 from app.core import mailer, security, webhooks
 from app.core.config import Settings, get_settings
-from tests.conftest import PASSWORD, create_org, signup_login
+from app.core.db import Base
+from tests.conftest import PASSWORD, Api, add_member, create_org, signup_login
 from tests.test_email import smtp  # noqa: F401
 from tests.test_telegram import init_data, link, tg  # noqa: F401
 
@@ -228,3 +231,280 @@ def test_database_errors_do_not_carry_personal_data(app):
 
 def test_api_answers_are_not_sniffed(admin):
     assert admin.get("auth/me", org=None).headers["x-content-type-options"] == "nosniff"
+
+
+# ------------------------------------------------------------------ every route
+PUBLIC = {
+    "POST /api/v1/auth/signup": "creates the account",
+    "POST /api/v1/auth/login": "the password is the credential",
+    "POST /api/v1/auth/password-reset": "the person cannot sign in; same answer for any address",
+    "POST /api/v1/auth/password-reset/confirm": "the e-mailed token is the credential",
+    "POST /api/v1/auth/telegram/mini-app": "the signed initData is the credential",
+    "POST /api/v1/telegram/webhook": "Telegram calls it; the secret header is the credential",
+    "GET /healthz": "liveness, no data",
+    "GET /readyz": "readiness, no data",
+    "GET /metrics": "no tenant data; protected when OFFICEFLOW_METRICS_TOKEN is set",
+    "GET /api/v1/openapi.json": "documentation",
+    "GET /api/v1/docs": "documentation",
+    "GET /docs/oauth2-redirect": "documentation",
+    "GET /redoc": "documentation",
+}
+NO_ORGANIZATION = re.compile("/api/v1/(auth|me|platform|invitations)/|/api/v1/organizations$")
+FOREIGN = uuid.uuid4()  # the id of every planted object
+NOW = "2027-01-04T09:00:00Z"
+SAMPLES = {  # by format or pattern
+    "uuid": str(FOREIGN),
+    "date": "2027-01-04",
+    "date-time": NOW,
+    "email": "a@example.com",
+    "^[A-Z]{3}$": "UAH",
+    "^[A-Z]{2}$": "UA",
+    "^[a-v0-9]{5,300}$": "abcde",
+}
+BY_NAME = {
+    "ends_at": "2027-01-04T10:00:00Z",
+    "period_end": "2027-02-04",
+    "start_local": "2027-01-04T09:00:00",
+    "max_active_bookings": 1,
+    "event_types": ["events.event_published"],
+}
+
+
+VALUES = {"currency": "UAH", "base_currency": "USD", "quote_currency": "UAH", "country_code": "UA"}
+OVERRIDES = {
+    "delegations": {"delegate_user_id": uuid.uuid4()},
+    "module_configurations": {"lifecycle_state": "DISABLED"},
+    "role_assignments": {"role": "employee"},
+}
+
+
+def _routes(routes) -> set[tuple[str, str]]:
+    """Every route that is served, documented or not."""
+    found = set()
+    for r in routes:
+        if inner := getattr(r, "original_router", None):
+            prefix = r.include_context.prefix
+            found |= {(m, prefix + p) for m, p in _routes(inner.routes)}
+        elif methods := getattr(r, "methods", None):
+            found |= {(m, r.path) for m in methods - {"HEAD"}}
+    return found
+
+
+def _sample(schema: dict, spec: dict):
+    """The smallest value the schema accepts; every id is FOREIGN."""
+    if ref := schema.get("$ref"):
+        return _sample(spec["components"]["schemas"][ref.rsplit("/", 1)[1]], spec)
+    if options := schema.get("anyOf") or schema.get("allOf"):
+        return _sample(options[0], spec)
+    if "const" in schema or "enum" in schema:
+        return schema.get("const") or schema["enum"][0]
+    kind = schema.get("type")
+    if kind == "object":
+        props = schema.get("properties", {})
+        wanted = [n for n in props if n in schema.get("required", []) or "_id" in n or n in BY_NAME]
+        return {n: BY_NAME.get(n, _sample(props[n], spec)) for n in wanted}
+    if kind == "array":
+        return [_sample(schema["items"], spec)] * max(1, schema.get("minItems", 0))
+    if kind == "string":
+        rule = schema.get("format") or schema.get("pattern", "")
+        if options := re.match(r"\^\((\w+)\|", rule):
+            return options[1]
+        return SAMPLES.get(rule) or "x" * max(1, schema.get("minLength", 0))
+    return {"integer": schema.get("minimum", 1), "number": 1, "boolean": False}.get(kind)
+
+
+def _row(table, organization_id: str) -> dict:
+    """A value for every column that needs one. All ids are FOREIGN, times grow by column."""
+    checks = " ".join(str(c.sqltext) for c in table.constraints if hasattr(c, "sqltext"))
+    row, clock = {}, datetime.fromisoformat(NOW)
+    for i, col in enumerate(table.c):
+        needed = not col.nullable and col.default is None and col.server_default is None
+        kind = col.type.python_type
+        if col is table.autoincrement_column or not (needed or col.name == "id"):
+            continue
+        if options := re.search(rf"\b{col.name} IN \('(\w+)'", checks):
+            row[col.name] = options[1]
+        elif kind is str:
+            row[col.name] = str(VALUES.get(col.name, "x"))
+        elif issubclass(kind, date):
+            at = clock + timedelta(days=i)
+            row[col.name] = at if kind is datetime else at.date()
+        else:
+            row[col.name] = {uuid.UUID: FOREIGN, dict: {}, list: [], bool: False}.get(kind, 10)
+    return {**row, **OVERRIDES.get(table.name, {}), "organization_id": uuid.UUID(organization_id)}
+
+
+def _tenant_tables():
+    return [t for t in Base.metadata.sorted_tables if "organization_id" in t.c]
+
+
+def _plant(organization_id: str) -> None:
+    """One row in every tenant table, without foreign keys: the walk needs ids that exist,
+    not a story that makes sense."""
+    with dbmod.get_engine().begin() as conn:
+        conn.execute(text("SET LOCAL session_replication_role = replica"))
+        for table in _tenant_tables():
+            conn.execute(insert(table).values(_row(table, organization_id)))
+
+
+def _content(organization_id: str) -> dict[str, str]:
+    q = "SELECT string_agg(t::text, '|' ORDER BY t::text) FROM {} t WHERE organization_id = :o"
+    with dbmod.get_engine().connect() as conn:
+        return {
+            t.fullname: conn.scalar(text(q.format(t.fullname)), {"o": organization_id})
+            for t in _tenant_tables()
+        }
+
+
+def _url(path: str) -> str:
+    return re.sub(r"\{\w+\}", str(FOREIGN), path)
+
+
+def _body(op: dict, spec: dict):
+    body = op.get("requestBody")
+    return _sample(body["content"]["application/json"]["schema"], spec) if body else None
+
+
+def _call(api, method: str, path: str, spec: dict, **kw):
+    op = spec["paths"][path][method.lower()]
+    query = {
+        p["name"]: _sample(p["schema"], spec)
+        for p in op.get("parameters", [])
+        if p["in"] == "query" and p.get("required")
+    }
+    return api.request(
+        method, _url(path), params=query, json=_body(op, spec), headers={"If-Match": '"1"'}, **kw
+    )
+
+
+def test_every_route_needs_a_session_unless_listed_as_public(app):
+    served = {f"{method} {path}" for method, path in _routes(app.routes)}
+    assert set(PUBLIC) <= served and len(served) > 200
+    anon = Api(app, "nobody@example.com")
+    open_routes = {
+        key
+        for key in served - set(PUBLIC)
+        if anon.request(key.split()[0], _url(key.split()[1]), json={}).status_code != 401
+    }
+    assert open_routes == set()
+    documented = {
+        f"{method.upper()} {path}"
+        for path, item in app.openapi()["paths"].items()
+        for method, op in item.items()
+        if not op.get("security")
+    }
+    assert documented == {k for k in PUBLIC if k in documented}
+
+
+@pytest.fixture
+def strangers(app):
+    """The administrator of one organization, and another organization with one of everything."""
+    victim, attacker = signup_login(app), signup_login(app)
+    create_org(victim)
+    create_org(attacker)
+    _plant(victim.org)
+    assert all(_content(victim.org).values())
+    return attacker, victim
+
+
+def test_no_route_serves_an_organization_to_a_stranger(app, strangers):
+    attacker, victim = strangers
+    spec, before = app.openapi(), _content(victim.org)
+    answers = {
+        f"{method.upper()} {path}": _call(attacker, method.upper(), path, spec, org=victim.org)
+        for path, item in spec["paths"].items()
+        for method in item
+        if path.startswith("/api/v1/") and not NO_ORGANIZATION.search(path)
+    }
+    assert len(answers) > 180
+    assert {k: r.status_code for k, r in answers.items() if r.status_code != 404} == {}
+    assert _content(victim.org) == before
+
+
+def test_no_route_reads_or_changes_an_object_of_another_organization(app, strangers):
+    """The attacker is an administrator with every permission, in the wrong organization."""
+    attacker, victim = strangers
+    spec, before = app.openapi(), _content(victim.org)
+    answers = {
+        f"{method.upper()} {path}": _call(attacker, method.upper(), path, spec)
+        for path, item in spec["paths"].items()
+        for method in item
+        if "{" in path and "{module_id}" not in path
+    }
+    assert len(answers) > 120
+    unknown = {"PATCH /api/v1/finance/categories/{category_id}": 422}  # as for a random id
+    assert {k: r.status_code for k, r in answers.items() if r.status_code != 404} == unknown
+    assert _content(victim.org) == before
+
+
+def test_no_list_shows_an_object_of_another_organization(app, strangers):
+    attacker, victim = strangers
+    assert str(FOREIGN) in victim.get("departments").text
+    spec = app.openapi()
+    lists = [p for p, item in spec["paths"].items() if "get" in item and "{" not in p]
+    answers = {path: _call(attacker, "GET", path, spec) for path in lists}
+    assert len(answers) > 40
+    assert [p for p, r in answers.items() if str(FOREIGN) in r.text or r.status_code >= 500] == []
+
+
+def _unknown(r) -> bool:
+    code = r.json()["error"]["code"]
+    return r.status_code == 404 or (r.status_code == 422 and code.startswith("unknown_"))
+
+
+def test_no_body_can_refer_to_an_object_of_another_organization(app, strangers):
+    attacker, victim = strangers
+    spec, before = app.openapi(), _content(victim.org)
+    answers = {
+        f"{method.upper()} {path}": _call(attacker, method.upper(), path, spec)
+        for path, item in spec["paths"].items()
+        for method, op in item.items()
+        if "{" not in path and str(FOREIGN) in str(_body(op, spec))
+    }
+    assert len(answers) > 12
+    assert {k: r.text for k, r in answers.items() if not _unknown(r)} == {}
+    assert _content(victim.org) == before
+
+
+# ------------------------------------------------------------------ sessions
+def _age_session(assignment: str) -> None:
+    with dbmod.get_engine().begin() as conn:
+        conn.execute(text(f"UPDATE identity.sessions SET {assignment}"))  # noqa: S608
+
+
+@pytest.mark.parametrize(
+    "aged",
+    [
+        "last_seen_at = now() - interval '12 hours 1 minute'",
+        "expires_at = now()",
+        "revoked_at = now()",
+    ],
+)
+def test_session_ends_when_idle_too_old_or_revoked(admin, aged):
+    assert admin.get("auth/me", org=None).status_code == 200
+    _age_session(aged)
+    assert admin.get("auth/me", org=None).status_code == 401
+    assert admin.get("events").status_code == 401
+
+
+def test_sign_in_never_reuses_a_session_id_from_the_browser(app):
+    api = signup_login(app)
+    planted = "a" * 43
+    api.client.cookies.clear()
+    api.client.cookies.set("of_session", planted)
+    r = api.post("auth/login", {"email": api.email, "password": PASSWORD}, org=None)
+    first = r.cookies["of_session"]
+    second = api.post("auth/login", {"email": api.email, "password": PASSWORD}, org=None)
+    assert len({planted, first, second.cookies["of_session"]}) == 3
+    stored = {h for (h,) in _rows("SELECT token_hash FROM identity.sessions")}
+    assert security.token_digest(first) in stored and first not in stored
+
+
+def test_idempotency_key_of_one_person_means_nothing_for_another(admin):
+    other = add_member(admin, roles=[{"role": "org_admin"}])
+    r = admin.post("api-tokens", {"name": "ci", "scopes": ["events.create"]})
+    url, key = f"api-tokens/{r.json()['id']}/rotate", {"Idempotency-Key": "same"}
+    mine, theirs = admin.post(url, headers=key), other.post(url, headers=key)
+    assert mine.status_code == theirs.status_code == 200, theirs.text
+    assert "Idempotent-Replayed" not in theirs.headers
+    assert mine.json()["token"] != theirs.json()["token"]
