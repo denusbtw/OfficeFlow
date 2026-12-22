@@ -572,3 +572,129 @@ def test_an_event_keeps_its_room_when_the_organizer_leaves(admin):
     assert ok(admin.get(f"events/{ev['id']}"))["organizer_user_id"] == admin.user_id
     b = ok(admin.get(f"bookings/{bid}"))
     assert (b["status"], b["user_id"]) == ("CONFIRMED", admin.user_id)
+
+
+# ------------------------------------------------------------------ calendar
+
+
+def test_a_declined_move_leaves_no_event_in_the_calendar(admin):
+    cid, rid = _setup(admin)
+    bid = ok(book(admin, rid, future(50)))["id"]
+    drain()
+    _put_external(admin, cid, "ev123", future(60), future(61))
+    ok(move(admin, bid, future(60)))
+    drain()
+    assert status(admin, bid) == "REJECTED"
+    own = _mock_events(admin, cid)["of" + bid.replace("-", "")]
+    assert own["status"] == "cancelled"
+
+
+def test_a_free_slot_is_not_declined_because_a_deletion_is_late(admin):
+    _, rid = _setup(admin)
+    old = ok(book(admin, rid, future(50)))["id"]
+    drain()
+    ok(admin.post(f"bookings/{old}/cancel"))
+    new = ok(book(admin, rid, future(50)))["id"]
+    sql(
+        "UPDATE integration.outbox_deliveries d SET next_attempt_at = now() + interval '1 minute'"
+        " FROM integration.outbox_events e WHERE e.id = d.event_id AND d.consumer = 'calendar.push'"
+        " AND d.status = 'PENDING' AND e.payload->>'booking_id' = :id",
+        id=old,
+    )
+    drain()
+    assert status(admin, new) == "PENDING_EXTERNAL"
+    _dispatch_until_settled(2)
+    assert status(admin, new) == "CONFIRMED"
+
+
+def test_a_place_freed_in_the_calendar_goes_to_the_waiting_list(admin):
+    a, b = add_member(admin), add_member(admin)
+    cid, rid = _setup(admin)
+    _put_external(admin, cid, "ev123", future(50), future(51))
+    _put_external(admin, cid, "ev456", future(60), future(61))
+    _pull(admin, rid)
+    ok(wait(a, rid, future(50)))
+    ok(wait(b, rid, future(60)))
+    _put_external(admin, cid, "ev123", future(50), future(51), cancelled=True)
+    _put_external(admin, cid, "ev456", future(70), future(71))
+    _pull(admin, rid)
+    drain()
+    assert mine(a) == ["CONFIRMED"] and mine(b) == ["CONFIRMED"]
+
+
+def test_a_long_outage_is_one_issue_not_one_per_minute(admin):
+    from app.core.scheduler import run_due
+
+    cid, rid = _setup(admin)
+    now = datetime.now(UTC)
+    outage = {"calendar_id": CAL, "until": iso(now + timedelta(days=1))}
+    ok(admin.post(f"calendar-connections/{cid}/mock/outage", outage))
+    for minute in range(3):
+        run_due(_sf(), now=now + timedelta(minutes=2 * minute), only={"calendar.pull"})
+    assert len(_issues(admin, "PULL_FAILED")) == 1
+
+
+@pytest.mark.parametrize("why", ["revoked", "disabled"])
+def test_an_idle_resource_does_not_hold_up_the_pull(admin, app, monkeypatch, why):
+    from app.core.config import get_settings
+    from app.core.scheduler import run_due
+    from tests.conftest import create_org, signup_login
+
+    other = signup_login(app, name="Other")
+    create_org(other)
+    cid, _ = _setup(other)
+    if why == "revoked":
+        ok(other.post(f"calendar-connections/{cid}/revoke"))
+    else:
+        ok(other.patch("modules/booking", {"enabled": False}))
+    _setup(admin)
+    sql(
+        "UPDATE booking.resources SET last_pulled_at = now() - interval '1 day' "
+        "WHERE organization_id = :o",
+        o=admin.org,
+    )
+    monkeypatch.setattr(get_settings(), "job_batch_size", 1)
+    now = datetime.now(UTC)
+    for minute in (0, 1, 2):
+        run_due(_sf(), now=now + timedelta(minutes=minute), only={"calendar.pull"})
+    (r,) = ok(admin.get("resources"))
+    assert datetime.fromisoformat(r["last_pulled_at"]) > now - HOUR
+
+
+def test_unlinking_waits_for_a_deletion_that_is_on_its_way(admin):
+    cid, rid = _setup(admin)
+    bid = ok(book(admin, rid, future(50)))["id"]
+    drain()
+    ok(admin.post(f"bookings/{bid}/cancel"))
+    internal = {"mode": "INTERNAL"}
+    refused(admin.put(f"resources/{rid}/calendar", internal), "resource_has_pending_sync")
+    _dispatch_until_settled(1)
+    ok(admin.put(f"resources/{rid}/calendar", internal))
+    assert [e["status"] for e in _mock_events(admin, cid).values()] == ["cancelled"]
+
+
+def test_google_free_and_all_day_events(sa_key):  # noqa: F811
+    from app.modules.booking import providers
+
+    key, creds = sa_key
+    fake = FakeGoogle(key)
+    day = {"start": {"date": "2027-07-01"}, "end": {"date": "2027-07-02"}, "etag": "1"}
+    fake.events = {
+        "busy1": {"id": "busy1", **day},
+        "free1": {"id": "free1", "transparency": "transparent", **day},
+    }
+
+    def with_zone(req):
+        r = fake(req)
+        if req.url.path.endswith("/events"):
+            return httpx.Response(r.status_code, json={**r.json(), "timeZone": "Europe/Kyiv"})
+        return r
+
+    google = providers.GoogleCalendarProvider(
+        providers.validate_google_credentials(creds), transport=httpx.MockTransport(with_zone)
+    )
+    items = {e.id: e for e in google.changes(CAL, None)[0]}
+    assert items["busy1"].starts_at == datetime(2027, 7, 1, tzinfo=KYIV)
+    assert items["busy1"].ends_at == datetime(2027, 7, 2, tzinfo=KYIV)
+    assert not items["busy1"].cancelled
+    assert items["free1"].cancelled  # it holds no time, exactly as the push check sees it

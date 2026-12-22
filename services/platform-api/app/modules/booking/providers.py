@@ -18,8 +18,9 @@ import json
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from urllib.parse import quote
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
@@ -261,10 +262,17 @@ def service_account_assertion(creds: dict, now: int | None = None) -> str:
     return signing_input + "." + _b64url(sig)
 
 
-def _parse_dt(v: dict) -> datetime:
+def _zone(name: str | None) -> tzinfo:
+    try:
+        return ZoneInfo(name) if name else UTC
+    except (ZoneInfoNotFoundError, ValueError):
+        return UTC
+
+
+def _parse_dt(v: dict, zone: tzinfo = UTC) -> datetime:
     if "dateTime" in v:
         return datetime.fromisoformat(v["dateTime"].replace("Z", "+00:00"))
-    return datetime.fromisoformat(v["date"]).replace(tzinfo=UTC)  # all-day event
+    return datetime.fromisoformat(v["date"]).replace(tzinfo=zone)  # all-day event
 
 
 class GoogleCalendarProvider(CalendarProvider):
@@ -319,10 +327,12 @@ class GoogleCalendarProvider(CalendarProvider):
         return "/calendars/" + quote(calendar_id, safe="@.")
 
     @staticmethod
-    def _out(e: dict) -> ExternalEvent:
-        cancelled = e.get("status") == "cancelled"
-        start = _parse_dt(e["start"]) if "start" in e else datetime.min.replace(tzinfo=UTC)
-        end = _parse_dt(e["end"]) if "end" in e else start
+    def _out(e: dict, zone: tzinfo = UTC) -> ExternalEvent:
+        # Someone else's event shown as "free" holds no time, as in the check in `upsert`.
+        free = e.get("transparency") == "transparent" and booking_id_from(e["id"]) is None
+        cancelled = e.get("status") == "cancelled" or free
+        start = _parse_dt(e["start"], zone) if "start" in e else datetime.min.replace(tzinfo=UTC)
+        end = _parse_dt(e["end"], zone) if "end" in e else start
         return ExternalEvent(
             e["id"], start, end, e.get("summary", ""), cancelled, e.get("etag", "")
         )
@@ -394,7 +404,8 @@ class GoogleCalendarProvider(CalendarProvider):
             if r.status_code != 200:
                 raise ProviderError(f"events.list returned {r.status_code}")
             body = r.json()
-            items += [self._out(e) for e in body.get("items", [])]
+            zone = _zone(body.get("timeZone"))
+            items += [self._out(e, zone) for e in body.get("items", [])]
             if body.get("nextPageToken"):
                 params = {**params, "pageToken": body["nextPageToken"]}
                 continue
