@@ -66,30 +66,29 @@ model before relying on it; the stored eval results so far are for the test mode
 
 ## Backup and restore
 
-Both databases are ordinary PostgreSQL databases; back them up together so AI proposals and
-platform objects stay consistent.
+`scripts/backup.sh [folder]` dumps the platform, AI and (if present) n8n databases together, so
+AI proposals and platform objects stay consistent, and writes a manifest with SHA-256 checksums.
+`scripts/restore.sh` verifies the manifest and changes nothing if a file does not match. It also
+creates the roles the dumps need, among them `officeflow_tenant`: without that role row-level
+security, and so every request of an organization, fails. Do not restore with plain `pg_restore`.
+`backup.ps1` and `restore.ps1` do the same on Windows.
 
-```bash
-pg_dump -Fc -f platform-$(date +%F).dump "$PLATFORM_DB"     # -h/-U as needed
-pg_dump -Fc -f ai-$(date +%F).dump "$AI_DB"
+A dump is a copy of one moment: what was written after it is lost. For a recovery point of 15
+minutes run it from cron, and copy the folder to another machine or bucket:
+
+```cron
+*/15 * * * * cd /opt/officeflow && ./scripts/backup.sh /var/backups/officeflow && find /var/backups/officeflow -maxdepth 1 -name 'officeflow-backup-*' -mmin +2880 -exec rm -rf {} +
 ```
 
-Restore into empty databases (the AI one needs the `vector` extension available on the server):
+A larger installation should use its provider's point-in-time recovery instead. Keep the
+encryption keyring (`OFFICEFLOW_SECRETS_KEYS`) backed up separately: without it, encrypted
+integration secrets in the dump cannot be read (everything else can).
 
-```bash
-createdb officeflow && pg_restore --no-owner -d officeflow platform-YYYY-MM-DD.dump
-createdb officeflow_ai && pg_restore --no-owner -d officeflow_ai ai-YYYY-MM-DD.dump
-```
-
-Then start the services; the migrations are already at the dumped revision, and running
-`make migrate` is a no-op or brings an older dump forward. Keep the encryption keyring
-(`OFFICEFLOW_SECRETS_KEYS`) backed up separately: without it, encrypted integration secrets in
-the dump cannot be read (everything else can).
-
-Verified on 2026-12-12: both demo databases dumped and restored with identical row counts and
-Alembic revision; the API started on the restored database and served the demo login
-(`docs/testing.md`). For production, use the database provider's point-in-time recovery in
-addition; dumps alone lose up to a day.
+CI repeats the whole drill (`scripts/dr_verify.py`) on every change to a release branch: backup,
+a tampered file that must be refused, restore into a second, empty PostgreSQL server, then sign-in,
+reading and writing through the API. The measured times are on the run page under "Recovery drill".
+They are for a small synthetic database and do not include noticing the failure or preparing a
+machine.
 
 ## Failure recovery
 
