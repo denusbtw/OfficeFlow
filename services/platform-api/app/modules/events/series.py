@@ -579,25 +579,20 @@ def _update_occurrence(db, ctx, s, ev: Event, content: dict, now, settings) -> b
     return True
 
 
-def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int) -> EventSeries:
-    s = get_series(db, ctx, series_id, lock=True)
-    if s.version != if_match_version:
-        raise PreconditionFailed(
-            "Series was modified by someone else", details={"current_version": s.version}
-        )
-    if s.status != "ACTIVE":
-        raise InvalidState("Series has ended")
+def _checked_changes(body: SeriesUpdate) -> dict:
     changes = body.model_dump(exclude_unset=True, mode="json")
-    from_key = body.from_date.isoformat() if body.from_date else ""
     for non_null in ("title", "description", "location_mode", "duration_minutes", "start_time"):
         if non_null in changes and changes[non_null] is None:
             raise UnprocessableEntity(f"{non_null} cannot be null")
     if body.count and body.until:
         raise UnprocessableEntity("count and until are mutually exclusive")
-    now = datetime.now(UTC)
-    content = {k: changes[k] for k in CONTENT if k in changes}
-    s.template = {**s.template, **content}
-    _apply_rule_changes(s, body, changes)
+    return changes
+
+
+def _update_occurrences(
+    db, ctx, s: EventSeries, content: dict, now: datetime, from_key: str
+) -> tuple[int, int]:
+    """Bring the future occurrences in line with the series: (updated, cancelled)."""
     settings = service._settings(db, ctx)
     occurrences = [e for e in _open_occurrences(db, s, now) if (e.occurrence_key or "") >= from_key]
     expected = _expected_keys(s, occurrences)
@@ -616,6 +611,24 @@ def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int)
             sent_back += 1
             if sent_back == 1:
                 service.emit(db, ctx, service.OUTBOX_SUBMITTED, ev.id)
+    return updated, cancelled
+
+
+def update_series(db, ctx, series_id, body: SeriesUpdate, if_match_version: int) -> EventSeries:
+    s = get_series(db, ctx, series_id, lock=True)
+    if s.version != if_match_version:
+        raise PreconditionFailed(
+            "Series was modified by someone else", details={"current_version": s.version}
+        )
+    if s.status != "ACTIVE":
+        raise InvalidState("Series has ended")
+    changes = _checked_changes(body)
+    now = datetime.now(UTC)
+    content = {k: changes[k] for k in CONTENT if k in changes}
+    s.template = {**s.template, **content}
+    _apply_rule_changes(s, body, changes)
+    from_key = body.from_date.isoformat() if body.from_date else ""
+    updated, cancelled = _update_occurrences(db, ctx, s, content, now, from_key)
     try:
         db.flush()
     except StaleDataError:

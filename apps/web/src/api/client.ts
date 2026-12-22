@@ -8,21 +8,13 @@
  */
 
 import { apiErrorMessage } from "../i18n/labels";
+import { ApiError } from "./error";
 
 export const CSRF_COOKIE = "of_csrf";
 const ORG_KEY = "officeflow.org";
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    public code: string,
-    message: string,
-    public details?: unknown,
-  ) {
-    super(message);
-  }
-}
+export { ApiError };
 
 let currentOrg: string | null = typeof localStorage !== "undefined" ? localStorage.getItem(ORG_KEY) : null;
 const listeners = new Set<(e: ApiError) => void>();

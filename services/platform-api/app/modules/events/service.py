@@ -508,6 +508,31 @@ NOT_NULL = (
 )
 
 
+def _set_fields(db, ctx, ev: Event, body: EventUpdate) -> dict:
+    changes = body.model_dump(exclude_unset=True, mode="json")
+    for k in NOT_NULL:
+        if k in changes and changes[k] is None:
+            raise UnprocessableEntity(f"{k} cannot be null")
+    if "department_id" in changes and body.department_id != ev.department_id:
+        _check_department(db, ctx, body.department_id)
+    for k in changes:
+        v = getattr(body, k)
+        setattr(ev, k, str(v) if k == "online_url" and v is not None else v)
+    return changes
+
+
+def _check_capacity(db, ev: Event) -> None:
+    if ev.capacity is None:
+        return
+    accepted = _accepted_count(db, ev.id)
+    if ev.capacity < accepted:
+        raise Conflict(
+            "capacity is below the number of accepted participants",
+            code="capacity_below_accepted",
+            details={"accepted": accepted},
+        )
+
+
 def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) -> Event:
     ev = get_visible(db, ctx, event_id, lock=True)
     if not _can_manage(ctx, ev):
@@ -518,30 +543,15 @@ def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) ->
         )
     if S(ev.status) not in EDITABLE:
         raise InvalidState(f"Event in status {ev.status} cannot be edited")
-    changes = body.model_dump(exclude_unset=True, mode="json")
-    for k in NOT_NULL:
-        if k in changes and changes[k] is None:
-            raise UnprocessableEntity(f"{k} cannot be null")
     old_starts, old_ends = ev.starts_at, ev.ends_at
-    if "department_id" in changes and body.department_id != ev.department_id:
-        _check_department(db, ctx, body.department_id)
-    for k in changes:
-        v = getattr(body, k)
-        setattr(ev, k, str(v) if k == "online_url" and v is not None else v)
+    changes = _set_fields(db, ctx, ev, body)
     if ev.series_id is not None and changes:
         ev.is_exception = True  # series-level edits no longer override this occurrence
     _validate(ev, _settings(db, ctx))
     # E3: check or shift agenda items on reschedule.
     if ev.starts_at != old_starts or ev.ends_at != old_ends:
         _shift_agenda(db, ev, old_starts)
-    if ev.capacity is not None:
-        accepted = _accepted_count(db, ev.id)
-        if ev.capacity < accepted:
-            raise Conflict(
-                "capacity is below the number of accepted participants",
-                code="capacity_below_accepted",
-                details={"accepted": accepted},
-            )
+    _check_capacity(db, ev)
     try:
         db.flush()
     except StaleDataError:
@@ -555,14 +565,7 @@ def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) ->
     return ev
 
 
-def transition(
-    db, ctx, event_id, action: str, reason: str | None = None, *, announce: bool = True
-) -> Event:
-    """`announce=False`: a series asks its approvers once, not once per occurrence."""
-    if action not in TRANSITIONS:
-        raise NotFound("Unknown action")
-    ev = get_visible(db, ctx, event_id, lock=True)
-    _authorize_transition(db, ctx, ev, action)
+def _next_status(db, ctx, ev: Event, action: str) -> S:
     to = target(action, ev.status)
     if to is None:
         raise InvalidState(
@@ -581,6 +584,18 @@ def transition(
         )
     if action in ("submit", "publish") and ev.starts_at <= datetime.now(UTC):
         raise UnprocessableEntity("Event start is in the past", code="event_in_past")
+    return to
+
+
+def transition(
+    db, ctx, event_id, action: str, reason: str | None = None, *, announce: bool = True
+) -> Event:
+    """`announce=False`: a series asks its approvers once, not once per occurrence."""
+    if action not in TRANSITIONS:
+        raise NotFound("Unknown action")
+    ev = get_visible(db, ctx, event_id, lock=True)
+    _authorize_transition(db, ctx, ev, action)
+    to = _next_status(db, ctx, ev, action)
     before = ev.status
     ev.status = to
     ev.status_reason = reason
@@ -845,16 +860,20 @@ def _promote_waitlist(db: Session, ctx: TenantContext, ev: Event) -> EventPartic
     return nxt
 
 
-def rsvp(db, ctx, event_id, choice: RsvpChoice, *, waitlist: bool = False) -> EventParticipant:
-    # Row lock on the event serialises concurrent RSVPs, so capacity cannot be oversold.
-    ev = get_visible(db, ctx, event_id, lock=True)
+def _require_open_registration(ev: Event, now: datetime) -> None:
     if "rsvp" not in ev.capabilities:
         raise InvalidState("This event does not collect RSVPs", code="rsvp_disabled")
     if ev.status != S.SCHEDULED:
         raise InvalidState(f"RSVP is closed for an event in status {ev.status}", code="rsvp_closed")
-    now = datetime.now(UTC)
     if now >= (ev.registration_deadline or ev.starts_at):
         raise InvalidState("Registration deadline has passed", code="registration_closed")
+
+
+def rsvp(db, ctx, event_id, choice: RsvpChoice, *, waitlist: bool = False) -> EventParticipant:
+    # Row lock on the event serialises concurrent RSVPs, so capacity cannot be oversold.
+    ev = get_visible(db, ctx, event_id, lock=True)
+    now = datetime.now(UTC)
+    _require_open_registration(ev, now)
     p = db.scalar(
         select(EventParticipant).where(
             EventParticipant.event_id == ev.id, EventParticipant.user_id == ctx.user_id

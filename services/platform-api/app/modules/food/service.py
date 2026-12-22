@@ -335,6 +335,18 @@ def _require_manage(ctx, s):
         raise Forbidden("Only the organizer can do this", code="permission_denied")
 
 
+def _usable_vendors(db, ctx, vendor_ids: list[uuid.UUID]) -> list[Vendor]:
+    vendors = [get_vendor(db, ctx, v) for v in dict.fromkeys(vendor_ids)]
+    for v in vendors:
+        if v.status != "ACTIVE":
+            raise InvalidState(f"Vendor {v.name} is inactive", code="vendor_inactive")
+        if v.currency != ctx.organization.currency:
+            raise UnprocessableEntity(
+                "All vendors must use the organization currency", code="currency_mismatch"
+            )
+    return vendors
+
+
 def create_session(db, ctx, body: SessionCreate) -> FoodSession:
     ctx.require(Perm.FOOD_CREATE_SESSION, body.department_id)
     if body.deadline_at <= datetime.now(UTC):
@@ -343,15 +355,8 @@ def create_session(db, ctx, body: SessionCreate) -> FoodSession:
         raise UnprocessableEntity(
             "delivery_at must not be before deadline_at", code="invalid_delivery_time"
         )
-    vendors = [get_vendor(db, ctx, v) for v in dict.fromkeys(body.vendor_ids)]
     currency = ctx.organization.currency
-    for v in vendors:
-        if v.status != "ACTIVE":
-            raise InvalidState(f"Vendor {v.name} is inactive", code="vendor_inactive")
-        if v.currency != currency:
-            raise UnprocessableEntity(
-                "All vendors must use the organization currency", code="currency_mismatch"
-            )
+    vendors = _usable_vendors(db, ctx, body.vendor_ids)
     if body.department_id is not None:
         require_department(db, ctx.org_id, body.department_id)
         if not (
@@ -631,19 +636,10 @@ class Breakdown:
     vendor_fee: dict[uuid.UUID, int] = field(default_factory=dict)
 
 
-def compute(
-    db,
-    s: FoodSession,
-    *,
-    excluded_vendors: set[uuid.UUID] | None = None,
-    fees: dict[uuid.UUID, int] | None = None,
-) -> Breakdown:
-    excluded = excluded_vendors or set()
-    lines = [
-        ln
-        for ln in db.scalars(select(OrderLine).where(OrderLine.session_id == s.id))
-        if ln.vendor_id not in excluded and ln.status == "ACTIVE"
-    ]
+def _shared_items(
+    db, s: FoodSession, excluded: set[uuid.UUID]
+) -> list[tuple[SharedItem, list[tuple[uuid.UUID, int, int]]]]:
+    """Shared items with everybody's (person, weight, part of the price)."""
     shared = []
     for si in db.scalars(
         select(SharedItem)
@@ -660,6 +656,23 @@ def compute(
             continue
         parts = allocate(si.quantity * si.unit_price_minor, [x.weight for x in shares])
         shared.append((si, [(x.user_id, x.weight, p) for x, p in zip(shares, parts, strict=True)]))
+    return shared
+
+
+def compute(
+    db,
+    s: FoodSession,
+    *,
+    excluded_vendors: set[uuid.UUID] | None = None,
+    fees: dict[uuid.UUID, int] | None = None,
+) -> Breakdown:
+    excluded = excluded_vendors or set()
+    lines = [
+        ln
+        for ln in db.scalars(select(OrderLine).where(OrderLine.session_id == s.id))
+        if ln.vendor_id not in excluded and ln.status == "ACTIVE"
+    ]
+    shared = _shared_items(db, s, excluded)
     b = Breakdown(lines=lines, shared=shared)
     uv: dict[tuple[uuid.UUID, uuid.UUID], int] = defaultdict(int)
     for ln in lines:

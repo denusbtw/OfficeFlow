@@ -94,6 +94,7 @@ export const errors = {
   "error.resource_has_upcoming_bookings": "Resource has upcoming bookings.",
   "error.resource_inactive": "Resource inactive.",
   "error.role_cannot_approve": "Role cannot approve.",
+  "error.role_needs_department": "A department manager approves only for the department of the request.",
   "error.role_not_department_scoped": "Role not department scoped.",
   "error.role_requires_scope": "Role requires scope.",
   "error.rsvp_closed": "Rsvp closed.",

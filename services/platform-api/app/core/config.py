@@ -93,20 +93,27 @@ class Settings(BaseSettings):
     # one encrypts. Required outside development.
     secrets_keys: str | None = Field(default=None, repr=False)
 
+    @property
+    def _development(self) -> bool:
+        return self.environment in ("development", "test")
+
     @model_validator(mode="after")
     def _check_secrets(self):
         from app.core.crypto import parse_keyring
 
         if self.secrets_keys:
             parse_keyring(self.secrets_keys)  # fail fast on a malformed keyring
-        elif self.environment not in ("development", "test"):
+        elif not self._development:
             raise ValueError("OFFICEFLOW_SECRETS_KEYS is required outside development")
-        if self.environment not in ("development", "test") and (
-            self.webhook_allow_http or self.webhook_allow_private_networks
-        ):
-            raise ValueError("webhook_allow_* switches are for development only")
-        if self.environment not in ("development", "test") and not self.cookie_secure:
-            raise ValueError("OFFICEFLOW_COOKIE_SECURE=false is for development only")
+        if not self._development:
+            if self.webhook_allow_http or self.webhook_allow_private_networks:
+                raise ValueError("webhook_allow_* switches are for development only")
+            if not self.cookie_secure:
+                raise ValueError("OFFICEFLOW_COOKIE_SECURE=false is for development only")
+        return self
+
+    @model_validator(mode="after")
+    def _check_telegram(self):
         if self.telegram_mode != "off":
             if not (
                 self.telegram_bot_token
@@ -116,17 +123,21 @@ class Settings(BaseSettings):
                 raise ValueError("telegram_mode needs bot token, webhook secret and bot username")
             if len(self.telegram_webhook_secret.get_secret_value()) < 32:
                 raise ValueError("telegram_webhook_secret must be at least 32 characters")
-            if self.telegram_mode == "mock" and self.environment not in ("development", "test"):
+            if self.telegram_mode == "mock" and not self._development:
                 raise ValueError("telegram_mode=mock is for development only")
+        if self.telegram_mini_app_url and not self.telegram_mini_app_url.startswith("https://"):
+            raise ValueError("telegram_mini_app_url must be https (Telegram requirement)")
+        return self
+
+    @model_validator(mode="after")
+    def _check_email(self):
         if self.email_mode == "smtp" and not self.smtp_host:
             raise ValueError("email_mode=smtp needs smtp_host")
-        if self.environment not in ("development", "test"):
+        if not self._development:
             if self.email_mode == "console":
                 raise ValueError("email_mode=console is for development only")
             if self.email_mode == "smtp" and self.smtp_security == "none" and self.smtp_password:
                 raise ValueError("SMTP credentials over an unencrypted connection")
-        if self.telegram_mini_app_url and not self.telegram_mini_app_url.startswith("https://"):
-            raise ValueError("telegram_mini_app_url must be https (Telegram requirement)")
         return self
 
     def internal_webhook_targets(self) -> set[str]:

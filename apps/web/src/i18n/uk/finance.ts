@@ -25,7 +25,7 @@ export const finance: Record<keyof typeof source, string> = {
   "finance.colTitle": "Назва",
   "finance.amount": "Сума",
   "finance.amountIn": "Сума ({currency})",
-  "finance.amountInvalid": "Введіть додатну суму щонайбільше з двома знаками після коми.",
+  "finance.amountInvalid": "Введіть додатну суму; знаків після коми не більше, ніж має валюта.",
   "finance.expectedOn": "Очікувана дата",
   "finance.submittedAt": "Подано",
   "finance.description": "Опис",

@@ -33,7 +33,7 @@ from app.core.errors import (
 from app.core.models import Department, Membership, RoleAssignment
 from app.core.money import parse_major
 from app.core.paging import fetch_page
-from app.core.permissions import Perm, Role, role_permissions
+from app.core.permissions import DEPARTMENT_SCOPED_ROLES, Perm, Role, role_permissions
 from app.modules.finance import dimensions
 from app.modules.finance.amounts import actual_amount, budget_usage, unsettled_invoices
 from app.modules.finance.models import (
@@ -62,6 +62,7 @@ from app.modules.finance.schemas import (
     ReassignIn,
     RequestCreate,
     RequestUpdate,
+    StepScope,
 )
 from app.modules.finance.tax import refresh_tax
 
@@ -360,16 +361,27 @@ def list_policies(db, ctx):
     ).all()
 
 
+def _require_approver_role(role: Role, scope: StepScope) -> None:
+    """Somebody can hold the role and act on the step. A department role is always held for
+    one department, so a step for the whole organization would wait for nobody."""
+    if Perm.FINANCE_APPROVE.value not in role_permissions(role):
+        raise UnprocessableEntity(
+            f"Role {role} cannot approve finance requests", code="role_cannot_approve"
+        )
+    if role in DEPARTMENT_SCOPED_ROLES and scope != StepScope.REQUEST_DEPARTMENT:
+        raise UnprocessableEntity(
+            f"Role {role} approves for its department; use the scope REQUEST_DEPARTMENT",
+            code="role_needs_department",
+        )
+
+
 def create_policy(db, ctx, body: PolicyCreate) -> ApprovalPolicy:
     ctx.require(Perm.FINANCE_MANAGE_POLICIES)
     if body.category_id:
         _category(db, ctx, body.category_id)
     _department(db, ctx, body.department_id)
     for s in body.steps:
-        if Perm.FINANCE_APPROVE.value not in role_permissions(s.role):
-            raise UnprocessableEntity(
-                f"Role {s.role} cannot approve finance requests", code="role_cannot_approve"
-            )
+        _require_approver_role(s.role, s.scope)
     p = ApprovalPolicy(
         organization_id=ctx.org_id, **body.model_dump(exclude={"steps"}, mode="json")
     )
@@ -893,6 +905,23 @@ def import_requests(db, ctx, body: csvio.CsvImportIn) -> csvio.CsvImportOut:
     return csvio.CsvImportOut(dry_run=body.dry_run, created=len(rows))
 
 
+def _set_fields(db, ctx, r: ExpenseRequest, body: RequestUpdate) -> dict:
+    changes = body.model_dump(exclude_unset=True)
+    # FN4: guard all NOT NULL fields (including description).
+    for k, v in changes.items():
+        if v is None and k not in ("cost_center_id", "project_id"):
+            raise UnprocessableEntity(f"{k} cannot be null")
+    if body.category_id is not None:
+        _category(db, ctx, body.category_id)
+    if body.cost_center_id is not None:
+        dimensions.require_cost_center(db, ctx.org_id, body.cost_center_id)
+    if body.project_id is not None:
+        dimensions.require_project(db, ctx.org_id, body.project_id)
+    for k, v in changes.items():
+        setattr(r, k, v)
+    return changes
+
+
 def update_request(db, ctx, request_id, body: RequestUpdate, version: int) -> ExpenseRequest:
     r = get_visible(db, ctx, request_id, lock=True)
     if r.requester_user_id != ctx.user_id:
@@ -903,21 +932,7 @@ def update_request(db, ctx, request_id, body: RequestUpdate, version: int) -> Ex
         )
     if r.status != "DRAFT":
         raise InvalidState(f"Request in status {r.status} cannot be edited")
-    changes = body.model_dump(exclude_unset=True)
-    if "category_id" in changes:
-        if body.category_id is None:
-            raise UnprocessableEntity("category_id cannot be null")
-        _category(db, ctx, body.category_id)
-    if "cost_center_id" in changes and body.cost_center_id is not None:
-        dimensions.require_cost_center(db, ctx.org_id, body.cost_center_id)
-    if "project_id" in changes and body.project_id is not None:
-        dimensions.require_project(db, ctx.org_id, body.project_id)
-    # FN4: guard all NOT NULL fields (including description) and catch StaleDataError.
-    nullable = {"cost_center_id", "project_id"}
-    for k, v in changes.items():
-        if v is None and k not in nullable:
-            raise UnprocessableEntity(f"{k} cannot be null")
-        setattr(r, k, v)
+    changes = _set_fields(db, ctx, r, body)
     if changes.keys() & {"estimated_amount_minor", "currency", "expected_on"}:
         refresh_tax(db, r)
     try:
@@ -1176,10 +1191,7 @@ def approve(
 def reassign_step(db, ctx, request_id, body: ReassignIn) -> ExpenseRequest:
     """Allow ORG_ADMIN (organization.manage) to reassign a deadlocked pending step."""
     ctx.require(Perm.ORGANIZATION_MANAGE)
-    if Perm.FINANCE_APPROVE.value not in role_permissions(body.role):
-        raise UnprocessableEntity(
-            f"Role {body.role} cannot approve finance requests", code="role_cannot_approve"
-        )
+    _require_approver_role(body.role, body.scope)
     r = get_visible(db, ctx, request_id, lock=True)
     if r.status not in OPEN:
         raise InvalidState(f"Request in status {r.status} is not awaiting approval")

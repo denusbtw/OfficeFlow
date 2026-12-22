@@ -87,7 +87,7 @@ export const food: Record<keyof typeof source, string> = {
   "food.substituteName": "Заміна",
   "food.priceDelta": "Різниця в ціні ({currency})",
   "food.priceDeltaHint": "Зі знаком мінус, якщо заміна дешевша.",
-  "food.priceInvalid": "Введіть суму щонайбільше з двома знаками після коми.",
+  "food.priceInvalid": "Введіть суму; знаків після коми не більше, ніж має валюта.",
   "food.amountTooHigh": "Сума не може перевищувати замовлене або доставлене.",
   "food.note": "Примітка",
   "food.updated": "Оновлено",

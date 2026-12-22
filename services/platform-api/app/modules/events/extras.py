@@ -184,6 +184,22 @@ def issue_qr_code(db, ctx, event_id, body: QrCheckInCodeIn | None = None) -> QrC
     )
 
 
+def _require_can_check_in(db, ctx, ev: Event, user_id: uuid.UUID) -> None:
+    """The organizer may check in another member of the organization."""
+    if not service._can_manage(ctx, ev):
+        raise Forbidden("Only the organizer can check in another user", code="permission_denied")
+    member = db.scalar(
+        select(Membership.id).where(
+            Membership.organization_id == ctx.org_id,
+            Membership.user_id == user_id,
+            Membership.status == "ACTIVE",
+            Membership.kind == "MEMBER",
+        )
+    )
+    if member is None:
+        raise NotFound("User not found in organization")
+
+
 def qr_check_in(db, ctx, event_id, body: QrCheckInIn) -> QrCheckInOut:
     """Server-validated QR check-in with expiry, duplicate prevention, and capacity check."""
     ev = service.get_visible(db, ctx, event_id, lock=True)
@@ -203,20 +219,7 @@ def qr_check_in(db, ctx, event_id, body: QrCheckInIn) -> QrCheckInOut:
         raise UnprocessableEntity("Invalid or expired QR check-in code", code="invalid_qr_token")
     target_user_id = body.user_id or ctx.user_id
     if target_user_id != ctx.user_id:
-        if not service._can_manage(ctx, ev):
-            raise Forbidden(
-                "Only the organizer can check in another user", code="permission_denied"
-            )
-        member = db.scalar(
-            select(Membership.id).where(
-                Membership.organization_id == ctx.org_id,
-                Membership.user_id == target_user_id,
-                Membership.status == "ACTIVE",
-                Membership.kind == "MEMBER",
-            )
-        )
-        if member is None:
-            raise NotFound("User not found in organization")
+        _require_can_check_in(db, ctx, ev, target_user_id)
     p = db.scalar(
         select(EventParticipant).where(
             EventParticipant.event_id == ev.id, EventParticipant.user_id == target_user_id

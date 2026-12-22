@@ -3,17 +3,27 @@ import { useState } from "react";
 import { errorMessage, get, post } from "../../api/client";
 import type { Availability, Resource } from "../../api/types";
 import { useOrgFormat, useSession } from "../../app/session";
-import { todayIn, zonedToIso } from "../../app/time";
+import { addMinutes, isoToZoned, zonedToIso } from "../../app/time";
 import { useI18n } from "../../i18n";
 import { Button, Card, DataTable, Query, SelectInput, TextInput, useToast } from "../../ui/ui";
 import { ResourceTypeOptions, typeName } from "./common";
 import { BookDialog } from "./dialogs";
 
+/** An hour that can still be booked: today from 10:00 or the next full hour, else tomorrow. */
+export function firstPeriod(tz: string, now = new Date()) {
+  const [date, time] = isoToZoned(now.toISOString(), tz).split("T");
+  const hour = Math.max(10, Number(time.slice(0, 2)) + 1);
+  if (hour < 19) return { date, from: `${hour}:00`, to: `${hour + 1}:00` };
+  const tomorrow = isoToZoned(addMinutes(zonedToIso(`${date}T12:00`, tz), 24 * 60), tz).slice(0, 10);
+  return { date: tomorrow, from: "10:00", to: "11:00" };
+}
+
 export function usePeriod() {
   const { tz } = useOrgFormat();
-  const [date, setDate] = useState(() => todayIn(tz));
-  const [from, setFrom] = useState("10:00");
-  const [to, setTo] = useState("11:00");
+  const [first] = useState(() => firstPeriod(tz));
+  const [date, setDate] = useState(first.date);
+  const [from, setFrom] = useState(first.from);
+  const [to, setTo] = useState(first.to);
   // A cleared input gives "" from zonedToIso: the period is then simply not valid.
   const startIso = date && from ? zonedToIso(`${date}T${from}`, tz) : "";
   const endIso = date && to ? zonedToIso(`${date}T${to}`, tz) : "";

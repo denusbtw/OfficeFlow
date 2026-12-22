@@ -23,7 +23,7 @@ export const finance = {
   "finance.colTitle": "Title",
   "finance.amount": "Amount",
   "finance.amountIn": "Amount ({currency})",
-  "finance.amountInvalid": "Enter a positive amount with at most two decimals.",
+  "finance.amountInvalid": "Enter a positive amount with no more decimals than the currency has.",
   "finance.expectedOn": "Expected on",
   "finance.submittedAt": "Submitted",
   "finance.description": "Description",

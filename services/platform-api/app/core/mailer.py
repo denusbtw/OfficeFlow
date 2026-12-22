@@ -10,6 +10,7 @@ import logging
 import smtplib
 import ssl
 import uuid
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from email.headerregistry import Address
 from email.message import EmailMessage
@@ -357,14 +358,60 @@ def _classify(exc: Exception) -> str:
     return "retry"  # 4xx, disconnects, timeouts, DNS: transient
 
 
+class _Connection:
+    """One SMTP connection for a round: opened by the first message, dropped after an error."""
+
+    def __init__(self) -> None:
+        self._smtp: Any = None
+
+    def send(self, m: EmailMessageRow) -> None:
+        msg = _build(m)
+        if get_settings().email_mode == "console":
+            log.info("email (console mode) to=%s subject=%r", m.to_address, m.subject)
+            return
+        if self._smtp is None:
+            self._smtp = _connect()
+        self._smtp.send_message(msg)
+
+    def drop(self) -> None:
+        smtp, self._smtp = self._smtp, None
+        if smtp is not None:
+            with suppress(Exception):  # already failing
+                smtp.close()
+
+    def quit(self) -> None:
+        if self._smtp is not None:
+            with suppress(Exception):  # best effort
+                self._smtp.quit()
+
+
+def _attempt(conn: _Connection, m: EmailMessageRow, now: datetime) -> str:
+    """Send one message and record the result on its row: sent | retried | dead"""
+    m.attempts += 1
+    try:
+        conn.send(m)
+    except Exception as exc:  # noqa: BLE001 - classified and recorded
+        conn.drop()
+        m.last_error = f"{type(exc).__name__}: {getattr(exc, 'smtp_code', '')}".strip()
+        if _classify(exc) == "retry" and m.attempts < MAX_ATTEMPTS:
+            m.next_attempt_at = now + outbox.backoff(m.attempts)
+            return "retried"
+        m.status = "DEAD"
+    else:
+        m.last_error = None
+        m.status, m.sent_at = "SENT", now
+    if m.body_encrypted:
+        m.body, m.body_encrypted = REDACTED, False
+    return "sent" if m.status == "SENT" else "dead"
+
+
 def send_due(
     session_factory: sessionmaker, *, limit: int = 20, now: datetime | None = None
 ) -> dict[str, int]:
     stats = {"sent": 0, "retried": 0, "dead": 0}
     if not enabled():
         return stats
-    mode = get_settings().email_mode
-    conn = None
+    conn = _Connection()
     try:
         for _ in range(limit):
             with session_factory() as db:
@@ -381,46 +428,10 @@ def send_due(
                 )
                 if m is None:
                     break
-                m.attempts += 1
-                error, outcome = None, "sent"
-                try:
-                    msg = _build(m)
-                    if mode == "console":
-                        log.info("email (console mode) to=%s subject=%r", m.to_address, m.subject)
-                    else:
-                        if conn is None:
-                            conn = _connect()
-                        conn.send_message(msg)
-                except Exception as exc:  # noqa: BLE001 - classified and recorded
-                    error = f"{type(exc).__name__}: {getattr(exc, 'smtp_code', '')}".strip()
-                    outcome = _classify(exc)
-                    if conn is not None:
-                        try:
-                            conn.close()
-                        except Exception:  # noqa: BLE001, S110 - already failing
-                            pass
-                        conn = None
-                m.last_error = error
-                if outcome == "sent":
-                    m.status, m.sent_at = "SENT", current
-                    if m.body_encrypted:
-                        m.body, m.body_encrypted = REDACTED, False
-                    stats["sent"] += 1
-                elif outcome == "retry" and m.attempts < MAX_ATTEMPTS:
-                    m.next_attempt_at = current + outbox.backoff(m.attempts)
-                    stats["retried"] += 1
-                else:
-                    m.status = "DEAD"
-                    if m.body_encrypted:
-                        m.body, m.body_encrypted = REDACTED, False
-                    stats["dead"] += 1
+                stats[_attempt(conn, m, current)] += 1
                 db.commit()
     finally:
-        if conn is not None:
-            try:
-                conn.quit()
-            except Exception:  # noqa: BLE001, S110 - best effort
-                pass
+        conn.quit()
     return stats
 
 

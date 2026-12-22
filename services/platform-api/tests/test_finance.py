@@ -125,6 +125,27 @@ def test_multi_stage_policy_with_department_scope(org):
     assert [s["status"] for s in r3.json()["steps"]] == ["APPROVED", "APPROVED"]
 
 
+def test_step_nobody_could_ever_approve_is_refused(org):
+    """A department manager holds the role for one department, never for the organization."""
+    policy = {
+        "name": "Managers",
+        "priority": 11,
+        "currency": "UAH",
+        "steps": [{"role": "department_manager", "scope": "ORGANIZATION"}],
+    }
+    r = org["admin"].post("finance/policies", policy)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "role_needs_department"
+    emp = add_member(org["admin"], department_id=org["eng"])
+    add_member(org["admin"], roles=[{"role": "finance_approver"}])
+    req = _req(emp, org["cat"], 1_000_00)
+    _submit(emp, req["id"])
+    r = org["admin"].post(
+        f"finance/requests/{req['id']}/reassign",
+        {"role": "department_manager", "scope": "ORGANIZATION", "reason": "on leave"},
+    )
+    assert r.status_code == 422 and r.json()["error"]["code"] == "role_needs_department"
+
+
 def test_small_amount_uses_fallback_not_large_policy(org):
     a = org["admin"]
     add_member(a, roles=[{"role": "finance_approver"}])

@@ -5,6 +5,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from app.core import audit, domain_events, modules, outbox
 from app.core.api_auth import check_auth_rate_limit
@@ -289,6 +290,26 @@ def create_department(body: DepartmentCreate, ctx: Tenant, db: DbSession):
     return d
 
 
+def _check_parent(db: Session, ctx: TenantContext, d: Department, parent_id: uuid.UUID) -> None:
+    """The parent exists and is not the department itself or one of its descendants."""
+    if parent_id == d.id:
+        raise UnprocessableEntity("Department cannot be its own parent", code="department_cycle")
+    _department(db, ctx, parent_id)
+    cursor: uuid.UUID | None = parent_id
+    seen = {d.id}
+    while cursor is not None:
+        if cursor in seen:
+            raise UnprocessableEntity(
+                "Department hierarchy cannot contain a cycle", code="department_cycle"
+            )
+        seen.add(cursor)
+        cursor = db.scalar(
+            select(Department.parent_id).where(
+                Department.organization_id == ctx.org_id, Department.id == cursor
+            )
+        )
+
+
 @router.patch("/departments/{department_id}", response_model=DepartmentOut)
 def update_department(department_id: uuid.UUID, body: DepartmentUpdate, ctx: Tenant, db: DbSession):
     ctx.require(Perm.ORGANIZATION_MANAGE)
@@ -304,28 +325,9 @@ def update_department(department_id: uuid.UUID, body: DepartmentUpdate, ctx: Ten
         if body.name is None:
             raise UnprocessableEntity("name cannot be null")
     if "parent_id" in changes:
-        new_parent = body.parent_id
-        if new_parent is not None:
-            if new_parent == d.id:
-                raise UnprocessableEntity(
-                    "Department cannot be its own parent", code="department_cycle"
-                )
-            _department(db, ctx, new_parent)
-            # Walk ancestors to prevent cycles.
-            cursor: uuid.UUID | None = new_parent
-            seen = {d.id}
-            while cursor is not None:
-                if cursor in seen:
-                    raise UnprocessableEntity(
-                        "Department hierarchy cannot contain a cycle", code="department_cycle"
-                    )
-                seen.add(cursor)
-                cursor = db.scalar(
-                    select(Department.parent_id).where(
-                        Department.organization_id == ctx.org_id, Department.id == cursor
-                    )
-                )
-        d.parent_id = new_parent
+        if body.parent_id is not None:
+            _check_parent(db, ctx, d, body.parent_id)
+        d.parent_id = body.parent_id
     # Set last: the parent checks above query, and their autoflush would send a taken name
     # to the database outside the handler below.
     if body.name is not None:

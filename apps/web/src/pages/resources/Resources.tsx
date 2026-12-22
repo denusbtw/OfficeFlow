@@ -19,12 +19,11 @@ export function Resources() {
   const [tab, setTab] = useState<Tab>("find");
   const [blocking, setBlocking] = useState(false);
   const manage = s.can("bookings.manage_resources");
-  const approve = manage || s.can("bookings.approve");
   const tabs: { id: Tab; label: string }[] = [
     { id: "find", label: t("resources.findAndBook") },
     { id: "map", label: t("resources.map") },
     { id: "mine", label: t("resources.myBookings") },
-    ...(approve ? [{ id: "approvals" as const, label: t("resources.approvalsQuotas") }] : []),
+    ...(manage ? [{ id: "approvals" as const, label: t("resources.approvalsQuotas") }] : []),
     { id: "catalog", label: t("resources.catalog") },
   ];
   return (
@@ -41,7 +40,7 @@ export function Resources() {
       <TabPanel idPrefix="res" id="mine" active={tab === "mine"}>
         <MyBookings />
       </TabPanel>
-      {approve ? (
+      {manage ? (
         <TabPanel idPrefix="res" id="approvals" active={tab === "approvals"}>
           <ApprovalsAndQuotas />
         </TabPanel>

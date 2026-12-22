@@ -85,7 +85,7 @@ export const food = {
   "food.substituteName": "Replacement",
   "food.priceDelta": "Price difference ({currency})",
   "food.priceDeltaHint": "Use a minus sign if the replacement is cheaper.",
-  "food.priceInvalid": "Enter an amount with at most two decimals.",
+  "food.priceInvalid": "Enter an amount with no more decimals than the currency has.",
   "food.amountTooHigh": "Enter an amount that does not exceed what was ordered or delivered.",
   "food.note": "Note",
   "food.updated": "Updated",

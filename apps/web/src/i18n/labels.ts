@@ -1,4 +1,4 @@
-import { ApiError } from "../api/client";
+import { ApiError } from "../api/error";
 import { getLocale, hasKey, translate, type Locale } from "./core";
 
 /** Label for a server enum or status value; unknown values are humanized. */
