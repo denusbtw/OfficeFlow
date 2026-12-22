@@ -99,6 +99,24 @@ def _has_ollama_model(tags: list[str], want: str) -> bool:
     return False
 
 
+def _missing_ollama_models(base_urls: dict[str, str], timeout: float) -> str | None:
+    """What is wrong with the `{model: base URL}` an Ollama setup needs; None if nothing."""
+    tags: dict[str, list[str]] = {}
+    for model, base in base_urls.items():
+        url = f"{base.rstrip('/')}/api/tags"
+        if url not in tags:
+            r = httpx.get(url, timeout=timeout)
+            if r.status_code != 200:
+                return f"HTTP {r.status_code} for {model}"
+            try:
+                tags[url] = [m.get("name", "") for m in r.json().get("models", [])]
+            except ValueError:
+                return f"invalid tags payload for {model}"
+        if not _has_ollama_model(tags[url], model):
+            return f"model {model} not found"
+    return None
+
+
 def llm_probe(timeout: float = 2.0) -> tuple[bool, str]:
     """Is the configured language model (and embedding model, for Ollama) reachable and present?"""
     from app.config import get_settings
@@ -108,29 +126,11 @@ def llm_probe(timeout: float = 2.0) -> tuple[bool, str]:
         return True, "deterministic test implementation"
     try:
         if s.llm_provider == "ollama":
-            r = httpx.get(f"{s.llm_base_url.rstrip('/')}/api/tags", timeout=timeout)
-            if r.status_code != 200:
-                return False, f"HTTP {r.status_code}"
-            try:
-                models = [m.get("name", "") for m in r.json().get("models", [])]
-            except ValueError:
-                return False, "invalid tags payload"
-            if not _has_ollama_model(models, s.llm_model):
-                return False, f"model {s.llm_model} not found"
+            needed = {s.llm_model: s.llm_base_url}
             if s.embedding_provider == "ollama":
-                if s.embedding_base_url.rstrip("/") == s.llm_base_url.rstrip("/"):
-                    emb_models = models
-                else:
-                    er = httpx.get(f"{s.embedding_base_url.rstrip('/')}/api/tags", timeout=timeout)
-                    if er.status_code != 200:
-                        return False, f"embedding HTTP {er.status_code}"
-                    try:
-                        emb_models = [m.get("name", "") for m in er.json().get("models", [])]
-                    except ValueError:
-                        return False, "invalid embedding tags payload"
-                if not _has_ollama_model(emb_models, s.embedding_model):
-                    return False, f"embedding model {s.embedding_model} not found"
-            return True, "ok"
+                needed[s.embedding_model] = s.embedding_base_url
+            problem = _missing_ollama_models(needed, timeout)
+            return problem is None, problem or "ok"
         headers = {"Authorization": f"Bearer {s.llm_api_key}"} if s.llm_api_key else {}
         r = httpx.get(f"{s.llm_base_url.rstrip('/')}/models", headers=headers, timeout=timeout)
         return r.status_code == 200, f"HTTP {r.status_code}"

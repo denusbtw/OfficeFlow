@@ -139,6 +139,43 @@ def _parameters(name: str, raw: Any, path_params: list[str]) -> tuple[ToolParame
     return tuple(out.values())
 
 
+def _matching(raw: Mapping[str, Any], key: str, pattern: re.Pattern[str], tool: Any) -> str:
+    value = raw.get(key)
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise ValueError(f"Invalid {key} in tool {tool!r}: {value!r}")
+    return value
+
+
+def _method(raw: Mapping[str, Any], name: str) -> tuple[AllowedMethod, Literal["read", "write"]]:
+    declared = raw.get("method")
+    if not isinstance(declared, str) or declared.upper() not in ALLOWED_METHODS:
+        raise ValueError(f"Unsupported HTTP method for tool {name!r}: {declared!r}")
+    method = cast(AllowedMethod, declared.upper())
+    side_effect: Literal["read", "write"] = "read" if method == "GET" else "write"
+    if raw.get("side_effect") not in (None, side_effect):
+        raise ValueError(
+            f"Tool {name!r} side_effect {raw['side_effect']!r} mismatches method {method}"
+        )
+    return method, side_effect
+
+
+def _path(raw_path: Any, name: str) -> tuple[str, list[str]]:
+    """The path below /api/v1 and its placeholders. Static segments use a small alphabet,
+    so nothing can lead out of the API or change the host, the query or the fragment."""
+    if not isinstance(raw_path, str) or not raw_path.startswith("/api/v1/"):
+        raise ValueError(f"Tool {name!r} path must start with /api/v1/: {raw_path!r}")
+    rel_path = raw_path.removeprefix("/api/v1")
+    params: list[str] = []
+    for seg in rel_path.split("/")[1:]:  # skip the empty segment before the first '/'
+        if m := _PLACEHOLDER_RE.fullmatch(seg):
+            if m.group(1) in params:
+                raise ValueError(f"Duplicate path placeholder {seg!r} in tool {name!r}")
+            params.append(m.group(1))
+        elif ".." in seg or seg == "." or not _STATIC_SEGMENT_RE.fullmatch(seg):
+            raise ValueError(f"Invalid path segment {seg!r} in tool {name!r}")
+    return rel_path, params
+
+
 def validate_dynamic_tool(raw: Mapping[str, Any]) -> DynamicTool:
     """Validate a declarative tool entry from GET /organizations/current/ai-tools.
 
@@ -146,69 +183,24 @@ def validate_dynamic_tool(raw: Mapping[str, Any]) -> DynamicTool:
     """
     if not isinstance(raw, Mapping):
         raise ValueError("Tool declaration must be an object")
-
-    name = raw.get("name")
-    if not isinstance(name, str) or not _TOOL_NAME_RE.fullmatch(name):
-        raise ValueError(f"Invalid dynamic tool name: {name!r}")
-
-    module_id = raw.get("module_id") or raw.get("module")
-    if not isinstance(module_id, str) or not _MODULE_ID_RE.fullmatch(module_id):
-        raise ValueError(f"Invalid module_id for tool {name!r}: {module_id!r}")
-
-    method_raw = raw.get("method")
-    if not isinstance(method_raw, str) or method_raw.upper() not in ALLOWED_METHODS:
-        raise ValueError(f"Unsupported HTTP method for tool {name!r}: {method_raw!r}")
-    method = cast(AllowedMethod, method_raw.upper())
-
-    expected_side_effect: Literal["read", "write"] = "read" if method == "GET" else "write"
-    declared_side_effect = raw.get("side_effect")
-    if declared_side_effect is not None and declared_side_effect != expected_side_effect:
-        raise ValueError(
-            f"Tool {name!r} side_effect {declared_side_effect!r} mismatches method {method}"
-        )
-
-    raw_path = raw.get("path")
-    if not isinstance(raw_path, str):
-        raise ValueError(f"Tool {name!r} missing string path")
-    if any(bad in raw_path for bad in ("..", "//", "://", "?", "#", "\\", "\n", "\r", "\t", " ")):
-        raise ValueError(f"Unsafe path in tool {name!r}: {raw_path!r}")
-    if not raw_path.startswith("/api/v1/"):
-        raise ValueError(f"Tool {name!r} path must start with /api/v1/: {raw_path!r}")
-
-    rel_path = raw_path.removeprefix("/api/v1")
-    segments = rel_path.split("/")[1:]  # skip leading empty segment before first '/'
-    if not segments or any(not seg for seg in segments):
-        raise ValueError(f"Invalid path segments in tool {name!r}: {raw_path!r}")
-
-    path_params: list[str] = []
-    for seg in segments:
-        if seg in (".", ".."):
-            raise ValueError(f"Path traversal segment in tool {name!r}")
-        if m := _PLACEHOLDER_RE.fullmatch(seg):
-            param = m.group(1)
-            if param in path_params:
-                raise ValueError(f"Duplicate path placeholder {param!r} in tool {name!r}")
-            path_params.append(param)
-        elif not _STATIC_SEGMENT_RE.fullmatch(seg):
-            raise ValueError(f"Invalid path segment {seg!r} in tool {name!r}")
-
-    perm = raw.get("required_permission")
-    if perm is not None:
-        if not isinstance(perm, str) or not _PERM_RE.fullmatch(perm):
-            raise ValueError(f"Invalid required_permission in tool {name!r}: {perm!r}")
-
-    desc = raw.get("description")
-    if not isinstance(desc, str) or not desc.strip():
+    name = _matching(raw, "name", _TOOL_NAME_RE, raw.get("name"))
+    module_key = "module_id" if raw.get("module_id") else "module"
+    method, side_effect = _method(raw, name)
+    path, path_params = _path(raw.get("path"), name)
+    permission = None
+    if raw.get("required_permission") is not None:
+        permission = _matching(raw, "required_permission", _PERM_RE, name)
+    description = raw.get("description")
+    if not isinstance(description, str) or not description.strip():
         raise ValueError(f"Tool {name!r} must provide a non-empty description")
-
     return DynamicTool(
         name=name,
-        description=desc.strip()[:300],
+        description=description.strip()[:300],
         method=method,
-        path=rel_path,
-        side_effect=expected_side_effect,
-        permission=perm,
-        module=module_id,
+        path=path,
+        side_effect=side_effect,
+        permission=permission,
+        module=_matching(raw, module_key, _MODULE_ID_RE, name),
         path_params=tuple(path_params),
         parameters=_parameters(name, raw.get("parameters") or [], path_params),
     )

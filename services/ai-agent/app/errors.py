@@ -52,10 +52,6 @@ class Unprocessable(ApiError):
     status, code = 422, "validation_error"
 
 
-class Upstream(ApiError):
-    status, code = 502, "upstream_error"
-
-
 class ServiceUnavailable(ApiError):
     status, code = 503, "service_unavailable"
     headers = {"Retry-After": "5"}

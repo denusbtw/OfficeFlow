@@ -89,20 +89,25 @@ def validate(filename: str, data: bytes) -> Validated:
         raise RejectedFile(
             f"The file exceeds {s.max_upload_bytes} bytes",
         )
-    if ext == ".pdf" and not data.lstrip().startswith(b"%PDF-"):
-        raise RejectedFile("The content is not a PDF")
-    if ext == ".docx":
+    _check_content(ext, data)
+    return Validated(filename=name, content_type=KINDS[ext], ext=ext)
+
+
+def _check_content(ext: str, data: bytes) -> None:
+    if ext == ".pdf":
+        if not data.lstrip().startswith(b"%PDF-"):
+            raise RejectedFile("The content is not a PDF")
+    elif ext == ".docx":
         if not data.startswith(b"PK\x03\x04"):
             raise RejectedFile("The content is not a DOCX document")
         _check_docx(data)
-    if ext in (".txt", ".md", ".markdown"):
+    else:
         if b"\x00" in data:
             raise RejectedFile("Binary content in a text file")
         try:
             data.decode("utf-8-sig")
         except UnicodeDecodeError:
             raise RejectedFile("Text files must be UTF-8") from None
-    return Validated(filename=name, content_type=KINDS[ext], ext=ext)
 
 
 def _check_docx(data: bytes) -> None:

@@ -234,235 +234,168 @@ def _finalize_run(
     return msg
 
 
-def post_message(db: Session, caller: Caller, conv: Conversation, content: str) -> Run:
-    run, prior_intent, trimmed = _start_run(db, caller, conv, content)
+def _failure(exc: Exception, intent: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The state of a run that the model or the embeddings could not finish."""
+    values = {
+        "status": "FAILED",
+        "error_code": getattr(exc, "code", "embedding_error"),
+        "error": str(exc)[:500],
+        "reply": str(exc),
+    }
+    return values if intent is None else {**values, "intent": intent}
+
+
+def _internal_failure(exc: Exception, intent: dict[str, Any] | None = None) -> dict[str, Any]:
+    values = {
+        "status": "FAILED",
+        "error_code": "internal_error",
+        "error": type(exc).__name__,
+        "reply": "Something went wrong while handling this request.",
+    }
+    return values if intent is None else {**values, "intent": intent}
+
+
+def _run_graph(
+    db: Session, caller: Caller, run: Run, state: planner.State, ctx: planner.Ctx, started: float
+) -> dict[str, Any]:
+    """Run the planner to its end or to the confirmation. Never leaves a run RUNNING:
+    a busy model closes the run and raises, everything else becomes a failed state."""
     graph = planner.compiled()
-    started = time.monotonic()
+    form = state.get("intent")
     try:
-        graph.invoke(
-            {
-                "message": trimmed,
-                "now": planner.now_iso(),
-                "prior_intent": prior_intent,
-            },
-            _config(run),
-            context=_ctx(db, caller, run),
-        )
-        values = graph.get_state(_config(run)).values
+        graph.invoke(state, _config(run), context=ctx)
+        return graph.get_state(_config(run)).values
     except LLMBusy as exc:
         db.rollback()
-        _finalize_run(
-            db,
-            caller,
-            run,
-            {
-                "status": "FAILED",
-                "error_code": exc.code,
-                "error": str(exc)[:500],
-                "reply": str(exc),
-            },
-            started,
-        )
-        raise ServiceUnavailable(str(exc), code=exc.code) from None
-    except Exception as exc:  # never leave a run RUNNING forever
+        _finalize_run(db, caller, run, _failure(exc, form), started)
+        raise
+    except Exception as exc:
         db.rollback()
-        values = {
-            "status": "FAILED",
-            "error_code": "internal_error",
-            "error": type(exc).__name__,
-            "reply": "Something went wrong while handling this request.",
-        }
+        return _internal_failure(exc, form)
+
+
+def post_message(db: Session, caller: Caller, conv: Conversation, content: str) -> Run:
+    run, prior_intent, trimmed = _start_run(db, caller, conv, content)
+    started = time.monotonic()
+    state: planner.State = {
+        "message": trimmed,
+        "now": planner.now_iso(),
+        "prior_intent": prior_intent,
+    }
+    try:
+        values = _run_graph(db, caller, run, state, _ctx(db, caller, run), started)
+    except LLMBusy as exc:
+        raise ServiceUnavailable(str(exc), code=exc.code) from None
     _finalize_run(db, caller, run, values, started)
     return run
 
 
+Event = tuple[str, dict[str, Any]]
+DELTA_CHARS = 120
+
+
+def _busy(exc: LLMBusy) -> Event:
+    return "error", {"code": exc.code, "status": 503, "message": str(exc)}
+
+
+def _done(db: Session, run: Run, msg: Message, mode: str = "buffered") -> Event:
+    view = run_view(db, run, with_trace=False)
+    return "done", {"streaming_mode": mode, "message": msg, "run": view}
+
+
+def _deltas(msg: Message) -> Iterator[Event]:
+    """A finished text, sent in parts."""
+    text = msg.content or ""
+    for i in range(0, len(text), DELTA_CHARS):
+        yield "delta", {"text": text[i : i + DELTA_CHARS]}
+
+
 def stream_message(
     db: Session, caller: Caller, conv: Conversation, content: str
-) -> Iterator[tuple[str, dict[str, Any]]]:
+) -> Iterator[Event]:
     """Stream honest stage events and (when supported) live RAG tokens for one message."""
     run, prior_intent, trimmed = _start_run(db, caller, conv, content)
     started = time.monotonic()
-    a = caller.access
     now_iso = planner.now_iso()
     ctx = _ctx(db, caller, run)
 
-    yield ("status", {"status": "CLASSIFYING"})
+    yield "status", {"status": "CLASSIFYING"}
     try:
         form = planner.classify(ctx.tools, trimmed, now_iso, prior_intent)
     except LLMBusy as exc:
         db.rollback()
-        _finalize_run(
-            db,
-            caller,
-            run,
-            {
-                "status": "FAILED",
-                "error_code": exc.code,
-                "error": str(exc)[:500],
-                "reply": str(exc),
-            },
-            started,
-        )
-        yield ("error", {"code": exc.code, "status": 503, "message": str(exc)})
+        _finalize_run(db, caller, run, _failure(exc), started)
+        yield _busy(exc)
         return
     except LLMError as exc:
-        msg = _finalize_run(
-            db,
-            caller,
-            run,
-            {
-                "status": "FAILED",
-                "error_code": exc.code,
-                "error": str(exc)[:500],
-                "reply": str(exc),
-            },
-            started,
-        )
-        yield (
-            "done",
-            {
-                "streaming_mode": "buffered",
-                "message": msg,
-                "run": run_view(db, run, with_trace=False),
-            },
-        )
+        yield _done(db, run, _finalize_run(db, caller, run, _failure(exc), started))
         return
 
     if form["intent"] == "question":
         it = intents.Intent.model_validate(form)
         it.question = it.question or trimmed
-        streaming_mode = "token_stream" if supports_streaming() else "buffered"
-        ttft_ms: float | None = None
-        ans_data: dict[str, Any] | None = None
-        try:
-            for ev, payload in rag.stream_answer(db, a, it.question):
-                if ev == "status":
-                    yield ("status", payload)
-                elif ev == "delta":
-                    if "ttft_ms" in payload and ttft_ms is None:
-                        ttft_ms = float(payload["ttft_ms"])
-                    yield ("delta", payload)
-                elif ev == "result":
-                    ans_data = payload
-                    streaming_mode = str(payload.get("streaming_mode") or streaming_mode)
-                    if payload.get("ttft_ms") is not None:
-                        ttft_ms = float(payload["ttft_ms"])
-        except LLMBusy as exc:
-            db.rollback()
-            _finalize_run(
-                db,
-                caller,
-                run,
-                {
-                    "status": "FAILED",
-                    "intent": it.model_dump(),
-                    "error_code": exc.code,
-                    "error": str(exc)[:500],
-                    "reply": str(exc),
-                },
-                started,
-            )
-            yield ("error", {"code": exc.code, "status": 503, "message": str(exc)})
-            return
-        except (LLMError, EmbeddingError) as exc:
-            values: dict[str, Any] = {
-                "status": "FAILED",
-                "intent": it.model_dump(),
-                "error_code": getattr(exc, "code", "embedding_error"),
-                "error": str(exc)[:500],
-                "reply": str(exc),
-            }
-            msg = _finalize_run(db, caller, run, values, started)
-            yield (
-                "done",
-                {
-                    "streaming_mode": "buffered",
-                    "message": msg,
-                    "run": run_view(db, run, with_trace=False),
-                },
-            )
-            return
-
-        if ans_data is None:
-            raise RuntimeError("RAG stream ended without a final answer payload")
-        values = {
-            "status": "ANSWERED",
-            "intent": it.model_dump(),
-            "reply": ans_data["answer"],
-            "data": ans_data,
-        }
-        msg = _finalize_run(db, caller, run, values, started)
-        # Streamed text was provisional; "done" carries the checked answer that replaces it.
-        if msg.content and streaming_mode == "buffered":
-            text = msg.content
-            step = 120
-            for i in range(0, len(text), step):
-                yield ("delta", {"text": text[i : i + step]})
-        done_payload: dict[str, Any] = {
-            "streaming_mode": streaming_mode,
-            "message": msg,
-            "run": run_view(db, run, with_trace=False),
-        }
-        if ttft_ms is not None:
-            done_payload["ttft_ms"] = ttft_ms
-        yield ("done", done_payload)
+        yield from _stream_answer(db, caller, run, it, started)
         return
 
     # Tool-using intents (a room, an event, a module's tool): structured planner (buffered).
-    yield ("status", {"status": "PLANNING", "streaming_mode": "buffered"})
-    graph = planner.compiled()
+    yield "status", {"status": "PLANNING", "streaming_mode": "buffered"}
+    state: planner.State = {
+        "message": trimmed,
+        "now": now_iso,
+        "prior_intent": prior_intent,
+        "intent": form,
+    }
     try:
-        graph.invoke(
-            {
-                "message": trimmed,
-                "now": now_iso,
-                "prior_intent": prior_intent,
-                "intent": form,
-            },
-            _config(run),
-            context=ctx,
-        )
-        values = graph.get_state(_config(run)).values
+        values = _run_graph(db, caller, run, state, ctx, started)
+    except LLMBusy as exc:
+        yield _busy(exc)
+        return
+    msg = _finalize_run(db, caller, run, values, started)
+    yield from _deltas(msg)
+    yield _done(db, run, msg)
+
+
+def _stream_answer(
+    db: Session, caller: Caller, run: Run, it: intents.Intent, started: float
+) -> Iterator[Event]:
+    """An answer from the documents. The streamed text is provisional; "done" carries the
+    checked answer that replaces it."""
+    ttft_ms: float | None = None
+    answer: dict[str, Any] | None = None
+    try:
+        for event, payload in rag.stream_answer(db, caller.access, it.question or ""):
+            if ttft_ms is None and payload.get("ttft_ms") is not None:
+                ttft_ms = float(payload["ttft_ms"])
+            if event == "result":
+                answer = payload
+            else:
+                yield event, payload
     except LLMBusy as exc:
         db.rollback()
-        _finalize_run(
-            db,
-            caller,
-            run,
-            {
-                "status": "FAILED",
-                "intent": form,
-                "error_code": exc.code,
-                "error": str(exc)[:500],
-                "reply": str(exc),
-            },
-            started,
-        )
-        yield ("error", {"code": exc.code, "status": 503, "message": str(exc)})
+        _finalize_run(db, caller, run, _failure(exc, it.model_dump()), started)
+        yield _busy(exc)
         return
-    except Exception as exc:
-        db.rollback()
-        values = {
-            "status": "FAILED",
-            "intent": form,
-            "error_code": "internal_error",
-            "error": type(exc).__name__,
-            "reply": "Something went wrong while handling this request.",
-        }
+    except (LLMError, EmbeddingError) as exc:
+        msg = _finalize_run(db, caller, run, _failure(exc, it.model_dump()), started)
+        yield _done(db, run, msg)
+        return
+
+    if answer is None:
+        raise RuntimeError("RAG stream ended without a final answer payload")
+    values = {
+        "status": "ANSWERED",
+        "intent": it.model_dump(),
+        "reply": answer["answer"],
+        "data": answer,
+    }
     msg = _finalize_run(db, caller, run, values, started)
-    if msg.content:
-        text = msg.content
-        step = 120
-        for i in range(0, len(text), step):
-            yield ("delta", {"text": text[i : i + step]})
-    yield (
-        "done",
-        {
-            "streaming_mode": "buffered",
-            "message": msg,
-            "run": run_view(db, run, with_trace=False),
-        },
+    mode = str(
+        answer.get("streaming_mode") or ("token_stream" if supports_streaming() else "buffered")
     )
+    if mode == "buffered":
+        yield from _deltas(msg)
+    event, done = _done(db, run, msg, mode)
+    yield event, done if ttft_ms is None else {**done, "ttft_ms": ttft_ms}
 
 
 def _action(db: Session, caller: Caller, action_id: uuid.UUID) -> Action:

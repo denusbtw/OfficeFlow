@@ -65,10 +65,6 @@ class Settings(BaseSettings):
     max_message_chars: int = 4000
 
     @property
-    def sync_database_url(self) -> str:
-        return self.database_url
-
-    @property
     def psycopg_conninfo(self) -> str:
         return self.database_url.replace("postgresql+psycopg://", "postgresql://", 1)
 

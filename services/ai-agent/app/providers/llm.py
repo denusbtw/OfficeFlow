@@ -6,7 +6,7 @@ import json
 import re
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import lru_cache
 from typing import Any
@@ -190,104 +190,90 @@ def _reply_format(schema: type[BaseModel]) -> dict[str, Any]:
     return clean(schema.model_json_schema())
 
 
-def _invoke(system: str, user: str, schema: type[BaseModel] | None = None) -> str:
-    s = get_settings()
-    model = OVERRIDE or get_chat_model()
-    provider = s.llm_provider if OVERRIDE is None else "override"
-    # Ollama decodes only tokens that fit the schema, so types cannot come out wrong.
-    options: dict[str, Any] = (
-        {"format": _reply_format(schema)} if schema and provider == "ollama" else {}
-    )
+@contextmanager
+def _measured_call(provider: str) -> Iterator[Callable[[], None]]:
+    """One call to the model: a place on the GPU, the metrics and one kind of error for
+    everything a provider SDK raises. Yields a check of the time limit."""
+    limit = get_settings().llm_timeout
     with gpu_slot(provider):
         started = time.monotonic()
         outcome = "error"
-        try:
-            result = model.invoke([SystemMessage(system), HumanMessage(user)], **options)
-            if time.monotonic() - started > s.llm_timeout:
-                outcome = "timeout"
+
+        def check_time() -> None:
+            if time.monotonic() - started > limit:
                 raise LLMTimeout("The language model did not answer in time")
+
+        try:
+            yield check_time
             outcome = "ok"
         except LLMTimeout:
             outcome = "timeout"
             raise
-        except TimeoutError as exc:
-            outcome = "timeout"
-            raise LLMTimeout("The language model did not answer in time") from exc
         except Exception as exc:  # provider SDKs raise their own timeout/HTTP types
-            name = type(exc).__name__.lower()
-            if "timeout" in name:
+            if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.lower():
                 outcome = "timeout"
                 raise LLMTimeout("The language model did not answer in time") from exc
             raise LLMError(f"Language model call failed: {type(exc).__name__}") from exc
         finally:
             LLM_CALLS.labels(provider=provider, result=outcome).inc()
             LLM_LATENCY.labels(provider=provider).observe(time.monotonic() - started)
+
+
+def _provider() -> str:
+    return get_settings().llm_provider if OVERRIDE is None else "override"
+
+
+def _invoke(system: str, user: str, schema: type[BaseModel] | None = None) -> str:
+    model = OVERRIDE or get_chat_model()
+    provider = _provider()
+    # Ollama decodes only tokens that fit the schema, so types cannot come out wrong.
+    options: dict[str, Any] = (
+        {"format": _reply_format(schema)} if schema and provider == "ollama" else {}
+    )
+    with _measured_call(provider) as check_time:
+        result = model.invoke([SystemMessage(system), HumanMessage(user)], **options)
+        check_time()
     return str(result.content)
+
+
+def _without_thinking(pieces: Iterable[str]) -> Iterator[str]:
+    """Drop <think>...</think> blocks of a reasoning model. A tag may be split over pieces,
+    so an ending that could be the start of one is held back."""
+    pending, thinking = "", False
+    for piece in pieces:
+        pending += piece
+        while pending:
+            tag = "</think>" if thinking else "<think>"
+            at = pending.lower().find(tag)
+            if at == -1:
+                break
+            if not thinking and at:
+                yield pending[:at]
+            pending, thinking = pending[at + len(tag) :], not thinking
+        if thinking:
+            pending = pending[-(len("</think>") - 1) :]
+            continue
+        cut = pending.rfind("<")
+        if cut == -1 or cut < len(pending) - len("<think"):
+            cut = len(pending)
+        if cut:
+            yield pending[:cut]
+        pending = pending[cut:]
+    if pending and not thinking:
+        yield pending
 
 
 def stream_text(system: str, user: str) -> Iterator[str]:
     """Stream text tokens from the configured streaming-capable provider."""
-    s = get_settings()
     model = OVERRIDE or get_streaming_chat_model()
-    provider = s.llm_provider if OVERRIDE is None else "override"
-    with gpu_slot(provider):
-        started = time.monotonic()
-        outcome = "error"
-        in_think = False
-        pending = ""
-        try:
+    with _measured_call(_provider()) as check_time:
+
+        def pieces() -> Iterator[str]:
             for chunk in model.stream([SystemMessage(system), HumanMessage(user)]):
-                if time.monotonic() - started > s.llm_timeout:
-                    outcome = "timeout"
-                    raise LLMTimeout("The language model did not answer in time")
-                piece = str(getattr(chunk, "content", "") or "")
-                if not piece:
-                    continue
-                pending += piece
-                # Strip <think>...</think> blocks cleanly if emitted by a reasoning model.
-                while pending:
-                    if in_think:
-                        end_idx = pending.lower().find("</think>")
-                        if end_idx == -1:
-                            pending = pending[-8:] if len(pending) > 8 else pending
-                            break
-                        pending = pending[end_idx + len("</think>") :]
-                        in_think = False
-                    else:
-                        start_idx = pending.lower().find("<think>")
-                        if start_idx != -1:
-                            before = pending[:start_idx]
-                            if before:
-                                yield before
-                            pending = pending[start_idx + len("<think>") :]
-                            in_think = True
-                        elif "<" in pending and pending.rfind("<") >= len(pending) - 7:
-                            cut = pending.rfind("<")
-                            if cut > 0:
-                                yield pending[:cut]
-                            pending = pending[cut:]
-                            break
-                        else:
-                            yield pending
-                            pending = ""
-            if pending and not in_think:
-                yield pending
-            outcome = "ok"
-        except LLMTimeout:
-            outcome = "timeout"
-            raise
-        except TimeoutError as exc:
-            outcome = "timeout"
-            raise LLMTimeout("The language model did not answer in time") from exc
-        except Exception as exc:
-            name = type(exc).__name__.lower()
-            if "timeout" in name:
-                outcome = "timeout"
-                raise LLMTimeout("The language model did not answer in time") from exc
-            raise LLMError(f"Language model streaming failed: {type(exc).__name__}") from exc
-        finally:
-            LLM_CALLS.labels(provider=provider, result=outcome).inc()
-            LLM_LATENCY.labels(provider=provider).observe(time.monotonic() - started)
+                check_time()
+                yield str(getattr(chunk, "content", "") or "")
+
+        yield from _without_thinking(pieces())
 
 
 def complete_json[T: BaseModel](
