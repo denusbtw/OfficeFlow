@@ -1,7 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { signedIn } from "./fixtures";
+import { modules, signedIn, USER_ID } from "./fixtures";
 import { renderApp } from "./render";
 import { mockServer } from "./server";
 
@@ -38,6 +38,38 @@ describe("event page", () => {
     renderApp("/events/e1");
     expect(await screen.findByText(/only while the event is scheduled/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Going" })).not.toBeInTheDocument();
+  });
+
+  it("offers submit, not publish, when the organization approves every event", async () => {
+    const policy = modules().map((m) => (m.id === "events" ? { ...m, settings: { require_approval_for_all: true } } : m));
+    signedIn(mockServer()).on("GET /modules", policy)
+      .on("GET /events/e1", event({ status: "DRAFT", organizer_user_id: USER_ID }))
+      .on("GET /events/e1/participants", participants(0));
+    renderApp("/events/e1");
+    expect(await screen.findByRole("button", { name: "Submit for approval" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument();
+  });
+
+  it("takes the check-in code from the scanned address", async () => {
+    const code = "scanned-code-0123456789";
+    const server = signedIn(mockServer())
+      .on("GET /events/e1", event({ starts_at: future(0.005) }))
+      .on("GET /events/e1/participants", participants(0))
+      .on("POST /events/e1/check-in/qr", { status: "PRESENT", already_checked_in: false });
+    renderApp(`/events/e1?checkin=${code}`);
+    expect(await screen.findByDisplayValue(code)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Check in with QR code" }));
+    await waitFor(() => expect(server.called("POST", "/events/e1/check-in/qr")[0]?.body).toEqual({ token: code }));
+  });
+
+  it("publishes a series whose occurrences were approved", async () => {
+    signedIn(mockServer()).on("GET /event-series/s1", {
+      id: "s1", title: "Weekly", freq: "WEEKLY", interval: 1, by_weekday: [], count: 1, until: null, duration_minutes: 60,
+      published: true, status: "ACTIVE", version: 1,
+      occurrences: [{ id: "e1", starts_at: future(7), ends_at: future(7.05), status: "APPROVED", is_exception: false }],
+    });
+    renderApp("/events/series/s1");
+    expect(await screen.findByRole("button", { name: /Publish/ })).toBeInTheDocument();
   });
 
   it("adds an external guest", async () => {

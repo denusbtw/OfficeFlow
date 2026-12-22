@@ -72,6 +72,7 @@ function SeriesView({ s }: { s: SeriesOut }) {
   });
   const active = s.status === "ACTIVE";
   const drafts = s.occurrences.some((o) => o.status === "DRAFT");
+  const publishable = drafts || s.occurrences.some((o) => o.status === "APPROVED") || !s.published;
   return (
     <>
       <PageHeader title={s.title} actions={active ? (
@@ -79,7 +80,7 @@ function SeriesView({ s }: { s: SeriesOut }) {
           <Button onClick={() => setDialog("edit")}>{t("series.edit")}</Button>
           <Button onClick={() => setDialog("invite")}>{t("series.invite")}</Button>
           {drafts ? <Button busy={act.isPending} onClick={() => act.mutate("submit")}>{t("series.submit")}</Button> : null}
-          {drafts || !s.published ? <Button variant="primary" busy={act.isPending} onClick={() => act.mutate("publish")}>{t("series.publish")}</Button> : null}
+          {publishable ? <Button variant="primary" busy={act.isPending} onClick={() => act.mutate("publish")}>{t("series.publish")}</Button> : null}
           <ConfirmButton message={t("series.endConfirm")} busy={act.isPending} onConfirm={() => act.mutate("end")}>{t("series.end")}</ConfirmButton>
         </>
       ) : null}>

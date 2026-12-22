@@ -11,6 +11,7 @@ import {
   Badge, Button, Card, Dialog, PageHeader, Query, SelectInput, TabPanel, Tabs, TextArea, TextInput, useToast,
 } from "../../ui/ui";
 import { Agenda } from "./Agenda";
+import { approvalForAll } from "./labels";
 import { Attendance } from "./Attendance";
 import { Guests } from "./Guests";
 import { Participants } from "./Participants";
@@ -88,7 +89,8 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
   const [tab, setTab] = useState<Tab>("overview");
   const organizer = ev.organizer_user_id === s.me.user.id;
   const manage = organizer || s.can("events.update");
-  const actions = availableTransitions(ev, s.me.user.id, s.can);
+  const needsApproval = ev.requires_approval || approvalForAll(s.modules);
+  const actions = availableTransitions({ ...ev, requires_approval: needsApproval }, s.me.user.id, s.can);
 
   const transition = useMutation({
     mutationFn: ({ action, reason }: { action: Transition; reason?: string }) =>
@@ -164,7 +166,7 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
               <dt>{t("events.visibility")}</dt><dd>{enumLabel(ev.visibility, locale)}</dd>
               <dt>{t("events.capacity")}</dt><dd>{ev.capacity ?? "—"}</dd>
               {ev.registration_deadline ? <><dt>{t("events.deadline")}</dt><dd><DateTime iso={ev.registration_deadline} /></dd></> : null}
-              <dt>{t("events.approval")}</dt><dd>{ev.requires_approval ? t("events.approvalRequired") : t("events.approvalNotRequired")}</dd>
+              <dt>{t("events.approval")}</dt><dd>{needsApproval ? t("events.approvalRequired") : t("events.approvalNotRequired")}</dd>
             </dl>
             {ev.description ? <p className="pre">{ev.description}</p> : null}
           </Card>
@@ -176,7 +178,7 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
         </div>
       </TabPanel>
       <TabPanel idPrefix="event" id="participants" active={tab === "participants"}>
-        <Participants ev={ev} canInvite={organizer && INVITABLE.includes(ev.status)} canRemove={manage} />
+        <Participants ev={ev} canInvite={manage && INVITABLE.includes(ev.status)} canRemove={manage} />
       </TabPanel>
       <TabPanel idPrefix="event" id="agenda" active={tab === "agenda"}>
         <Agenda ev={ev} canEdit={manage && !["COMPLETED", "CANCELLED"].includes(ev.status)} />
@@ -370,7 +372,7 @@ function SelfCheckIn({ ev }: { ev: EventT }) {
   const toast = useToast();
   const qc = useQueryClient();
   const [params] = useSearchParams();
-  const [qrToken, setQrToken] = useState(() => params.get("qr") ?? "");
+  const [qrToken, setQrToken] = useState(() => params.get("checkin") ?? "");
   const { me } = useMyParticipation(ev);
   const checkIn = useMutation({
     mutationFn: () => post<{ status: string }>(`events/${ev.id}/check-in`),

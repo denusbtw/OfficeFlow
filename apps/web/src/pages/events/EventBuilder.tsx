@@ -12,7 +12,7 @@ import { addMinutes, isoToZoned, zonedToIso } from "../../app/time";
 import { enumLabel, getLocale, translate, useI18n, type MessageKey } from "../../i18n";
 import { DateTime, Money, TimeRange } from "../../ui/format";
 import { Badge, Button, Card, Loading, PageHeader, Query, SelectInput, TextArea, TextInput } from "../../ui/ui";
-import { CAP_LABEL, type Cap, WEEKDAYS, weekdayName } from "./labels";
+import { approvalForAll, CAP_LABEL, type Cap, WEEKDAYS, weekdayName } from "./labels";
 
 type StepId = "template" | "details" | "when" | "room" | "food" | "budget" | "participants" | "review";
 type Freq = "DAILY" | "WEEKLY" | "MONTHLY";
@@ -118,7 +118,8 @@ export function EventBuilder() {
   }
 
   const errors = validate(draft, step, startIso, currency);
-  const requiresApproval = (template?.requires_approval ?? false) || !!draft.requiresApproval;
+  const policyApproval = approvalForAll(s.modules);
+  const requiresApproval = policyApproval || (template?.requires_approval ?? false) || !!draft.requiresApproval;
 
   const common = () => ({
     title: draft.title.trim(), description: draft.description || null,
@@ -312,7 +313,7 @@ export function EventBuilder() {
               })}
             </fieldset>
             <label className="check">
-              <input type="checkbox" checked={requiresApproval} disabled={template?.requires_approval}
+              <input type="checkbox" checked={requiresApproval} disabled={policyApproval || template?.requires_approval}
                 onChange={(e) => up({ requiresApproval: e.target.checked })} />
               {t("builder.requiresApproval")}
             </label>

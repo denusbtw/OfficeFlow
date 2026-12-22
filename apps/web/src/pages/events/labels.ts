@@ -1,3 +1,4 @@
+import type { Module } from "../../api/types";
 import { intlLocale, type Locale, type MessageKey } from "../../i18n";
 
 export type Cap = "rsvp" | "booking" | "food" | "finance";
@@ -5,6 +6,11 @@ export type Cap = "rsvp" | "booking" | "food" | "finance";
 export const CAP_LABEL: Record<Cap, MessageKey> = {
   rsvp: "events.capRsvp", booking: "events.capBooking", food: "events.capFood", finance: "events.capFinance",
 };
+
+/** The organization's policy: every event needs approval, whatever its template says. */
+export function approvalForAll(modules: Module[]): boolean {
+  return modules.find((m) => m.id === "events")?.settings.require_approval_for_all === true;
+}
 
 /** Server numbering: 0 = Monday. */
 export const WEEKDAYS = [0, 1, 2, 3, 4, 5, 6];
