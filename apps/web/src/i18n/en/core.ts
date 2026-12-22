@@ -285,4 +285,5 @@ export const core = {
   "plugin.created": "Record created",
   "plugin.actionDone": "Action completed",
   "plugin.empty": "No records yet.",
+  "plugin.noPage": "This module has no page to show here.",
 } as const;

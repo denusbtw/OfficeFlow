@@ -9,7 +9,8 @@ from app.core.context import DbSession, TenantContext
 from app.core.errors import PreconditionFailed
 from app.core.idempotency import run_idempotent
 from app.core.modules import require_enabled
-from app.core.schemas import Page, PageParams, page_params
+from app.core.paging import Paging
+from app.core.schemas import Page
 from app.modules.booking import calendar_admin as cal
 from app.modules.booking import service
 from app.modules.booking.schemas import (
@@ -43,7 +44,6 @@ from app.modules.booking.schemas import (
 )
 
 Ctx = Annotated[TenantContext, Depends(require_enabled(service.MODULE_ID))]
-Paging = Annotated[PageParams, Depends(page_params)]
 
 
 def _parse_if_match(if_match: str | None) -> int | None:

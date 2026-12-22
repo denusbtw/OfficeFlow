@@ -9,7 +9,8 @@ from app.core.context import DbSession, TenantContext
 from app.core.errors import PreconditionFailed, PreconditionRequired
 from app.core.idempotency import run_idempotent
 from app.core.modules import require_enabled
-from app.core.schemas import Page, PageParams, page_params
+from app.core.paging import Paging
+from app.core.schemas import Page
 from app.modules.events import extras, series, service
 from app.modules.events.models import EVENT_STATUSES, RSVP_STATUSES
 from app.modules.events.schemas import (
@@ -31,7 +32,6 @@ from app.modules.events.schemas import (
 )
 
 Ctx = Annotated[TenantContext, Depends(require_enabled(service.MODULE_ID))]
-Paging = Annotated[PageParams, Depends(page_params)]
 
 
 def build_router() -> APIRouter:

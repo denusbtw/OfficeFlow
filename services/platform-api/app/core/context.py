@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 from fastapi import Depends, Header, Request, Security
 from fastapi.security import APIKeyCookie, HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -24,6 +24,7 @@ from app.core.errors import Forbidden, NotFound, Unauthenticated
 from app.core.models import Membership, Organization, RoleAssignment, User, UserSession
 from app.core.permissions import Perm, Role, perm_name, role_permissions
 from app.core.security import digest_equals, token_digest
+from app.core.tenancy import enter_tenant
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
@@ -214,8 +215,8 @@ def get_tenant(
     membership, org = row
     if org.status != "ACTIVE":
         raise Forbidden("Organization is not active", code="organization_inactive")
-    # Propagate verified tenant id into PostgreSQL transaction-local setting for RLS (DB-06).
-    db.execute(text("SELECT set_config('app.current_org_id', :oid, true)"), {"oid": str(org.id)})
+    # From here on PostgreSQL itself refuses other organizations' rows (DB-06).
+    enter_tenant(db, org.id)
     if token is not None:
         return TenantContext(
             user=principal.user,

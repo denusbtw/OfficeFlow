@@ -24,7 +24,20 @@ from app.core import audit, domain_events, outbox
 from app.core.context import DbSession, TenantContext
 from app.core.db import Base, created_at_col, uuid_pk
 from app.core.errors import InvalidState, NotFound
-from app.core.modules import ModuleSpec, require_enabled
+from app.core.modules import (
+    AccessContract,
+    AiTool,
+    Compatibility,
+    EventContract,
+    FormField,
+    FrontendRoute,
+    HealthReport,
+    LifecycleHooks,
+    ModuleSpec,
+    Operations,
+    RowAction,
+    require_enabled,
+)
 from app.core.permissions import Role
 from app.core.schemas import Out, Strict
 
@@ -91,7 +104,7 @@ def ensure_tables(bind) -> None:
     VisitorEntry.__table__.create(bind=bind, checkfirst=True)
 
 
-def health_check(db: Session, org_id: uuid.UUID) -> dict[str, object]:
+def health_check(db: Session, org_id: uuid.UUID) -> HealthReport:
     active_count = (
         db.scalar(
             select(func.count())
@@ -103,7 +116,7 @@ def health_check(db: Session, org_id: uuid.UUID) -> dict[str, object]:
         )
         or 0
     )
-    return {"status": "ok", "checked_in_visitors": int(active_count)}
+    return HealthReport(metrics={"checked_in_visitors": int(active_count)})
 
 
 def on_member_deactivated(db: Session, payload: dict) -> None:
@@ -240,70 +253,98 @@ def build_router() -> APIRouter:
 SPEC = ModuleSpec(
     id=MODULE_ID,
     version="1.0.0",
-    core_api_compat=">=1.0.0,<2.0.0",
     description="Standalone office visitor log and reception check-in plugin",
     router_factory=build_router,
-    permissions=frozenset({PERM_VIEW, PERM_MANAGE, PERM_CHECKIN}),
-    default_role_grants={
-        Role.OFFICE_MANAGER: frozenset({PERM_VIEW, PERM_MANAGE, PERM_CHECKIN}),
-        Role.EMPLOYEE: frozenset({PERM_VIEW, PERM_MANAGE}),
-    },
-    forbidden_token_scopes=frozenset({PERM_MANAGE}),
     capabilities=("visitor_registration", "reception_checkin", "offboarding_cleanup"),
     settings_model=VisitorLogSettings,
-    business_events=(EV_CHECKED_IN, EV_CHECKED_OUT),
-    frontend_routes=(
-        {
-            "path": "/modules/visitor_log",
-            "label": "Visitor Log",
-            "label_uk": "Журнал відвідувачів",
-            "icon": "users",
-            "required_permission": PERM_VIEW,
-            "api_list_path": "visitor-log/entries",
-            "api_create_path": "visitor-log/entries",
-            "create_permission": PERM_MANAGE,
-            "columns": ["visitor_name", "company", "purpose", "status"],
-            "create_fields": [
-                {"name": "visitor_name", "label": "Visitor name", "required": True},
-                {"name": "company", "label": "Company", "required": False},
-                {"name": "purpose", "label": "Purpose", "required": False},
-                {"name": "badge_code", "label": "Badge code", "required": False},
-            ],
-            "row_actions": [
-                {
-                    "label": "Check in",
-                    "method": "POST",
-                    "path_template": "visitor-log/entries/{id}/check-in",
-                    "when_status": "EXPECTED",
-                },
-                {
-                    "label": "Check out",
-                    "method": "POST",
-                    "path_template": "visitor-log/entries/{id}/check-out",
-                    "when_status": "CHECKED_IN",
-                },
-            ],
+    compatibility=Compatibility(core_api=">=1.0.0,<2.0.0"),
+    access=AccessContract(
+        permissions=frozenset({PERM_VIEW, PERM_MANAGE, PERM_CHECKIN}),
+        default_role_grants={
+            Role.OFFICE_MANAGER: frozenset({PERM_VIEW, PERM_MANAGE, PERM_CHECKIN}),
+            Role.EMPLOYEE: frozenset({PERM_VIEW, PERM_MANAGE}),
         },
+        forbidden_token_scopes=frozenset({PERM_MANAGE}),
+    ),
+    events=EventContract(
+        emits=(EV_CHECKED_IN, EV_CHECKED_OUT),
+    ),
+    frontend_routes=(
+        FrontendRoute(
+            path="/modules/visitor_log",
+            label="Visitor Log",
+            label_uk="Журнал відвідувачів",
+            icon="users",
+            required_permission=PERM_VIEW,
+            api_list_path="visitor-log/entries",
+            api_create_path="visitor-log/entries",
+            create_permission=PERM_MANAGE,
+            columns=(
+                "visitor_name",
+                "company",
+                "purpose",
+                "status",
+            ),
+            create_fields=(
+                FormField(
+                    name="visitor_name",
+                    label="Visitor name",
+                    required=True,
+                ),
+                FormField(
+                    name="company",
+                    label="Company",
+                ),
+                FormField(
+                    name="purpose",
+                    label="Purpose",
+                ),
+                FormField(
+                    name="badge_code",
+                    label="Badge code",
+                ),
+            ),
+            row_actions=(
+                RowAction(
+                    label="Check in",
+                    method="POST",
+                    path_template="visitor-log/entries/{id}/check-in",
+                    when_status="EXPECTED",
+                    required_permission=PERM_CHECKIN,
+                ),
+                RowAction(
+                    label="Check out",
+                    method="POST",
+                    path_template="visitor-log/entries/{id}/check-out",
+                    when_status="CHECKED_IN",
+                    required_permission=PERM_CHECKIN,
+                ),
+            ),
+        ),
     ),
     ai_tools=(
-        {
-            "name": "list_visitors",
-            "description": "List registered office visitors and their check-in status",
-            "method": "GET",
-            "path": "/api/v1/visitor-log/entries",
-            "side_effect": "read",
-            "required_permission": PERM_VIEW,
-        },
-        {
-            "name": "register_visitor",
-            "description": "Register an expected office visitor",
-            "method": "POST",
-            "path": "/api/v1/visitor-log/entries",
-            "side_effect": "write",
-            "required_permission": PERM_MANAGE,
-        },
+        AiTool(
+            name="list_visitors",
+            description="List registered office visitors and their check-in status",
+            method="GET",
+            path="/api/v1/visitor-log/entries",
+            side_effect="read",
+            required_permission=PERM_VIEW,
+        ),
+        AiTool(
+            name="register_visitor",
+            description="Register an expected office visitor",
+            method="POST",
+            path="/api/v1/visitor-log/entries",
+            side_effect="write",
+            required_permission=PERM_MANAGE,
+        ),
     ),
-    health_check=health_check,
-    on_member_deactivated=on_member_deactivated,
-    migrate=ensure_tables,
+    operations=Operations(
+        health_check=health_check,
+    ),
+    hooks=LifecycleHooks(
+        migrate=ensure_tables,
+        on_member_deactivated=on_member_deactivated,
+    ),
 )

@@ -21,7 +21,7 @@ from prometheus_client import (
 )
 from prometheus_client.core import GaugeMetricFamily
 from prometheus_client.registry import Collector
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 
 correlation_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "correlation_id", default=None
@@ -96,6 +96,9 @@ def record_error_code(code: str, status: int) -> None:
         BOOKING_CONFLICTS.inc()
 
 
+_metrics_log = logging.getLogger("officeflow.metrics")
+
+
 class BacklogCollector(Collector):
     """Gauges read from the database at scrape time (cluster-wide, not per replica:
     aggregate with max() in queries). A failed read yields no samples, never an error."""
@@ -130,18 +133,27 @@ class BacklogCollector(Collector):
         try:
             with self._engine_factory().connect() as conn:
                 conn.execute(text("SET LOCAL statement_timeout = 2000"))
-                rows = {
-                    name: conn.execute(text(sql)).scalar_one() for name, (_, sql) in queries.items()
-                }
+                rows = {name: self._read(conn, name, sql) for name, (_, sql) in queries.items()}
         except Exception:  # noqa: BLE001 - metrics must not fail the scrape
-            logging.getLogger("officeflow.metrics").warning(
-                "backlog metrics unavailable", exc_info=True
-            )
+            _metrics_log.warning("backlog metrics unavailable", exc_info=True)
             return
         for name, (doc, _) in queries.items():
+            value = rows[name]
+            if value is None:
+                continue
             g = GaugeMetricFamily(name, doc)
-            g.add_metric([], float(rows[name]))
+            g.add_metric([], value)
             yield g
+
+    @staticmethod
+    def _read(conn: Connection, name: str, sql: str) -> float | None:
+        """One gauge. A broken module query must not hide the platform's own backlog."""
+        try:
+            with conn.begin_nested():
+                return float(conn.execute(text(sql)).scalar_one())
+        except Exception:  # noqa: BLE001
+            _metrics_log.warning("backlog metric %s unavailable", name, exc_info=True)
+            return None
 
 
 _MODULE_BACKLOG_QUERIES: dict[str, tuple[str, str]] = {}

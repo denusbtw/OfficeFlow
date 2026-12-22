@@ -5,9 +5,9 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Header, Query, Request, Response
+from fastapi import APIRouter, Body, Header, Request, Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.core import audit, telegram
 from app.core.api_auth import start_session
@@ -15,6 +15,7 @@ from app.core.config import get_settings
 from app.core.context import CurrentPrincipal, DbSession, Tenant
 from app.core.errors import AppError, Conflict, NotFound, Unauthenticated
 from app.core.models import User
+from app.core.paging import Paging, paginate
 from app.core.permissions import Perm
 from app.core.schemas import LoginOut, Page, Strict
 
@@ -330,8 +331,7 @@ def revoke_destination(dest_id: uuid.UUID, ctx: Tenant, db: DbSession):
 def group_messages(
     ctx: Tenant,
     db: DbSession,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+    paging: Paging,
 ):
     """Delivery log of group announcements. Direct messages are never listed:
     their text is private to the recipient."""
@@ -340,8 +340,5 @@ def group_messages(
         telegram.TelegramMessage.organization_id == ctx.org_id,
         telegram.TelegramMessage.kind == "GROUP",
     )
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    items = db.scalars(
-        stmt.order_by(telegram.TelegramMessage.created_at.desc()).limit(limit).offset(offset)
-    ).all()
-    return Page(items=list(items), total=int(total or 0), limit=limit, offset=offset)
+    ordered = stmt.order_by(telegram.TelegramMessage.created_at.desc(), telegram.TelegramMessage.id)
+    return paginate(db, ordered, paging)

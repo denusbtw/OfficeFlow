@@ -16,6 +16,7 @@ from app.core.errors import (
     UnprocessableEntity,
 )
 from app.core.models import Department, Membership, Organization
+from app.core.paging import fetch_page
 from app.core.permissions import Perm
 from app.modules.booking import sync
 from app.modules.booking.models import (
@@ -1173,11 +1174,8 @@ def list_bookings(
         stmt = stmt.where(Booking.ends_at > starts_from)
     if starts_to:
         stmt = stmt.where(Booking.starts_at < starts_to)
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    items = db.scalars(
-        stmt.order_by(Booking.starts_at, Booking.id).limit(limit).offset(offset)
-    ).all()
-    return items, total
+    rows, total = fetch_page(db, stmt.order_by(Booking.starts_at, Booking.id), limit, offset)
+    return rows.scalars().all(), total
 
 
 # ------------------------------------------------------------------ jobs & subscriptions

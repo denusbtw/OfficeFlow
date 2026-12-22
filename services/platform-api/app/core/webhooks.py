@@ -46,6 +46,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 from app.core import crypto, outbox
 from app.core.config import get_settings
 from app.core.db import Base, created_at_col, uuid_pk
+from app.core.domain_events import MEMBER_DEACTIVATED
 from app.core.errors import UnprocessableEntity
 
 log = logging.getLogger("officeflow.webhooks")
@@ -128,9 +129,7 @@ class WebhookDelivery(Base):
 def event_catalog() -> list[str]:
     from app.core import modules
 
-    types = {"core.member_deactivated"} | {
-        t for s in modules.registered() for t in s.business_events
-    }
+    types = {MEMBER_DEACTIVATED} | {t for s in modules.registered() for t in s.events.emits}
     return sorted(types)
 
 

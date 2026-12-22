@@ -1,4 +1,11 @@
-from app.core.modules import ModuleSpec
+from app.core.modules import (
+    AccessContract,
+    AiTool,
+    EventContract,
+    FrontendRoute,
+    LifecycleHooks,
+    ModuleSpec,
+)
 from app.core.permissions import Perm
 from app.modules.food.schemas import FoodSettings
 
@@ -41,9 +48,6 @@ SPEC = ModuleSpec(
         "per-vendor fulfillment, subsidies"
     ),
     router_factory=_router,
-    permissions=frozenset(
-        {Perm.FOOD_CREATE_SESSION, Perm.FOOD_MANAGE_SESSION, Perm.FOOD_MANAGE_VENDORS}
-    ),
     capabilities=(
         "vendors_menus",
         "allergens",
@@ -53,25 +57,42 @@ SPEC = ModuleSpec(
         "monthly_subsidy_limit",
     ),
     settings_model=FoodSettings,
-    business_events=("food.session_locked", "food.group_dropped", "food.group_submitted"),
+    access=AccessContract(
+        permissions=frozenset(
+            {Perm.FOOD_CREATE_SESSION, Perm.FOOD_MANAGE_SESSION, Perm.FOOD_MANAGE_VENDORS}
+        ),
+    ),
+    events=EventContract(
+        emits=("food.session_locked", "food.group_dropped", "food.group_submitted"),
+    ),
     frontend_routes=(
-        {"path": "/food", "label": "Food Orders", "icon": "utensils"},
-        {"path": "/food/vendors", "label": "Vendors", "icon": "store"},
+        FrontendRoute(
+            path="/food",
+            label="Food Orders",
+            icon="utensils",
+        ),
+        FrontendRoute(
+            path="/food/vendors",
+            label="Vendors",
+            icon="store",
+        ),
     ),
     ai_tools=(
-        {
-            "name": "list_food_sessions",
-            "description": "List open or recent group food ordering sessions",
-            "method": "GET",
-            "path": "/api/v1/food/sessions",
-        },
-        {
-            "name": "list_food_vendors",
-            "description": "List active food vendors",
-            "method": "GET",
-            "path": "/api/v1/food/vendors",
-        },
+        AiTool(
+            name="list_food_sessions",
+            description="List open or recent group food ordering sessions",
+            method="GET",
+            path="/api/v1/food/sessions",
+        ),
+        AiTool(
+            name="list_food_vendors",
+            description="List active food vendors",
+            method="GET",
+            path="/api/v1/food/vendors",
+        ),
     ),
-    on_member_deactivated=_on_member_deactivated,
-    on_register=_on_register,
+    hooks=LifecycleHooks(
+        on_register=_on_register,
+        on_member_deactivated=_on_member_deactivated,
+    ),
 )

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends
 
 from app.core import modules
-from app.core.modules import ModuleSpec, require_enabled
+from app.core.modules import Compatibility, ModuleSpec, require_enabled
 from tests.conftest import add_member
 
 
@@ -58,7 +58,7 @@ def test_extension_contract(app, admin):
         version="0.0.1",
         description="contract test",
         router_factory=router,
-        depends_on=("events",),
+        compatibility=Compatibility(depends_on={"events": ">=1.0.0,<2.0.0"}),
     )
     modules.register(spec)
     try:

@@ -10,6 +10,8 @@ export interface Session {
   access: Access | null;
   modules: Module[];
   manifest: ModuleManifest | null;
+  /** False until the manifest request settles: plugin pages are not known before that. */
+  manifestReady: boolean;
   /** True if granted org-wide or in any department scope (the server decides per object). */
   can: (perm: string) => boolean;
   canOrgWide: (perm: string) => boolean;
@@ -101,13 +103,14 @@ export function useAuthState(): AuthState {
     const manifest = manifestQ.data ?? null;
     return {
       me: meQ.data, orgId: effectiveOrg, organization: orgQ.data ?? null, access, modules, manifest,
+      manifestReady: !manifestQ.isPending,
       can: (p) => perms.has(p) || deptPerms.has(p),
       canOrgWide: (p) => perms.has(p),
       moduleOn: (id) => modules.find((m) => m.id === id)?.enabled ?? false,
       hasRole: (r) => (access?.roles ?? []).some((x) => x.role === r),
       switchOrg, signOut, refresh,
     };
-  }, [meQ.data, effectiveOrg, orgQ.data, access, modulesQ.data, manifestQ.data, switchOrg, signOut, refresh]);
+  }, [meQ.data, effectiveOrg, orgQ.data, access, modulesQ.data, manifestQ.data, manifestQ.isPending, switchOrg, signOut, refresh]);
 
   if (meQ.isPending) return { status: "loading" };
   if (!meQ.data) return { status: "anonymous", expired };

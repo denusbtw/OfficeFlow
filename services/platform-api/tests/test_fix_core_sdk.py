@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.core import modules
 from app.core.config import get_settings
-from app.core.modules import ModuleSpec
+from app.core.modules import AccessContract, Compatibility, LifecycleHooks, ModuleSpec
 from app.core.permissions import Perm, Role
 from app.modules import registry
 from tests.conftest import TEST_URL
@@ -25,10 +25,18 @@ def _spec(module_id: str, **kw) -> ModuleSpec:
     ("spec", "message"),
     [
         (_spec("Bad Id/.."), "Invalid module id"),
-        (_spec("plug", permissions=frozenset({Perm.FINANCE_APPROVE})), "must be"),
-        (_spec("plug", permissions=frozenset({"other.view"})), "must be"),
         (
-            _spec("plug", default_role_grants={Role.EMPLOYEE: frozenset({"organization.manage"})}),
+            _spec("plug", access=AccessContract(permissions=frozenset({Perm.FINANCE_APPROVE}))),
+            "must be",
+        ),
+        (_spec("plug", access=AccessContract(permissions=frozenset({"other.view"}))), "must be"),
+        (
+            _spec(
+                "plug",
+                access=AccessContract(
+                    default_role_grants={Role.EMPLOYEE: frozenset({"organization.manage"})}
+                ),
+            ),
             "does not declare",
         ),
     ],
@@ -39,11 +47,14 @@ def test_unsafe_specs_are_rejected(spec, message):
     assert spec.id not in {s.id for s in modules.registered()}
 
 
-def test_version_constraints_require_declared_dependencies():
-    spec = _spec("versioned", depends_on_versions={"events": ">=1.0.0"})
-    with pytest.raises(ValueError, match="undeclared dependencies"):
-        modules.register(spec)
-    assert spec.id not in {s.id for s in modules.registered()}
+def test_every_dependency_states_a_valid_version_range():
+    # A dependency and its range are one entry, so a range for an undeclared dependency
+    # can no longer be written; an empty or malformed range is refused.
+    for bad in ("", "1.0.0", ">=1", "~1.2.0", ">=1.0.0,"):
+        spec = _spec("versioned", compatibility=Compatibility(depends_on={"events": bad}))
+        with pytest.raises(ValueError, match="version"):
+            modules.register(spec)
+        assert spec.id not in {s.id for s in modules.registered()}
 
 
 def test_plugin_reusing_a_builtin_id_stops_discovery(monkeypatch):
@@ -66,7 +77,12 @@ def test_plugin_reusing_a_builtin_id_stops_discovery(monkeypatch):
 def test_lifecycle_transitions_are_guarded(admin):
     changes: list[tuple[str, str]] = []
     modules.register(
-        _spec("lifecycle_t", on_state_change=lambda db, org, old, new: changes.append((old, new)))
+        _spec(
+            "lifecycle_t",
+            hooks=LifecycleHooks(
+                on_state_change=lambda db, org, old, new: changes.append((old, new))
+            ),
+        )
     )
     try:
 

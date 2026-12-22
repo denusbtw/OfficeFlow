@@ -287,4 +287,5 @@ export const core: Record<keyof typeof source, string> = {
   "plugin.created": "Запис створено",
   "plugin.actionDone": "Дію виконано",
   "plugin.empty": "Записів ще немає.",
+  "plugin.noPage": "Модуль не має сторінки для показу.",
 };

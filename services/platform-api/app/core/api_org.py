@@ -31,7 +31,9 @@ from app.core.models import (
     User,
     UserSession,
 )
+from app.core.module_contracts import AiToolOut, ManifestOut
 from app.core.org_service import require_department
+from app.core.paging import Paging, fetch_page, paginate
 from app.core.permissions import (
     DEPARTMENT_SCOPED_ROLES,
     Perm,
@@ -63,17 +65,14 @@ from app.core.schemas import (
     OrgUnitOut,
     OrgUnitUpdate,
     Page,
-    PageParams,
     RoleAssignmentIn,
     RoleAssignmentOut,
     RoleOut,
     RolesReplace,
-    page_params,
 )
 from app.core.security import new_token, token_digest
 
 router = APIRouter(tags=["organizations"])
-Paging = Annotated[PageParams, Depends(page_params)]
 
 _PRIVILEGED_DIRECTORY_PERMS = (
     Perm.USERS_ASSIGN_ROLES,
@@ -454,14 +453,14 @@ def list_members(
     if q:
         like = f"%{q.replace('%', r'\%').replace('_', r'\_')}%"
         stmt = stmt.where(User.full_name.ilike(like) | User.email.ilike(like))
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    rows = db.execute(
-        stmt.order_by(User.full_name, Membership.id).limit(paging.limit).offset(paging.offset)
-    ).all()
+    result, total = fetch_page(
+        db, stmt.order_by(User.full_name, Membership.id), paging.limit, paging.offset
+    )
+    rows = result.all()
     roles = _roles_of(db, [m.id for m, _ in rows]) if privileged else {}
     return Page(
         items=[_member_out(m, u, roles.get(m.id, []) if privileged else []) for m, u in rows],
-        total=int(total or 0),
+        total=total,
         limit=paging.limit,
         offset=paging.offset,
     )
@@ -609,11 +608,11 @@ def _offboard(db, ctx: TenantContext, m: Membership) -> None:
         "actor_user_id": ctx.user_id,
         "correlation_id": ctx.correlation_id,
     }
-    domain_events.publish(db, "core.member_deactivated", payload)
+    domain_events.publish(db, domain_events.MEMBER_DEACTIVATED, payload)
     outbox.emit(
         db,
         organization_id=ctx.org_id,
-        event_type="core.member_deactivated",
+        event_type=domain_events.MEMBER_DEACTIVATED,
         payload={"user_id": str(m.user_id), "membership_id": str(m.id)},
         correlation_id=ctx.correlation_id,
     )
@@ -887,12 +886,12 @@ def _module_out(db, ctx: TenantContext, spec: modules.ModuleSpec) -> ModuleOut:
         description=spec.description,
         enabled=modules.is_enabled(db, ctx.org_id, spec.id),
         lifecycle_state=modules.lifecycle_state(db, ctx.org_id, spec.id),
-        depends_on=list(spec.depends_on),
+        depends_on=list(spec.compatibility.depends_on),
         capabilities=list(spec.capabilities),
-        permissions=sorted(perm_name(p) for p in spec.permissions),
+        permissions=sorted(perm_name(p) for p in spec.access.permissions),
         settings=modules.module_settings(db, ctx.org_id, spec.id).model_dump(mode="json"),
         settings_schema=spec.settings_model.model_json_schema(),
-        business_events=list(spec.business_events),
+        business_events=list(spec.events.emits),
         frontend_routes=list(spec.frontend_routes),
         ai_tools=list(spec.ai_tools),
     )
@@ -904,9 +903,9 @@ def list_modules(ctx: Tenant, db: DbSession):
     return [_module_out(db, ctx, s) for s in modules.registered()]
 
 
-@router.get("/modules/manifest")
-@router.get("/organizations/current/modules/manifest")
-def get_modules_manifest(ctx: Tenant, db: DbSession) -> dict:
+@router.get("/modules/manifest", response_model=ManifestOut)
+@router.get("/organizations/current/modules/manifest", response_model=ManifestOut)
+def get_modules_manifest(ctx: Tenant, db: DbSession):
     return modules.manifest_for_org(db, ctx)
 
 
@@ -1170,8 +1169,8 @@ def transition_module_lifecycle(
     return _module_out(db, ctx, spec)
 
 
-@router.get("/organizations/current/ai-tools")
-def list_ai_tools(ctx: Tenant, db: DbSession) -> list[dict]:
+@router.get("/organizations/current/ai-tools", response_model=list[AiToolOut])
+def list_ai_tools(ctx: Tenant, db: DbSession):
     return modules.ai_tools_for_org(db, ctx)
 
 
@@ -1192,8 +1191,4 @@ def list_audit(
         stmt = stmt.where(AuditEvent.entity_type == entity_type)
     if entity_id:
         stmt = stmt.where(AuditEvent.entity_id == entity_id)
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    items = db.scalars(
-        stmt.order_by(AuditEvent.id.desc()).limit(paging.limit).offset(paging.offset)
-    ).all()
-    return Page(items=list(items), total=int(total or 0), limit=paging.limit, offset=paging.offset)
+    return paginate(db, stmt.order_by(AuditEvent.id.desc()), paging)

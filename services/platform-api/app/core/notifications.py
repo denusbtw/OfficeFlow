@@ -15,7 +15,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, func, select, update
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, select, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -25,6 +25,7 @@ from app.core.db import Base, created_at_col, uuid_pk
 from app.core.errors import NotFound
 from app.core.l10n import T, render, resolve
 from app.core.models import Membership, Organization, User
+from app.core.paging import paginate
 from app.core.schemas import Page, PageParams, page_params
 
 CONSUMER = "notifications.in_app"
@@ -179,13 +180,7 @@ def list_notifications(
     )
     if unread_only:
         stmt = stmt.where(Notification.read_at.is_(None))
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    items = db.scalars(
-        stmt.order_by(Notification.created_at.desc(), Notification.id)
-        .limit(paging.limit)
-        .offset(paging.offset)
-    ).all()
-    return Page(items=list(items), total=int(total or 0), limit=paging.limit, offset=paging.offset)
+    return paginate(db, stmt.order_by(Notification.created_at.desc(), Notification.id), paging)
 
 
 @router.post("/notifications/{notification_id}/read", response_model=NotificationOut)

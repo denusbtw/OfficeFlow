@@ -1,4 +1,13 @@
-from app.core.modules import ModuleSpec
+from app.core.modules import (
+    AccessContract,
+    AiTool,
+    BacklogMetric,
+    EventContract,
+    FrontendRoute,
+    LifecycleHooks,
+    ModuleSpec,
+    Operations,
+)
 from app.core.permissions import Perm
 from app.modules.booking.schemas import BookingSettings
 
@@ -49,9 +58,6 @@ SPEC = ModuleSpec(
         "Workplace booking: rooms, desks, parking, equipment, floor plans, waitlists, calendar sync"
     ),
     router_factory=_router,
-    permissions=frozenset(
-        {Perm.BOOKINGS_CREATE, Perm.BOOKINGS_MANAGE_RESOURCES, Perm.CALENDARS_MANAGE}
-    ),
     capabilities=(
         "exclusive_booking",
         "shared_capacity",
@@ -62,43 +68,62 @@ SPEC = ModuleSpec(
         "calendar_sync",
     ),
     settings_model=BookingSettings,
-    business_events=(
-        "booking.external_confirmed",
-        "booking.external_rejected",
-        "booking.sync_failed",
-        "booking.changed_externally",
-        "booking.waitlist_promoted",
-        "booking.no_show_released",
-        "booking.event_rescheduled_booking",
-        "booking.resource_unavailable",
-    ),
-    backlog_queries=(
-        (
-            "officeflow_calendar_sync_issues_open",
-            "Open calendar synchronization issues",
-            "SELECT count(*) FROM booking.calendar_sync_issues WHERE status = 'OPEN'",
+    access=AccessContract(
+        permissions=frozenset(
+            {Perm.BOOKINGS_CREATE, Perm.BOOKINGS_MANAGE_RESOURCES, Perm.CALENDARS_MANAGE}
         ),
     ),
-    secret_reencryptors=(_reencrypt_calendar_connections,),
+    events=EventContract(
+        emits=(
+            "booking.external_confirmed",
+            "booking.external_rejected",
+            "booking.sync_failed",
+            "booking.changed_externally",
+            "booking.waitlist_promoted",
+            "booking.no_show_released",
+            "booking.event_rescheduled_booking",
+            "booking.resource_unavailable",
+        ),
+    ),
     frontend_routes=(
-        {"path": "/booking", "label": "Bookings", "icon": "door"},
-        {"path": "/booking/floor-plans", "label": "Office Map", "icon": "map"},
+        FrontendRoute(
+            path="/booking",
+            label="Bookings",
+            icon="door",
+        ),
+        FrontendRoute(
+            path="/booking/floor-plans",
+            label="Office Map",
+            icon="map",
+        ),
     ),
     ai_tools=(
-        {
-            "name": "check_resource_availability",
-            "description": "Find available rooms, desks, parking, or equipment for a time range",
-            "method": "GET",
-            "path": "/api/v1/resources/availability",
-        },
-        {
-            "name": "create_booking",
-            "description": "Reserve an available resource",
-            "method": "POST",
-            "path": "/api/v1/bookings",
-            "required_permission": Perm.BOOKINGS_CREATE.value,
-        },
+        AiTool(
+            name="check_resource_availability",
+            description="Find available rooms, desks, parking, or equipment for a time range",
+            method="GET",
+            path="/api/v1/resources/availability",
+        ),
+        AiTool(
+            name="create_booking",
+            description="Reserve an available resource",
+            method="POST",
+            path="/api/v1/bookings",
+            required_permission=Perm.BOOKINGS_CREATE.value,
+        ),
     ),
-    on_member_deactivated=_on_member_deactivated,
-    on_register=_subscribe,
+    operations=Operations(
+        backlog_metrics=(
+            BacklogMetric(
+                name="officeflow_calendar_sync_issues_open",
+                help="Open calendar synchronization issues",
+                sql="SELECT count(*) FROM booking.calendar_sync_issues WHERE status = 'OPEN'",
+            ),
+        ),
+        secret_reencryptors=(_reencrypt_calendar_connections,),
+    ),
+    hooks=LifecycleHooks(
+        on_register=_subscribe,
+        on_member_deactivated=_on_member_deactivated,
+    ),
 )

@@ -22,6 +22,7 @@ from app.core.errors import (
     UnprocessableEntity,
 )
 from app.core.models import Department, Membership, User
+from app.core.paging import fetch_page
 from app.core.permissions import Perm
 from app.modules.events.models import (
     Event,
@@ -642,9 +643,8 @@ def list_events(
         stmt = stmt.where(Event.department_id == department_id)
     if mine:
         stmt = stmt.where(Event.organizer_user_id == ctx.user_id)
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    items = db.scalars(stmt.order_by(Event.starts_at, Event.id).limit(limit).offset(offset)).all()
-    return items, total
+    rows, total = fetch_page(db, stmt.order_by(Event.starts_at, Event.id), limit, offset)
+    return rows.scalars().all(), total
 
 
 # ------------------------------------------------------------------ participation
@@ -898,10 +898,10 @@ def participants(db, ctx, event_id, *, rsvp_status=None, limit=50, offset=0):
     )
     if rsvp_status:
         base = base.where(EventParticipant.rsvp_status == rsvp_status)
-    total = db.scalar(select(func.count()).select_from(base.subquery()))
-    rows = db.execute(
-        base.order_by(User.full_name, EventParticipant.id).limit(limit).offset(offset)
-    ).all()
+    result, total = fetch_page(
+        db, base.order_by(User.full_name, EventParticipant.id), limit, offset
+    )
+    rows = result.all()
     summary = dict(
         db.execute(
             select(EventParticipant.rsvp_status, func.count())

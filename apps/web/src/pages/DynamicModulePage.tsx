@@ -1,133 +1,179 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { errorMessage, get, post } from "../api/client";
+import { api, errorMessage, get } from "../api/client";
 import type { FrontendRouteManifest } from "../api/types";
+import { manifestLabel } from "../app/manifestLabel";
 import { useI18n } from "../i18n";
-import { Badge, Button, Card, DataTable, Dialog, PageHeader, Query, TextInput, useToast } from "../ui/ui";
+import { Badge, Button, Card, DataTable, Dialog, Empty, PageHeader, Query, TextArea, TextInput, useToast } from "../ui/ui";
+
+type Row = Record<string, unknown>;
+type FormField = NonNullable<FrontendRouteManifest["create_fields"]>[number];
+type RowAction = NonNullable<FrontendRouteManifest["row_actions"]>[number];
+
+const HIDDEN_COLUMNS = new Set(["id", "organization_id"]);
+
+/** Blank optional fields are left out, so the server applies its own defaults. */
+function toPayload(fields: FormField[], form: Record<string, string>): Row {
+  const payload: Row = {};
+  for (const f of fields) {
+    const value = (form[f.name] ?? "").trim();
+    if (value) payload[f.name] = f.type === "integer" ? Number(value) : value;
+  }
+  return payload;
+}
+
+/** Plugins may answer with a bare array or with the platform's page envelope. */
+function toRows(data: Row[] | { items: Row[] }): Row[] {
+  return Array.isArray(data) ? data : data.items;
+}
 
 /**
- * Generic manifest-driven page for third-party / extra modules registered via
- * OFFICEFLOW_EXTRA_MODULES (e.g., inventory, visitor_log). Works with zero edits
- * to apps/web core when a developer installs a new module.
+ * A page rendered only from a module's manifest: list, create form and row actions.
+ * The server already left out everything this person may not use.
  */
 export function DynamicModulePage({ moduleId, route }: { moduleId: string; route: FrontendRouteManifest }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const title = manifestLabel(route, locale);
+  if (!route.api_list_path) {
+    return <><PageHeader title={title} /><Card><Empty>{t("plugin.noPage")}</Empty></Card></>;
+  }
+  return <ModuleTable moduleId={moduleId} route={route} listPath={route.api_list_path} title={title} />;
+}
+
+function ModuleTable({ moduleId, route, listPath, title }: {
+  moduleId: string; route: FrontendRouteManifest; listPath: string; title: string;
+}) {
+  const { t, locale } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
-  const apiPath = (route.api_prefix ?? `${moduleId}/items`).replace(/^\/+/, "");
-  const fields = route.fields ?? [{ name: "name", label: "Name", required: true }];
-  const actions = route.actions ?? [];
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState<Record<string, string>>({});
-  const closeCreate = () => { setCreating(false); setForm({}); };
+  const queryKey = ["plugin", moduleId, listPath];
+  const actions = route.row_actions ?? [];
 
-  const q = useQuery({
-    queryKey: ["plugin", moduleId, apiPath],
-    queryFn: () => get<Record<string, unknown>[]>(apiPath),
-  });
-
-  const create = useMutation({
-    mutationFn: () => {
-      const payload: Record<string, unknown> = {};
-      for (const f of fields) {
-        const val = (form[f.name] ?? "").trim();
-        if (val || f.required) payload[f.name] = val;
-      }
-      return post(apiPath, payload);
-    },
-    onSuccess: () => {
-      toast(t("plugin.created"));
-      setForm({});
-      setCreating(false);
-      void qc.invalidateQueries({ queryKey: ["plugin", moduleId] });
-    },
-    onError: (e) => toast(errorMessage(e), "bad"),
-  });
+  const q = useQuery({ queryKey, queryFn: () => get<Row[] | { items: Row[] }>(listPath).then(toRows) });
 
   const runAction = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: string }) => post(`${apiPath}/${id}/${action}`),
-    onSuccess: () => {
-      toast(t("plugin.actionDone"));
-      void qc.invalidateQueries({ queryKey: ["plugin", moduleId] });
-    },
+    mutationFn: ({ row, action }: { row: Row; action: RowAction }) =>
+      api(action.method ?? "POST", action.path_template.replaceAll("{id}", encodeURIComponent(String(row.id)))),
+    onSuccess: () => toast(t("plugin.actionDone")),
     onError: (e) => toast(errorMessage(e), "bad"),
+    // After an error too: the row may have changed under the person.
+    onSettled: () => qc.invalidateQueries({ queryKey: ["plugin", moduleId] }),
   });
+  const pressed = runAction.isPending ? runAction.variables : null;
 
-  const valid = fields.every((f) => !f.required || !!(form[f.name] ?? "").trim());
+  const columnsFor = (rows: Row[]) => {
+    const declared = route.columns ?? [];
+    if (declared.length) return declared;
+    return Object.keys(rows[0] ?? {}).filter((k) => !HIDDEN_COLUMNS.has(k)).slice(0, 6);
+  };
+  const actionsFor = (row: Row) => actions.filter((a) => !a.when_status || a.when_status === row.status);
 
   return (
     <>
       <PageHeader
-        title={route.label || moduleId}
-        actions={<Button variant="primary" onClick={() => setCreating(true)}>{t("plugin.newItem")}</Button>}
+        title={title}
+        actions={route.api_create_path
+          ? <Button variant="primary" onClick={() => setCreating(true)}>{t("plugin.newItem")}</Button>
+          : undefined}
       />
       <Card>
         <Query q={q}>
-          {(rows) => {
-            const first = rows[0] ?? {};
-            const keys = Object.keys(first).filter((k) => !["id", "organization_id"].includes(k)).slice(0, 6);
-            return (
-              <DataTable
-                caption={route.label || moduleId}
-                rows={rows}
-                rowKey={(r) => String(r.id ?? JSON.stringify(r))}
-                empty={t("plugin.empty")}
-                columns={[
-                  ...keys.map((k) => ({
-                    header: k.replaceAll("_", " "),
-                    cell: (r: Record<string, unknown>) =>
-                      k === "status" && typeof r[k] === "string" ? <Badge value={r[k]} /> : String(r[k] ?? "—"),
-                  })),
-                  ...(actions.length
-                    ? [{
-                      header: t("common.actions"),
-                      cell: (r: Record<string, unknown>) => (
-                        <span className="row">
-                          {actions.map((a) => (
-                            <Button
-                              key={a.name}
-                              variant="ghost"
-                              busy={runAction.isPending}
-                              onClick={() => runAction.mutate({ id: String(r.id), action: a.name })}
-                            >
-                              {a.label}
-                            </Button>
-                          ))}
-                        </span>
-                      ),
-                    }]
-                    : []),
-                ]}
-              />
-            );
-          }}
+          {(rows) => (
+            <DataTable
+              caption={title}
+              rows={rows}
+              rowKey={(r) => String(r.id ?? JSON.stringify(r))}
+              empty={t("plugin.empty")}
+              columns={[
+                ...columnsFor(rows).map((k) => ({
+                  header: k.replaceAll("_", " "),
+                  cell: (r: Row) => k === "status" && typeof r[k] === "string"
+                    ? <Badge value={r[k]} />
+                    : String(r[k] ?? "—"),
+                })),
+                ...(actions.length
+                  ? [{
+                    header: t("common.actions"),
+                    cell: (r: Row) => (
+                      <span className="row">
+                        {actionsFor(r).map((a) => (
+                          <Button
+                            key={a.path_template}
+                            variant="ghost"
+                            disabled={runAction.isPending}
+                            busy={pressed?.row.id === r.id && pressed?.action === a}
+                            onClick={() => runAction.mutate({ row: r, action: a })}
+                          >
+                            {manifestLabel(a, locale)}
+                          </Button>
+                        ))}
+                      </span>
+                    ),
+                  }]
+                  : []),
+              ]}
+            />
+          )}
         </Query>
       </Card>
-      <Dialog
-        open={creating}
-        title={t("plugin.newItem")}
-        onClose={closeCreate}
-        footer={
-          <>
-            <Button onClick={closeCreate}>{t("common.cancel")}</Button>
-            <Button variant="primary" disabled={!valid} busy={create.isPending} onClick={() => create.mutate()}>
-              {t("common.save")}
-            </Button>
-          </>
-        }
-      >
-        <div className="stack">
-          {fields.map((f) => (
-            <TextInput
-              key={f.name}
-              label={f.label}
-              required={!!f.required}
-              value={form[f.name] ?? ""}
-              onChange={(e) => setForm((prev) => ({ ...prev, [f.name]: e.target.value }))}
-            />
-          ))}
-        </div>
-      </Dialog>
+      {creating && route.api_create_path ? (
+        <CreateDialog
+          path={route.api_create_path}
+          fields={route.create_fields ?? []}
+          onClose={() => setCreating(false)}
+          onCreated={() => {
+            setCreating(false);
+            toast(t("plugin.created"));
+            void qc.invalidateQueries({ queryKey: ["plugin", moduleId] });
+          }}
+        />
+      ) : null}
     </>
+  );
+}
+
+function CreateDialog({ path, fields, onClose, onCreated }: {
+  path: string; fields: FormField[]; onClose: () => void; onCreated: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const toast = useToast();
+  const [form, setForm] = useState<Record<string, string>>({});
+  const create = useMutation({
+    mutationFn: () => api("POST", path, { body: toPayload(fields, form) }),
+    onSuccess: onCreated,
+    onError: (e) => toast(errorMessage(e), "bad"),
+  });
+  const valid = fields.every((f) => !f.required || !!(form[f.name] ?? "").trim());
+
+  return (
+    <Dialog
+      open
+      title={t("plugin.newItem")}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
+          <Button variant="primary" disabled={!valid} busy={create.isPending} onClick={() => create.mutate()}>
+            {t("common.save")}
+          </Button>
+        </>
+      }
+    >
+      <div className="stack">
+        {fields.map((f) => {
+          const shared = {
+            label: manifestLabel(f, locale),
+            required: !!f.required,
+            maxLength: f.max_length ?? undefined,
+            value: form[f.name] ?? "",
+          };
+          const set = (value: string) => setForm((prev) => ({ ...prev, [f.name]: value }));
+          if (f.type === "multiline") return <TextArea key={f.name} {...shared} onChange={(e) => set(e.target.value)} />;
+          const type = f.type === "integer" ? "number" : f.type === "date" ? "date" : "text";
+          return <TextInput key={f.name} {...shared} type={type} onChange={(e) => set(e.target.value)} />;
+        })}
+      </div>
+    </Dialog>
   );
 }

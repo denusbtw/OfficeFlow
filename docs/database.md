@@ -92,9 +92,14 @@ Shared schema with `organization_id` on every tenant-owned row:
 5. The AI database filters every retrieval by organization and by the caller's roles and
    departments as reported by the platform.
 
-PostgreSQL row-level security was considered and deferred (ADR-0002): it needs a non-owner
-application role and `SET LOCAL app.org_id` per transaction, and it turns mistakes into silently
-empty results. It is listed as a step to revisit before any managed SaaS launch.
+Row-level security backs this up (migration 0017, ADR-0002): API requests run as the role
+`officeflow_tenant`, which sees only the organization set for the transaction and nothing without
+one. The login role needs `CREATEROLE` for that migration, or an administrator runs beforehand:
 
-Evidence: `services/platform-api/tests/test_isolation.py`, `test_database_rejects_cross_tenant_rows`,
+```sql
+CREATE ROLE officeflow_tenant NOLOGIN;
+GRANT officeflow_tenant TO <login role>;
+```
+
+Evidence: `services/platform-api/tests/test_isolation.py`, `test_row_level_security.py`, `test_database_rejects_cross_tenant_rows`,
 and E2E scenario H.

@@ -19,7 +19,20 @@ from app.core import audit, domain_events, outbox
 from app.core.context import DbSession, TenantContext
 from app.core.db import Base, created_at_col, uuid_pk
 from app.core.errors import Conflict, InvalidState, NotFound
-from app.core.modules import ModuleSpec, require_enabled
+from app.core.modules import (
+    AccessContract,
+    AiTool,
+    Compatibility,
+    EventContract,
+    FormField,
+    FrontendRoute,
+    HealthReport,
+    LifecycleHooks,
+    ModuleSpec,
+    Operations,
+    RowAction,
+    require_enabled,
+)
 from app.core.permissions import Role
 from app.core.schemas import Out, Strict
 
@@ -84,7 +97,7 @@ def ensure_tables(bind) -> None:
     InventoryItem.__table__.create(bind=bind, checkfirst=True)
 
 
-def health_check(db: Session, org_id: uuid.UUID) -> dict[str, object]:
+def health_check(db: Session, org_id: uuid.UUID) -> HealthReport:
     from sqlalchemy import func
 
     total = (
@@ -95,7 +108,7 @@ def health_check(db: Session, org_id: uuid.UUID) -> dict[str, object]:
         )
         or 0
     )
-    return {"status": "ok", "items": int(total)}
+    return HealthReport(metrics={"items": int(total)})
 
 
 def on_member_deactivated(db: Session, payload: dict) -> None:
@@ -266,63 +279,92 @@ def build_router() -> APIRouter:
 SPEC = ModuleSpec(
     id=MODULE_ID,
     version="1.0.0",
-    core_api_compat=">=1.0.0,<2.0.0",
     description="Standalone equipment & asset inventory checkout plugin",
     router_factory=build_router,
-    permissions=frozenset({PERM_VIEW, PERM_MANAGE, PERM_CHECKOUT}),
-    default_role_grants={
-        Role.OFFICE_MANAGER: frozenset({PERM_VIEW, PERM_MANAGE, PERM_CHECKOUT}),
-        Role.EMPLOYEE: frozenset({PERM_VIEW, PERM_CHECKOUT}),
-        Role.DEPARTMENT_MANAGER: frozenset({PERM_VIEW, PERM_CHECKOUT}),
-    },
-    forbidden_token_scopes=frozenset({PERM_MANAGE}),
     capabilities=("asset_tracking", "checkout_return", "offboarding_return"),
     settings_model=InventorySettings,
-    business_events=(EV_CHECKED_OUT, EV_RETURNED),
-    frontend_routes=(
-        {
-            "path": "/inventory",
-            "label": "Inventory",
-            "label_uk": "Інвентар",
-            "icon": "box",
-            "required_permission": PERM_VIEW,
-            "api_list_path": "inventory/items",
-            "api_create_path": "inventory/items",
-            "create_permission": PERM_MANAGE,
-            "columns": ["asset_tag", "name", "category", "status"],
-            "create_fields": [
-                {"name": "asset_tag", "label": "Asset tag", "required": True},
-                {"name": "name", "label": "Name", "required": True},
-                {"name": "category", "label": "Category", "required": False},
-                {"name": "notes", "label": "Notes", "required": False},
-            ],
-            "row_actions": [
-                {
-                    "label": "Check out",
-                    "method": "POST",
-                    "path_template": "inventory/items/{id}/checkout",
-                    "when_status": "AVAILABLE",
-                },
-                {
-                    "label": "Return",
-                    "method": "POST",
-                    "path_template": "inventory/items/{id}/return",
-                    "when_status": "CHECKED_OUT",
-                },
-            ],
+    compatibility=Compatibility(core_api=">=1.0.0,<2.0.0"),
+    access=AccessContract(
+        permissions=frozenset({PERM_VIEW, PERM_MANAGE, PERM_CHECKOUT}),
+        default_role_grants={
+            Role.OFFICE_MANAGER: frozenset({PERM_VIEW, PERM_MANAGE, PERM_CHECKOUT}),
+            Role.EMPLOYEE: frozenset({PERM_VIEW, PERM_CHECKOUT}),
+            Role.DEPARTMENT_MANAGER: frozenset({PERM_VIEW, PERM_CHECKOUT}),
         },
+        forbidden_token_scopes=frozenset({PERM_MANAGE}),
+    ),
+    events=EventContract(
+        emits=(EV_CHECKED_OUT, EV_RETURNED),
+    ),
+    frontend_routes=(
+        FrontendRoute(
+            path="/inventory",
+            label="Inventory",
+            label_uk="Інвентар",
+            icon="box",
+            required_permission=PERM_VIEW,
+            api_list_path="inventory/items",
+            api_create_path="inventory/items",
+            create_permission=PERM_MANAGE,
+            columns=(
+                "asset_tag",
+                "name",
+                "category",
+                "status",
+            ),
+            create_fields=(
+                FormField(
+                    name="asset_tag",
+                    label="Asset tag",
+                    required=True,
+                ),
+                FormField(
+                    name="name",
+                    label="Name",
+                    required=True,
+                ),
+                FormField(
+                    name="category",
+                    label="Category",
+                ),
+                FormField(
+                    name="notes",
+                    label="Notes",
+                ),
+            ),
+            row_actions=(
+                RowAction(
+                    label="Check out",
+                    method="POST",
+                    path_template="inventory/items/{id}/checkout",
+                    when_status="AVAILABLE",
+                    required_permission=PERM_CHECKOUT,
+                ),
+                RowAction(
+                    label="Return",
+                    method="POST",
+                    path_template="inventory/items/{id}/return",
+                    when_status="CHECKED_OUT",
+                    required_permission=PERM_CHECKOUT,
+                ),
+            ),
+        ),
     ),
     ai_tools=(
-        {
-            "name": "list_inventory_items",
-            "description": "List office inventory equipment and checkout status",
-            "method": "GET",
-            "path": "/api/v1/inventory/items",
-            "side_effect": "read",
-            "required_permission": PERM_VIEW,
-        },
+        AiTool(
+            name="list_inventory_items",
+            description="List office inventory equipment and checkout status",
+            method="GET",
+            path="/api/v1/inventory/items",
+            side_effect="read",
+            required_permission=PERM_VIEW,
+        ),
     ),
-    health_check=health_check,
-    on_member_deactivated=on_member_deactivated,
-    migrate=ensure_tables,
+    operations=Operations(
+        health_check=health_check,
+    ),
+    hooks=LifecycleHooks(
+        migrate=ensure_tables,
+        on_member_deactivated=on_member_deactivated,
+    ),
 )

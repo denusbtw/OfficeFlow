@@ -39,7 +39,7 @@ describe("conversations", () => {
       .on("GET /ai/status", { model: { provider: "ollama", model: "m" }, embedding: {}, can_use_tools: true })
       .on("GET /ai/conversations", error(503, "temporary_error", "Temporarily unavailable"));
     renderApp("/assistant");
-    const retry = await screen.findByRole("button", { name: "Retry" });
+    const retry = await screen.findByRole("button", { name: "Try again" });
     server.on("GET /ai/conversations", [recovered]).on("GET /ai/conversations/restored", { ...recovered, messages: [] });
     await userEvent.click(retry);
     expect(await screen.findByRole("button", { name: /Recovered conversation/ })).toBeInTheDocument();

@@ -1,4 +1,11 @@
-from app.core.modules import ModuleSpec
+from app.core.modules import (
+    AccessContract,
+    AiTool,
+    EventContract,
+    FrontendRoute,
+    LifecycleHooks,
+    ModuleSpec,
+)
 from app.core.permissions import Perm
 from app.modules.finance.schemas import FinanceSettings
 
@@ -35,14 +42,6 @@ SPEC = ModuleSpec(
         "budgets, adjustments, tax adapters, reports"
     ),
     router_factory=_router,
-    permissions=frozenset(
-        {
-            Perm.FINANCE_CREATE_REQUEST,
-            Perm.FINANCE_APPROVE,
-            Perm.FINANCE_VIEW_REPORTS,
-            Perm.FINANCE_MANAGE_POLICIES,
-        }
-    ),
     capabilities=(
         "expense_requests",
         "multi_stage_approvals",
@@ -53,40 +52,66 @@ SPEC = ModuleSpec(
         "accounting_export",
     ),
     settings_model=FinanceSettings,
-    business_events=(
-        "finance.request_submitted",
-        "finance.approval_step_pending",
-        "finance.request_approved",
-        "finance.request_rejected",
-        "finance.request_cancelled",
-        "finance.approval_deadlocked",
+    access=AccessContract(
+        permissions=frozenset(
+            {
+                Perm.FINANCE_CREATE_REQUEST,
+                Perm.FINANCE_APPROVE,
+                Perm.FINANCE_VIEW_REPORTS,
+                Perm.FINANCE_MANAGE_POLICIES,
+            }
+        ),
+    ),
+    events=EventContract(
+        emits=(
+            "finance.request_submitted",
+            "finance.approval_step_pending",
+            "finance.request_approved",
+            "finance.request_rejected",
+            "finance.request_cancelled",
+            "finance.approval_deadlocked",
+        ),
     ),
     frontend_routes=(
-        {"path": "/finance", "label": "Finance", "icon": "wallet"},
-        {"path": "/finance/budgets", "label": "Budgets", "icon": "chart"},
-        {"path": "/finance/tax", "label": "Tax Rules", "icon": "scale"},
+        FrontendRoute(
+            path="/finance",
+            label="Finance",
+            icon="wallet",
+        ),
+        FrontendRoute(
+            path="/finance/budgets",
+            label="Budgets",
+            icon="chart",
+        ),
+        FrontendRoute(
+            path="/finance/tax",
+            label="Tax Rules",
+            icon="scale",
+        ),
     ),
     ai_tools=(
-        {
-            "name": "list_finance_requests",
-            "description": "List expense requests visible to the user",
-            "method": "GET",
-            "path": "/api/v1/finance/requests",
-        },
-        {
-            "name": "create_expense_request",
-            "description": "Create a draft expense request",
-            "method": "POST",
-            "path": "/api/v1/finance/requests",
-            "required_permission": Perm.FINANCE_CREATE_REQUEST.value,
-        },
-        {
-            "name": "calculate_tax",
-            "description": "Calculate tax using effective-dated decimal tax rules",
-            "method": "POST",
-            "path": "/api/v1/finance/tax/calculate",
-        },
+        AiTool(
+            name="list_finance_requests",
+            description="List expense requests visible to the user",
+            method="GET",
+            path="/api/v1/finance/requests",
+        ),
+        AiTool(
+            name="create_expense_request",
+            description="Create a draft expense request",
+            method="POST",
+            path="/api/v1/finance/requests",
+            required_permission=Perm.FINANCE_CREATE_REQUEST.value,
+        ),
+        AiTool(
+            name="calculate_tax",
+            description="Calculate tax using effective-dated decimal tax rules",
+            method="POST",
+            path="/api/v1/finance/tax/calculate",
+        ),
     ),
-    on_member_deactivated=_on_member_deactivated,
-    on_register=_on_register,
+    hooks=LifecycleHooks(
+        on_register=_on_register,
+        on_member_deactivated=_on_member_deactivated,
+    ),
 )

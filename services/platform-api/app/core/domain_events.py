@@ -13,6 +13,9 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+# Published when an employee leaves: modules release what the person holds.
+MEMBER_DEACTIVATED = "core.member_deactivated"
+
 Handler = Callable[[Session, dict[str, Any]], None]
 _subscribers: dict[str, list[Handler]] = defaultdict(list)
 

@@ -16,6 +16,7 @@ dependencies = [
   "httpx>=0.28",
   "cryptography>=44",
   "prometheus-client>=0.26,<0.27",
+  "semver>=3.0.4,<4",
 ]
 
 [dependency-groups]

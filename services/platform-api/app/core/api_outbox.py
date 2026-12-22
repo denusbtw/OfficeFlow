@@ -6,12 +6,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 
 from app.core import audit
 from app.core.context import DbSession, Tenant
 from app.core.errors import Conflict, NotFound
 from app.core.outbox import OutboxDelivery, OutboxEvent
+from app.core.paging import fetch_page
 from app.core.permissions import Perm
 from app.core.schemas import Page, PageParams, Strict, page_params
 
@@ -74,15 +75,11 @@ def list_deliveries(
         stmt = stmt.where(OutboxDelivery.status == status)
     if event_type:
         stmt = stmt.where(OutboxEvent.event_type == event_type)
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    rows = db.execute(
-        stmt.order_by(OutboxDelivery.created_at.desc(), OutboxDelivery.id)
-        .limit(paging.limit)
-        .offset(paging.offset)
-    ).all()
+    ordered = stmt.order_by(OutboxDelivery.created_at.desc(), OutboxDelivery.id)
+    rows, total = fetch_page(db, ordered, paging.limit, paging.offset)
     return Page(
         items=[_out(d, e) for d, e in rows],
-        total=int(total or 0),
+        total=total,
         limit=paging.limit,
         offset=paging.offset,
     )

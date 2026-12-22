@@ -189,7 +189,7 @@ stated gaps. **Not implemented** = nothing in the code.
 | Outbox retention / cleanup | Implemented | Hourly job deletes events older than `OFFICEFLOW_OUTBOX_RETENTION_DAYS` (30) whose deliveries are all DELIVERED; PENDING/DEAD kept. |
 | Background job scheduler | Implemented | In the worker; advisory lock per job, state in `integration.scheduled_jobs`, `GET /platform/jobs`. ADR-0009. Fixed intervals, no cron expressions. |
 | Session / idempotency / webhook-log retention | Implemented | Hourly `core.cleanup`: sessions 7 days after expiry/revocation, idempotency records after 24 h, finished webhook deliveries after 30 days. Audit log is kept forever. |
-| PostgreSQL Row-Level Security | Not implemented | Tenant isolation = app filters + composite FKs. |
+| PostgreSQL Row-Level Security | Implemented | Enforced for API requests through the `officeflow_tenant` role (migration 0017, ADR-0002); workers are exempt by design. |
 | Rate limiting (general) | Not implemented | Only login lockout and a Content-Length cap. |
 
 ## Events module

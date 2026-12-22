@@ -905,13 +905,12 @@ def test_scenario_09_custom_third_party_module_inventory(admin, monkeypatch):
     disable/re-enable/archive/uninstall lifecycle."""
     monkeypatch.setenv("OFFICEFLOW_EXTRA_MODULES", "examples.inventory_module.plugin")
     get_settings.cache_clear()
-    from examples.inventory_module import plugin as inv_plugin
 
-    inv_plugin.ensure_tables(dbmod.get_engine())
     try:
         from app.main import create_app
 
         plugin_app = create_app()
+        modules.migrate_modules(dbmod.get_engine())  # what startup does
         emp = add_member(admin, name="Inventory Borrower")
         om = add_member(admin, roles=[{"role": "office_manager"}], name="Inventory Manager")
 

@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import Query
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
 
+from app.core.module_contracts import AiTool, FrontendRoute
 from app.core.permissions import Role
 
 T = TypeVar("T")
@@ -265,8 +266,8 @@ class ModuleOut(BaseModel):
     settings: dict
     settings_schema: dict = {}
     business_events: list[str]
-    frontend_routes: list[dict] = []
-    ai_tools: list[dict] = []
+    frontend_routes: list[FrontendRoute] = []
+    ai_tools: list[AiTool] = []
 
 
 class ModuleUpdate(Strict):

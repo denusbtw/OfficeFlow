@@ -63,31 +63,10 @@ export type Project = PS["ProjectOut"];
 export type Invoice = PS["InvoiceOut"];
 export type ExchangeRate = PS["ExchangeRateOut"];
 
-export interface FrontendRouteManifest {
-  path: string;
-  label: string;
-  api_prefix?: string;
-  fields?: { name: string; label: string; required?: boolean }[];
-  actions?: { name: string; label: string }[];
-}
-
-export interface ModuleManifestEntry {
-  id: string;
-  version: string;
-  description: string;
-  builtin: boolean;
-  enabled: boolean;
-  state: string;
-  frontend_routes: FrontendRouteManifest[];
-  ai_tools: { name: string; description: string; permission?: string; side_effect?: string }[];
-  health: { status: string; detail?: string };
-}
-
-export interface ModuleManifest {
-  core_api_version: string;
-  enabled_modules: string[];
-  modules: ModuleManifestEntry[];
-}
+/** Module manifest: the server's typed contract, so a plugin page cannot drift from it. */
+export type FrontendRouteManifest = PS["FrontendRoute"];
+export type ModuleManifestEntry = PS["ModuleManifestOut"];
+export type ModuleManifest = PS["ManifestOut"];
 export interface RolePermissions {
   role: Role;
   permissions: string[];

@@ -1,155 +1,325 @@
-# Module Development Guide
+# Module development guide
 
-OfficeFlow is an extensible modular monolith. Third-party or internal business modules plug into the platform through the Core Module SDK (`app/core/modules.py`), without modifying OfficeFlow Core or the React Web Portal core.
+A module adds a business capability to OfficeFlow without changes to Core, to the web portal or to
+the AI service. It is a Python package that exposes one `ModuleSpec`. This guide builds a complete
+one, a lost-and-found register.
 
-Two complete, test-verified example plugins ship in this repository:
-- `services/platform-api/examples/inventory_module/plugin.py` — office equipment asset register & checkout
-- `services/platform-api/examples/visitor_log_module/plugin.py` — reception guest log with check-in / check-out, offboarding hook, AI tools, and declarative frontend route
+**The code below is executed by a test** (`services/platform-api/tests/test_module_guide.py`): it
+copies the `lost_found/` blocks into an empty directory, starts the platform with them and walks
+through every step described here. If the SDK changes and the guide does not, the build fails.
 
----
+Larger examples: `services/platform-api/examples/inventory_module` and `visitor_log_module`.
 
-## 1. Anatomy of a Custom Module
+## 1. The table
 
-A module registers a `ModuleSpec` via `app.core.modules.register(...)` inside a `register()` function. To load it at startup, add its Python import path to `OFFICEFLOW_EXTRA_MODULES` (comma-separated):
+`organization_id` is mandatory for tenant data. At startup, after the module's `migrate` hook, the
+platform puts every new table that has this column under row-level security, so a query that forgets
+the organization filter returns nothing foreign. Filter anyway: the policy is the second line.
 
-```bash
-OFFICEFLOW_EXTRA_MODULES=examples.inventory_module.plugin,examples.visitor_log_module.plugin
-```
+```python file=lost_found/models.py
+import uuid
+from datetime import datetime
 
-A complete module can declare:
-1. **Business entity & schema migration** (`migrations=[...]`) — idempotent SQLAlchemy/DDL callables invoked by `modules.migrate_modules(engine)`
-2. **Permissions** (`permissions={...}`) — role-to-permission grants merged into RBAC at registration time
-3. **API router** (`router_factory=...`) — FastAPI `APIRouter` mounted under `/api/v1/` and automatically gated by `modules.require_enabled(MODULE_ID)`
-4. **Declarative Frontend Route** (`frontend_routes=[...]`) — advertised by `GET /api/v1/modules/manifest` and rendered automatically in the Web Portal sidebar and via `DynamicModulePage` (`apps/web/src/pages/DynamicModulePage.tsx`) with zero frontend code changes
-5. **AI Tool Definitions** (`ai_tools=[...]`) — advertised by `GET /api/v1/modules/manifest` and discovered dynamically by `ai-agent` (`services/ai-agent/app/tools/catalog.py`)
-6. **Domain & Outbox Events** (`domain_events=[...]`, `default_group_events=[...]`) — emitted via `app.core.outbox.emit(...)` and consumed by notifications, webhooks, email, Telegram, or n8n
-7. **Lifecycle & Offboarding Hooks** — subscribe to `core.member.deactivated` via `app.core.domain_events.subscribe(...)`
-8. **Health Check** (`health_check=...`) — reported in `GET /api/v1/modules/manifest`
-9. **Version & Dependency Checks** (`core_api_compat=">=1.0.0,<2.0.0"`, `depends_on=(...)`, `depends_on_versions={...}`)
+from sqlalchemy import CheckConstraint, Connection, ForeignKey, String
+from sqlalchemy.orm import Mapped, mapped_column
 
----
+from app.core.db import Base, created_at_col, uuid_pk
 
-## 2. Step-by-Step Walkthrough (`visitor_log_module`)
 
-### Step 1 — Define the Entity & Migration
-
-```python
-class VisitorEntry(Base):
-    __tablename__ = "visitor_entries"
-    __table_args__ = {"extend_existing": True}
+class FoundItem(Base):
+    __tablename__ = "lost_found_items"
+    __table_args__ = (CheckConstraint("status IN ('FOUND', 'RETURNED')", name="status"),)
 
     id: Mapped[uuid.UUID] = uuid_pk()
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("core.organizations.id"), nullable=False, index=True
     )
-    visitor_name: Mapped[str] = mapped_column(String(200), nullable=False)
-    company: Mapped[str] = mapped_column(String(200), nullable=False, default="")
-    purpose: Mapped[str] = mapped_column(String(500), nullable=False, default="")
-    host_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"), nullable=False)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="EXPECTED")
-    checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    checked_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    place: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="FOUND")
+    finder_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"), nullable=False)
     created_at: Mapped[datetime] = created_at_col()
 
-def _migrate(conn) -> None:
-    VisitorEntry.__table__.create(bind=conn, checkfirst=True)
+
+def migrate(connection: Connection) -> None:
+    """Runs at every start of the API and the worker, so it must be idempotent."""
+    Base.metadata.create_all(connection, tables=[Base.metadata.tables["lost_found_items"]])
 ```
 
-### Step 2 — Declare Permissions & Guarded Router
+## 2. The API
 
-```python
-PERM_VIEW = "visitor_log.view"
-PERM_MANAGE = "visitor_log.manage"
+The router is mounted under `/api/v1`. `require_enabled` answers `403 module_disabled` while the
+module is off in the caller's organization. A write checks the permission, records an audit event and
+emits the business event **in the same transaction** as the change.
 
-def _build_router() -> APIRouter:
-    r = APIRouter(
-        prefix="/visitor-log",
-        tags=["visitor-log"],
-        dependencies=[Depends(modules.require_enabled(MODULE_ID))],
-    )
-    ...
-    return r
-```
+```python file=lost_found/router.py
+import uuid
+from datetime import datetime
+from typing import Annotated
 
-Every write endpoint MUST:
-- Enforce tenant scoping (`VisitorEntry.organization_id == ctx.org_id`)
-- Enforce permissions (`ctx.require(PERM_MANAGE)`)
-- Record an audit event (`audit.record(...)`)
-- Emit outbox events (`outbox.emit(...)`) inside the same database transaction before `db.commit()`
+from fastapi import APIRouter, Depends
+from pydantic import Field
+from sqlalchemy import select
 
-### Step 3 — Subscribe to Core Domain Events (Offboarding)
+from app.core import audit, outbox
+from app.core.context import DbSession, TenantContext
+from app.core.errors import InvalidState, NotFound
+from app.core.modules import module_settings, require_enabled
+from app.core.paging import Paging, paginate
+from app.core.schemas import Out, Page, Strict
 
-```python
-def _on_member_deactivated(db: Session, payload: dict) -> None:
-    # Cancel EXPECTED visits hosted by a deactivated employee
-    ...
+from .models import FoundItem
 
-domain_events.subscribe(domain_events.MEMBER_DEACTIVATED, _on_member_deactivated)
-```
+Ctx = Annotated[TenantContext, Depends(require_enabled("lost_found"))]
 
-### Step 4 — Register `ModuleSpec` with UI & AI Manifest
 
-```python
-def register() -> None:
-    modules.register(
-        ModuleSpec(
-            id=MODULE_ID,
-            version="1.0.0",
-            core_api_compat=">=1.0.0,<2.0.0",
-            description="Reception visitor log with check-in, check-out, and host offboarding.",
-            router_factory=_build_router,
-            migrations=[_migrate],
-            permissions={
-                Role.ORG_ADMIN: {PERM_VIEW, PERM_MANAGE},
-                Role.OFFICE_MANAGER: {PERM_VIEW, PERM_MANAGE},
-                Role.EMPLOYEE: {PERM_VIEW},
-            },
-            frontend_routes=[
-                {
-                    "path": "/visitors",
-                    "label": "Visitor Log",
-                    "api_prefix": "/visitor-log/entries",
-                    "fields": [
-                        {"name": "visitor_name", "label": "Visitor Name", "required": True},
-                        {"name": "company", "label": "Company", "required": False},
-                        {"name": "purpose", "label": "Purpose", "required": False},
-                    ],
-                    "actions": [
-                        {"name": "check-in", "label": "Check In"},
-                        {"name": "check-out", "label": "Check Out"},
-                    ],
-                }
-            ],
-            ai_tools=[
-                {
-                    "name": "list_visitors",
-                    "description": "List visitor log entries for the current organization",
-                    "permission": PERM_VIEW,
-                    "side_effect": "read",
-                    "method": "GET",
-                    "path": "/api/v1/visitor-log/entries",
-                }
-            ],
-            domain_events=[EV_CHECKED_IN],
-            health_check=_health_check,
+class ItemCreate(Strict):
+    title: str = Field(min_length=1, max_length=200)
+    place: str = Field("", max_length=200)
+
+
+class ItemOut(Out):
+    id: uuid.UUID
+    title: str
+    place: str
+    status: str
+    created_at: datetime
+
+
+def build_router() -> APIRouter:
+    router = APIRouter(prefix="/lost-found", tags=["lost_found"])
+
+    @router.get("/items", response_model=Page[ItemOut])
+    def list_items(ctx: Ctx, db: DbSession, paging: Paging):
+        ctx.require("lost_found.view")
+        query = select(FoundItem).where(FoundItem.organization_id == ctx.org_id)
+        return paginate(db, query.order_by(FoundItem.created_at.desc(), FoundItem.id), paging)
+
+    @router.post("/items", status_code=201, response_model=ItemOut)
+    def register_item(body: ItemCreate, ctx: Ctx, db: DbSession):
+        ctx.require("lost_found.view")
+        settings = module_settings(db, ctx.org_id, "lost_found")
+        item = FoundItem(
+            organization_id=ctx.org_id,
+            finder_id=ctx.user_id,
+            title=body.title,
+            place=body.place or settings.default_place,
         )
+        db.add(item)
+        db.flush()
+        _record(db, ctx, "item_registered", item)
+        db.commit()
+        return item
+
+    @router.post("/items/{item_id}/return", response_model=ItemOut)
+    def return_item(item_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        ctx.require("lost_found.manage")
+        item = db.scalar(
+            select(FoundItem)
+            .where(FoundItem.organization_id == ctx.org_id, FoundItem.id == item_id)
+            .with_for_update()
+        )
+        if item is None:
+            raise NotFound("Item not found")
+        if item.status != "FOUND":
+            raise InvalidState("The item was already returned")
+        item.status = "RETURNED"
+        _record(db, ctx, "item_returned", item)
+        db.commit()
+        return item
+
+    return router
+
+
+def _record(db: DbSession, ctx: TenantContext, action: str, item: FoundItem) -> None:
+    data = {"item_id": str(item.id), "title": item.title}
+    audit.record(
+        db,
+        action=f"lost_found.{action}",
+        entity_type="found_item",
+        entity_id=item.id,
+        organization_id=ctx.org_id,
+        actor_user_id=ctx.user_id,
+        correlation_id=ctx.correlation_id,
+        data=data,
+    )
+    outbox.emit(
+        db,
+        organization_id=ctx.org_id,
+        event_type=f"lost_found.{action}",
+        payload=data,
+        correlation_id=ctx.correlation_id,
     )
 ```
 
-### Step 5 — Write Automated Tests
+## 3. The specification
 
-Verify your module in isolation and alongside standard modules (see `services/platform-api/tests/test_module_independence.py::test_two_independent_custom_plugins_and_version_compat` and `services/platform-api/tests/test_custom_module.py`):
+`ModuleSpec` groups what the module declares by concern. Everything that leaves the process is a
+validated model: an unknown key, an unsafe path, a permission nobody declared or a page address that
+another module already uses stops the platform at startup with a message that names the module.
 
-1. Set `OFFICEFLOW_EXTRA_MODULES=your_pkg.plugin` and call `create_app()` + `modules.migrate_modules(engine)`
-2. Verify `GET /api/v1/modules/manifest` lists your module with `builtin: false`, `health.status == "ok"`, `frontend_routes`, and `ai_tools`
-3. Exercise CRUD + state transitions + permission denial
-4. Disable module (`PATCH /api/v1/modules/{id}` `{"enabled": false}`) -> verify API returns `403` and historical records remain intact
-5. Re-enable module -> verify historical records are restored
+```python file=lost_found/__init__.py
+import uuid
 
----
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
-## 3. Architectural Boundaries & Lifecycle Policy (ADR-0026)
+from app.core.modules import (
+    AccessContract,
+    AiTool,
+    Compatibility,
+    EventContract,
+    FormField,
+    FrontendRoute,
+    HealthReport,
+    LifecycleHooks,
+    ModuleSpec,
+    Operations,
+    RowAction,
+)
+from app.core.permissions import Role
 
-- **Zero cross-module peer imports**: Modules must NEVER import another business module's `service.py` or `models.py`. Cross-module interactions go through `app/core/contracts.py` or `app/core/domain_events.py`. This invariant is enforced by `services/platform-api/tests/test_module_boundaries.py`.
-- **Module States**: `INSTALLED`, `ENABLED`, `DISABLED`, `ARCHIVED`, `UNINSTALLED` (organization-scoped soft-uninstall).
-- **Physical Table Removal Policy**: Destructive `DROP TABLE` uninstallation of module tables is intentionally unsupported to protect cross-module referential integrity and audit retention. Use `DISABLED` or `ARCHIVED` for organizations that no longer use a module.
+from .models import FoundItem, migrate
+from .router import build_router
+
+VIEW, MANAGE = "lost_found.view", "lost_found.manage"
+
+
+class Settings(BaseModel):
+    """Per-organization settings, edited through PATCH /modules/lost_found."""
+
+    model_config = ConfigDict(extra="forbid")
+    default_place: str = Field("Reception", max_length=200)
+
+
+def health(db: Session, organization_id: uuid.UUID) -> HealthReport:
+    waiting = db.scalar(
+        select(func.count())
+        .select_from(FoundItem)
+        .where(FoundItem.organization_id == organization_id, FoundItem.status == "FOUND")
+    )
+    return HealthReport(metrics={"waiting": waiting or 0})
+
+
+SPEC = ModuleSpec(
+    id="lost_found",
+    version="1.0.0",
+    description="Register of things found in the office",
+    router_factory=build_router,
+    settings_model=Settings,
+    capabilities=("found_items",),
+    compatibility=Compatibility(core_api=">=1.0.0,<2.0.0"),
+    access=AccessContract(
+        permissions=frozenset({VIEW, MANAGE}),
+        # Organization administrators receive every module permission automatically.
+        default_role_grants={
+            Role.OFFICE_MANAGER: frozenset({VIEW, MANAGE}),
+            Role.EMPLOYEE: frozenset({VIEW}),
+        },
+        forbidden_token_scopes=frozenset({MANAGE}),
+    ),
+    events=EventContract(emits=("lost_found.item_registered", "lost_found.item_returned")),
+    frontend_routes=(
+        FrontendRoute(
+            path="/modules/lost-found",
+            label="Lost and found",
+            label_uk="Бюро знахідок",
+            required_permission=VIEW,
+            api_list_path="lost-found/items",
+            columns=("title", "place", "status"),
+            api_create_path="lost-found/items",
+            create_fields=(
+                FormField(name="title", label="What", label_uk="Що", required=True, max_length=200),
+                FormField(name="place", label="Where", label_uk="Де", max_length=200),
+            ),
+            row_actions=(
+                RowAction(
+                    label="Return",
+                    label_uk="Повернути",
+                    path_template="lost-found/items/{id}/return",
+                    when_status="FOUND",
+                    required_permission=MANAGE,
+                ),
+            ),
+        ),
+    ),
+    ai_tools=(
+        AiTool(
+            name="list_found_items",
+            description="List things found in the office and whether they were returned",
+            method="GET",
+            path="/api/v1/lost-found/items",
+            required_permission=VIEW,
+        ),
+    ),
+    operations=Operations(health_check=health),
+    hooks=LifecycleHooks(migrate=migrate),
+)
+```
+
+## 4. Install it
+
+Put the package on the Python path of the API **and** the worker and name it:
+
+```bash
+OFFICEFLOW_EXTRA_MODULES=lost_found
+```
+
+A distribution can declare an entry point instead, and then needs no setting:
+
+```toml
+[project.entry-points."officeflow.modules"]
+lost_found = "lost_found:SPEC"
+```
+
+After a restart:
+
+| Where | What appears |
+|---|---|
+| `GET /api/v1/modules/manifest` | version, state, health, pages and AI tools, each filtered by the caller's permissions |
+| Web portal | the page in the navigation: table, form and row buttons, without a web build |
+| `GET /api/v1/organizations/current/ai-tools` | the declared tools; the AI service validates them again |
+| Webhooks, Telegram, n8n | the declared event types can be subscribed to |
+
+## 5. Contract reference
+
+| Part of `ModuleSpec` | Content |
+|---|---|
+| `compatibility` | `core_api` range and `depends_on={"events": ">=1.0.0,<2.0.0"}`. Versions follow SemVer 2.0. A pre-release satisfies only a range that names a pre-release of the same version |
+| `access` | permissions (`<id>.*` only), default role grants, scopes that API tokens may not hold |
+| `events` | event types the module emits (`<id>.*`), and those switched on for a new Telegram group |
+| `settings_model` | Pydantic model; its JSON Schema is shown to administrators |
+| `frontend_routes`, `ai_tools` | see step 3; `FormField.type` is `text`, `multiline`, `integer` or `date` |
+| `operations` | health check, backlog metrics for Prometheus, re-encryption of stored secrets |
+| `hooks` | `migrate`, `on_register`, `on_state_change`, `on_member_deactivated` |
+
+`on_member_deactivated(db, payload)` runs in the transaction that removes an employee. Release what
+the person holds there; an exception cancels the removal.
+
+## 6. Lifecycle and data
+
+`PATCH /api/v1/modules/{id}` changes the state for one organization:
+
+| State | API | Data |
+|---|---|---|
+| `ENABLED` | works | kept |
+| `DISABLED`, `ARCHIVED` | 403 | kept |
+| `UNINSTALLED` (needs `confirm: true`) | 403 | kept; enabling the module again brings it back |
+
+A module cannot be disabled while an enabled module depends on it, nor enabled while a dependency is
+off. Tables are never dropped: other modules and the audit trail may refer to the rows (ADR-0026).
+
+## 7. Trust model
+
+**A module is trusted code.** It runs inside the API process with the same database login, secrets
+and network access as Core. The checks above catch mistakes, not malice: permissions, row-level
+security and manifest validation do not confine a hostile package. Therefore:
+
+- only an operator installs modules, through deployment configuration. There is no upload in the
+  product, by design;
+- review a third-party module like a change to Core, and pin its version;
+- a module may import `app.core`, never another module's `service` or `models`. Modules talk through
+  `app/core/contracts.py` and events; `tests/test_module_boundaries.py` enforces it for built-ins.
+
+Code you do not trust belongs outside the process: use an API token with narrow scopes and webhooks.

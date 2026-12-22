@@ -10,8 +10,9 @@ from app.core.csvio import CsvImportIn, CsvImportOut
 from app.core.errors import PreconditionFailed, PreconditionRequired
 from app.core.idempotency import run_idempotent
 from app.core.modules import require_enabled
+from app.core.paging import Paging
 from app.core.permissions import Perm
-from app.core.schemas import Page, PageParams, page_params
+from app.core.schemas import Page
 from app.modules.finance import extensions, service
 from app.modules.finance.models import INVOICE_STATUSES, REQUEST_STATUSES, ExpenseRequest
 from app.modules.finance.schemas import (
@@ -65,7 +66,6 @@ from app.modules.finance.schemas import (
 )
 
 Ctx = Annotated[TenantContext, Depends(require_enabled(service.MODULE_ID))]
-Paging = Annotated[PageParams, Depends(page_params)]
 
 
 def build_router() -> APIRouter:

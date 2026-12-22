@@ -77,26 +77,12 @@ def test_core_manifest_org_units_traceparent_audit_immutability_and_rls(app, adm
             db.execute(text("DELETE FROM audit.audit_events WHERE id = :id"), {"id": ev.id})
         db.rollback()
 
-    # 4. PostgreSQL Row-Level Security enforcement via non-superuser role (DB-06 / D-016)
+    # 4. PostgreSQL Row-Level Security: the role API requests run under (DB-06 / D-016)
     other_admin = signup_login(app, name="Other Admin")
     create_org(other_admin)
     create_department(other_admin, "Secret Dept")
     with core_db.get_engine().begin() as conn:
-        conn.execute(
-            text(
-                """
-                DO $$
-                BEGIN
-                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'of_rls_tester') THEN
-                        CREATE ROLE of_rls_tester NOSUPERUSER NOBYPASSRLS;
-                    END IF;
-                END $$;
-                """
-            )
-        )
-        conn.execute(text("GRANT USAGE ON SCHEMA core TO of_rls_tester"))
-        conn.execute(text("GRANT SELECT ON core.departments TO of_rls_tester"))
-        conn.execute(text("SET LOCAL ROLE of_rls_tester"))
+        conn.execute(text("SET LOCAL ROLE officeflow_tenant"))
         conn.execute(
             text("SELECT set_config('app.current_org_id', :oid, true)"),
             {"oid": admin.org},
@@ -487,8 +473,7 @@ def test_module_to_module_semver_compatibility_rejected():
         version="1.0.0",
         description="Needs events >= 2.0.0",
         router_factory=lambda: __import__("fastapi").APIRouter(),
-        depends_on=("events",),
-        depends_on_versions={"events": ">=2.0.0"},
+        compatibility=modules.Compatibility(depends_on={"events": ">=2.0.0"}),
     )
     with pytest.raises(ValueError, match="requires 'events' '>=2.0.0'"):
         modules.register(bad_spec)

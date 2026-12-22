@@ -1,41 +1,68 @@
-"""Module registry: declaration, per-organization lifecycle/settings, API enforcement.
+"""Module lifecycle: per-organization state and settings, API enforcement, manifests.
 
-A module is a Python package that builds a ModuleSpec and registers via the
-registry (builtin, OFFICEFLOW_EXTRA_MODULES, or entry_points). Core never
-imports module internals; it mounts spec.router under /api/v1 behind
-`require_enabled`, merges module permissions/role grants, collects backlog
-metrics, runs secret re-encryptors, and exposes AI tools and frontend route
-metadata with zero edits to Core.
+A module is a Python package that exposes a `ModuleSpec` (`app.core.module_contracts`)
+and is discovered from the built-ins, OFFICEFLOW_EXTRA_MODULES or entry points. Core
+never imports module internals: it mounts `spec.router_factory()` under /api/v1 behind
+`require_enabled` and works from the declared contracts. The set of installed modules
+lives in `app.core.module_registry`.
 """
 
-import re
+import logging
 import uuid
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Sequence
 from enum import StrEnum
 from typing import Any
 
-from fastapi import APIRouter
 from pydantic import BaseModel
-from sqlalchemy import Connection, Engine, func, select
+from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
-from app.core import domain_events, observability, telegram
 from app.core.context import DbSession, Tenant, TenantContext
-from app.core.errors import Conflict, Forbidden, NotFound, UnprocessableEntity
+from app.core.errors import Conflict, Forbidden, UnprocessableEntity
 from app.core.models import ModuleConfiguration
-from app.core.permissions import (
-    Perm,
-    Role,
-    perm_name,
-    register_module_permissions,
-    unregister_module_permissions,
+from app.core.module_contracts import (
+    AccessContract,
+    AiTool,
+    AiToolOut,
+    BacklogMetric,
+    Compatibility,
+    EventContract,
+    FormField,
+    FrontendRoute,
+    HealthReport,
+    LifecycleHooks,
+    ManifestOut,
+    ModuleManifestOut,
+    ModuleSpec,
+    NoSettings,
+    Operations,
+    RowAction,
 )
+from app.core.module_registry import BUILTIN_MODULE_IDS, CORE_API_VERSION, ModuleRegistry
+from app.core.permissions import perm_name
+from app.core.tenancy import protect_module_tables
 
-CORE_API_VERSION = "1.0.0"
+# What a plugin author imports; docs/module-development.md documents each name.
+__all__ = [
+    "BUILTIN_MODULE_IDS",
+    "CORE_API_VERSION",
+    "AccessContract",
+    "AiTool",
+    "BacklogMetric",
+    "Compatibility",
+    "EventContract",
+    "FormField",
+    "FrontendRoute",
+    "HealthReport",
+    "LifecycleHooks",
+    "ModuleSpec",
+    "NoSettings",
+    "Operations",
+    "RowAction",
+    "require_enabled",
+]
 
-_SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$")
-_COMPAT_TOKEN_RE = re.compile(r"^(>=|<=|==|!=|>|<)\s*(\d+\.\d+\.\d+)$")
+log = logging.getLogger("officeflow.modules")
 
 
 class ModuleLifecycleState(StrEnum):
@@ -59,224 +86,28 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     _S.UNINSTALLED: frozenset({_S.INSTALLED, _S.ENABLED}),
 }
 
-# Ids shipped with the platform. Every other module is third party and is held to the
-# namespacing rules in `_validate_external`.
-BUILTIN_MODULE_IDS = frozenset({"events", "booking", "finance", "food"})
-_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
-
-
-class NoSettings(BaseModel):
-    model_config = {"extra": "forbid"}
-
-
-def _parse_semver(version: str) -> tuple[int, int, int]:
-    m = _SEMVER_RE.match(version.strip())
-    if not m:
-        raise ValueError(f"Invalid semantic version: {version!r} (expected MAJOR.MINOR.PATCH)")
-    return int(m.group(1)), int(m.group(2)), int(m.group(3))
-
-
-def check_core_compat(compat: str, core_version: str = CORE_API_VERSION) -> bool:
-    """Evaluate a comma-separated semver range (e.g. '>=1.0.0,<2.0.0')."""
-    cur = _parse_semver(core_version)
-    parts = [p.strip() for p in compat.split(",") if p.strip()]
-    if not parts:
-        raise ValueError(f"Empty core_api_compat constraint: {compat!r}")
-    for part in parts:
-        m = _COMPAT_TOKEN_RE.match(part)
-        if not m:
-            raise ValueError(f"Unsupported core_api_compat clause: {part!r}")
-        op, ver_str = m.group(1), m.group(2)
-        target = _parse_semver(ver_str)
-        ok = {
-            ">=": cur >= target,
-            "<=": cur <= target,
-            ">": cur > target,
-            "<": cur < target,
-            "==": cur == target,
-            "!=": cur != target,
-        }[op]
-        if not ok:
-            return False
-    return True
-
-
-@dataclass(frozen=True)
-class ModuleSpec:
-    id: str
-    version: str
-    description: str
-    router_factory: Callable[[], APIRouter]
-    core_api_compat: str = ">=1.0.0,<2.0.0"
-    permissions: frozenset[Perm | str] = frozenset()
-    default_role_grants: dict[Role, frozenset[str]] = field(default_factory=dict, compare=False)
-    forbidden_token_scopes: frozenset[str] = frozenset()
-    depends_on: tuple[str, ...] = ()
-    # Optional module-to-module semver constraints, e.g. {"events": ">=1.0.0,<2.0.0"} (AR-03).
-    depends_on_versions: dict[str, str] = field(default_factory=dict, compare=False)
-    capabilities: tuple[str, ...] = ()
-    settings_model: type[BaseModel] = NoSettings
-    enabled_by_default: bool = True
-    business_events: tuple[str, ...] = ()
-    # Events enabled by default when connecting a Telegram group chat (D-004).
-    default_group_events: tuple[str, ...] = ()
-    ai_tools: tuple[dict[str, Any], ...] = ()
-    frontend_routes: tuple[dict[str, Any], ...] = ()
-    # (metric_name, sql) or (metric_name, doc, sql)
-    backlog_queries: tuple[tuple[str, ...], ...] = ()
-    secret_reencryptors: tuple[Callable[..., Any], ...] = ()
-    # Optional per-organization module health check (D-001).
-    health_check: Callable[[Session, uuid.UUID], dict[str, Any]] | None = field(
-        default=None, compare=False
-    )
-    on_member_deactivated: Callable[[Session, dict[str, Any]], None] | None = field(
-        default=None, compare=False
-    )
-    on_register: Callable[[], None] | None = field(default=None, compare=False)
-    # Creates/upgrades tables the module owns (idempotent). Built-ins use Alembic.
-    migrate: Callable[[Connection], None] | None = field(default=None, compare=False)
-    # (db, organization_id, old_state, new_state), inside the configuring transaction.
-    on_state_change: Callable[[Session, uuid.UUID, str, str], None] | None = field(
-        default=None, compare=False
-    )
-
-
-_REGISTRY: dict[str, ModuleSpec] = {}
-
-
-def resolve_load_order(specs: Sequence[ModuleSpec]) -> list[ModuleSpec]:
-    """Topologically sort `specs` by `depends_on`, rejecting cycles and missing deps."""
-    by_id: dict[str, ModuleSpec] = {}
-    for spec in specs:
-        if spec.id in by_id:
-            raise ValueError(f"Duplicate module id {spec.id!r}")
-        by_id[spec.id] = spec
-
-    visiting: set[str] = set()
-    visited: set[str] = set()
-    ordered: list[ModuleSpec] = []
-
-    def _visit(mid: str, stack: list[str]) -> None:
-        if mid in visited:
-            return
-        if mid in visiting:
-            cycle = " -> ".join(stack[stack.index(mid) :] + [mid])
-            raise ValueError(f"Circular module dependency detected: {cycle}")
-        spec = by_id.get(mid)
-        if spec is None:
-            if mid in _REGISTRY:
-                return
-            raise ValueError(f"Unknown module dependency {mid!r}")
-        visiting.add(mid)
-        for dep in spec.depends_on:
-            if dep not in by_id and dep not in _REGISTRY:
-                raise ValueError(f"Module {mid!r} depends on unregistered module {dep!r}")
-            _visit(dep, stack + [mid])
-        visiting.remove(mid)
-        visited.add(mid)
-        ordered.append(spec)
-
-    for spec in specs:
-        _visit(spec.id, [])
-    return ordered
-
-
-def _register_backlog(spec: ModuleSpec) -> None:
-    for entry in spec.backlog_queries:
-        if len(entry) == 2:
-            name, sql = entry
-            observability.register_backlog_query(name, sql)
-        elif len(entry) == 3:
-            name, doc, sql = entry
-            observability.register_backlog_query(name, sql, doc=doc)
-        else:
-            raise ValueError(f"Invalid backlog_queries entry in module {spec.id!r}: {entry!r}")
-
-
-def _validate_external(spec: ModuleSpec) -> None:
-    """A plugin may only declare and grant permissions inside its own namespace."""
-    core = {p.value for p in Perm}
-    perms = {perm_name(p) for p in spec.permissions}
-    bad = sorted(p for p in perms if p in core or not p.startswith(f"{spec.id}."))
-    if bad:
-        raise ValueError(f"Module {spec.id!r} permissions must be '{spec.id}.*': {bad}")
-    granted = {perm_name(p) for ps in spec.default_role_grants.values() for p in ps}
-    foreign = sorted(granted - perms)
-    if foreign:
-        raise ValueError(f"Module {spec.id!r} grants permissions it does not declare: {foreign}")
+# The modules this process runs. The API and the worker fill it once at startup.
+registry = ModuleRegistry()
 
 
 def register(spec: ModuleSpec) -> None:
-    if not _ID_RE.match(spec.id):
-        raise ValueError(f"Invalid module id {spec.id!r} (expected {_ID_RE.pattern})")
-    if spec.id not in BUILTIN_MODULE_IDS:
-        _validate_external(spec)
-    if spec.id in _REGISTRY:
-        raise ValueError(f"Module {spec.id!r} already registered")
-    _parse_semver(spec.version)
-    if not check_core_compat(spec.core_api_compat):
-        raise ValueError(
-            f"Module {spec.id!r} requires core API {spec.core_api_compat!r}, "
-            f"but core API is {CORE_API_VERSION!r}"
-        )
-    undeclared = sorted(set(spec.depends_on_versions) - set(spec.depends_on))
-    if undeclared:
-        raise ValueError(
-            f"Module {spec.id!r} declares version constraints for "
-            f"undeclared dependencies: {undeclared}"
-        )
-    for dep in spec.depends_on:
-        if dep not in _REGISTRY:
-            raise ValueError(f"Module {spec.id!r} depends on unregistered module {dep!r}")
-        ver_constraint = spec.depends_on_versions.get(dep)
-        if ver_constraint and not check_core_compat(ver_constraint, _REGISTRY[dep].version):
-            raise ValueError(
-                f"Module {spec.id!r} requires {dep!r} {ver_constraint!r}, "
-                f"but installed version is {_REGISTRY[dep].version!r}"
-            )
-    _REGISTRY[spec.id] = spec
-    register_module_permissions(
-        spec.id,
-        spec.permissions,
-        default_role_grants=spec.default_role_grants,
-        forbidden_token_scopes=spec.forbidden_token_scopes,
-    )
-    _register_backlog(spec)
-    if spec.default_group_events:
-        telegram.register_default_group_events(spec.id, spec.default_group_events)
-    if spec.on_member_deactivated is not None:
-        domain_events.subscribe("core.member_deactivated", spec.on_member_deactivated)
-    if spec.on_register:
-        spec.on_register()
+    registry.register(spec)
 
 
 def register_many(specs: Sequence[ModuleSpec]) -> None:
-    pending = [s for s in specs if s.id not in _REGISTRY]
-    for spec in resolve_load_order(pending):
-        register(spec)
+    registry.register_many(specs)
 
 
 def unregister(module_id: str) -> None:  # tests only
-    spec = _REGISTRY.pop(module_id, None)
-    if spec is None:
-        return
-    unregister_module_permissions(module_id)
-    telegram.unregister_default_group_events(module_id)
-    for entry in spec.backlog_queries:
-        observability.unregister_backlog_query(entry[0])
-    if spec.on_member_deactivated is not None:
-        domain_events.unsubscribe("core.member_deactivated", spec.on_member_deactivated)
+    registry.unregister(module_id)
 
 
 def registered() -> list[ModuleSpec]:
-    return list(_REGISTRY.values())
+    return registry.all()
 
 
 def get_spec(module_id: str) -> ModuleSpec:
-    spec = _REGISTRY.get(module_id)
-    if spec is None:
-        raise NotFound("Module not found")
-    return spec
+    return registry.get(module_id)
 
 
 def _config(db: Session, org_id: uuid.UUID, module_id: str) -> ModuleConfiguration | None:
@@ -288,11 +119,7 @@ def lifecycle_state(db: Session, org_id: uuid.UUID, module_id: str) -> str:
     cfg = _config(db, org_id, module_id)
     if cfg is not None:
         return cfg.lifecycle_state
-    return (
-        ModuleLifecycleState.ENABLED.value
-        if spec.enabled_by_default
-        else ModuleLifecycleState.INSTALLED.value
-    )
+    return _default_state(spec)
 
 
 def is_enabled(db: Session, org_id: uuid.UUID, module_id: str) -> bool:
@@ -303,7 +130,7 @@ def is_enabled(db: Session, org_id: uuid.UUID, module_id: str) -> bool:
         if cfg is not None
         else spec.enabled_by_default
     )
-    return own and all(is_enabled(db, org_id, d) for d in spec.depends_on)
+    return own and all(is_enabled(db, org_id, d) for d in spec.compatibility.depends_on)
 
 
 def module_settings(db: Session, org_id: uuid.UUID, module_id: str) -> BaseModel:
@@ -323,100 +150,118 @@ def configure(
     confirm: bool = False,
 ) -> ModuleConfiguration:
     spec = get_spec(module_id)
-    cfg = _config(db, ctx.org_id, module_id)
+    # Dependency checks read other modules' rows, so changes in one organization queue up.
+    db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"modules:{ctx.org_id}", 0)))
+    )
+    cfg = db.get(ModuleConfiguration, (ctx.org_id, module_id), populate_existing=True)
     if cfg is None:
-        default_enabled = spec.enabled_by_default
-        cfg = ModuleConfiguration(
-            organization_id=ctx.org_id,
-            module_id=module_id,
-            enabled=default_enabled,
-            lifecycle_state=(
-                ModuleLifecycleState.ENABLED.value
-                if default_enabled
-                else ModuleLifecycleState.INSTALLED.value
-            ),
-            settings={},
-        )
+        cfg = _default_configuration(ctx.org_id, spec)
         db.add(cfg)
+
     old_state = cfg.lifecycle_state
-
-    desired_state: str | None = target_state
-    if desired_state is not None:
-        if desired_state not in LIFECYCLE_STATES:
-            raise UnprocessableEntity(
-                f"Invalid lifecycle_state: {desired_state}", code="invalid_lifecycle_state"
-            )
-        if enabled is not None and enabled != (desired_state == ModuleLifecycleState.ENABLED.value):
-            raise UnprocessableEntity(
-                "enabled conflicts with lifecycle_state", code="invalid_lifecycle_state"
-            )
-    elif enabled is not None:
-        desired_state = (
-            ModuleLifecycleState.ENABLED.value if enabled else ModuleLifecycleState.DISABLED.value
-        )
-        # `enabled: false` on an already inactive module keeps its more specific state.
-        if not enabled and old_state in (_S.ARCHIVED, _S.UNINSTALLED):
-            desired_state = None
-
-    if desired_state == old_state:
-        desired_state = None
-    if desired_state is not None and desired_state not in TRANSITIONS[old_state]:
-        raise Conflict(
-            f"Module cannot move from {old_state} to {desired_state}",
-            code="invalid_lifecycle_transition",
-            details={"from": old_state, "to": desired_state},
-        )
-
-    if desired_state == ModuleLifecycleState.ENABLED.value:
-        missing = [d for d in spec.depends_on if not is_enabled(db, ctx.org_id, d)]
-        if missing:
-            raise Conflict(
-                "Required modules are disabled",
-                code="module_dependency_disabled",
-                details={"missing": missing},
-            )
-    elif desired_state is not None:
-        if desired_state == ModuleLifecycleState.UNINSTALLED.value and not confirm:
-            raise UnprocessableEntity(
-                "Uninstalling a module requires confirm=true",
-                code="uninstall_confirmation_required",
-            )
-        dependents = [
-            s.id
-            for s in _REGISTRY.values()
-            if module_id in s.depends_on and is_enabled(db, ctx.org_id, s.id)
-        ]
-        if dependents:
-            raise Conflict(
-                "Other enabled modules depend on this module",
-                code="module_has_dependents",
-                details={"dependents": dependents},
-            )
-
-    if desired_state is not None:
-        cfg.lifecycle_state = desired_state
-        cfg.enabled = desired_state == ModuleLifecycleState.ENABLED.value
+    new_state = _requested_state(old_state, enabled, target_state)
+    if new_state is not None:
+        if new_state == _S.ENABLED:
+            _require_dependencies(db, ctx.org_id, spec)
+        else:
+            _require_removable(db, ctx.org_id, spec, new_state, confirm)
+        cfg.lifecycle_state = new_state
+        cfg.enabled = new_state == _S.ENABLED
     cfg.schema_version = spec.version
 
     if settings is not None:
         merged = {**(cfg.settings or {}), **settings}
         cfg.settings = spec.settings_model.model_validate(merged).model_dump(mode="json")
     db.flush()
-    if desired_state is not None and spec.on_state_change is not None:
-        spec.on_state_change(db, ctx.org_id, old_state, desired_state)
+    if new_state is not None and spec.hooks.on_state_change is not None:
+        spec.hooks.on_state_change(db, ctx.org_id, old_state, new_state)
     return cfg
+
+
+def _default_state(spec: ModuleSpec) -> str:
+    return (_S.ENABLED if spec.enabled_by_default else _S.INSTALLED).value
+
+
+def _default_configuration(org_id: uuid.UUID, spec: ModuleSpec) -> ModuleConfiguration:
+    return ModuleConfiguration(
+        organization_id=org_id,
+        module_id=spec.id,
+        enabled=spec.enabled_by_default,
+        lifecycle_state=_default_state(spec),
+        settings={},
+    )
+
+
+def _requested_state(old: str, enabled: bool | None, target: str | None) -> str | None:
+    """The state to move to, or None when nothing changes."""
+    if target is not None:
+        if target not in LIFECYCLE_STATES:
+            raise UnprocessableEntity(
+                f"Invalid lifecycle_state: {target}", code="invalid_lifecycle_state"
+            )
+        if enabled is not None and enabled != (target == _S.ENABLED):
+            raise UnprocessableEntity(
+                "enabled conflicts with lifecycle_state", code="invalid_lifecycle_state"
+            )
+    elif enabled is None:
+        return None
+    elif enabled:
+        target = _S.ENABLED.value
+    elif old in (_S.ARCHIVED, _S.UNINSTALLED):
+        return None  # already inactive: keep the more specific state
+    else:
+        target = _S.DISABLED.value
+    if target == old:
+        return None
+    if target not in TRANSITIONS[old]:
+        raise Conflict(
+            f"Module cannot move from {old} to {target}",
+            code="invalid_lifecycle_transition",
+            details={"from": old, "to": target},
+        )
+    return target
+
+
+def _require_dependencies(db: Session, org_id: uuid.UUID, spec: ModuleSpec) -> None:
+    missing = [d for d in spec.compatibility.depends_on if not is_enabled(db, org_id, d)]
+    if missing:
+        raise Conflict(
+            "Required modules are disabled",
+            code="module_dependency_disabled",
+            details={"missing": missing},
+        )
+
+
+def _require_removable(
+    db: Session, org_id: uuid.UUID, spec: ModuleSpec, new_state: str, confirm: bool
+) -> None:
+    if new_state == _S.UNINSTALLED and not confirm:
+        raise UnprocessableEntity(
+            "Uninstalling a module requires confirm=true",
+            code="uninstall_confirmation_required",
+        )
+    dependents = [s.id for s in registry.dependents(spec.id) if is_enabled(db, org_id, s.id)]
+    if dependents:
+        raise Conflict(
+            "Other enabled modules depend on this module",
+            code="module_has_dependents",
+            details={"dependents": dependents},
+        )
 
 
 def migrate_modules(engine: Engine) -> None:
     """Run module-owned schema setup. The advisory lock serialises API and worker."""
-    pending = [s for s in _REGISTRY.values() if s.migrate is not None]
+    pending = [s for s in registry.all() if s.hooks.migrate is not None]
     if not pending:
         return
     with engine.begin() as conn:
         conn.execute(select(func.pg_advisory_xact_lock(func.hashtext("officeflow.modules"))))
         for spec in pending:
-            if spec.migrate:
-                spec.migrate(conn)
+            if spec.hooks.migrate:
+                spec.hooks.migrate(conn)
+        for table in protect_module_tables(conn):
+            log.info("Tenant isolation enabled on module table %s", table)
 
 
 def require_enabled(module_id: str):
@@ -445,91 +290,100 @@ def enabled_modules(db: Session, org_id: uuid.UUID) -> list[str]:
     def _effective(mid: str) -> bool:
         if mid in memo:
             return memo[mid]
-        spec = _REGISTRY.get(mid)
+        spec = registry.find(mid)
         if spec is None:
             memo[mid] = False
             return False
         own = rows.get(mid, spec.enabled_by_default)
-        res = own and all(_effective(dep) for dep in spec.depends_on)
+        res = own and all(_effective(dep) for dep in spec.compatibility.depends_on)
         memo[mid] = res
         return res
 
-    return [s.id for s in _REGISTRY.values() if _effective(s.id)]
+    return [s.id for s in registry.all() if _effective(s.id)]
 
 
-def ai_tools_for_org(db: Session, ctx: TenantContext) -> list[dict[str, Any]]:
-    """Return AI tool metadata from all enabled modules accessible to `ctx`."""
+def _permitted[T](items: Iterable[T], ctx: TenantContext, permission: Callable[[T], str | None]):
+    for item in items:
+        needed = permission(item)
+        if needed is None or ctx.has_any_scope(needed):
+            yield item
+
+
+def _tools_for(spec: ModuleSpec, ctx: TenantContext) -> list[AiToolOut]:
+    return [
+        AiToolOut(module_id=spec.id, **tool.model_dump())
+        for tool in _permitted(spec.ai_tools, ctx, lambda t: t.required_permission)
+    ]
+
+
+def _routes_for(spec: ModuleSpec, ctx: TenantContext) -> list[FrontendRoute]:
+    """Pages the caller may open, without the buttons they may not press."""
+    routes: list[FrontendRoute] = []
+    for route in _permitted(spec.frontend_routes, ctx, lambda r: r.required_permission):
+        actions = _permitted(route.row_actions, ctx, lambda a: a.required_permission)
+        update: dict[str, Any] = {"row_actions": tuple(actions)}
+        if route.create_permission and not ctx.has_any_scope(route.create_permission):
+            update |= {"api_create_path": None, "create_permission": None, "create_fields": ()}
+        routes.append(route.model_copy(update=update))
+    return routes
+
+
+def ai_tools_for_org(db: Session, ctx: TenantContext) -> list[AiToolOut]:
+    """AI tools of all enabled modules that the caller has the permission for."""
     enabled = set(enabled_modules(db, ctx.org_id))
-    tools: list[dict[str, Any]] = []
-    for spec in _REGISTRY.values():
-        if spec.id not in enabled:
-            continue
-        for tool in spec.ai_tools:
-            req_perm = tool.get("required_permission")
-            if req_perm and not ctx.has_any_scope(req_perm):
-                continue
-            tools.append({"module_id": spec.id, **tool})
-    return tools
+    return [t for spec in registry.all() if spec.id in enabled for t in _tools_for(spec, ctx)]
 
 
 def secret_reencryptors() -> list[tuple[str, Callable[..., Any]]]:
-    out: list[tuple[str, Callable[..., Any]]] = []
-    for spec in _REGISTRY.values():
-        for fn in spec.secret_reencryptors:
-            out.append((f"{spec.id}.{fn.__name__}", fn))
-    return out
+    return [
+        (f"{spec.id}.{fn.__name__}", fn)
+        for spec in registry.all()
+        for fn in spec.operations.secret_reencryptors
+    ]
 
 
-def manifest_for_org(db: Session, ctx: TenantContext) -> dict[str, Any]:
-    """Return the full runtime manifest for enabled and registered modules (D-006)."""
+def _health(db: Session, org_id: uuid.UUID, spec: ModuleSpec) -> HealthReport:
+    """Run one health check. A failing check must not break the transaction for the rest."""
+    if spec.operations.health_check is None:
+        return HealthReport()
+    try:
+        with db.begin_nested():
+            return HealthReport.model_validate(spec.operations.health_check(db, org_id))
+    except Exception as exc:  # noqa: BLE001 - plugin code; reported as degraded
+        log.warning("Health check of module %s failed", spec.id, exc_info=True)
+        return HealthReport(status="degraded", detail=type(exc).__name__)
+
+
+def manifest_for_org(db: Session, ctx: TenantContext) -> ManifestOut:
+    """The runtime manifest of every installed module, as this caller may see it."""
     enabled = set(enabled_modules(db, ctx.org_id))
-    items: list[dict[str, Any]] = []
-    for spec in _REGISTRY.values():
-        is_on = spec.id in enabled
+    items: list[ModuleManifestOut] = []
+    for spec in registry.all():
+        on = spec.id in enabled
         cfg = _config(db, ctx.org_id, spec.id)
-        health: dict[str, Any] = {"status": "disabled" if not is_on else "ok"}
-        if is_on and spec.health_check is not None:
-            try:
-                health = spec.health_check(db, ctx.org_id)
-            except Exception as exc:
-                health = {"status": "degraded", "error": type(exc).__name__}
-        routes = []
-        if is_on:
-            for route in spec.frontend_routes:
-                req = route.get("required_permission")
-                if req and not ctx.has_any_scope(req):
-                    continue
-                routes.append(route)
-        tools = []
-        if is_on:
-            for tool in spec.ai_tools:
-                req = tool.get("required_permission")
-                if req and not ctx.has_any_scope(req):
-                    continue
-                tools.append({"module_id": spec.id, **tool})
         items.append(
-            {
-                "id": spec.id,
-                "version": spec.version,
-                "core_api_compat": spec.core_api_compat,
-                "schema_version": cfg.schema_version if cfg is not None else spec.version,
-                "description": spec.description,
-                "builtin": spec.id in BUILTIN_MODULE_IDS,
-                "enabled": is_on,
-                "lifecycle_state": lifecycle_state(db, ctx.org_id, spec.id),
-                "depends_on": list(spec.depends_on),
-                "depends_on_versions": dict(spec.depends_on_versions),
-                "capabilities": list(spec.capabilities),
-                "permissions": sorted(perm_name(p) for p in spec.permissions),
-                "business_events": list(spec.business_events),
-                "frontend_routes": routes,
-                "ai_tools": tools,
-                "health": health,
-            }
+            ModuleManifestOut(
+                id=spec.id,
+                version=spec.version,
+                core_api_compat=spec.compatibility.core_api,
+                schema_version=cfg.schema_version if cfg is not None else spec.version,
+                description=spec.description,
+                builtin=spec.id in BUILTIN_MODULE_IDS,
+                enabled=on,
+                lifecycle_state=lifecycle_state(db, ctx.org_id, spec.id),
+                depends_on=list(spec.compatibility.depends_on),
+                depends_on_versions=dict(spec.compatibility.depends_on),
+                capabilities=list(spec.capabilities),
+                permissions=sorted(perm_name(p) for p in spec.access.permissions),
+                business_events=list(spec.events.emits),
+                frontend_routes=_routes_for(spec, ctx) if on else [],
+                ai_tools=_tools_for(spec, ctx) if on else [],
+                health=(_health(db, ctx.org_id, spec) if on else HealthReport(status="disabled")),
+            )
         )
-    return {
-        "core_api_version": CORE_API_VERSION,
-        "organization_id": str(ctx.org_id),
-        "enabled_modules": sorted(enabled),
-        "modules": items,
-    }
+    return ManifestOut(
+        core_api_version=CORE_API_VERSION,
+        organization_id=ctx.org_id,
+        enabled_modules=sorted(enabled),
+        modules=items,
+    )

@@ -179,7 +179,7 @@ def test_two_independent_custom_plugins_and_version_compat(monkeypatch):
         incompat = ModuleSpec(
             id="future_plugin",
             version="1.0.0",
-            core_api_compat=">=99.0.0",
+            compatibility=modules.Compatibility(core_api=">=99.0.0"),
             description="Incompatible",
             router_factory=lambda: APIRouter(),
         )

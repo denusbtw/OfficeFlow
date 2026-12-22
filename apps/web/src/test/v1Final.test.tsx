@@ -1,14 +1,14 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+import type { FrontendRouteManifest } from "../api/types";
 import { en } from "../i18n/en";
 import { uk } from "../i18n/uk";
-import { I18nProvider } from "../i18n";
-import { DynamicModulePage } from "../pages/DynamicModulePage";
 import { cartToLines } from "../pages/food/Order";
-import { ToastProvider } from "../ui/ui";
+import { ADMIN, ORG_ID, modules, signedIn } from "./fixtures";
+import { renderApp } from "./render";
+import { mockServer } from "./server";
+import visitorLogRoute from "./visitorLogRoute.json";
 
 const placeholders = (s: string) => [...s.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort();
 
@@ -41,74 +41,60 @@ describe("food dietary notes", () => {
 });
 
 describe("DynamicModulePage manifest-driven custom plugin UI", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
+  // The example plugin's own manifest, exported and checked by tests/test_module_sdk.py.
+  const route = visitorLogRoute as FrontendRouteManifest;
+  const visit = (id: string, visitor_name: string, status = "EXPECTED") => ({ id, visitor_name, company: "Partner LLC", purpose: "", status, badge_code: "secret" });
+  const pluginManifest = (r: FrontendRouteManifest) => ({
+    core_api_version: "1.0.0", organization_id: ORG_ID, enabled_modules: ["visitor_log"],
+    modules: [{ id: "visitor_log", builtin: false, enabled: true, frontend_routes: [r], ai_tools: [] }],
   });
 
-  it("renders records, creates a record, and invokes a row action purely from manifest metadata", async () => {
-    const rows = [
-      { id: "v-1", visitor_name: "Olena Koval", company: "Partner LLC", status: "EXPECTED" },
-    ];
-    let createdPayload: unknown;
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      const method = init?.method ?? "GET";
-      if (method === "GET" && url.includes("visitor-log/entries")) {
-        return new Response(JSON.stringify(rows), { status: 200, headers: { "content-type": "application/json" } });
-      }
-      if (method === "POST" && url.includes("visitor-log/entries/v-1/check-in")) {
-        rows[0] = { ...rows[0], status: "CHECKED_IN" };
-        return new Response(JSON.stringify(rows[0]), { status: 200, headers: { "content-type": "application/json" } });
-      }
-      if (method === "POST" && url.endsWith("/visitor-log/entries")) {
-        createdPayload = JSON.parse(String(init?.body));
-        const row = { id: "v-2", visitor_name: (createdPayload as { visitor_name: string }).visitor_name, company: "", status: "EXPECTED" };
-        rows.push(row);
-        return new Response(JSON.stringify(row), { status: 201, headers: { "content-type": "application/json" } });
-      }
-      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
-    });
+  it("lists, creates and acts on records using only the module's manifest", async () => {
+    const server = signedIn(mockServer(), ADMIN)
+      .on("GET /modules", [...modules(), { ...modules()[0]!, id: "visitor_log" }])
+      .on("GET /modules/manifest", pluginManifest(route))
+      .on("GET /visitor-log/entries", [visit("v-1", "Olena Koval"), visit("v-2", "Ivan Left", "CHECKED_OUT")])
+      .on("POST /visitor-log/entries/v-1/check-in", visit("v-1", "Olena Koval", "CHECKED_IN"))
+      .on("POST /visitor-log/entries", visit("v-3", "Taras Example"));
+    renderApp("/modules/visitor_log");
 
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <MemoryRouter>
-        <QueryClientProvider client={qc}>
-          <I18nProvider>
-            <ToastProvider>
-              <DynamicModulePage
-                moduleId="visitor_log"
-                route={{
-                  path: "/visitors",
-                  label: "Visitor Log",
-                  api_prefix: "/visitor-log/entries",
-                  fields: [{ name: "visitor_name", label: "Visitor Name", required: true }],
-                  actions: [{ name: "check-in", label: "Check In" }],
-                }}
-              />
-            </ToastProvider>
-          </I18nProvider>
-        </QueryClientProvider>
-      </MemoryRouter>,
-    );
+    expect(await screen.findByRole("link", { name: "Visitor Log" })).toBeInTheDocument();
+    const row = (await screen.findByText("Olena Koval")).closest("tr")!;
+    expect(screen.queryByText("secret")).toBeNull(); // not among the declared columns
+    // Actions follow the row's status.
+    expect(within(row).queryByRole("button", { name: "Check out" })).toBeNull();
+    const left = screen.getByText("Ivan Left").closest("tr")!;
+    expect(within(left).queryAllByRole("button")).toHaveLength(0);
 
-    expect(await screen.findByText("Olena Koval")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Check In" }));
-    expect(await screen.findByText("checked in")).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    server.on("GET /visitor-log/entries", [visit("v-1", "Olena Koval", "CHECKED_IN")]);
+    await userEvent.click(within(row).getByRole("button", { name: "Check in" }));
+    expect(await screen.findByRole("button", { name: "Check out" })).toBeInTheDocument();
+    expect(server.called("POST", "/visitor-log/entries/v-1/check-in")).toHaveLength(1);
+
     await userEvent.click(screen.getByRole("button", { name: "New record" }));
     let dialog = within(screen.getByRole("dialog"));
     expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
-    await userEvent.type(dialog.getByLabelText("Visitor Name"), "Discard me");
+    await userEvent.type(dialog.getByLabelText("Visitor name"), "Discard me");
     await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(server.called("POST", "/visitor-log/entries")).toHaveLength(0);
     await userEvent.click(screen.getByRole("button", { name: "New record" }));
     dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getByLabelText("Visitor Name")).toHaveValue("");
-    expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
-    await userEvent.type(dialog.getByLabelText("Visitor Name"), "  Taras Example  ");
+    expect(dialog.getByLabelText("Visitor name")).toHaveValue("");
+    await userEvent.type(dialog.getByLabelText("Visitor name"), "  Taras Example  ");
+    server.on("GET /visitor-log/entries", [visit("v-3", "Taras Example")]);
     await userEvent.click(dialog.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Taras Example")).toBeInTheDocument();
-    expect(createdPayload).toEqual({ visitor_name: "Taras Example" });
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(server.called("POST", "/visitor-log/entries")[0]!.body).toEqual({ visitor_name: "Taras Example" });
+  });
+
+  it("shows no create button when the server withheld the form", async () => {
+    signedIn(mockServer(), ADMIN)
+      .on("GET /modules", [...modules(), { ...modules()[0]!, id: "visitor_log" }])
+      .on("GET /modules/manifest", pluginManifest({ ...route, api_create_path: null, create_fields: [], row_actions: [] }))
+      .on("GET /visitor-log/entries", { items: [visit("v-1", "Olena Koval")], total: 1, limit: 50, offset: 0 });
+    renderApp("/modules/visitor_log");
+    expect(await screen.findByText("Olena Koval")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New record" })).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Actions" })).toBeNull();
   });
 });

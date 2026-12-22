@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core import audit, crypto
 from app.core.errors import Conflict, InvalidState, NotFound, UnprocessableEntity
+from app.core.paging import fetch_page
 from app.core.permissions import Perm
 from app.modules.booking import providers, sync
 from app.modules.booking.models import (
@@ -266,13 +267,9 @@ def list_issues(db, ctx, status: str | None, limit: int, offset: int):
     stmt = select(CalendarSyncIssue).where(CalendarSyncIssue.organization_id == ctx.org_id)
     if status:
         stmt = stmt.where(CalendarSyncIssue.status == status)
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    items = db.scalars(
-        stmt.order_by(CalendarSyncIssue.created_at.desc(), CalendarSyncIssue.id)
-        .limit(limit)
-        .offset(offset)
-    ).all()
-    return items, total
+    ordered = stmt.order_by(CalendarSyncIssue.created_at.desc(), CalendarSyncIssue.id)
+    rows, total = fetch_page(db, ordered, limit, offset)
+    return rows.scalars().all(), total
 
 
 def resolve_issue(db, ctx, issue_id) -> CalendarSyncIssue:

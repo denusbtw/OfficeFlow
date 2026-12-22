@@ -3564,6 +3564,47 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * AiTool
+         * @description An API operation the assistant may offer. The platform re-authorizes every call.
+         */
+        AiTool: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "GET" | "POST" | "PATCH" | "DELETE";
+            /** Path */
+            path: string;
+            /** Side Effect */
+            side_effect?: ("read" | "write") | null;
+            /** Required Permission */
+            required_permission?: string | null;
+        };
+        /** AiToolOut */
+        AiToolOut: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "GET" | "POST" | "PATCH" | "DELETE";
+            /** Path */
+            path: string;
+            /** Side Effect */
+            side_effect?: ("read" | "write") | null;
+            /** Required Permission */
+            required_permission?: string | null;
+            /** Module Id */
+            module_id: string;
+        };
         /** ApplyTaxIn */
         ApplyTaxIn: {
             /** Country Code */
@@ -4649,6 +4690,65 @@ export interface components {
              */
             created_at: string;
         };
+        /** FormField */
+        FormField: {
+            /** Name */
+            name: string;
+            /** Label */
+            label: string;
+            /** Label Uk */
+            label_uk?: string | null;
+            /**
+             * Type
+             * @default text
+             * @enum {string}
+             */
+            type: "text" | "multiline" | "integer" | "date";
+            /**
+             * Required
+             * @default false
+             */
+            required: boolean;
+            /** Max Length */
+            max_length?: number | null;
+        };
+        /**
+         * FrontendRoute
+         * @description A page. With `api_list_path` the web portal renders it generically.
+         */
+        FrontendRoute: {
+            /** Path */
+            path: string;
+            /** Label */
+            label: string;
+            /** Label Uk */
+            label_uk?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Required Permission */
+            required_permission?: string | null;
+            /** Api List Path */
+            api_list_path?: string | null;
+            /**
+             * Columns
+             * @default []
+             */
+            columns: string[];
+            /** Api Create Path */
+            api_create_path?: string | null;
+            /** Create Permission */
+            create_permission?: string | null;
+            /**
+             * Create Fields
+             * @default []
+             */
+            create_fields: components["schemas"]["FormField"][];
+            /**
+             * Row Actions
+             * @default []
+             */
+            row_actions: components["schemas"]["RowAction"][];
+        };
         /** GroupAction */
         GroupAction: {
             /** Note */
@@ -4785,6 +4885,21 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** HealthReport */
+        HealthReport: {
+            /**
+             * Status
+             * @default ok
+             * @enum {string}
+             */
+            status: "ok" | "degraded" | "disabled";
+            /** Detail */
+            detail?: string | null;
+            /** Metrics */
+            metrics?: {
+                [key: string]: number | string;
+            };
         };
         /** InvitationAccept */
         InvitationAccept: {
@@ -5063,6 +5178,20 @@ export interface components {
              */
             expires_at: string;
         };
+        /** ManifestOut */
+        ManifestOut: {
+            /** Core Api Version */
+            core_api_version: string;
+            /**
+             * Organization Id
+             * Format: uuid
+             */
+            organization_id: string;
+            /** Enabled Modules */
+            enabled_modules: string[];
+            /** Modules */
+            modules: components["schemas"]["ModuleManifestOut"][];
+        };
         /** MeOut */
         MeOut: {
             /** Is Platform Operator */
@@ -5265,6 +5394,42 @@ export interface components {
              */
             confirm: boolean;
         };
+        /** ModuleManifestOut */
+        ModuleManifestOut: {
+            /** Id */
+            id: string;
+            /** Version */
+            version: string;
+            /** Core Api Compat */
+            core_api_compat: string;
+            /** Schema Version */
+            schema_version: string;
+            /** Description */
+            description: string;
+            /** Builtin */
+            builtin: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** Lifecycle State */
+            lifecycle_state: string;
+            /** Depends On */
+            depends_on: string[];
+            /** Depends On Versions */
+            depends_on_versions: {
+                [key: string]: string;
+            };
+            /** Capabilities */
+            capabilities: string[];
+            /** Permissions */
+            permissions: string[];
+            /** Business Events */
+            business_events: string[];
+            /** Frontend Routes */
+            frontend_routes: components["schemas"]["FrontendRoute"][];
+            /** Ai Tools */
+            ai_tools: components["schemas"]["AiToolOut"][];
+            health: components["schemas"]["HealthReport"];
+        };
         /** ModuleOut */
         ModuleOut: {
             /** Id */
@@ -5303,16 +5468,12 @@ export interface components {
              * Frontend Routes
              * @default []
              */
-            frontend_routes: {
-                [key: string]: unknown;
-            }[];
+            frontend_routes: components["schemas"]["FrontendRoute"][];
             /**
              * Ai Tools
              * @default []
              */
-            ai_tools: {
-                [key: string]: unknown;
-            }[];
+            ai_tools: components["schemas"]["AiTool"][];
         };
         /** ModuleUpdate */
         ModuleUpdate: {
@@ -6402,6 +6563,25 @@ export interface components {
         RolesReplace: {
             /** Assignments */
             assignments: components["schemas"]["RoleAssignmentIn"][];
+        };
+        /** RowAction */
+        RowAction: {
+            /** Label */
+            label: string;
+            /** Label Uk */
+            label_uk?: string | null;
+            /**
+             * Method
+             * @default POST
+             * @enum {string}
+             */
+            method: "POST" | "PATCH" | "DELETE";
+            /** Path Template */
+            path_template: string;
+            /** When Status */
+            when_status?: string | null;
+            /** Required Permission */
+            required_permission?: string | null;
         };
         /**
          * RsvpChoice
@@ -8852,9 +9032,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ManifestOut"];
                 };
             };
             /** @description Validation error */
@@ -8894,9 +9072,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ManifestOut"];
                 };
             };
             /** @description Validation error */
@@ -9329,9 +9505,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["AiToolOut"][];
                 };
             };
             /** @description Validation error */

@@ -2154,9 +2154,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get Modules Manifest Api V1 Organizations Current Modules Manifest Get"
+                  "$ref": "#/components/schemas/ManifestOut"
                 }
               }
             }
@@ -2223,9 +2221,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get Modules Manifest Api V1 Modules Manifest Get"
+                  "$ref": "#/components/schemas/ManifestOut"
                 }
               }
             }
@@ -3030,8 +3026,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object",
-                    "additionalProperties": true
+                    "$ref": "#/components/schemas/AiToolOut"
                   },
                   "title": "Response List Ai Tools Api V1 Organizations Current Ai Tools Get"
                 }
@@ -20477,6 +20472,144 @@
         ],
         "title": "AdjustmentOut"
       },
+      "AiTool": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{1,79}$",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Description"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "GET",
+              "POST",
+              "PATCH",
+              "DELETE"
+            ],
+            "title": "Method"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/api/v1(/([A-Za-z0-9][A-Za-z0-9_.-]{0,63}|\\{[a-z][a-z0-9_]{0,39}\\}))+$",
+            "title": "Path"
+          },
+          "side_effect": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "write"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Side Effect"
+          },
+          "required_permission": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_.-]{1,99}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Permission"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "method",
+          "path"
+        ],
+        "title": "AiTool",
+        "description": "An API operation the assistant may offer. The platform re-authorizes every call."
+      },
+      "AiToolOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{1,79}$",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Description"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "GET",
+              "POST",
+              "PATCH",
+              "DELETE"
+            ],
+            "title": "Method"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/api/v1(/([A-Za-z0-9][A-Za-z0-9_.-]{0,63}|\\{[a-z][a-z0-9_]{0,39}\\}))+$",
+            "title": "Path"
+          },
+          "side_effect": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "write"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Side Effect"
+          },
+          "required_permission": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_.-]{1,99}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Permission"
+          },
+          "module_id": {
+            "type": "string",
+            "title": "Module Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "method",
+          "path",
+          "module_id"
+        ],
+        "title": "AiToolOut"
+      },
       "ApplyTaxIn": {
         "properties": {
           "country_code": {
@@ -23547,6 +23680,191 @@
         ],
         "title": "FloorPlanOut"
       },
+      "FormField": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Name"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label"
+          },
+          "label_uk": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Uk"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "multiline",
+              "integer",
+              "date"
+            ],
+            "title": "Type",
+            "default": "text"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": false
+          },
+          "max_length": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Length"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "label"
+        ],
+        "title": "FormField"
+      },
+      "FrontendRoute": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^(/[a-z0-9][a-z0-9_-]{0,63}){1,6}$",
+            "title": "Path"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label"
+          },
+          "label_uk": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Uk"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "required_permission": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_.-]{1,99}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Permission"
+          },
+          "api_list_path": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api List Path"
+          },
+          "columns": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            "type": "array",
+            "title": "Columns",
+            "default": []
+          },
+          "api_create_path": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Create Path"
+          },
+          "create_permission": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_.-]{1,99}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Create Permission"
+          },
+          "create_fields": {
+            "items": {
+              "$ref": "#/components/schemas/FormField"
+            },
+            "type": "array",
+            "title": "Create Fields",
+            "default": []
+          },
+          "row_actions": {
+            "items": {
+              "$ref": "#/components/schemas/RowAction"
+            },
+            "type": "array",
+            "title": "Row Actions",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "label"
+        ],
+        "title": "FrontendRoute",
+        "description": "A page. With `api_list_path` the web portal renders it generically."
+      },
       "GroupAction": {
         "properties": {
           "note": {
@@ -23926,6 +24244,52 @@
           "created_at"
         ],
         "title": "GuestOut"
+      },
+      "HealthReport": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded",
+              "disabled"
+            ],
+            "title": "Status",
+            "default": "ok"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Metrics"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "HealthReport"
       },
       "InvitationAccept": {
         "properties": {
@@ -24694,6 +25058,41 @@
         ],
         "title": "LoginOut"
       },
+      "ManifestOut": {
+        "properties": {
+          "core_api_version": {
+            "type": "string",
+            "title": "Core Api Version"
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Organization Id"
+          },
+          "enabled_modules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Enabled Modules"
+          },
+          "modules": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleManifestOut"
+            },
+            "type": "array",
+            "title": "Modules"
+          }
+        },
+        "type": "object",
+        "required": [
+          "core_api_version",
+          "organization_id",
+          "enabled_modules",
+          "modules"
+        ],
+        "title": "ManifestOut"
+      },
       "MeOut": {
         "properties": {
           "is_platform_operator": {
@@ -25226,6 +25625,114 @@
         ],
         "title": "ModuleLifecycleIn"
       },
+      "ModuleManifestOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "core_api_compat": {
+            "type": "string",
+            "title": "Core Api Compat"
+          },
+          "schema_version": {
+            "type": "string",
+            "title": "Schema Version"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "builtin": {
+            "type": "boolean",
+            "title": "Builtin"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "lifecycle_state": {
+            "type": "string",
+            "title": "Lifecycle State"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Depends On"
+          },
+          "depends_on_versions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Depends On Versions"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Capabilities"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permissions"
+          },
+          "business_events": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Business Events"
+          },
+          "frontend_routes": {
+            "items": {
+              "$ref": "#/components/schemas/FrontendRoute"
+            },
+            "type": "array",
+            "title": "Frontend Routes"
+          },
+          "ai_tools": {
+            "items": {
+              "$ref": "#/components/schemas/AiToolOut"
+            },
+            "type": "array",
+            "title": "Ai Tools"
+          },
+          "health": {
+            "$ref": "#/components/schemas/HealthReport"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "core_api_compat",
+          "schema_version",
+          "description",
+          "builtin",
+          "enabled",
+          "lifecycle_state",
+          "depends_on",
+          "depends_on_versions",
+          "capabilities",
+          "permissions",
+          "business_events",
+          "frontend_routes",
+          "ai_tools",
+          "health"
+        ],
+        "title": "ModuleManifestOut"
+      },
       "ModuleOut": {
         "properties": {
           "id": {
@@ -25290,8 +25797,7 @@
           },
           "frontend_routes": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/FrontendRoute"
             },
             "type": "array",
             "title": "Frontend Routes",
@@ -25299,8 +25805,7 @@
           },
           "ai_tools": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/AiTool"
             },
             "type": "array",
             "title": "Ai Tools",
@@ -28641,6 +29146,75 @@
           "assignments"
         ],
         "title": "RolesReplace"
+      },
+      "RowAction": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label"
+          },
+          "label_uk": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Uk"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "POST",
+              "PATCH",
+              "DELETE"
+            ],
+            "title": "Method",
+            "default": "POST"
+          },
+          "path_template": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(/([A-Za-z0-9][A-Za-z0-9_.-]{0,63}|\\{id\\}))*/\\{id\\}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})*$",
+            "title": "Path Template"
+          },
+          "when_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "When Status"
+          },
+          "required_permission": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_.-]{1,99}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Permission"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "label",
+          "path_template"
+        ],
+        "title": "RowAction"
       },
       "RsvpChoice": {
         "type": "string",

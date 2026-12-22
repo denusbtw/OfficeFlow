@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
+import { manifestLabel } from "../app/manifestLabel";
 import { navRoutes } from "../app/routes";
 import { useLocaleSync } from "../app/localeSync";
 import { useSession } from "../app/session";
@@ -15,12 +16,13 @@ export function useNavItems() {
 
 export function usePluginNavItems() {
   const s = useSession();
+  const { locale } = useI18n();
   return (s.manifest?.modules ?? [])
     .filter((m) => !m.builtin && m.enabled)
     .flatMap((m) =>
       (m.frontend_routes ?? []).map((r) => ({
         to: r.path.startsWith("/") ? r.path : `/${r.path}`,
-        label: r.label || m.id,
+        label: manifestLabel(r, locale),
       })),
     );
 }

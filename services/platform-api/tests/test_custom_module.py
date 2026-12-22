@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.core import db as dbmod
 from app.core import modules
 from app.core.config import get_settings
-from app.core.modules import ModuleSpec, resolve_load_order
+from app.core.modules import Compatibility, ModuleSpec
 from tests.conftest import add_member
 
 
@@ -27,10 +27,10 @@ def test_topological_sort_and_cycle_detection():
         version="1.0.0",
         description="A",
         router_factory=_dummy_router,
-        depends_on=("mod_b",),
+        compatibility=Compatibility(depends_on={"mod_b": ">=1.0.0"}),
     )
     b = ModuleSpec(id="mod_b", version="1.0.0", description="B", router_factory=_dummy_router)
-    ordered = resolve_load_order([a, b])
+    ordered = modules.registry.load_order([a, b])
     assert [s.id for s in ordered] == ["mod_b", "mod_a"]
 
     c1 = ModuleSpec(
@@ -38,22 +38,22 @@ def test_topological_sort_and_cycle_detection():
         version="1.0.0",
         description="C1",
         router_factory=_dummy_router,
-        depends_on=("cyc_2",),
+        compatibility=Compatibility(depends_on={"cyc_2": ">=1.0.0"}),
     )
     c2 = ModuleSpec(
         id="cyc_2",
         version="1.0.0",
         description="C2",
         router_factory=_dummy_router,
-        depends_on=("cyc_1",),
+        compatibility=Compatibility(depends_on={"cyc_1": ">=1.0.0"}),
     )
     with pytest.raises(ValueError, match="Circular module dependency"):
-        resolve_load_order([c1, c2])
+        modules.registry.load_order([c1, c2])
 
     bad_compat = ModuleSpec(
         id="bad_compat",
         version="1.0.0",
-        core_api_compat=">=2.0.0",
+        compatibility=Compatibility(core_api=">=2.0.0"),
         description="future core",
         router_factory=_dummy_router,
     )
@@ -73,7 +73,7 @@ def test_transitive_enabled_modules(admin):
         version="1.0.0",
         description="C",
         router_factory=_dummy_router,
-        depends_on=("t_parent",),
+        compatibility=Compatibility(depends_on={"t_parent": ">=1.0.0"}),
     )
     modules.register_many([c, p])
     try:
@@ -106,13 +106,11 @@ def test_third_party_inventory_module_via_extra_modules_zero_core_edits(admin, m
     monkeypatch.setenv("OFFICEFLOW_EXTRA_MODULES", "examples.inventory_module.plugin")
     get_settings.cache_clear()
 
-    from examples.inventory_module import plugin as inv_plugin
-
-    inv_plugin.ensure_tables(dbmod.get_engine())
     try:
         from app.main import create_app
 
         plugin_app = create_app()
+        modules.migrate_modules(dbmod.get_engine())  # what startup does
         emp = add_member(admin, name="Bob Borrower")
         om = add_member(admin, roles=[{"role": "office_manager"}], name="Olena Ops")
 

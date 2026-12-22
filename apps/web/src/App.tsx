@@ -9,10 +9,16 @@ import { ForgotPassword, ResetPassword } from "./pages/auth/PasswordPages";
 import { DynamicModulePage } from "./pages/DynamicModulePage";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { Loading } from "./ui/ui";
+import { manifestLabel } from "./app/manifestLabel";
 
 function Titled({ title, children }: { title: MessageKey; children: ReactNode }) {
   const { t } = useI18n();
-  const text = `${t(title)} · ${t("app.name")}`;
+  return <DocumentTitle text={t(title)}>{children}</DocumentTitle>;
+}
+
+function DocumentTitle({ text: page, children }: { text: string; children: ReactNode }) {
+  const { t } = useI18n();
+  const text = `${page} · ${t("app.name")}`;
   useEffect(() => {
     document.title = text;
   }, [text]);
@@ -75,6 +81,7 @@ const page = (r: AppRoute) => {
 export function AppRoutes() {
   const { pathname } = useLocation();
   const s = useSession();
+  const { locale } = useI18n();
   const pluginRoutes = (s.manifest?.modules ?? [])
     .filter((m) => !m.builtin)
     .flatMap((m) =>
@@ -94,14 +101,16 @@ export function AppRoutes() {
             path={p.path}
             element={
               <ModuleRoute module={p.moduleId}>
-                <DynamicModulePage moduleId={p.moduleId} route={p.route} />
+                <DocumentTitle text={manifestLabel(p.route, locale)}>
+                  <DynamicModulePage moduleId={p.moduleId} route={p.route} />
+                </DocumentTitle>
               </ModuleRoute>
             }
           />
         ))}
         <Route path="/login" element={<AuthRedirect />} />
         <Route path="/signup" element={<AuthRedirect />} />
-        <Route path="*" element={<Titled title="state.notFound"><NotFound /></Titled>} />
+        <Route path="*" element={s.manifestReady ? <Titled title="state.notFound"><NotFound /></Titled> : <Loading />} />
       </Routes>
     </ErrorBoundary>
   );

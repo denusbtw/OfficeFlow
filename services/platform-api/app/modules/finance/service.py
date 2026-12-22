@@ -34,6 +34,7 @@ from app.core.errors import (
 )
 from app.core.models import Department, Membership, RoleAssignment
 from app.core.money import parse_major
+from app.core.paging import fetch_page
 from app.core.permissions import Perm, Role, role_permissions
 from app.modules.finance.models import (
     ApprovalPolicy,
@@ -871,13 +872,9 @@ def list_requests(
             if (s := current_step(db, r)) and pick_authority(db, ctx, r, s, settings)[0]
         ]
         return ready[offset : offset + limit], len(ready)
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    items = db.scalars(
-        stmt.order_by(ExpenseRequest.created_at.desc(), ExpenseRequest.id)
-        .limit(limit)
-        .offset(offset)
-    ).all()
-    return items, total
+    ordered = stmt.order_by(ExpenseRequest.created_at.desc(), ExpenseRequest.id)
+    rows, total = fetch_page(db, ordered, limit, offset)
+    return rows.scalars().all(), total
 
 
 # ------------------------------------------------------------------ requests

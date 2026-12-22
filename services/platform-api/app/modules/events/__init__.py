@@ -1,4 +1,11 @@
-from app.core.modules import ModuleSpec
+from app.core.modules import (
+    AccessContract,
+    AiTool,
+    EventContract,
+    FrontendRoute,
+    LifecycleHooks,
+    ModuleSpec,
+)
 from app.core.permissions import Perm
 from app.modules.events.schemas import EventsSettings
 
@@ -32,18 +39,6 @@ SPEC = ModuleSpec(
         "invitations, RSVP, waitlists, guests"
     ),
     router_factory=_router,
-    permissions=frozenset(
-        {
-            Perm.EVENTS_CREATE,
-            Perm.EVENTS_UPDATE,
-            Perm.EVENTS_PUBLISH,
-            Perm.EVENTS_CANCEL,
-            Perm.EVENTS_APPROVE,
-            Perm.EVENTS_VIEW_DEPARTMENT,
-            Perm.EVENTS_VIEW_ORGANIZATION,
-            Perm.EVENTS_MANAGE_TEMPLATES,
-        }
-    ),
     capabilities=(
         "rsvp",
         "waitlist",
@@ -54,35 +49,61 @@ SPEC = ModuleSpec(
         "agenda",
     ),
     settings_model=EventsSettings,
-    business_events=(
-        "events.event_published",
-        "events.event_cancelled",
-        "events.event_reminder",
-        "events.event_updated",
-        "events.event_started",
-        "events.event_completed",
-        "events.waitlist_promoted",
+    access=AccessContract(
+        permissions=frozenset(
+            {
+                Perm.EVENTS_CREATE,
+                Perm.EVENTS_UPDATE,
+                Perm.EVENTS_PUBLISH,
+                Perm.EVENTS_CANCEL,
+                Perm.EVENTS_APPROVE,
+                Perm.EVENTS_VIEW_DEPARTMENT,
+                Perm.EVENTS_VIEW_ORGANIZATION,
+                Perm.EVENTS_MANAGE_TEMPLATES,
+            }
+        ),
     ),
-    default_group_events=("events.event_published", "events.event_cancelled"),
+    events=EventContract(
+        emits=(
+            "events.event_published",
+            "events.event_cancelled",
+            "events.event_reminder",
+            "events.event_updated",
+            "events.event_started",
+            "events.event_completed",
+            "events.waitlist_promoted",
+        ),
+        default_group_events=("events.event_published", "events.event_cancelled"),
+    ),
     frontend_routes=(
-        {"path": "/events", "label": "Events", "icon": "calendar"},
-        {"path": "/events/templates", "label": "Event Templates", "icon": "template"},
+        FrontendRoute(
+            path="/events",
+            label="Events",
+            icon="calendar",
+        ),
+        FrontendRoute(
+            path="/events/templates",
+            label="Event Templates",
+            icon="template",
+        ),
     ),
     ai_tools=(
-        {
-            "name": "list_events",
-            "description": "List upcoming organization or department events",
-            "method": "GET",
-            "path": "/api/v1/events",
-        },
-        {
-            "name": "create_event",
-            "description": "Create a new event draft",
-            "method": "POST",
-            "path": "/api/v1/events",
-            "required_permission": Perm.EVENTS_CREATE.value,
-        },
+        AiTool(
+            name="list_events",
+            description="List upcoming organization or department events",
+            method="GET",
+            path="/api/v1/events",
+        ),
+        AiTool(
+            name="create_event",
+            description="Create a new event draft",
+            method="POST",
+            path="/api/v1/events",
+            required_permission=Perm.EVENTS_CREATE.value,
+        ),
     ),
-    on_member_deactivated=_on_member_deactivated,
-    on_register=_on_register,
+    hooks=LifecycleHooks(
+        on_register=_on_register,
+        on_member_deactivated=_on_member_deactivated,
+    ),
 )

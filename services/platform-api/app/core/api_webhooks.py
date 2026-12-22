@@ -13,6 +13,7 @@ from app.core import audit, crypto, webhooks
 from app.core.context import DbSession, Tenant
 from app.core.errors import Conflict, NotFound, UnprocessableEntity
 from app.core.idempotency import run_idempotent
+from app.core.paging import fetch_page
 from app.core.permissions import Perm
 from app.core.schemas import Page, PageParams, Strict, page_params
 from app.core.webhooks import WebhookDelivery, WebhookSubscription
@@ -269,15 +270,12 @@ def list_deliveries(
     )
     if status:
         stmt = stmt.where(WebhookDelivery.status == status)
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    rows = db.scalars(
-        stmt.order_by(WebhookDelivery.created_at.desc(), WebhookDelivery.id)
-        .limit(paging.limit)
-        .offset(paging.offset)
-    )
+    ordered = stmt.order_by(WebhookDelivery.created_at.desc(), WebhookDelivery.id)
+    result, total = fetch_page(db, ordered, paging.limit, paging.offset)
+    rows = result.scalars()
     return Page(
         items=[_dout(d) for d in rows],
-        total=int(total or 0),
+        total=total,
         limit=paging.limit,
         offset=paging.offset,
     )
