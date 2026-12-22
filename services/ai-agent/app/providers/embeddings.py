@@ -4,6 +4,7 @@ generation model; every stored vector records model id and dimension."""
 import hashlib
 import math
 import re
+from collections.abc import Callable
 from functools import lru_cache
 
 from langchain_core.embeddings import Embeddings
@@ -82,46 +83,29 @@ def _check(vectors: list[list[float]]) -> list[list[float]]:
     return vectors
 
 
-def embed_documents(texts: list[str]) -> list[list[float]]:
+def _call[T](embed: Callable[[Embeddings], T]) -> T:
+    """Embedding shares the GPU with generation, so a real model waits for its turn."""
     s = get_settings()
-    if s.embedding_provider == "fake":
-        try:
-            vectors = get_embeddings().embed_documents(texts)
-        except Exception as exc:
-            raise EmbeddingError(f"Embedding call failed: {type(exc).__name__}") from exc
-        return _check(vectors)
-    from app.providers.llm import gpu_semaphore
+    turn = None
+    if s.embedding_provider != "fake":
+        from app.providers.llm import gpu_semaphore
 
-    sem = gpu_semaphore()
-    if not sem.acquire(timeout=s.llm_timeout):
-        raise EmbeddingError("Embedding model is busy; try again shortly")
+        turn = gpu_semaphore()
+        if not turn.acquire(timeout=s.llm_timeout):
+            raise EmbeddingError("Embedding model is busy; try again shortly")
     try:
-        vectors = get_embeddings().embed_documents(texts)
+        return embed(get_embeddings())
     except Exception as exc:
         raise EmbeddingError(f"Embedding call failed: {type(exc).__name__}") from exc
     finally:
-        sem.release()
-    return _check(vectors)
+        if turn is not None:
+            turn.release()
+
+
+def embed_documents(texts: list[str]) -> list[list[float]]:
+    return _check(_call(lambda model: model.embed_documents(texts)))
 
 
 def embed_query(text: str) -> list[float]:
-    s = get_settings()
     formatted = _format_query(text)
-    if s.embedding_provider == "fake":
-        try:
-            vector = get_embeddings().embed_query(formatted)
-        except Exception as exc:
-            raise EmbeddingError(f"Embedding call failed: {type(exc).__name__}") from exc
-        return _check([vector])[0]
-    from app.providers.llm import gpu_semaphore
-
-    sem = gpu_semaphore()
-    if not sem.acquire(timeout=s.llm_timeout):
-        raise EmbeddingError("Embedding model is busy; try again shortly")
-    try:
-        vector = get_embeddings().embed_query(formatted)
-    except Exception as exc:
-        raise EmbeddingError(f"Embedding call failed: {type(exc).__name__}") from exc
-    finally:
-        sem.release()
-    return _check([vector])[0]
+    return _check([_call(lambda model: model.embed_query(formatted))])[0]
