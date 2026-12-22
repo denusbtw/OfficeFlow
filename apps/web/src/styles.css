@@ -360,3 +360,12 @@ th.right, td.right { text-align: right; }
   .card { overflow-x: auto; max-width: 100%; }
   .tabs { flex-wrap: wrap; }
 }
+
+.dashboard-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem 1.2rem;
+  margin: .65rem 0 0;
+}
+.dashboard-counts dt { font-size: .82rem; color: var(--muted); }
+.dashboard-counts dd { font-size: 1.08rem; font-weight: 600; font-variant-numeric: tabular-nums; margin: .15rem 0 0; }
