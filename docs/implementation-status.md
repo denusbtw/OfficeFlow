@@ -201,15 +201,15 @@ stated gaps. **Not implemented** = nothing in the code.
 | Lifecycle state machine | Implemented | DRAFT, PENDING_APPROVAL, APPROVED, REJECTED, SCHEDULED, ACTIVE, COMPLETED, CANCELLED; all transitions explicit. |
 | Approval with segregation of duties | Implemented | Organizer cannot approve own event; department managers approve only in their department. |
 | Org policy "approval for all" | Implemented | Templates cannot weaken it. |
-| Visibility (organization / department / invite-only, drafts private) | Implemented | Invisible = 404. |
+| Visibility (organization / department / invite-only, drafts private) | Implemented | Invisible = 404. A draft that is cancelled stays private. |
 | Invitations (users, departments) | Implemented | Idempotent; foreign users rejected. |
 | RSVP with capacity and deadline | Implemented | Concurrency-safe (row lock), tested with 8 parallel requests. |
 | Optimistic concurrency (ETag / If-Match) | Implemented | |
-| Recurring series | Implemented | DAILY/WEEKLY(+weekdays)/MONTHLY, interval, count/until, IANA time zone with wall-clock time kept across DST (gap → shifted forward, overlap → first instant). Occurrences are real events, identity = local date; materialized 180 days ahead, extended hourly by a job. Single-occurrence edit/cancel = exception. Series edits (content, time of day, duration, end) apply only to future DRAFT/REJECTED/SCHEDULED non-exception occurrences; ACTIVE/COMPLETED/CANCELLED never change. Changing frequency/weekdays is not supported (end the series, create a new one); no "this and following" split. ADR-0013. |
+| Recurring series | Implemented | DAILY/WEEKLY(+weekdays)/MONTHLY, interval, count/until, IANA time zone with wall-clock time kept across DST (gap → shifted forward, overlap → first instant). Occurrences are real events, identity = local date; materialized 180 days ahead, extended hourly by a job. Single-occurrence edit/cancel = exception. Series edits (content, time of day, duration, end) apply only to future non-exception occurrences; ACTIVE/COMPLETED/CANCELLED never change, and approved ones go back for approval. Changing frequency/weekdays is not supported (end the series, create a new one); no "this and following" split. ADR-0013. |
 | Attendance | Implemented | Separate from RSVP: self check-in (30 min before start until end, LATE after 15 min), organizer marking PRESENT/LATE/ABSENT/EXCUSED for ACTIVE/COMPLETED events, report with RSVP counts and no-shows. |
-| Multi-session agenda | Implemented | Sessions inside an event's period; no own lifecycle/RSVP. Editing the event period does not re-validate existing sessions. |
+| Multi-session agenda | Implemented | Sessions inside an event's period; no own lifecycle/RSVP. They move with the event; a period they no longer fit in is refused. |
 | Automatic ACTIVE/COMPLETED by time | Implemented | Job every minute; org setting `auto_lifecycle` (default on). Manual transitions still work. |
-| Notifications on publish/cancel | Implemented | In-app, to invited/accepted/tentative participants. |
+| Notifications | Implemented | Publish, change, cancel: to invited/accepted/tentative/waitlisted participants, never about an event that was not published. Late invitations: to the invited person. Submit: to the approvers; approve/reject: to the organizer. |
 | Reminders | Implemented | In-app + webhook, once per event, `reminder_hours_before` (default 24, 0 = off) to ACCEPTED/TENTATIVE. Job runs every minute; an event published less than a minute before its start gets none. |
 | Calendar publication | Not implemented | |
 | Finance capability | Implemented | Expense requests can link to events with the `finance` capability; event cancellation cancels open requests. |
