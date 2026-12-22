@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 
-from app.core import audit, mailer
+from app.core import audit, mailer, telegram
 from app.core.config import get_settings
 from app.core.context import CurrentPrincipal, DbSession
 from app.core.errors import (
@@ -365,6 +365,8 @@ def confirm_password_reset(body: PasswordResetConfirmIn, db: DbSession, request:
             "The link is invalid, already used or expired", code="reset_token_invalid"
         )
     _set_password(db, user, body.new_password, action="user.password_reset", request=request)
+    # Telegram is a sign-in method too: whoever linked it with a stolen session must lose it.
+    telegram.unlink(db, user.id, user.id, request.state.correlation_id)
     db.commit()
 
 
