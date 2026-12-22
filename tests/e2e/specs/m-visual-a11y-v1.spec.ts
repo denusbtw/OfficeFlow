@@ -15,8 +15,8 @@ test("v1.0 visual inspection, WCAG 2.2 AA accessibility audit, and end-to-end v1
   const emp = await org.add("emp", "Ihor Employee", [{ role: "employee" }], "Engineering");
 
   // Seed representative real data via authoritative Platform API
-  const start = daysFromNow(2, 10);
-  const end = daysFromNow(2, 12);
+  const start = new Date(Date.now() + 10 * 60_000);
+  const end = new Date(start.getTime() + 2 * 3_600_000);
   const ev = await org.owner.post("events", {
     title: "Q4 Townhall & Architecture Review",
     category: "townhall",
@@ -39,7 +39,7 @@ test("v1.0 visual inspection, WCAG 2.2 AA accessibility audit, and end-to-end v1
     zone: "North",
     capacity: 12,
     requires_approval: true,
-    min_priority: "NORMAL",
+    min_priority: 0,
   });
   await org.owner.post("bookings", {
     resource_id: room.id,
@@ -59,7 +59,6 @@ test("v1.0 visual inspection, WCAG 2.2 AA accessibility audit, and end-to-end v1
     price_minor: 18500,
     allergens: ["gluten"],
     dietary_labels: ["vegetarian"],
-    available: true,
   });
   await org.owner.post("food/sessions", {
     title: "Friday Team Lunch",
@@ -129,13 +128,15 @@ test("v1.0 visual inspection, WCAG 2.2 AA accessibility audit, and end-to-end v1
     { name: "food", path: "/food", shot: "05-food-desktop-light.png" },
     { name: "finance", path: "/finance", shot: "06-finance-desktop-light.png" },
     { name: "finance_request", path: `/finance/${finReq.id}` },
-    { name: "assistant", path: "/ai", shot: "07-assistant-desktop-light.png" },
+    { name: "assistant", path: "/assistant", shot: "07-assistant-desktop-light.png" },
     { name: "admin", path: "/admin", shot: "08-admin-desktop-light.png" },
   ];
 
   async function auditView(name: string, targetPath: string, viewportLabel: string, theme: string, locale: string, shotName?: string) {
     await page.goto(targetPath, { waitUntil: "networkidle" });
-    await page.waitForTimeout(300);
+    expect(new URL(page.url()).pathname).toBe(targetPath);
+    await expect(page.locator("#main")).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("lang", locale);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
     const axe = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
@@ -208,7 +209,7 @@ test("v1.0 visual inspection, WCAG 2.2 AA accessibility audit, and end-to-end v1
   await auditView("dashboard_mobile", "/", "390x844", "light", "en", "15-dashboard-mobile.png");
   await auditView("events_mobile", "/events", "390x844", "light", "en", "16-events-mobile.png");
 
-  // Verify QR check-in flow via API+UI for employee
+  // Verify QR check-in flow via API for employee
   const issued = await org.owner.post(`events/${ev.id}/check-in-code`, { ttl_minutes: 60 });
   const qrResp = await emp.post(`events/${ev.id}/check-in/qr`, { token: issued.token });
   expect(qrResp.method).toBe("QR_CODE");

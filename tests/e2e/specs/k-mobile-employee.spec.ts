@@ -35,7 +35,7 @@ test("K: employee on a phone answers an invitation and orders lunch", async ({ b
   await noHorizontalScroll(page, "dashboard");
   // Navigation collapses into a menu button on a narrow screen.
   await page.getByRole("button", { name: /Menu/ }).tap();
-  await page.getByRole("link", { name: "Events" }).tap();
+  await page.getByRole("link", { name: "Events", exact: true }).tap();
   await expect(page).toHaveURL(/\/events$/);
   await page.getByRole("link", { name: "Support team retro" }).click();
   await expect(page.getByRole("heading", { name: "Support team retro" })).toBeVisible();

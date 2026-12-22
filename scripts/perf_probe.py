@@ -50,24 +50,24 @@ def pct(values: list[float], p: float) -> float:
 
 def measure(name: str, fn, n: int, workers: int) -> dict:
     lat: list[float] = []
-    errors = 0
+    codes: list[int] = []
 
     def one(i: int) -> None:
-        nonlocal errors
         t = time.perf_counter()
         r = fn(i)
         lat.append((time.perf_counter() - t) * 1000)
-        if r.status_code >= 400:
-            errors += 1
+        codes.append(r.status_code)
 
     start = time.perf_counter()
     with ThreadPoolExecutor(workers) as ex:
         list(ex.map(one, range(n)))
+    errors = sum(code >= 400 for code in codes)
     wall = time.perf_counter() - start
     row = {
         "endpoint": name,
         "n": n,
         "errors": errors,
+        "codes": codes,
         "p50": statistics.median(lat),
         "p95": pct(lat, 95),
         "p99": pct(lat, 99),
@@ -88,17 +88,41 @@ def main() -> int:
     ap.add_argument("-n", type=int, default=200)
     ap.add_argument("-c", "--concurrency", type=int, default=10)
     ap.add_argument("--ai-n", type=int, default=20)
+    ap.add_argument("--scratch", action="store_true", help="Read from the empty probe organization")
     a = ap.parse_args()
     for url in (a.platform, a.ai):
         if urlparse(url).hostname not in {"localhost", "127.0.0.1"}:
             sys.exit(f"refusing non-local URL {url}")
 
-    admin = Client(a.platform)
-    admin.login(DEMO_ADMIN, PASSWORD)
-    me = admin.call("GET", "auth/me").json()
-    atlas = next(m for m in me["memberships"] if m["organization_slug"].startswith("atlas"))
-    admin.org(atlas["organization_id"])
-    print(f"reads: {atlas['organization_name']}; concurrency {a.concurrency}")
+    # Writes in a scratch organization.
+    w = Client(a.platform)
+    email = f"perf-{uuid.uuid4().hex[:10]}@perf.example.com"
+    w.http.post(
+        "auth/signup",
+        json={"email": email, "password": PASSWORD, "full_name": "Perf Probe"},
+    ).raise_for_status()
+    w.login(email, PASSWORD)
+    slug = f"perf-{uuid.uuid4().hex[:8]}"
+    org = w.call(
+        "POST",
+        "organizations",
+        json={
+            "name": f"Perf {slug}",
+            "slug": slug,
+            "timezone": "Europe/Kyiv",
+            "currency": "UAH",
+        },
+    ).json()
+    w.org(org["id"])
+    if a.scratch:
+        admin = w
+    else:
+        admin = Client(a.platform)
+        admin.login(DEMO_ADMIN, PASSWORD)
+        me = admin.call("GET", "auth/me").json()
+        atlas = next(m for m in me["memberships"] if m["organization_slug"].startswith("atlas"))
+        admin.org(atlas["organization_id"])
+        print(f"reads: {atlas['organization_name']}; concurrency {a.concurrency}")
 
     rows = []
     rows.append(measure("GET /events", lambda i: admin.call("GET", "events"), a.n, a.concurrency))
@@ -137,26 +161,6 @@ def main() -> int:
         )
     )
 
-    # Writes in a scratch organization.
-    w = Client(a.platform)
-    email = f"perf-{uuid.uuid4().hex[:10]}@perf.example.com"
-    w.http.post(
-        "auth/signup",
-        json={"email": email, "password": PASSWORD, "full_name": "Perf Probe"},
-    ).raise_for_status()
-    w.login(email, PASSWORD)
-    slug = f"perf-{uuid.uuid4().hex[:8]}"
-    org = w.call(
-        "POST",
-        "organizations",
-        json={
-            "name": f"Perf {slug}",
-            "slug": slug,
-            "timezone": "Europe/Kyiv",
-            "currency": "UAH",
-        },
-    ).json()
-    w.org(org["id"])
     rooms = [
         w.call(
             "POST",
@@ -198,7 +202,7 @@ def main() -> int:
     rows.append(measure("POST /events", event, a.n, a.concurrency))
 
     # The same slot from every worker: one wins, the rest get 409 (expected errors).
-    clash = base + timedelta(days=5)
+    clash = base + timedelta(days=5 + a.n // 24)
     body = {
         "resource_id": rooms[0],
         "starts_at": clash.isoformat(),
@@ -212,6 +216,11 @@ def main() -> int:
         a.concurrency,
     )
     print(f"  race: {50 - race['errors']} created, {race['errors']} rejected (expected 1 / 49)")
+
+    if sorted(race["codes"]) != [201] + [409] * 49:
+        raise RuntimeError("Unexpected booking outcomes", race["codes"])
+    if any(row["errors"] for row in rows):
+        raise RuntimeError("HTTP failures during performance probe")
 
     # AI pipeline, measured separately (spec 30). With the fake model this is the service
     # overhead (retrieval, graph, persistence); a real model adds its own latency on top.
