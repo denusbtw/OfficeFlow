@@ -269,6 +269,7 @@ export const core = {
   "account.passwordChanged": "Password changed",
   "admin.orgUnits": "Org units",
   "admin.newOrgUnit": "New org unit",
+  "admin.parentUnit": "Parent unit",
   "admin.unitType": "Unit type",
   "admin.unitCode": "Code",
   "admin.unitLocation": "Location",

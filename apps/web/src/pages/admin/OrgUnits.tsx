@@ -65,7 +65,7 @@ export function OrgUnits() {
                 { header: t("admin.name"), cell: (u) => u.name },
                 { header: t("admin.unitType"), cell: (u) => <Badge value={u.unit_type} /> },
                 { header: t("admin.unitCode"), cell: (u) => u.code || "—" },
-                { header: t("admin.parent"), cell: (u) => parentName(u.parent_id) },
+                { header: t("admin.parentUnit"), cell: (u) => parentName(u.parent_id) },
                 { header: t("admin.unitLocation"), cell: (u) => u.location || "—" },
                 {
                   header: t("common.actions"),
@@ -106,7 +106,7 @@ export function OrgUnits() {
             <TextInput label={t("admin.unitCode")} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} />
             <TextInput label={t("admin.unitLocation")} value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} />
           </div>
-          <SelectInput label={t("admin.parent")} value={f.parent_id} onChange={(e) => setF({ ...f, parent_id: e.target.value })}>
+          <SelectInput label={t("admin.parentUnit")} value={f.parent_id} onChange={(e) => setF({ ...f, parent_id: e.target.value })}>
             <option value="">{t("common.none")}</option>
             {(q.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.name} ({enumLabel(u.unit_type, locale)})</option>)}
           </SelectInput>
@@ -135,7 +135,7 @@ function UnitMembersDialog({ unit, onClose }: { unit: OrgUnit; onClose: () => vo
   });
 
   const add = useMutation({
-    mutationFn: () => post(`organizations/current/org-units/${unit.id}/members`, { user_id: userId, role_in_unit: roleInUnit }),
+    mutationFn: () => post(`organizations/current/org-units/${unit.id}/members`, { user_id: userId, role_in_unit: roleInUnit.trim() }),
     onSuccess: () => {
       toast(t("common.saved"));
       setUserId("");
@@ -143,8 +143,6 @@ function UnitMembersDialog({ unit, onClose }: { unit: OrgUnit; onClose: () => vo
     },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
-
-  const nameOf = (uid: string) => orgMembersQ.data?.items.find((m) => m.user_id === uid)?.full_name ?? uid.slice(0, 8);
 
   return (
     <Dialog open title={`${unit.name} — ${t("admin.unitMembers")}`} onClose={onClose}>
@@ -154,7 +152,7 @@ function UnitMembersDialog({ unit, onClose }: { unit: OrgUnit; onClose: () => vo
             <ul className="list">
               {rows.map((m) => (
                 <li key={m.user_id} className="row between">
-                  <span>{nameOf(m.user_id)}</span>
+                  <span>{m.full_name}</span>
                   <Badge value={m.role_in_unit} />
                 </li>
               ))}
@@ -168,9 +166,9 @@ function UnitMembersDialog({ unit, onClose }: { unit: OrgUnit; onClose: () => vo
               <option key={m.user_id} value={m.user_id}>{m.full_name}</option>
             ))}
           </SelectInput>
-          <TextInput label={t("admin.unitRole")} value={roleInUnit} onChange={(e) => setRoleInUnit(e.target.value)} />
+          <TextInput label={t("admin.unitRole")} maxLength={40} value={roleInUnit} onChange={(e) => setRoleInUnit(e.target.value)} />
         </div>
-        <Button variant="primary" disabled={!userId} busy={add.isPending} onClick={() => add.mutate()}>
+        <Button variant="primary" disabled={!userId || !roleInUnit.trim()} busy={add.isPending} onClick={() => add.mutate()}>
           {t("common.add")}
         </Button>
       </div>
