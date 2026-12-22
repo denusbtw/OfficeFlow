@@ -7,7 +7,7 @@ background (PENDING -> PROCESSING -> READY/FAILED) ingestion."""
 import hashlib
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
@@ -142,11 +142,38 @@ def index_version(
     db.flush()
 
 
+LEASE = timedelta(minutes=5)
+MAX_ATTEMPTS = 3
+
+
+def recover_interrupted() -> None:
+    """Replay persisted work. The document lock and lease arbitrate competing workers."""
+    with get_sessionmaker()() as db:
+        jobs = db.execute(
+            select(DocumentVersion.document_id, DocumentVersion.id)
+            .join(Document, Document.id == DocumentVersion.document_id)
+            .where(
+                Document.deleted_at.is_(None),
+                (DocumentVersion.status == "PENDING")
+                | (
+                    (DocumentVersion.status == "PROCESSING")
+                    & (
+                        DocumentVersion.claimed_at.is_(None)
+                        | (DocumentVersion.claimed_at <= func.now() - LEASE)
+                    )
+                ),
+            )
+            .order_by(DocumentVersion.created_at)
+            .limit(16)
+            .with_for_update(of=Document, skip_locked=True)
+        ).all()
+    for document_id, version_id in jobs:
+        process_version_background(document_id, version_id)
+
+
 def process_version_background(
     document_id: uuid.UUID,
     version_id: uuid.UUID,
-    *,
-    revoke_approval: bool = False,
 ) -> None:
     """Process queued versions without replacing a newer successful version."""
     sessions = get_sessionmaker()
@@ -162,6 +189,25 @@ def process_version_background(
             or version.status not in {"PENDING", "PROCESSING"}
         ):
             return
+        now = datetime.now(UTC)
+        if (
+            version.status == "PROCESSING"
+            and version.claimed_at
+            and version.claimed_at > now - LEASE
+        ):
+            return
+        if doc.status == "ARCHIVED":
+            version.status = "ARCHIVED"
+            db.commit()
+            return
+        if version.attempts >= MAX_ATTEMPTS:
+            version.status = "FAILED"
+            version.error = "Interrupted indexing exhausted its retry limit"
+            INDEXING.labels(result="failed").inc()
+            db.commit()
+            return
+        version.attempts += 1
+        version.claimed_at = now
         version.status = "PROCESSING"
         version.error = None
         db.commit()
@@ -177,6 +223,10 @@ def process_version_background(
                 or version.status != "PROCESSING"
             ):
                 return
+            if doc.status == "ARCHIVED":
+                version.status = "ARCHIVED"
+                db.commit()
+                return
             active = (
                 db.get(DocumentVersion, doc.active_version_id) if doc.active_version_id else None
             )
@@ -186,7 +236,7 @@ def process_version_background(
                 db.commit()
                 return
             index_version(db, doc, version, extracted=None)
-            if version.status == "READY" and revoke_approval:
+            if version.status == "READY" and version.revoke_on_activation:
                 doc.approved = False
             db.commit()
         except Exception as exc:  # never leave a version stuck in PROCESSING
@@ -221,8 +271,17 @@ def retry_version(
         ).first()
         if version is None:
             return None, False
+    db.refresh(doc, with_for_update=True)
+    db.refresh(version)
+    if doc.deleted_at is not None or doc.status == "ARCHIVED" or version.status != "FAILED":
+        return None, False
+    active = db.get(DocumentVersion, doc.active_version_id) if doc.active_version_id else None
+    if active is not None and active.version_no > version.version_no:
+        return None, False
     extracted = None if STORE.get(version) is not None else version.extracted_text
     index_version(db, doc, version, extracted=extracted)
+    if version.status == "READY" and version.revoke_on_activation:
+        doc.approved = False
     return version, version.status == "READY"
 
 

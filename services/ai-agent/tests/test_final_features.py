@@ -570,3 +570,42 @@ def test_background_ingestion_preserves_newest_active_version(organizer):
     assert current["active_version"]["version_no"] == 3
     assert current["active_version"]["indexed_at"] == indexed_at
     assert [v["status"] for v in current["versions"]] == ["OUTDATED", "OUTDATED", "READY"]
+
+
+def test_recovery_after_worker_loss(organizer):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import UTC, datetime, timedelta
+
+    doc_id = uuid.UUID(organizer.upload("Policy", "A durable document").json()["id"])
+    with get_sessionmaker()() as db:
+        doc = db.get(Document, doc_id)
+        doc.approved = True
+        v = pipeline.create_pending_version(
+            db, doc, "new.md", b"New policy text", uuid.UUID(organizer.user_id)
+        )
+        v.status = "PROCESSING"
+        v.revoke_on_activation = True
+        v.attempts = 1
+        v.claimed_at = datetime.now(UTC)
+        db.commit()
+        pipeline.recover_interrupted()
+        db.refresh(v)
+        assert v.status == "PROCESSING"
+        v.claimed_at -= timedelta(hours=1)
+        db.commit()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda _: pipeline.recover_interrupted(), range(2)))
+        db.refresh(v)
+        db.refresh(doc)
+        assert v.status == "READY" and v.attempts == 2
+        assert doc.active_version_id == v.id and not doc.approved
+        exhausted = pipeline.create_pending_version(
+            db, doc, "last.md", b"No replacement", uuid.UUID(organizer.user_id)
+        )
+        exhausted.status = "PROCESSING"
+        exhausted.attempts = pipeline.MAX_ATTEMPTS
+        db.commit()
+        pipeline.recover_interrupted()
+        db.refresh(exhausted)
+        db.refresh(doc)
+        assert exhausted.status == "FAILED" and doc.active_version_id == v.id

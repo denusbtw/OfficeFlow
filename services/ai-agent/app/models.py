@@ -117,6 +117,11 @@ class DocumentVersion(Base):
     embedding_dimension: Mapped[int | None] = mapped_column(Integer)
     chunking_version: Mapped[str | None] = mapped_column(String(50))
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    claimed_at: Mapped[datetime | None] = mapped_column(TS)
+    revoke_on_activation: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
     indexed_at: Mapped[datetime | None] = mapped_column(TS)
     created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     created_at: Mapped[datetime] = mapped_column(TS, nullable=False, default=_now)
