@@ -2,12 +2,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { get, post } from "../../api/client";
 import type { Booking, Member, Page, Resource } from "../../api/types";
+import { isWhole } from "../../app/numbers";
 import { useOrgFormat, useSession } from "../../app/session";
 import { isoToZoned, todayIn, zonedToIso } from "../../app/time";
 import { useI18n } from "../../i18n";
 import { TimeRange } from "../../ui/format";
+import { NumberInput } from "../../ui/NumberInput";
 import { Button, Dialog, SelectInput, TextInput, useToast } from "../../ui/ui";
+import { useIdempotencyKey } from "../finance/amount";
 import { bookingError } from "./common";
+
+const MAX_ATTENDEES = 10000;
 
 function useRefresh() {
   const qc = useQueryClient();
@@ -30,9 +35,9 @@ export function BookDialog({ resource, startIso, endIso, onClose }: { resource: 
   const [count, setCount] = useState("4");
   const [forUser, setForUser] = useState("");
   const minPriority = resource.min_priority ?? 0;
-  const [priority, setPriority] = useState("0");
+  const [priority, setPriority] = useState(String(minPriority));
   const [err, setErr] = useState<string | null>(null);
-  const [key] = useState(() => crypto.randomUUID());
+  const keyFor = useIdempotencyKey("book");
   const delegate = s.can("bookings.manage_resources");
   const members = useQuery({
     queryKey: ["members", "all"], queryFn: () => get<Page<Member>>("organizations/current/members", { limit: 200 }),
@@ -46,12 +51,11 @@ export function BookDialog({ resource, startIso, endIso, onClose }: { resource: 
         ...(forUser ? { booked_for_user_id: forUser } : {}),
         ...(minPriority > 0 ? { priority: Number(priority) || 0 } : {}),
       };
-      // The key covers what the user can change, so a corrected retry is not a "reused key".
-      const headers = { "Idempotency-Key": `book-${key}-${forUser}-${freq}-${interval}-${count}-${attendees}-${priority}-${purpose.length}` };
       if (freq) {
-        return { many: await post<Booking[]>("bookings/recurring", { ...body, freq, interval: Number(interval), count: Number(count) }, { headers }) };
+        const series = { ...body, freq, interval: Number(interval), count: Number(count) };
+        return { many: await post<Booking[]>("bookings/recurring", series, { headers: { "Idempotency-Key": keyFor(series) } }) };
       }
-      return { one: await post<Booking>("bookings", body, { headers }) };
+      return { one: await post<Booking>("bookings", body, { headers: { "Idempotency-Key": keyFor(body) } }) };
     },
     onSuccess: ({ one, many }) => {
       const status = many ? many[0]?.status : one?.status;
@@ -67,21 +71,25 @@ export function BookDialog({ resource, startIso, endIso, onClose }: { resource: 
     },
   });
   const tooMany = resource.capacity != null && Number(attendees) > resource.capacity;
+  // An office manager may book below the minimum priority.
+  const lowestPriority = delegate ? 0 : minPriority;
+  const valid = !tooMany && isWhole(attendees, 1, MAX_ATTENDEES, true) && isWhole(priority, lowestPriority, 100)
+    && (!freq || (isWhole(interval, 1, 12) && isWhole(count, 1, 52)));
   return (
     <Dialog open title={t("resources.bookTitle", { name: resource.name })} onClose={onClose} footer={
       <>
         <Button onClick={onClose}>{t("common.cancel")}</Button>
-        <Button variant="primary" busy={book.isPending} disabled={tooMany} onClick={() => book.mutate()}>{t("resources.confirm")}</Button>
+        <Button variant="primary" busy={book.isPending} disabled={!valid} onClick={() => book.mutate()}>{t("resources.confirm")}</Button>
       </>
     }>
       <div className="stack">
         <p><TimeRange start={startIso} end={endIso} /></p>
         {err ? <div className="notice bad" role="alert">{err}</div> : null}
         <TextInput label={t("resources.purpose")} value={purpose} maxLength={300} onChange={(e) => setPurpose(e.target.value)} />
-        <TextInput label={t("resources.attendees")} type="number" min={1} value={attendees} onChange={(e) => setAttendees(e.target.value)}
+        <NumberInput label={t("resources.attendees")} min={1} max={MAX_ATTENDEES} optional value={attendees} onChange={setAttendees}
           error={tooMany ? t("resources.capacityIs", { count: resource.capacity! }) : null} />
         {minPriority > 0 ? (
-          <TextInput label={t("resources.priority", { min: minPriority })} type="number" min={0} max={100} value={priority} onChange={(e) => setPriority(e.target.value)} />
+          <NumberInput label={t("resources.priority", { min: minPriority })} min={lowestPriority} max={100} value={priority} onChange={setPriority} />
         ) : null}
         <SelectInput label={t("resources.repeat")} value={freq} onChange={(e) => setFreq(e.target.value)}>
           <option value="">{t("resources.once")}</option>
@@ -90,8 +98,8 @@ export function BookDialog({ resource, startIso, endIso, onClose }: { resource: 
         </SelectInput>
         {freq ? (
           <div className="form-row">
-            <TextInput label={t("resources.interval")} type="number" min={1} max={12} value={interval} onChange={(e) => setEvery(e.target.value)} />
-            <TextInput label={t("resources.count")} type="number" min={1} max={52} value={count} onChange={(e) => setCount(e.target.value)} />
+            <NumberInput label={t("resources.interval")} min={1} max={12} value={interval} onChange={setEvery} />
+            <NumberInput label={t("resources.count")} min={1} max={52} value={count} onChange={setCount} />
           </div>
         ) : null}
         {delegate ? (

@@ -48,6 +48,7 @@ export const common: Record<keyof typeof source, string> = {
   "state.empty": "Тут поки порожньо.",
   "state.error": "Щось пішло не так.",
   "state.network": "Сервер недоступний. Перевірте з'єднання і спробуйте ще.",
+  "common.wholeNumber": "Введіть ціле число від {min} до {max}.",
   "state.forbidden": "У вас немає доступу до цієї сторінки.",
   "state.forbiddenHint": "Зверніться до адміністратора, якщо вам потрібен доступ.",
   "state.moduleOff": "Цей модуль вимкнено для вашої організації.",

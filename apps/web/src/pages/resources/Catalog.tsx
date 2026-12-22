@@ -2,9 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage, get, patch, post } from "../../api/client";
 import type { Resource, WaitEntry } from "../../api/types";
+import { isWhole } from "../../app/numbers";
 import { useSession } from "../../app/session";
 import { useI18n } from "../../i18n";
 import { TimeRange } from "../../ui/format";
+import { NumberInput } from "../../ui/NumberInput";
 import { Badge, Button, Card, DataTable, Dialog, Empty, Query, SelectInput, TextInput, useToast } from "../../ui/ui";
 import { ResourceTypeOptions, typeName } from "./common";
 
@@ -70,6 +72,9 @@ function WaitlistDialog({ resource, onClose }: { resource: Resource; onClose: ()
   );
 }
 
+/** Ranges of the server for the numeric fields. */
+const LIMITS = { map: [0, 20000], capacity: [1, 10000], max: [5, 10080], priority: [0, 100] } as const;
+
 const num = (v: string) => (v ? Number(v) : null);
 
 function ResourceDialog({ resource, onClose }: { resource: Resource | null; onClose: () => void }) {
@@ -88,14 +93,16 @@ function ResourceDialog({ resource, onClose }: { resource: Resource | null; onCl
   const plans = useQuery({ queryKey: ["floor-plans"], queryFn: () => get<FloorPlan[]>("floor-plans") });
   const custom = f.resource_type === "CUSTOM";
   const sharedOk = !f.shared || !!f.capacity;
-  const valid = !!f.name.trim() && sharedOk && (resource != null || !custom || !!f.custom_type.trim());
+  const numbersOk = isWhole(f.map_x, ...LIMITS.map, true) && isWhole(f.map_y, ...LIMITS.map, true)
+    && isWhole(f.capacity, ...LIMITS.capacity, true) && isWhole(f.max, ...LIMITS.max) && isWhole(f.min_priority, ...LIMITS.priority);
+  const valid = numbersOk && !!f.name.trim() && sharedOk && (resource != null || !custom || !!f.custom_type.trim());
   const save = useMutation({
     mutationFn: () => {
       const body = {
         name: f.name.trim(), location: f.location || null, floor: f.floor || null, zone: f.zone || null,
         floor_plan_id: f.floor_plan_id || null, map_x: num(f.map_x), map_y: num(f.map_y), capacity: num(f.capacity),
-        is_shared_capacity: f.shared, max_booking_minutes: Number(f.max) || 480, description: f.description,
-        requires_approval: f.requires_approval, min_priority: Number(f.min_priority) || 0,
+        is_shared_capacity: f.shared, max_booking_minutes: Number(f.max), description: f.description,
+        requires_approval: f.requires_approval, min_priority: Number(f.min_priority),
         ...(custom && f.custom_type.trim() ? { custom_type: f.custom_type.trim() } : {}),
       };
       return resource ? patch<Resource>(`resources/${resource.id}`, { ...body, status: f.status })
@@ -140,17 +147,17 @@ function ResourceDialog({ resource, onClose }: { resource: Resource | null; onCl
         </SelectInput>
       ) : null}
       <div className="form-row">
-        <TextInput label={t("resources.mapX")} type="number" min={0} value={f.map_x} onChange={(e) => setF({ ...f, map_x: e.target.value })} />
-        <TextInput label={t("resources.mapY")} type="number" min={0} value={f.map_y} onChange={(e) => setF({ ...f, map_y: e.target.value })} />
+        <NumberInput label={t("resources.mapX")} min={LIMITS.map[0]} max={LIMITS.map[1]} optional value={f.map_x} onChange={(map_x) => setF({ ...f, map_x })} />
+        <NumberInput label={t("resources.mapY")} min={LIMITS.map[0]} max={LIMITS.map[1]} optional value={f.map_y} onChange={(map_y) => setF({ ...f, map_y })} />
       </div>
       <div className="form-row">
-        <TextInput label={t("resources.capacity")} type="number" min={1} value={f.capacity} onChange={(e) => setF({ ...f, capacity: e.target.value })}
+        <NumberInput label={t("resources.capacity")} min={LIMITS.capacity[0]} max={LIMITS.capacity[1]} optional value={f.capacity} onChange={(capacity) => setF({ ...f, capacity })}
           error={sharedOk ? null : t("resources.sharedNeedsCapacity")} />
-        <TextInput label={t("resources.maxMinutes")} type="number" min={5} value={f.max} onChange={(e) => setF({ ...f, max: e.target.value })} />
+        <NumberInput label={t("resources.maxMinutes")} min={LIMITS.max[0]} max={LIMITS.max[1]} value={f.max} onChange={(max) => setF({ ...f, max })} />
       </div>
       <label className="check"><input type="checkbox" checked={f.shared} onChange={(e) => setF({ ...f, shared: e.target.checked })} /> {t("resources.shared")}</label>
       <label className="check"><input type="checkbox" checked={f.requires_approval} onChange={(e) => setF({ ...f, requires_approval: e.target.checked })} /> {t("resources.requiresApproval")}</label>
-      <TextInput label={t("resources.minPriority")} type="number" min={0} max={100} value={f.min_priority} onChange={(e) => setF({ ...f, min_priority: e.target.value })} />
+      <NumberInput label={t("resources.minPriority")} min={0} max={100} value={f.min_priority} onChange={(min_priority) => setF({ ...f, min_priority })} />
       <TextInput label={t("resources.description")} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
     </Dialog>
   );

@@ -15,7 +15,7 @@ export function useApprover(): boolean {
     queryFn: () => get<Delegation[]>("finance/delegations"),
     enabled: finance && !holder,
   });
-  const now = Date.now();
+  const now = new Date().getTime();
   const delegate = (q.data ?? []).some((d) => d.delegate_user_id === s.me.user.id && !d.revoked_at
     && new Date(d.starts_at).getTime() <= now && now < new Date(d.ends_at).getTime());
   return finance && (holder || delegate);

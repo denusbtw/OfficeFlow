@@ -60,7 +60,7 @@ export function SeriesDetail() {
 /** Mirrors the server: drafts that need approval are submitted first, everything else is published. */
 function useSeriesActions(s: SeriesOut) {
   const { modules } = useSession();
-  const now = Date.now();
+  const now = new Date().getTime();
   const open = s.occurrences.filter((o) => new Date(o.starts_at).getTime() > now);
   const draft = open.find((o) => o.status === "DRAFT");
   const policy = approvalForAll(modules);

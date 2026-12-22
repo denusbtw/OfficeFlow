@@ -46,6 +46,7 @@ export const common = {
   "state.empty": "Nothing here yet.",
   "state.error": "Something went wrong.",
   "state.network": "The server could not be reached. Check your connection and try again.",
+  "common.wholeNumber": "Enter a whole number from {min} to {max}.",
   "state.forbidden": "You do not have access to this page.",
   "state.forbiddenHint": "Ask an administrator if you need it.",
   "state.moduleOff": "This module is turned off for your organization.",

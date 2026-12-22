@@ -12,6 +12,7 @@ import { addMinutes, isoToZoned, zonedToIso } from "../../app/time";
 import { enumLabel, getLocale, translate, useI18n, type MessageKey } from "../../i18n";
 import { DateTime, Money, TimeRange } from "../../ui/format";
 import { Badge, Button, Card, Loading, PageHeader, Query, SelectInput, TextArea, TextInput } from "../../ui/ui";
+import { isWhole } from "../../app/numbers";
 import { approvalForAll, CAP_LABEL, type Cap, isWebLink, MAX_DURATION, WEEKDAYS, weekdayName } from "./labels";
 
 type StepId = "template" | "details" | "when" | "room" | "food" | "budget" | "participants" | "review";
@@ -530,14 +531,12 @@ function defaultDeadline(startIso: string): string {
   return new Date(dayBefore) > new Date() ? dayBefore : addMinutes(startIso, -60);
 }
 
-const wholeBetween = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max;
-
 function detailErrors(d: Draft): MessageKey[] {
   const e: MessageKey[] = [];
   if (!d.title.trim()) e.push("builder.errTitle");
   if (d.visibility === "DEPARTMENT" && !d.departmentId) e.push("builder.errDepartment");
   if (!d.templateId && !/^[a-z0-9_]{2,64}$/.test(d.category)) e.push("builder.errCategory");
-  if (d.capacity && !wholeBetween(Number(d.capacity), 1, 100000)) e.push("builder.errCapacity");
+  if (d.capacity && !isWhole(d.capacity, 1, 100000)) e.push("builder.errCapacity");
   if (d.locationMode !== "ONSITE" && !isWebLink(d.onlineUrl)) e.push("events.errLink");
   return e;
 }
@@ -546,9 +545,9 @@ function whenErrors(d: Draft, startIso: string | null): MessageKey[] {
   const e: MessageKey[] = [];
   if (!startIso) e.push("builder.errStart");
   else if (new Date(startIso) <= new Date()) e.push("builder.errFuture");
-  if (!wholeBetween(d.durationMinutes, 5, MAX_DURATION)) e.push("builder.errDuration");
-  if (d.repeat && !wholeBetween(Number(d.repeat.interval), 1, 52)) e.push("builder.errInterval");
-  if (d.repeat && !wholeBetween(Number(d.repeat.count), 1, 500)) e.push("builder.errCount");
+  if (!isWhole(d.durationMinutes, 5, MAX_DURATION)) e.push("builder.errDuration");
+  if (d.repeat && !isWhole(d.repeat.interval, 1, 52)) e.push("builder.errInterval");
+  if (d.repeat && !isWhole(d.repeat.count, 1, 500)) e.push("builder.errCount");
   return e;
 }
 
