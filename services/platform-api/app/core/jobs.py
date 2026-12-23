@@ -18,14 +18,17 @@ def _rc(res: Any) -> int:
 
 def outbox_retention(db: Session, ctx: JobContext) -> dict:
     """Delete outbox events older than the retention window whose every delivery
-    was DELIVERED (or that had no consumer). PENDING and DEAD stay: they are the
-    operator's work queue and the replay source. Notifications keep their rows
+    was DELIVERED or DISCARDED (or that had no consumer). PENDING and DEAD stay: they are
+    the operator's work queue and the replay source. Notifications keep their rows
     (source_delivery_id is set to NULL by the FK)."""
     settings = get_settings()
     cutoff = ctx.now - timedelta(days=settings.outbox_retention_days)
     open_delivery = (
         select(literal(1))
-        .where(OutboxDelivery.event_id == OutboxEvent.id, OutboxDelivery.status != "DELIVERED")
+        .where(
+            OutboxDelivery.event_id == OutboxEvent.id,
+            OutboxDelivery.status.in_(("PENDING", "DEAD")),
+        )
         .exists()
     )
     ids = (

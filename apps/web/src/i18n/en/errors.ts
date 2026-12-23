@@ -134,6 +134,7 @@ export const errors = {
   "error.invalid_state": "Invalid state.",
   "error.invalid_transition": "Invalid transition.",
   "error.conflict": "Conflict.",
+  "error.concurrent_update": "Someone changed the same data at the same time. Nothing was saved; try again.",
   "error.rate_limited": "Rate limited.",
   "error.account_locked": "Account locked.",
   "error.internal_error": "Internal error.",

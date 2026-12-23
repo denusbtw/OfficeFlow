@@ -229,6 +229,14 @@ def create_department(body: DepartmentCreate, ctx: Tenant, db: DbSession):
     return d
 
 
+def _lock_hierarchy(db: Session, ctx: TenantContext) -> None:
+    """One change of parents at a time per organization: two concurrent moves, each valid
+    alone, could otherwise close a loop. NO KEY UPDATE lets ordinary inserts continue."""
+    db.execute(
+        select(Organization.id).where(Organization.id == ctx.org_id).with_for_update(key_share=True)
+    )
+
+
 def _check_parent(db: Session, ctx: TenantContext, d: Department, parent_id: uuid.UUID) -> None:
     """The parent exists and is not the department itself or one of its descendants."""
     if parent_id == d.id:
@@ -252,6 +260,8 @@ def _check_parent(db: Session, ctx: TenantContext, d: Department, parent_id: uui
 @router.patch("/departments/{department_id}", response_model=DepartmentOut)
 def update_department(department_id: uuid.UUID, body: DepartmentUpdate, ctx: Tenant, db: DbSession):
     ctx.require(Perm.ORGANIZATION_MANAGE)
+    if body.parent_id is not None:
+        _lock_hierarchy(db, ctx)
     d = db.scalar(
         select(Department)
         .where(Department.organization_id == ctx.org_id, Department.id == department_id)
@@ -915,6 +925,8 @@ def _check_unit_parent(
 @router.patch("/organizations/current/org-units/{unit_id}", response_model=OrgUnitOut)
 def update_org_unit(unit_id: uuid.UUID, body: OrgUnitUpdate, ctx: Tenant, db: DbSession):
     ctx.require(Perm.ORGANIZATION_MANAGE)
+    if body.parent_id is not None:
+        _lock_hierarchy(db, ctx)
     unit = db.scalar(
         select(OrgUnit)
         .where(OrgUnit.organization_id == ctx.org_id, OrgUnit.id == unit_id)
