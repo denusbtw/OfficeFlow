@@ -544,3 +544,22 @@ def test_a_vendor_that_just_meets_the_conditions_is_eligible(admin, threshold, m
     groups = {g["vendor_name"]: g for g in summary(admin, s["id"])["groups"]}
     assert groups["A"]["ineligible_reasons"] == reasons
     assert groups["A"]["status"] == ("INELIGIBLE" if reasons else "PENDING")
+
+
+def test_the_delivery_fee_is_fixed_at_closing_and_the_last_to_become_free(admin):
+    v, item = vendor(admin, delivery_fee_minor=10_00)
+    s = session(admin, [v], funding="EMPLOYEE")
+    ok(order(admin, s["id"], item))
+    (gid,) = closed(admin, s["id"])
+    ok(admin.patch(f"food/vendors/{v['id']}", {"delivery_fee_minor": 99_00}))
+
+    def paid():
+        (person,) = summary(admin, s["id"])["participants"]
+        return person["items_minor"], person["delivery_fee_share_minor"]
+
+    assert paid() == (100_00, 10_00)
+    ok(admin.post(f"food/groups/{gid}/submit"))
+    ok(admin.post(f"food/groups/{gid}/confirm", {}))
+    body = {"delivered_amount_minor": 50_00}
+    ok(admin.post(f"food/groups/{gid}/partial-deliver", body))
+    assert paid() == (40_00, 10_00)
