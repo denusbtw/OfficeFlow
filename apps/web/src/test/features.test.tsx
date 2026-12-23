@@ -7,7 +7,7 @@ import { stepsFor, validate, type Draft } from "../pages/events/draft";
 import { EventBuilder } from "../pages/events/EventBuilder";
 import { availableTransitions } from "../pages/events/EventDetail";
 import { cartToLines } from "../pages/food/Food";
-import { parseAmount } from "../pages/finance/Finance";
+import { parseAmount } from "../pages/finance/amount";
 import { notificationLink } from "../pages/activity/Activity";
 import { bookingError } from "../pages/resources/Resources";
 import { ApiError } from "../api/client";

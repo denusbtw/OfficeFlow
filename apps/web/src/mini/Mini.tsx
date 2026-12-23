@@ -4,21 +4,13 @@
  * components. Only the sign-in, navigation and the two short lists are specific to it.
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import { ApiError, errorMessage, get, post } from "../api/client";
 import type { EventT, FoodSession, Page } from "../api/types";
+import { Activity, Assistant, EventDetail, Finance, FinanceRequestPage, FindAndBook, FoodSessionPage, MyBookings, SeriesDetail } from "../app/pages";
 import { SessionProvider, useAuthState, useSession } from "../app/session";
 import { useI18n, type MessageKey } from "../i18n";
-import { Activity } from "../pages/activity/Activity";
-import { Assistant } from "../pages/ai/Assistant";
-import { EventDetail } from "../pages/events/EventDetail";
-import { FinanceRequestPage } from "../pages/finance/Request";
-import { Finance } from "../pages/finance/Finance";
-import { SeriesDetail } from "../pages/events/Series";
-import { FoodSessionPage } from "../pages/food/Food";
-import { FindAndBook } from "../pages/resources/FindAndBook";
-import { MyBookings } from "../pages/resources/MyBookings";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { DateTime, TimeRange } from "../ui/format";
 import { Badge, Button, Card, LanguageSelect, Loading, Query } from "../ui/ui";
@@ -186,22 +178,24 @@ export function MiniShell() {
       <main className="mini-content" ref={mainRef} tabIndex={-1}>
         {back ? <Button variant="ghost" className="mini-back" onClick={back}><MiniIcon name="back" />{t("common.back")}</Button> : null}
         <ErrorBoundary key={pathname}>
-          <Routes>
-            <Route path="/" element={<Navigate to={deepLink(startParam()) ?? home} replace />} />
-            {events ? <Route path="/events" element={<MiniEvents />} /> : null}
-            {events ? <Route path="/events/:id" element={<EventDetail />} /> : null}
-            {events ? <Route path="/events/series/:id" element={<SeriesDetail />} /> : null}
-            {food ? <Route path="/food" element={<MiniFood />} /> : null}
-            {food ? <Route path="/food/:id" element={<FoodSessionPage />} /> : null}
-            {booking ? <Route path="/bookings" element={<div className="stack"><FindAndBook /><MyBookings /></div>} /> : null}
-            {finance ? <Route path="/finance" element={<Finance />} /> : null}
-            {finance ? <Route path="/finance/:id" element={<FinanceRequestPage />} /> : null}
-            {booking ? <Route path="/resources" element={<Navigate to="/bookings" replace />} /> : null}
-            <Route path="/assistant" element={<Navigate to="/ai" replace />} />
-            <Route path="/activity" element={<Activity />} />
-            <Route path="/ai" element={<Assistant />} />
-            <Route path="*" element={<div className="notice">{t("mini.webOnly")} <Link to={home}>{t("common.back")}</Link></div>} />
-          </Routes>
+          <Suspense fallback={<Loading />}>
+            <Routes>
+              <Route path="/" element={<Navigate to={deepLink(startParam()) ?? home} replace />} />
+              {events ? <Route path="/events" element={<MiniEvents />} /> : null}
+              {events ? <Route path="/events/:id" element={<EventDetail />} /> : null}
+              {events ? <Route path="/events/series/:id" element={<SeriesDetail />} /> : null}
+              {food ? <Route path="/food" element={<MiniFood />} /> : null}
+              {food ? <Route path="/food/:id" element={<FoodSessionPage />} /> : null}
+              {booking ? <Route path="/bookings" element={<div className="stack"><FindAndBook /><MyBookings /></div>} /> : null}
+              {finance ? <Route path="/finance" element={<Finance />} /> : null}
+              {finance ? <Route path="/finance/:id" element={<FinanceRequestPage />} /> : null}
+              {booking ? <Route path="/resources" element={<Navigate to="/bookings" replace />} /> : null}
+              <Route path="/assistant" element={<Navigate to="/ai" replace />} />
+              <Route path="/activity" element={<Activity />} />
+              <Route path="/ai" element={<Assistant />} />
+              <Route path="*" element={<div className="notice">{t("mini.webOnly")} <Link to={home}>{t("common.back")}</Link></div>} />
+            </Routes>
+          </Suspense>
         </ErrorBoundary>
       </main>
       <nav className="mini-nav" data-tabs={tabs.length} aria-label={t("mini.sections")}>

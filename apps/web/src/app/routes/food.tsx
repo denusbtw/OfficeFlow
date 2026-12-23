@@ -1,5 +1,4 @@
-import { FoodList, FoodSessionPage } from "../../pages/food/Food";
-import { FoodVendors } from "../../pages/food/Vendors";
+import { FoodList, FoodSessionPage, FoodVendors } from "../pages";
 import type { AppRoute } from "./types";
 
 export const foodRoutes: AppRoute[] = [

@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { Suspense, useEffect, type ReactNode } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router";
 import { routes, type AppRoute } from "./app/routes";
 import { SessionProvider, useAuthState, useSession } from "./app/session";
@@ -74,7 +74,7 @@ function AuthRedirect() {
 }
 
 const page = (r: AppRoute) => {
-  const content = <Titled title={r.title}>{r.element}</Titled>;
+  const content = <Titled title={r.title}><Suspense fallback={<Loading />}>{r.element}</Suspense></Titled>;
   return r.module ? <ModuleRoute module={r.module}>{content}</ModuleRoute> : content;
 };
 

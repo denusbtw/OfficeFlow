@@ -1,4 +1,4 @@
-import { Assistant } from "../../pages/ai/Assistant";
+import { Assistant } from "../pages";
 import type { AppRoute } from "./types";
 
 export const aiRoutes: AppRoute[] = [
