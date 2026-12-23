@@ -30,6 +30,18 @@ describe("AI message stream", () => {
     vi.stubGlobal("fetch", vi.fn(async () => sse(['event: delta\ndata: {"text":"Hel"}\n\n'])));
     await expect(streamMessage("c1", "hi", () => {}, new AbortController().signal)).rejects.toMatchObject({ code: "stream_interrupted" });
   });
+
+  it("shows the session-expired state when the session ends before a message is sent", async () => {
+    const conv = { id: "c1", title: "Talk", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" };
+    signedIn(mockServer(), ADMIN)
+      .on("GET /ai/status", { model: { provider: "ollama", model: "m" }, embedding: {}, can_use_tools: true })
+      .on("GET /ai/conversations", [conv])
+      .on("GET /ai/conversations/c1", { ...conv, messages: [] })
+      .on("POST /ai/conversations/c1/messages/stream", error(401, "unauthenticated"));
+    renderApp("/assistant");
+    await userEvent.type(await screen.findByRole("textbox", { name: "Message" }), "hi{Enter}");
+    expect(await screen.findByText(/session has expired/i)).toBeInTheDocument();
+  });
 });
 
 describe("conversations", () => {
@@ -45,7 +57,6 @@ describe("conversations", () => {
     expect(await screen.findByRole("button", { name: /Recovered conversation/ })).toBeInTheDocument();
     expect(server.called("GET", "/ai/conversations")).toHaveLength(2);
   });
-
 
   it("takes no text for the old conversation while a new one is being created", async () => {
     const conv = (id: string, title: string) => ({ id, title, created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" });
