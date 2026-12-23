@@ -182,12 +182,20 @@ function SparkIcon() {
   return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5l2.3 7.2 7.2 2.3-7.2 2.3-2.3 7.2-2.3-7.2L2.5 12l7.2-2.3L12 2.5Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/></svg>;
 }
 
+// ANSWERED is also used for structured read-only tool results, such as available rooms.
+// Only the RAG response shape carries a citation array; the plain answer text is already
+// rendered by AnswerText for every completed message.
+function isRagAnswer(value: unknown): value is Answer {
+  return value !== null && typeof value === "object" && "citations" in value &&
+    Array.isArray(value.citations);
+}
+
 function AssistantExtras({ m, latest }: { m: ChatMessage; latest: boolean }) {
-  const data = (m.data ?? {}) as { status?: string; answer?: Answer; run_id?: string };
+  const data = (m.data ?? {}) as { status?: string; answer?: unknown; run_id?: string };
   return (
     <>
       {data.status && data.status !== "ANSWERED" ? <div className="small"><Badge value={data.status} /></div> : null}
-      {data.answer ? <Citations a={data.answer} /> : null}
+      {isRagAnswer(data.answer) ? <Citations a={data.answer} /> : null}
       {m.run_id && (latest || data.status === "AWAITING_CONFIRMATION" || data.status === "DONE") && data.status !== "ANSWERED"
         ? <RunPanel runId={m.run_id} /> : null}
     </>

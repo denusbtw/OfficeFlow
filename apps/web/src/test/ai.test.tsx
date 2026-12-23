@@ -88,6 +88,35 @@ describe("answer checks", () => {
     expect(screen.getByText("up to 300 UAH per person")).toBeInTheDocument();
   });
 
+  it.each([
+    {
+      title: "room availability",
+      content: "Free 2026-12-24 14:00–15:00: Atlas DEMO Client Meeting Room (8 seats), Atlas DEMO Creative Room (4 seats).",
+      answer: {
+        rooms: [
+          { id: "89c0ab2a-5f80-4cdc-bd47-dbe379aa57b9", name: "Atlas DEMO Client Meeting Room", capacity: 8 },
+          { id: "8278b49e-897c-4f48-9307-ddff9f62eb8f", name: "Atlas DEMO Creative Room", capacity: 4 },
+        ],
+        starts_at: "2026-12-24T14:00:00+02:00", ends_at: "2026-12-24T15:00:00+02:00",
+      },
+    },
+    {
+      title: "ordinary read-only module result",
+      content: "There are two upcoming events visible to you.",
+      answer: { tool: "list_events" },
+    },
+  ])("keeps $title and the composer visible without inventing citations", async ({ content, answer: result }) => {
+    open([{ id: "m3", role: "assistant", content, run_id: "read-only-run", created_at: "2026-12-01T00:00:00Z",
+      data: { status: "ANSWERED", answer: result } }]);
+    renderApp("/assistant");
+    await screen.findByText(content);
+    const log = screen.getByRole("log");
+    expect(log).toHaveTextContent(content);
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeInTheDocument();
+    expect(screen.queryByText(/^Sources \(/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+  });
+
   it("marks streamed text as unchecked until the final answer replaces it", async () => {
     const server = open([]);
     let finish!: () => void;
