@@ -280,7 +280,16 @@ describe("AI confirmation", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Confirm" }));
     expect(await screen.findByText(/This proposal expired/)).toBeInTheDocument();
   });
-  it("marks the test model and degrades when the service is down", async () => {
+  it.each([
+    [503, "ai_disabled", "AI is disabled for this deployment."],
+    [403, "permission_denied", "You do not have access to this AI feature."],
+    [502, "error", "The AI service is not available right now."],
+  ] as const)("explains assistant status %s", async (status, code, message) => {
+    signedIn(mockServer()).on("GET /ai/status", error(status, code));
+    renderApp("/assistant");
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+  it("degrades when the service is down", async () => {
     signedIn(mockServer()).on("GET /ai/status", error(503, "unavailable"));
     renderApp("/assistant");
     expect(await screen.findByText("The AI service is not available right now.")).toBeInTheDocument();
