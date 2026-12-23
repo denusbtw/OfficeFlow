@@ -572,7 +572,8 @@ def _after_public_edit(db, ctx, s, before):
     if before is None:
         return
     after = public_order_bucket(db, s)
-    if after >= 10 and after != before:
+    # Only growth is news: a post after somebody left would say that they did.
+    if after > before:
         outbox.emit_by(db, ctx, EV_PARTICIPATION, {"session_id": str(s.id), "bucket": after})
 
 
