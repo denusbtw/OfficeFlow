@@ -9,6 +9,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.core import audit, mailer, telegram
+from app.core import telegram_profile_grants as profiles
 from app.core.config import get_settings
 from app.core.context import CurrentPrincipal, DbSession
 from app.core.errors import (
@@ -194,22 +195,19 @@ def start_session(
         user_agent=(request.headers.get("user-agent") or "")[:300],
     )
     db.add(sess)
-    from app.core import telegram_profile_grants as profiles
-
-    if profiles.enabled():
-        if method == "telegram_mini_app" and (
-            telegram_actor is None or telegram_actor.user_id != user.id
-        ):
-            raise Unauthenticated("Inactive Telegram profile", code="telegram_profile_changed")
-        db.flush()
-        db.add(
-            profiles.SessionOrigin(
-                session_id=sess.id,
-                method=method,
-                account_id=telegram_actor.account_id if telegram_actor else None,
-                epoch=telegram_actor.epoch if telegram_actor else None,
-            )
+    if method == "telegram_mini_app" and (
+        telegram_actor is None or telegram_actor.user_id != user.id
+    ):
+        raise Unauthenticated("Inactive Telegram profile", code="telegram_profile_changed")
+    db.flush()
+    db.add(
+        profiles.SessionOrigin(
+            session_id=sess.id,
+            method=method,
+            account_id=telegram_actor.account_id if telegram_actor else None,
+            epoch=telegram_actor.epoch if telegram_actor else None,
         )
+    )
     audit.record(
         db,
         action="user.login",

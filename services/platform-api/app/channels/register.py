@@ -9,42 +9,59 @@ from app.channels import (
     telegram_profiles_native,
     telegram_rsvp_rpc,
 )
-from app.core import telegram
+from app.core import telegram_bot as bot
+from app.core.l10n import T
 
-
-def _events(db, acc, owner, locale, command, arg):
-    return telegram_native.events_menu(db, acc, owner, locale) if arg is None else "ignored"
-
-
-def _booking(db, acc, owner, locale, command, arg):
-    return telegram_native.booking_menu(db, acc, owner, locale, arg, create=command == "book_room")
-
-
-def _finance_overview(db, acc, owner, locale, command, arg):
-    if arg is not None:
-        return "ignored"
-    return telegram_native.business_menu(db, acc, owner, locale, command)
+_COMMANDS = {
+    "events_chat": telegram_native.events_menu,
+    "group_entry": telegram_group_entry.open_entry,
+    "bookings_chat": telegram_native.booking_menu,
+    "book_room": telegram_native.booking_menu,
+    **dict.fromkeys(telegram_profiles_native.COMMANDS, telegram_profiles_native.profile_command),
+    **dict.fromkeys(telegram_food_native.COMMANDS, telegram_food_native.food_command),
+    **dict.fromkeys(telegram_finance_native.COMMANDS, telegram_finance_native.finance_command),
+}
+_CALLBACKS = {
+    "r": telegram_native.rsvp_callback,
+    "b": telegram_native.booking_callback,
+    "c": telegram_native.booking_callback,
+    "f": telegram_food_native.food_callback,
+    "tf": telegram_finance_native.finance_callback,
+}
 
 
 def register() -> None:
-    telegram.register_finance_approvals_visibility(telegram_finance_native.approvals_visible)
-    telegram.register_native_command("events_chat", _events)
-    telegram.register_native_command("group_entry", telegram_group_entry.open_entry)
-    for command in telegram_profiles_native.COMMANDS:
-        telegram.register_native_command(command, telegram_profiles_native.profile_command)
-    for command in ("bookings_chat", "book_room"):
-        telegram.register_native_command(command, _booking)
-    for command in telegram_food_native.COMMANDS:
-        telegram.register_native_command(command, telegram_food_native.food_command)
-    for command in telegram_finance_native.COMMANDS:
-        telegram.register_native_command(command, telegram_finance_native.finance_command)
-    telegram.register_native_command("finance_chat", _finance_overview)
-    telegram.register_native_callback("r", telegram_native.rsvp_callback)
-    telegram.register_native_callback("b", telegram_native.booking_callback)
-    telegram.register_native_callback("c", telegram_native.booking_callback)
-    telegram.register_native_callback("f", telegram_food_native.food_callback)
-    telegram.register_native_callback("tf", telegram_finance_native.finance_callback)
-    telegram.register_ai_booking_cancel(
-        telegram_booking_cancel.handle, telegram_booking_cancel.configured
+    bot.register_finance_approvals_visibility(telegram_finance_native.approvals_visible)
+    for command, handler in _COMMANDS.items():
+        bot.register_native_command(command, handler)
+    for prefix, callback in _CALLBACKS.items():
+        bot.register_native_callback(prefix, callback)
+    bot.register_ai_action(
+        "ai_cancel_booking",
+        "acb",
+        bot.AiAction(
+            handler=telegram_booking_cancel.handle,
+            configured=telegram_booking_cancel.configured,
+            unavailable=T(
+                "AI booking cancellation is unavailable.",
+                "Скасування бронювань через AI зараз недоступне.",
+            ),
+            usage=T(
+                "Use /ai_cancel_booking followed by a resource name and time.",
+                "Після /ai_cancel_booking вкажіть назву ресурсу та час бронювання.",
+            ),
+        ),
     )
-    telegram.register_ai_rsvp(telegram_rsvp_rpc.handle_callback, telegram_rsvp_rpc.configured)
+    bot.register_ai_action(
+        "ai_rsvp",
+        "ar",
+        bot.AiAction(
+            handler=telegram_rsvp_rpc.handle_callback,
+            configured=telegram_rsvp_rpc.configured,
+            unavailable=T("AI RSVP is unavailable.", "AI RSVP недоступний."),
+            usage=T(
+                "Use /ai_rsvp followed by the event and your answer.",
+                "Після /ai_rsvp вкажіть подію та свою відповідь.",
+            ),
+        ),
+    )

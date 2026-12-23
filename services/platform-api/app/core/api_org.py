@@ -34,7 +34,7 @@ from app.core.models import (
     UserSession,
 )
 from app.core.module_contracts import AiToolOut, ManifestOut
-from app.core.org_service import active_elsewhere, require_department
+from app.core.org_service import access_snapshot, active_elsewhere, require_department
 from app.core.paging import Paging, fetch_page, paginate
 from app.core.permissions import (
     DEPARTMENT_SCOPED_ROLES,
@@ -155,7 +155,7 @@ def get_current(ctx: Tenant):
 
 @router.get("/organizations/current/my-access", response_model=MyAccessOut)
 def my_access(ctx: Tenant, db: DbSession):
-    return _access(db, ctx)
+    return access_snapshot(db, ctx)
 
 
 @router.post("/organizations/current/my-access/verify", response_model=MyAccessOut)
@@ -163,39 +163,7 @@ def verify_access(ctx: Tenant, db: DbSession):
     """Same answer as GET, but as an unsafe method it passes the session CSRF check.
     Services that sit behind the same origin (the AI service) call it before acting
     on a state-changing request, because only the platform can verify the token."""
-    return _access(db, ctx)
-
-
-def _access(db, ctx: TenantContext) -> dict:
-    if ctx.token_scopes is not None:
-        org_perms = sorted(perm_name(p) for p in ctx.token_scopes)
-        dept: dict[uuid.UUID, set[str]] = {}
-        roles: list[dict] = []
-    else:
-        org_perms = sorted(
-            {p for r, s in ctx.assignments if s is None for p in role_permissions(r)}
-        )
-        dept = {}
-        for r, s in ctx.assignments:
-            if s is not None:
-                dept.setdefault(s, set()).update(role_permissions(r))
-        roles = [{"role": r, "department_id": s} for r, s in ctx.assignments]
-    return {
-        "user_id": ctx.user_id,
-        "organization_id": ctx.org_id,
-        "timezone": ctx.organization.timezone,
-        "currency": ctx.organization.currency,
-        "membership_kind": ctx.membership.kind,
-        "department_id": ctx.membership.department_id,
-        "roles": roles,
-        "organization_permissions": org_perms,
-        "department_permissions": [
-            {"department_id": d, "permissions": sorted(ps - set(org_perms))}
-            for d, ps in sorted(dept.items(), key=lambda kv: str(kv[0]))
-        ],
-        "enabled_modules": modules.enabled_modules(db, ctx.org_id),
-        "is_token": ctx.token_scopes is not None,
-    }
+    return access_snapshot(db, ctx)
 
 
 @router.patch("/organizations/current", response_model=OrganizationOut)

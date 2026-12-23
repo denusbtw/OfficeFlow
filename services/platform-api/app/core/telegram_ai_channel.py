@@ -15,20 +15,24 @@ import os
 import time
 import uuid
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.api_org import _access
+from app.core import telegram
 from app.core.context import resolve_tenant_context
 from app.core.db import session_factory
 from app.core.errors import AppError
-from app.core.models import Membership, Organization, User
-from app.core.telegram import TelegramAccount
+from app.core.models import User
+from app.core.org_service import access_snapshot
+from app.core.telegram_models import TelegramAccount, TelegramMessage
+from app.core.telegram_profile_grants import Scope, member_orgs
 
 _DOMAIN = b"officeflow:telegram-private:v1\n"
+MAX_REQUEST_BYTES = 32_768  # the AI service refuses more
 
 
 class PrivateAiUnavailable(Exception):
@@ -141,28 +145,15 @@ def _resolve_fresh(binding: PrivateBinding) -> tuple[dict, AccessFingerprint]:
         if row is None:
             raise PrivateAiUnavailable("Private AI channel unavailable")
         acc, owner = row
-        orgs = db.scalars(
-            select(Membership.organization_id)
-            .join(Organization, Organization.id == Membership.organization_id)
-            .where(
-                Membership.user_id == owner.id,
-                Membership.status == "ACTIVE",
-                Membership.kind == "MEMBER",
-                Organization.status == "ACTIVE",
-            )
-        ).all()
         # Nonlocking snapshot by design: callback RPCs may already hold the
         # stable Telegram scope lock in a DIFFERENT request transaction.
-        from app.core.telegram_profile_grants import Scope
-
+        orgs = member_orgs(db, acc)
         scope = db.get(Scope, acc.id)
         epoch = scope.epoch if scope else 0
-        if scope and (epoch or scope.organization_id is not None):
-            orgs = [org_id for org_id in orgs if org_id == scope.organization_id]
         if len(orgs) != 1:
             raise PrivateAiUnavailable("Private AI requires a single active organization")
         ctx = resolve_tenant_context(db, owner, orgs[0])
-        access = json.loads(json.dumps(_access(db, ctx), default=str))
+        access = json.loads(json.dumps(access_snapshot(db, ctx), default=str))
         if access.get("is_token") is not False or access.get("membership_kind") != "MEMBER":
             raise PrivateAiUnavailable("Private AI channel unavailable")
         bound = {"access": access, "telegram_profile_epoch": epoch} if epoch else access
@@ -176,8 +167,80 @@ def _resolve(binding: PrivateBinding) -> tuple[dict, AccessFingerprint]:
         raise PrivateAiUnavailable("Private AI channel unavailable") from None
 
 
+def post_signed(
+    path: str,
+    payload: dict,
+    *,
+    secret: str,
+    domain: bytes,
+    header: str,
+    timeout: httpx.Timeout,
+    max_response: int = 2048,
+) -> Any:
+    """One HMAC-signed call to the AI service at its fixed internal origin. The signature
+    covers the operation, the last part of the path. No credential, retry or redirect."""
+    origin = _config().base_url
+    body = json.dumps(payload, default=str, separators=(",", ":"), ensure_ascii=False).encode()
+    if len(body) > MAX_REQUEST_BYTES:
+        raise PrivateAiUnavailable("Private AI request is too large")
+    operation = path.rpartition("/")[2].encode()
+    signature = hmac.new(secret.encode(), domain + operation + b"\n" + body, hashlib.sha256)
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
+            response = client.post(
+                f"{origin}/internal/v1/{path}",
+                content=body,
+                headers={"Content-Type": "application/json", header: signature.hexdigest()},
+            )
+        if response.status_code != 200 or len(response.content) > max_response:
+            raise PrivateAiUnavailable("Private AI answer unavailable")
+        return response.json()
+    except (httpx.HTTPError, ValueError):
+        raise PrivateAiUnavailable("Private AI answer unavailable") from None
+
+
+def card_payload(account_id: uuid.UUID, tg_id: int, access: dict, data: dict) -> dict:
+    """The envelope of every call about a card with its own buttons."""
+    return {
+        "issued_at": int(time.time()),
+        "account_id": str(account_id),
+        "telegram_user_id": tg_id,
+        "private_chat_id": tg_id,
+        "access": access,
+        **data,
+    }
+
+
+def send_card(tg_id: int, text: str, markup: dict | None = None) -> int | None:
+    """Send once, now, and return Telegram's id of the message, which binds its buttons.
+    None if the outcome is not certain; the caller must not try again."""
+    sent: dict[str, int] = {}
+
+    def capture(response: httpx.Response) -> None:
+        response.read()
+        try:
+            message = response.json()["result"]
+            chat, message_id = message["chat"], message["message_id"]
+            if (chat["type"], chat["id"]) == ("private", tg_id) and type(message_id) is int:
+                sent["id"] = message_id
+        except (ValueError, KeyError, TypeError):
+            pass
+
+    message = TelegramMessage(kind="REPLY", chat_id=tg_id, text=text, reply_markup=markup)
+    with httpx.Client(
+        timeout=8.0,
+        follow_redirects=False,
+        trust_env=False,
+        event_hooks={"response": [capture]},
+    ) as client:
+        outcome, _, _ = telegram._send(client, message)
+    message_id = sent.get("id", 0)
+    return message_id if outcome == "sent" and message_id > 0 else None
+
+
 def _post(config: ChannelConfig, operation: str, binding: PrivateBinding, access: dict, data: dict):
-    body = json.dumps(
+    value = post_signed(
+        f"telegram/{operation}",
         {
             "channel": "telegram_private",
             "operation": operation,
@@ -191,34 +254,15 @@ def _post(config: ChannelConfig, operation: str, binding: PrivateBinding, access
             "access": access,
             **data,
         },
-        ensure_ascii=False,
-        separators=(",", ":"),
-    ).encode()
-    signature = hmac.new(
-        config.secret.encode(), _DOMAIN + operation.encode() + b"\n" + body, hashlib.sha256
-    ).hexdigest()
-    try:
-        with httpx.Client(
-            timeout=httpx.Timeout(120.0, connect=5.0),
-            follow_redirects=False,
-            trust_env=False,
-        ) as client:
-            response = client.post(
-                f"{config.base_url}/internal/v1/telegram/{operation}",
-                content=body,
-                headers={
-                    "Content-Type": "application/json",
-                    "X-OfficeFlow-Telegram-Signature": signature,
-                },
-            )
-        if response.status_code != 200 or len(response.content) > 32_768:
-            raise PrivateAiUnavailable("Private AI answer unavailable")
-        value = response.json()
-        if not isinstance(value, dict) or value.get("read_only") is not True:
-            raise PrivateAiUnavailable("Private AI answer unavailable")
-        return value
-    except (httpx.HTTPError, ValueError):
-        raise PrivateAiUnavailable("Private AI answer unavailable") from None
+        secret=config.secret,
+        domain=_DOMAIN,
+        header="X-OfficeFlow-Telegram-Signature",
+        timeout=httpx.Timeout(120.0, connect=5.0),
+        max_response=32_768,
+    )
+    if not isinstance(value, dict) or value.get("read_only") is not True:
+        raise PrivateAiUnavailable("Private AI answer unavailable")
+    return value
 
 
 def prepare_private(binding: PrivateBinding, question: str) -> NativeReceipt:
