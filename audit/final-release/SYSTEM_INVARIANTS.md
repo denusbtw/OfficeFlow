@@ -1,10 +1,10 @@
 # OfficeFlow 1.0 — Canonical System Invariants
 
-This document enumerates the enforced runtime, transactional, authorization, financial, and data invariants of OfficeFlow 1.0 (`release/officeflow-v1-final-candidate`). Every invariant is backed by database constraints, PostgreSQL triggers/policies, backend domain services, and automated regression tests.
+These are design requirements. Enforcement differs by domain. See the [quality matrix](QUALITY_MATRIX_200.csv) for the scope of verification and unresolved checks.
 
 ## 1. Multi-Tenancy & Data Isolation
 1. **Row-scoped tenant isolation**: Every business table carries `organization_id NOT NULL` and composite tenant-aware foreign keys `(organization_id, <fk>)`. Cross-tenant `X-Organization-Id` headers return `404 Not Found` (zero org-ID enumeration).
-2. **PostgreSQL Row-Level Security (RLS) defense-in-depth (Migration `0016`)**: `ENABLE ROW LEVEL SECURITY` + `tenant_isolation` policy (`organization_id = NULLIF(current_setting('app.current_org_id', true), '')::uuid`) active on all 36 tenant-scoped tables, populated per request in `app/core/context.py::get_tenant()` via `set_config('app.current_org_id', ..., true)`.
+2. **PostgreSQL Row-Level Security (RLS) defense-in-depth (Migrations `0016` and `0017`)**: `ENABLE ROW LEVEL SECURITY` + `tenant_isolation` policy (`organization_id = NULLIF(current_setting('app.current_org_id', true), '')::uuid`) active on all 36 tenant-scoped tables, populated per request in `app/core/context.py::get_tenant()` via `set_config('app.current_org_id', ..., true)`.
 3. **Database role separation**: `platform-api`, `ai-agent`, and `n8n` use dedicated databases/roles; `ai` and `n8n` roles cannot connect to the core business database.
 
 ## 2. Identity, RBAC & Offboarding
@@ -39,3 +39,13 @@ This document enumerates the enforced runtime, transactional, authorization, fin
 22. **Prompt-injection fencing**: Retrieved document chunks are fenced as untrusted data (`document_data`) and cannot override authorization or business policies.
 23. **Honest AI outcome & streaming reporting**: `ai-agent` never claims unverified execution succeeded, exposes partial multi-step failures accurately, enforces GPU concurrency & queue bounds (`503 llm_busy`), and honestly reports `token_stream` vs `buffered` streaming mode.
 24. **Webhook & n8n safety**: Outbound webhooks release DB locks before HTTP I/O, pin DNS-resolved non-private IPs (anti-SSRF/rebinding), enforce 5s timeouts, and n8n workflows enforce bounded node timeouts (`<= 5s` total in sync webhook handlers) plus `inFlight` + `seenWebhookIds` deduplication.
+
+## Release checks
+
+The default finance policy enforces limits at final approval. An organization can
+reserve pending estimates at submission under ADR-0007. Both modes use integer
+minor units. The availability calculation is shared by the dashboard and finance report.
+
+An ingestion claim survives service restarts. Authorization filters precede exact
+vector ranking. Indexing failure leaves the previous successful version active.
+See ADR-0017 and ADR-0024 for recovery and evidence boundaries.

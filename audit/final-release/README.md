@@ -6,5 +6,5 @@ map requirements to browser and service tests. The [quality matrix](QUALITY_MATR
 preserves each original requirement. Historical defect and contradiction classifications
 are separate from current verification.
 
-Files outside the current manifest are historical supporting material. See the
+The security review, dependency and license review, and requirements traceability table are historical supporting material. Their status fields apply to the original review only. See the
 [archive index](../README.md) for superseded reports and authorship disclosures.
