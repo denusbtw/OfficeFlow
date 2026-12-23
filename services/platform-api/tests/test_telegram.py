@@ -603,3 +603,43 @@ def test_native_private_rsvp_uses_event_service(admin, tg):
         )[0][0]
         == "ACCEPTED"
     )
+
+
+def test_native_private_room_booking_and_cancel(admin, tg):
+    u = add_member(admin)
+    link(u, 1905)
+    room = admin.post("resources", {"resource_type": "ROOM", "name": "Native room", "capacity": 4})
+    assert room.status_code == 201
+    start = future(10).replace(second=0, microsecond=0)
+    assert (
+        _update(u, _private(1905, f"/book_room {iso(start)},60")).json()["outcome"]
+        == "native_room_options"
+    )
+
+    def latest():
+        return _sql(
+            "select reply_markup from integration.telegram_messages "
+            "where chat_id=:c and reply_markup is not null order by created_at desc",
+            c=1905,
+        )[0][0]["inline_keyboard"][0][0]["callback_data"]
+
+    def click(action):
+        return _update(
+            u,
+            callback_query={
+                "id": "booking-test",
+                "from": {"id": 1905},
+                "message": {"chat": {"id": 1905, "type": "private"}},
+                "data": action,
+            },
+        ).json()["outcome"]
+
+    create = latest()
+    assert create.startswith("b:") and len(create) <= 64
+    assert click(create) == "booking_created"
+    assert click(create) == "callback_replayed"
+    assert _update(u, _private(1905, "/bookings_chat")).json()["outcome"] == "native_bookings"
+    cancel = latest()
+    assert cancel.startswith("c:") and len(cancel) <= 64
+    assert click(cancel) == "booking_cancelled"
+    assert u.get("bookings?mine=true").json()["items"][0]["status"] == "CANCELLED"

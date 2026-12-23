@@ -658,6 +658,14 @@ def handle_update(db: Session, update: dict) -> str:
             from app.core import telegram_native
 
             return telegram_native.rsvp_callback(db, callback)
+        if (
+            isinstance(callback, dict)
+            and isinstance(callback.get("data"), str)
+            and callback["data"].startswith(("b:", "c:"))
+        ):
+            from app.core import telegram_native
+
+            return telegram_native.booking_callback(db, callback)
         return _menu_callback(db, callback)
     if "my_chat_member" in update:
         return _on_membership(db, update["my_chat_member"])
@@ -800,6 +808,12 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
         from app.core import telegram_native
 
         return telegram_native.events_menu(db, acc, owner, locale)
+    if command in ("bookings_chat", "book_room") and chat_id == tg_id:
+        from app.core import telegram_native
+
+        return telegram_native.booking_menu(
+            db, acc, owner, locale, arg, create=command == "book_room"
+        )
     if command == "assistant":
         command = "ai"
     if command in _PRIVATE_SECTIONS and arg is None:
@@ -838,7 +852,7 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
         db,
         chat_id,
         T(
-            "OfficeFlow: /events_chat for in-chat RSVP, "
+            "OfficeFlow: /events_chat, /bookings_chat, /book_room; "
             "or send /events, /bookings, /food, /finance, "
             "/approvals, /activity, /ai, /organization. Notifications: /notifications_on, "
             "/notifications_off. Unlink: /unlink.",
