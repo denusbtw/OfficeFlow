@@ -562,3 +562,44 @@ def test_the_webhook_is_registered_with_its_secret(tg):
     path, body = seen[0]
     assert path.endswith("/setWebhook") and body["secret_token"] == SECRET
     assert body["allowed_updates"] == ["message", "my_chat_member", "callback_query"]
+
+
+def test_native_private_rsvp_uses_event_service(admin, tg):
+    u = add_member(admin)
+    link(u, 1901)
+    ev = _published(admin, [u], title="Native RSVP")
+    assert _update(u, _private(1901, "/events_chat")).json()["outcome"] == "native_events"
+    rows = _sql(
+        "select reply_markup from integration.telegram_messages "
+        "where chat_id=:c and reply_markup is not null order by created_at desc",
+        c=1901,
+    )
+    buttons = rows[0][0]["inline_keyboard"][0]
+    action = buttons[0]["callback_data"]
+    assert len(action) <= 64 and action.startswith("r:")
+    update = {
+        "id": "native-rsvp",
+        "from": {"id": 1901},
+        "message": {"chat": {"id": 1901, "type": "private"}},
+        "data": action,
+    }
+    other = add_member(admin)
+    link(other, 1902)
+    other_update = {
+        **update,
+        "from": {"id": 1902},
+        "message": {"chat": {"id": 1902, "type": "private"}},
+    }
+    assert _update(other, callback_query=other_update).json()["outcome"] == "ignored"
+    group_update = {**update, "message": {"chat": {"id": -1901, "type": "supergroup"}}}
+    assert _update(u, callback_query=group_update).json()["outcome"] == "ignored"
+    assert _update(u, callback_query=update).json()["outcome"] == "rsvp_updated"
+    assert _update(u, callback_query=update).json()["outcome"] == "callback_replayed"
+    assert (
+        _sql(
+            "select rsvp_status from events.event_participants where event_id=:e and user_id=:u",
+            e=ev["id"],
+            u=u.user_id,
+        )[0][0]
+        == "ACCEPTED"
+    )

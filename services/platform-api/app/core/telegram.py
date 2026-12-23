@@ -649,7 +649,16 @@ def handle_update(db: Session, update: dict) -> str:
     if fresh is None:
         return "duplicate"
     if "callback_query" in update:
-        return _menu_callback(db, update["callback_query"])
+        callback = update["callback_query"]
+        if (
+            isinstance(callback, dict)
+            and isinstance(callback.get("data"), str)
+            and callback["data"].startswith("r:")
+        ):
+            from app.core import telegram_native
+
+            return telegram_native.rsvp_callback(db, callback)
+        return _menu_callback(db, callback)
     if "my_chat_member" in update:
         return _on_membership(db, update["my_chat_member"])
     msg = update.get("message")
@@ -787,6 +796,10 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
             locale,
         )
         return "account_inactive"
+    if command == "events_chat" and arg is None and chat_id == tg_id:
+        from app.core import telegram_native
+
+        return telegram_native.events_menu(db, acc, owner, locale)
     if command == "assistant":
         command = "ai"
     if command in _PRIVATE_SECTIONS and arg is None:
@@ -825,7 +838,8 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
         db,
         chat_id,
         T(
-            "OfficeFlow: choose a section or send /events, /bookings, /food, /finance, "
+            "OfficeFlow: /events_chat for in-chat RSVP, "
+            "or send /events, /bookings, /food, /finance, "
             "/approvals, /activity, /ai, /organization. Notifications: /notifications_on, "
             "/notifications_off. Unlink: /unlink.",
             "OfficeFlow: виберіть розділ або надішліть /events, /bookings, /food, /finance, "

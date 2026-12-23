@@ -207,12 +207,32 @@ def get_tenant(
             org_id = uuid.UUID(x_organization_id)
         except ValueError:
             raise NotFound("Organization not found") from None
+    return resolve_tenant_context(
+        db,
+        principal.user,
+        org_id,
+        correlation_id=getattr(request.state, "correlation_id", None),
+        token_scopes=frozenset(str(s) for s in token.scopes) if token is not None else None,
+    )
+
+
+def resolve_tenant_context(
+    db: Session,
+    user: User,
+    org_id: uuid.UUID,
+    *,
+    correlation_id: str | None = None,
+    token_scopes: frozenset[str] | None = None,
+) -> TenantContext:
+    """Resolve a tenant for an already authenticated principal; never authenticates a caller."""
+    if user.status != "ACTIVE":
+        raise Unauthenticated("Account is not active")
     row = db.execute(
         select(Membership, Organization)
         .join(Organization, Organization.id == Membership.organization_id)
         .where(
             Membership.organization_id == org_id,
-            Membership.user_id == principal.user.id,
+            Membership.user_id == user.id,
             Membership.status == "ACTIVE",
         )
     ).first()
@@ -223,14 +243,14 @@ def get_tenant(
         raise Forbidden("Organization is not active", code="organization_inactive")
     # From here on PostgreSQL itself refuses other organizations' rows (DB-06).
     enter_tenant(db, org.id)
-    if token is not None:
+    if token_scopes is not None:
         return TenantContext(
-            user=principal.user,
+            user=user,
             organization=org,
             membership=membership,
             assignments=[],
-            correlation_id=getattr(request.state, "correlation_id", None),
-            token_scopes=frozenset(str(s) for s in token.scopes),
+            correlation_id=correlation_id,
+            token_scopes=token_scopes,
         )
     assignments = [
         (Role(r), d)
@@ -242,11 +262,11 @@ def get_tenant(
         )
     ]
     return TenantContext(
-        user=principal.user,
+        user=user,
         organization=org,
         membership=membership,
         assignments=assignments,
-        correlation_id=getattr(request.state, "correlation_id", None),
+        correlation_id=correlation_id,
     )
 
 
