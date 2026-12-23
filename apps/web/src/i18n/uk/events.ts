@@ -236,6 +236,7 @@ export const events: Record<keyof typeof source, string> = {
   "series.editHint": "Зміни стосуються майбутніх подій, які не редагували окремо.",
   "series.startTime": "Новий час початку ({tz})",
   "series.invite": "Запросити на всі події серії",
+  "series.conflictNotice": "Хтось інший оновив цю серію, поки ви її редагували. Завантажте актуальні дані перед збереженням, щоб не перезаписати чужі зміни.",
   "series.updated": "Серію оновлено",
   "series.every": "Кожні {interval} × {freq}",
   "series.exception": "змінено",

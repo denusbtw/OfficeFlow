@@ -1,5 +1,5 @@
 import "./events.css";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { errorMessage, get, post } from "../../api/client";
@@ -15,6 +15,7 @@ import { DateTime, Money, TimeRange } from "../../ui/format";
 import { Badge, Button, Card, Loading, PageHeader, Query, SelectInput, TextArea, TextInput } from "../../ui/ui";
 import { isWhole } from "../../app/numbers";
 import { approvalForAll, CAP_LABEL, type Cap, isWebLink, MAX_DURATION, WEEKDAYS, weekdayName } from "./labels";
+import { useEventsChanged } from "./refresh";
 
 type StepId = "template" | "details" | "when" | "room" | "food" | "budget" | "participants" | "review";
 type Freq = "DAILY" | "WEEKLY" | "MONTHLY";
@@ -80,7 +81,7 @@ export function EventBuilder() {
   const s = useSession();
   const { tz, currency } = useOrgFormat();
   const nav = useNavigate();
-  const qc = useQueryClient();
+  const changed = useEventsChanged();
   const [draft, setDraft] = useState<Draft>(() => initialDraft(tz));
   const [step, setStep] = useState<StepId>("template");
   const [results, setResults] = useState<StepResult[] | null>(null);
@@ -103,19 +104,21 @@ export function EventBuilder() {
     queryFn: () => get<Availability[]>("resources/availability", { from: startIso, to: endIso, resource_type: "ROOM", min_capacity: capacity }),
     enabled: step === "room" && !!startIso && !!endIso,
   });
-  const vendors = useQuery({ queryKey: ["vendors"], queryFn: () => get<Vendor[]>("food/vendors"), enabled: step === "food" });
-  const categories = useQuery({ queryKey: ["categories"], queryFn: () => get<Category[]>("finance/categories"), enabled: step === "budget" });
+  const vendors = useQuery({ queryKey: ["food", "vendors"], queryFn: () => get<Vendor[]>("food/vendors"), enabled: step === "food" });
+  const categories = useQuery({ queryKey: ["finance", "categories"], queryFn: () => get<Category[]>("finance/categories"), enabled: step === "budget" });
   const members = useQuery({ queryKey: ["members", "all"], queryFn: () => get<Page<Member>>("organizations/current/members", { limit: 200 }), enabled: step === "participants" });
 
   function chooseTemplate(tpl: Template | null) {
+    // A title that came from the previous template goes with it; a typed one stays.
+    const title = draft.title === template?.name ? "" : draft.title;
     if (!tpl) {
-      up({ templateId: null, caps: ["rsvp"], durationMinutes: 60, category: "meeting" });
+      up({ templateId: null, caps: ["rsvp"], durationMinutes: 60, category: "meeting", visibility: "ORGANIZATION", title });
       return;
     }
     up({
       templateId: tpl.id, caps: tpl.capabilities as Cap[], durationMinutes: tpl.default_duration_minutes,
       visibility: tpl.default_visibility as Draft["visibility"], category: tpl.category,
-      title: draft.title || tpl.name,
+      title: title || tpl.name,
     });
   }
 
@@ -222,8 +225,7 @@ export function EventBuilder() {
     },
     onSuccess: (out) => {
       setResults(out);
-      void qc.invalidateQueries({ queryKey: ["events"] });
-      void qc.invalidateQueries({ queryKey: ["series"] });
+      changed();
     },
     onError: (e) => setResults([{ step: draft.repeat ? "builder.stepSeries" : "builder.stepEvent", ok: false, detail: errorMessage(e) }]),
   });
@@ -333,7 +335,7 @@ export function EventBuilder() {
                   {(departments.data ?? []).filter((d) => s.canInDepartment("events.update", d.id)).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </SelectInput>
               ) : null}
-              <TextInput label={t("events.fieldCapacity")} type="number" min={1} value={draft.capacity} onChange={(e) => up({ capacity: e.target.value })} />
+              <TextInput label={t("events.fieldCapacity")} type="number" min={1} value={draft.capacity} onChange={(e) => up({ capacity: e.target.value, roomId: "" })} />
             </div>
             <div className="row">
               <SelectInput label={t("events.fieldLocationMode")} value={draft.locationMode} onChange={(e) => up({ locationMode: e.target.value as Draft["locationMode"] })}>

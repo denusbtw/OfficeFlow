@@ -219,6 +219,43 @@ describe("event builder", () => {
     expect(button).toBeEnabled();
   });
 
+  it("takes over the name and visibility of the chosen template until the person types a title", async () => {
+    const other = { ...template, id: uuid(9), name: "Board meeting", capabilities: ["rsvp"], default_visibility: "INVITE_ONLY" };
+    start().on("GET /event-templates", [template, other]);
+    await open();
+    await userEvent.click(screen.getByRole("radio", { name: /Offsite/ }));
+    await userEvent.click(screen.getByRole("radio", { name: /Board meeting/ }));
+    await next();
+    expect(screen.getByLabelText(/^Title/)).toHaveValue("Board meeting");
+    expect(screen.getByLabelText("Visibility")).toHaveValue("INVITE_ONLY");
+    await press("Back");
+    await userEvent.click(screen.getByRole("radio", { name: /^Custom/ }));
+    await next();
+    expect(screen.getByLabelText(/^Title/)).toHaveValue("");
+    expect(screen.getByLabelText("Visibility")).toHaveValue("ORGANIZATION");
+    fill(/^Title/, "Quarter review");
+    await press("Back");
+    await userEvent.click(screen.getByRole("radio", { name: /Offsite/ }));
+    await next();
+    expect(screen.getByLabelText(/^Title/)).toHaveValue("Quarter review");
+  });
+
+  it("asks for a room again after the capacity changed", async () => {
+    start().on("GET /event-templates", [template]).on("GET /resources/availability", (c: Call) => (c.query.get("min_capacity") ? [] : rooms));
+    await open();
+    await userEvent.click(screen.getByRole("radio", { name: /Offsite/ }));
+    await next();
+    await next();
+    await next();
+    await userEvent.click(await screen.findByRole("radio", { name: /Blue room/ }));
+    await press("Back");
+    await press("Back");
+    fill("Capacity", "500");
+    await next();
+    await next();
+    expect(await screen.findByRole("radio", { name: "No room" })).toBeChecked();
+  });
+
   it("goes back to the form when the event is refused", async () => {
     start().on("POST /events", error(403, "permission_denied", "No"));
     await open();
@@ -260,6 +297,20 @@ describe("series", () => {
     await waitFor(() => expect(server.called("POST", `${S}/end`)).toHaveLength(1));
   });
 
+  it("shows an occurrence as published right after the series was", async () => {
+    const id = uuid(101);
+    const server = show(["DRAFT"]).on(`GET /events/${id}/participants`, people([])).on(`GET /events/${id}/sessions`, []).on(`GET /events/${id}/guests`, []);
+    server.on(`POST ${S}/publish`, () => {
+      server.on(`GET ${S}`, series(["SCHEDULED"])).on(`GET /events/${id}`, event({ id, status: "SCHEDULED" }));
+      return {};
+    });
+    renderApp(`/events/series/${SERIES}`);
+    await press("Publish series");
+    await userEvent.click(within(await screen.findByRole("table")).getByRole("link"));
+    expect(await screen.findByRole("button", { name: "Start" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument();
+  });
+
   it("submits drafts that need approval instead of publishing them", async () => {
     const server = show(["DRAFT"], true).on(`POST ${S}/submit`, {});
     renderApp(`/events/series/${SERIES}`);
@@ -287,6 +338,22 @@ describe("series", () => {
     const call = server.called("PATCH", S)[0];
     expect(call.headers["If-Match"]).toBe('"6"');
     expect(call.body).toEqual({ start_time: "11:30", duration_minutes: 45, from_date: "2027-02-01" });
+  });
+
+  it("keeps the title another person gave the series while the form was open", async () => {
+    const server = show(["DRAFT"]).on(`PATCH ${S}`, error(412, "precondition_failed", "x"));
+    renderApp(`/events/series/${SERIES}`);
+    await press("Edit future occurrences");
+    server.on(`GET ${S}`, series(["DRAFT"], { title: "Daily sync", version: 7 }));
+    fill("Duration (minutes)", "45");
+    await press("Save");
+    await press("Reload latest data");
+    await waitFor(() => expect(screen.getByLabelText(/^Title/)).toHaveValue("Daily sync"));
+    fill("Duration (minutes)", "45");
+    server.on(`PATCH ${S}`, {});
+    await press("Save");
+    await waitFor(() => expect(server.called("PATCH", S)).toHaveLength(2));
+    expect(server.called("PATCH", S)[1]).toMatchObject({ body: { duration_minutes: 45 }, headers: { "If-Match": '"7"' } });
   });
 
   it("invites a department to all occurrences", async () => {
@@ -399,6 +466,37 @@ describe("event page", () => {
     expect(await screen.findByRole("link", { name: "Town hall" })).toBeInTheDocument();
   });
 
+  it("does not overwrite what another person saved while the form was open", async () => {
+    const server = show({ status: "DRAFT" }).on(`PATCH ${E}`, error(412, "precondition_failed", "x"));
+    renderApp(E);
+    await press("Edit");
+    fill("Capacity", "30");
+    server.on(`GET ${E}`, event({ status: "DRAFT", title: "Renamed by Taras", version: 5 }));
+    await press("Save");
+    expect(await screen.findByText(/Someone else updated this event/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await press("Reload latest data");
+    await waitFor(() => expect(screen.getByLabelText(/^Title/)).toHaveValue("Renamed by Taras"));
+    server.on(`PATCH ${E}`, event({ status: "DRAFT", version: 6 }));
+    await press("Save");
+    await waitFor(() => expect(server.called("PATCH", E)).toHaveLength(2));
+    expect(server.called("PATCH", E)[1].headers["If-Match"]).toBe('"5"');
+  });
+
+  it("moves an event that changed meanwhile only after its new time was loaded", async () => {
+    const server = show().on(`POST ${E}/reschedule`, error(412, "precondition_failed", "x"));
+    renderApp(E);
+    await press("Reschedule");
+    const moved = event({ starts_at: "2027-03-01T08:00:00.000Z", ends_at: "2027-03-01T10:00:00.000Z", version: 5 });
+    server.on(`GET ${E}`, moved);
+    await userEvent.click((await dialog()).getByRole("button", { name: "Reschedule" }));
+    await press("Reload latest data");
+    await waitFor(() => expect(screen.getByLabelText("New start")).toHaveValue("2027-03-01T10:00"));
+    server.on(`POST ${E}/reschedule`, moved);
+    await userEvent.click((await dialog()).getByRole("button", { name: "Reschedule" }));
+    await waitFor(() => expect(server.called("POST", `${E}/reschedule`)[1]?.headers["If-Match"]).toBe('"5"'));
+  });
+
   it("moves a published event with the version it was loaded with", async () => {
     const server = show().on(`POST ${E}/reschedule`, event({ version: 5 }));
     renderApp(E);
@@ -428,6 +526,40 @@ describe("event page", () => {
     server.on(`POST ${E}/cancel`, event({ status: "CANCELLED", status_reason: "Speaker is ill" }));
     await userEvent.click(d.getByRole("button", { name: "Cancel event" }));
     expect(await screen.findByRole("button", { name: "Archive" })).toBeInTheDocument();
+  });
+
+  it("shows what became of the room after the event was cancelled", async () => {
+    const booking = { id: uuid(30), status: "CONFIRMED", starts_at: hours(48), ends_at: hours(50) };
+    const server = show({ capabilities: ["booking"] }).on("GET /bookings", page([booking], 20));
+    server.on(`POST ${E}/cancel`, () => {
+      server.on("GET /bookings", page([{ ...booking, status: "CANCELLED" }], 20));
+      return event({ capabilities: ["booking"], status: "CANCELLED" });
+    });
+    renderApp(E);
+    const room = await screen.findByText(/^Room booking/);
+    expect(room).toHaveTextContent("confirmed");
+    await press("Cancel event");
+    await userEvent.click((await dialog()).getByRole("button", { name: "Cancel event" }));
+    await waitFor(() => expect(screen.getByText(/^Room booking/)).toHaveTextContent("cancelled"));
+  });
+
+  it("shows the current status when another person changed the event first", async () => {
+    const server = show().on(`POST ${E}/start`, error(409, "invalid_transition", "x"));
+    renderApp(E);
+    await screen.findByRole("button", { name: "Start" });
+    server.on(`GET ${E}`, event({ status: "ACTIVE" }));
+    await press("Start");
+    expect(await screen.findByRole("button", { name: "Complete" })).toBeInTheDocument();
+  });
+
+  it("does not offer a rejection reason as the reason to cancel", async () => {
+    show({ status: "PENDING_APPROVAL", organizer_user_id: OTHER_ID }, [...ADMIN, "events.cancel"]);
+    renderApp(E);
+    await press("Reject");
+    fireEvent.change((await dialog()).getByRole("textbox"), { target: { value: "Too expensive" } });
+    await userEvent.click((await dialog()).getByRole("button", { name: "Back" }));
+    await press("Cancel event");
+    expect((await dialog()).getByRole("textbox")).toHaveValue("");
   });
 
   it("shows the room, food order and expense of the event", async () => {

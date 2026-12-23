@@ -2,7 +2,7 @@ import "./Finance.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { ApiError, errorMessage, get, patch, post } from "../../api/client";
+import { errorMessage, get, patch, post } from "../../api/client";
 import type { Adjustment, Category, FinanceRequest, Role, TaxRule } from "../../api/types";
 import { useOrgFormat, useSession } from "../../app/session";
 import { todayIn } from "../../app/time";
@@ -11,6 +11,7 @@ import { DateOnly, DateTime, Money } from "../../ui/format";
 import {
   Badge, Button, Card, ConfirmButton, DataTable, Dialog, ErrorState, PageHeader, Query, SelectInput, Stat, TextArea, TextInput, useToast,
 } from "../../ui/ui";
+import { useVersionGuard } from "../../ui/useVersionGuard";
 import { parseAmount, parseSigned, toInput, useIdempotencyKey } from "./amount";
 import { inDepartment, stepScope, useCanDecide } from "./approver";
 
@@ -341,41 +342,26 @@ function EditDialog({ r, onClose }: { r: FinanceRequest; onClose: () => void }) 
     title: x.title, description: x.description, category: x.category_id, amount: toInput(x.estimated_amount_minor, x.currency), expected: x.expected_on,
   });
   const [f, setF] = useState(() => initial(r));
-  // The version the form was filled from; the server refuses a stale one.
-  const [version, setVersion] = useState(r.version);
-  const [conflict, setConflict] = useState(false);
+  const guard = useVersionGuard(r, {
+    path: `finance/requests/${r.id}`, queryKey: ["finance", "request", r.id], message: t("finance.conflictNotice"), refill: (latest) => setF(initial(latest)),
+  });
   const amount = parseAmount(f.amount, r.currency);
   const save = useMutation({
     mutationFn: () => patch<FinanceRequest>(`finance/requests/${r.id}`, {
       title: f.title.trim(), description: f.description, category_id: f.category, estimated_amount_minor: amount, expected_on: f.expected,
-    }, { headers: { "If-Match": `"${version}"` } }),
+    }, guard.ifMatch),
     onSuccess: (u) => {
       qc.setQueryData(["finance", "request", r.id], u);
       void qc.invalidateQueries({ queryKey: ["finance", "requests"] });
       toast(t("finance.draftSaved"));
       onClose();
     },
-    onError: (e) => {
-      if (e instanceof ApiError && e.status === 412) setConflict(true);
-      else toast(errorMessage(e), "bad");
-    },
+    onError: (e) => { if (!guard.caught(e)) toast(errorMessage(e), "bad"); },
   });
-  const reload = async () => {
-    const u = await get<FinanceRequest>(`finance/requests/${r.id}`);
-    qc.setQueryData(["finance", "request", r.id], u);
-    setF(initial(u));
-    setVersion(u.version);
-    setConflict(false);
-  };
   return (
     <Dialog open title={t("finance.editDraft")} onClose={onClose}
-      footer={<Footer onClose={onClose} ok={!!f.title.trim() && !!f.category && amount !== null && !!f.expected && !conflict} busy={save.isPending} label={t("common.save")} onSave={() => save.mutate()} />}>
-      {conflict ? (
-        <div className="notice warn" role="alert">
-          <p>{t("finance.conflictNotice")}</p>
-          <Button onClick={() => void reload().catch((e) => toast(errorMessage(e), "bad"))}>{t("common.reloadLatest")}</Button>
-        </div>
-      ) : null}
+      footer={<Footer onClose={onClose} ok={!!f.title.trim() && !!f.category && amount !== null && !!f.expected && !guard.conflict} busy={save.isPending} label={t("common.save")} onSave={() => save.mutate()} />}>
+      {guard.notice}
       <TextInput label={t("finance.colTitle")} required value={f.title} maxLength={200} onChange={(e) => setF({ ...f, title: e.target.value })} />
       <TextArea label={t("finance.description")} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
       <SelectInput label={t("finance.category")} value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>

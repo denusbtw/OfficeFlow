@@ -234,6 +234,7 @@ export const events = {
   "series.editHint": "Changes apply to future occurrences that were not changed individually.",
   "series.startTime": "New start time ({tz})",
   "series.invite": "Invite to all occurrences",
+  "series.conflictNotice": "Someone else updated this series while you were editing. Reload the latest data before saving to avoid overwriting their changes.",
   "series.updated": "Series updated",
   "series.every": "Every {interval} × {freq}",
   "series.exception": "changed",
