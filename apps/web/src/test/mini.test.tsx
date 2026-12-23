@@ -25,7 +25,7 @@ describe("Telegram Mini App", () => {
     const server = linked();
     renderWith(<MiniApp initData="query_id=1&hash=abc" />);
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Events", "Food", "Bookings", "Inbox", "AI"]);
+    expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Events", "Food", "Bookings", "Finance", "Inbox", "AI"]);
     expect(server.called("POST", "/auth/telegram/mini-app")[0].body).toEqual({ init_data: "query_id=1&hash=abc" });
     expect(await screen.findByRole("heading", { name: "Upcoming events" })).toBeInTheDocument();
   });
@@ -62,11 +62,43 @@ describe("Telegram Mini App", () => {
   });
 
   it("hides sections of disabled modules", async () => {
-    signedIn(mockServer(), undefined, { off: ["food", "booking"] }).on(AUTH, session).on("GET /events", EMPTY);
+    signedIn(mockServer(), undefined, { off: ["food", "booking", "finance"] }).on(AUTH, session).on("GET /events", EMPTY);
     renderWith(<MiniApp initData="query_id=1&hash=abc" />);
     const nav = await screen.findByRole("navigation", { name: "Sections" });
     expect(within(nav).queryByRole("button", { name: "Food" })).toBeNull();
     expect(within(nav).queryByRole("button", { name: "Bookings" })).toBeNull();
+    expect(within(nav).queryByRole("button", { name: "Finance" })).toBeNull();
+  });
+
+  it("opens finance from Telegram's module navigation", async () => {
+    const server = linked().on("GET /finance/requests", EMPTY);
+    renderWith(<MiniApp initData="query_id=1&hash=abc" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Finance" }));
+    expect(await screen.findByRole("heading", { name: "Finance" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "My requests" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(server.called("GET", "/finance/requests")).toHaveLength(1));
+    expect(server.called("POST", "/auth/telegram/mini-app")).toHaveLength(1);
+  });
+
+  it("opens the event deep link in the signed-in Mini App and sends an RSVP", async () => {
+    const id = "11111111-2222-4333-8444-555555555555";
+    const future = (days: number) => new Date(Date.now() + days * 86400000).toISOString();
+    const event = { id, organizer_user_id: "someone", department_id: null, template_id: null, template_version: null,
+      category: "meeting", capabilities: ["rsvp"], requires_approval: false, title: "All hands", description: "",
+      visibility: "ORGANIZATION", location_mode: "ONSITE", location_text: null, online_url: null,
+      starts_at: future(7), ends_at: future(7.05), timezone: "Europe/Kyiv", capacity: 10, registration_deadline: null,
+      status: "SCHEDULED", status_reason: null, series_id: null, occurrence_key: null, is_exception: false,
+      version: 1, created_at: future(-1), updated_at: future(-1) };
+    const server = linked()
+      .on(`GET /events/${id}`, event)
+      .on(`GET /events/${id}/participants`, { ...EMPTY, summary: { ACCEPTED: 0 } })
+      .on(`POST /events/${id}/rsvp`, {});
+    renderWith(<MiniApp initData="query_id=1&hash=abc" />, { route: deepLink(`event_${id}`)! });
+    await userEvent.click(await screen.findByRole("button", { name: "Going" }));
+    await waitFor(() => expect(server.called("POST", `/events/${id}/rsvp`)[0]?.body).toEqual({ status: "ACCEPTED" }));
+    expect(server.called("POST", "/auth/telegram/mini-app")).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: /Back$/ }));
+    expect(await screen.findByRole("heading", { name: "Upcoming events" })).toBeInTheDocument();
   });
 
   it("accepts only known deep links", () => {
@@ -74,6 +106,9 @@ describe("Telegram Mini App", () => {
     expect(deepLink(`event_${id}`)).toBe(`/events/${id}`);
     expect(deepLink(`finance_${id}`)).toBe(`/finance/${id}`);
     expect(deepLink("bookings")).toBe("/bookings");
+    expect(deepLink("finance")).toBe("/finance");
+    expect(deepLink("approvals")).toBe("/activity");
+    expect(deepLink("ai")).toBe("/ai");
     for (const bad of ["event_../../admin", `admin_${id}`, `event_${id}_x`, "constructor", ""]) expect(deepLink(bad)).toBeNull();
   });
 });

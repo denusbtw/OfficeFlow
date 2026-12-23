@@ -299,6 +299,52 @@ def test_group_destination_gets_only_public_announcements(admin, tg):
     assert admin.get("telegram/destinations").json()[0]["status"] == "REVOKED"
 
 
+def test_group_reminders_are_opt_in_and_omit_small_participation_counts(admin, tg):
+    import uuid
+
+    from app.core import outbox
+    from app.modules.events.jobs import OUTBOX_REMINDER
+
+    employee = add_member(admin)
+    command = admin.post("telegram/destinations/link-code").json()["command"]
+    group = {"id": -100501, "type": "supergroup", "title": "Reminder test"}
+    sender = {"id": 43, "is_bot": False, "first_name": "Member"}
+    assert (
+        _update(admin, {"message_id": 1, "chat": group, "from": sender, "text": command}).json()[
+            "outcome"
+        ]
+        == "connected"
+    )
+    (dest,) = admin.get("telegram/destinations").json()
+    assert OUTBOX_REMINDER not in dest["event_types"]
+    assert (
+        admin.patch(
+            f"telegram/destinations/{dest['id']}", {"event_types": [OUTBOX_REMINDER]}
+        ).status_code
+        == 200
+    )
+    public = _published(admin, [employee], title="Public reminder")
+    private = _published(admin, [employee], visibility="INVITE_ONLY", title="Private reminder")
+    drain()
+    with _sf()() as db:
+        for event in (public, private):
+            outbox.emit(
+                db,
+                organization_id=uuid.UUID(str(admin.org)),
+                event_type=OUTBOX_REMINDER,
+                payload={"event_id": event["id"], "kind": "before_start"},
+            )
+        db.commit()
+    drain()
+    messages = _messages(group["id"])
+    reminders = [msg for msg in messages if msg.startswith("Reminder:")]
+    assert len(reminders) == 1
+    assert "Public reminder" in reminders[0]
+    assert "confirmed" not in reminders[0]
+    assert "Secret agenda" not in reminders[0]
+    assert not any("Private reminder" in msg for msg in messages)
+
+
 def test_live_sender_handles_rate_limit_block_and_never_logs_token(admin, tg, monkeypatch):
     link(admin, 900)
     telegram.send_due(_sf())  # flush the linking replies in mock mode
@@ -354,6 +400,74 @@ def test_live_sender_handles_rate_limit_block_and_never_logs_token(admin, tg, mo
 
 
 # ------------------------------------------------------------------ bot commands
+
+
+def test_private_navigation_keeps_existing_auth_boundary(admin, tg):
+    assert _outcome(admin, 31, "/events") == "help_unlinked"
+    link(admin, 31)
+    for section in ("events", "bookings", "food", "finance", "approvals", "activity", "ai"):
+        assert _outcome(admin, 31, f"/{section}") == "navigation"
+        markup = _sql(
+            "select reply_markup from integration.telegram_messages "
+            "where chat_id = :c order by created_at desc limit 1",
+            c=31,
+        )[0][0]
+        assert markup["inline_keyboard"][0][0]["web_app"]["url"] == (
+            f"https://app.example.com/tg?startapp={section}"
+        )
+    assert _outcome(admin, 31, "/organization") == "organization"
+
+
+def test_private_callback_menu_uses_own_fresh_button_once(admin, tg, monkeypatch):
+    link(admin, 31)
+    assert _outcome(admin, 31, "/help") == "help"
+    markup = _sql(
+        "select reply_markup from integration.telegram_messages "
+        "where chat_id = :c order by created_at desc limit 1",
+        c=31,
+    )[0][0]
+    data = markup["inline_keyboard"][0][0]["callback_data"]
+    assert len(data.encode()) <= 64
+    acks = []
+
+    def handler(request):
+        assert request.url.path.endswith("/answerCallbackQuery")
+        acks.append(json.loads(request.content)["callback_query_id"])
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    telegram.TRANSPORT = httpx.MockTransport(handler)
+    callback = {
+        "id": "test-callback-31",
+        "from": {"id": 31},
+        "message": {"chat": {"id": 31, "type": "private"}},
+        "data": data,
+    }
+    assert _update(admin, callback_query=callback).json()["outcome"] == "callback_navigation"
+    assert _update(admin, callback_query=callback).json()["outcome"] == "callback_replayed"
+    assert acks == ["test-callback-31", "test-callback-31"]
+    # Other linked accounts and group chats receive no private navigation reply.
+    employee = add_member(admin)
+    link(employee, 32)
+    foreign = dict(callback, id="foreign-menu", **{"from": {"id": 32}})
+    foreign["message"] = {"chat": {"id": 32, "type": "private"}}
+    before = len(_messages(32))
+    assert _update(admin, callback_query=foreign).json()["outcome"] == "ignored"
+    assert len(_messages(32)) == before
+    group_callback = dict(callback, id="group-menu", message={"chat": {"id": -99, "type": "group"}})
+    assert _update(admin, callback_query=group_callback).json()["outcome"] == "ignored"
+    assert not _messages(-99)
+    now = telegram._menu_now()
+    monkeypatch.setattr(telegram, "_menu_now", lambda: now + telegram.MENU_TTL_SECONDS + 1)
+    assert _update(admin, callback_query=callback).json()["outcome"] == "callback_expired"
+    assert acks[-3:] == ["foreign-menu", "group-menu", "test-callback-31"]
+    reply = _sql(
+        "select reply_markup from integration.telegram_messages "
+        "where chat_id = :c order by created_at desc limit 1",
+        c=31,
+    )[0][0]
+    assert reply["inline_keyboard"][0][0]["web_app"]["url"] == (
+        "https://app.example.com/tg?startapp=events"
+    )
 
 
 def _outcome(api, tg_id, txt):
@@ -447,4 +561,4 @@ def test_the_webhook_is_registered_with_its_secret(tg):
     assert telegram.set_webhook("https://example.com/hook") == {"ok": True}
     path, body = seen[0]
     assert path.endswith("/setWebhook") and body["secret_token"] == SECRET
-    assert body["allowed_updates"] == ["message", "my_chat_member"]
+    assert body["allowed_updates"] == ["message", "my_chat_member", "callback_query"]

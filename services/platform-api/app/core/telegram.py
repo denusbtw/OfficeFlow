@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 from sqlalchemy import (
@@ -52,6 +52,8 @@ from app.core.l10n import T, resolve
 from app.core.models import Membership, Organization, User
 
 log = logging.getLogger(__name__)
+# Telegram Bot API credentials are part of the URL; never emit HTTP request URLs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 DM_CONSUMER = "telegram.direct"
 GROUP_CONSUMER = "telegram.group"
@@ -490,6 +492,149 @@ def _reply(
     )
 
 
+_PRIVATE_SECTIONS = {
+    "events": T("Events", "Події"),
+    "bookings": T("Bookings", "Бронювання"),
+    "food": T("Food", "Харчування"),
+    "finance": T("Finance", "Фінанси"),
+    "approvals": T("Approvals", "Погодження"),
+    "activity": T("Inbox", "Сповіщення"),
+    "ai": T("AI assistant", "AI-асистент"),
+}
+
+
+def _navigation_markup(locale: str | None, section: str | None = None) -> dict | None:
+    url = get_settings().telegram_mini_app_url
+    if not url:
+        return None
+    parts = urlsplit(url)
+    rows = []
+    keys = (section,) if section is not None else tuple(_PRIVATE_SECTIONS)
+    for key in keys:
+        if key not in _PRIVATE_SECTIONS:
+            continue
+        params = [
+            (k, v)
+            for k, v in parse_qsl(parts.query, keep_blank_values=True)
+            if k not in {"startapp", "tgWebAppStartParam"}
+        ]
+        params.append(("startapp", key))
+        target = urlunsplit(parts._replace(query=urlencode(params)))
+        rows.append([{"text": _PRIVATE_SECTIONS[key].render(locale), "web_app": {"url": target}}])
+    return {"inline_keyboard": rows} if rows else None
+
+
+MENU_TTL_SECONDS = 600
+
+
+def _menu_now() -> int:
+    return int(datetime.now(UTC).timestamp())
+
+
+def _account_sections(db: Session, acc: TelegramAccount) -> set[str]:
+    from app.core import modules
+
+    org_ids = db.scalars(
+        select(Membership.organization_id)
+        .join(Organization, Organization.id == Membership.organization_id)
+        .where(
+            Membership.user_id == acc.user_id,
+            Membership.status == "ACTIVE",
+            Membership.kind == "MEMBER",
+            Organization.status == "ACTIVE",
+        )
+    ).all()
+    if not org_ids:
+        return set()
+    sections = {"activity", "ai"}
+    for section, module in {
+        "events": "events",
+        "bookings": "booking",
+        "food": "food",
+        "finance": "finance",
+    }.items():
+        if any(modules.is_enabled(db, org_id, module) for org_id in org_ids):
+            sections.add(section)
+    if "events" in sections or "finance" in sections:
+        sections.add("approvals")
+    return sections
+
+
+def _menu_signature(acc: TelegramAccount, section: str, expires: int, nonce: str) -> str:
+    payload = (
+        f"officeflow:telegram-menu:v1:{acc.id}:{acc.telegram_user_id}:{section}:{expires}:{nonce}"
+    )
+    return hmac.new(_bot_token().encode(), payload.encode(), hashlib.sha256).hexdigest()[:24]
+
+
+def _callback_menu_markup(db: Session, acc: TelegramAccount, locale: str | None) -> dict | None:
+    expires = _menu_now() + MENU_TTL_SECONDS
+    nonce = secrets.token_hex(6)
+    sections = _account_sections(db, acc)
+    rows = []
+    for section, label in _PRIVATE_SECTIONS.items():
+        if section not in sections:
+            continue
+        signature = _menu_signature(acc, section, expires, nonce)
+        data = f"m:{section}:{expires}:{nonce}:{signature}"
+        rows.append([{"text": label.render(locale), "callback_data": data}])
+    return {"inline_keyboard": rows} if rows else mini_app_markup(locale)
+
+
+def _menu_callback(db: Session, callback: Any) -> str:
+    if not isinstance(callback, dict):
+        return "ignored"
+    sender, message = callback.get("from"), callback.get("message")
+    if not isinstance(sender, dict) or not isinstance(message, dict):
+        return "ignored"
+    chat = message.get("chat")
+    if not isinstance(chat, dict) or chat.get("type") != "private":
+        return "ignored"
+    tg_id, data = sender.get("id"), callback.get("data")
+    if not isinstance(tg_id, int) or chat.get("id") != tg_id:
+        return "ignored"
+    if not isinstance(data, str) or len(data.encode()) > 64:
+        return "ignored"
+    fields = data.split(":")
+    if len(fields) != 5:
+        return "ignored"
+    prefix, section, expiry, nonce, signature = fields
+    if (
+        prefix != "m"
+        or section not in _PRIVATE_SECTIONS
+        or not re.fullmatch(r"[0-9]{1,10}", expiry)
+        or not re.fullmatch(r"[0-9a-f]{12}", nonce)
+    ):
+        return "ignored"
+    expires = int(expiry)
+    now = _menu_now()
+    if not now <= expires <= now + MENU_TTL_SECONDS:
+        return "callback_expired"
+    acc = db.scalar(select(TelegramAccount).where(TelegramAccount.telegram_user_id == tg_id))
+    owner = db.get(User, acc.user_id) if acc is not None else None
+    if acc is None or owner is None or owner.status != "ACTIVE":
+        return "ignored"
+    if not re.fullmatch(r"[0-9a-f]{24}", signature) or not hmac.compare_digest(
+        signature, _menu_signature(acc, section, expires, nonce)
+    ):
+        return "ignored"
+    if section not in _account_sections(db, acc):
+        return "ignored"
+    # Domain-separated replay record. This is a one-use menu action, never a session grant.
+    claimed = db.execute(
+        insert(TelegramAuthReplay)
+        .values(
+            digest=_digest("telegram-menu:" + data), expires_at=datetime.fromtimestamp(expires, UTC)
+        )
+        .on_conflict_do_nothing()
+        .returning(TelegramAuthReplay.digest)
+    ).scalar()
+    if claimed is None:
+        return "callback_replayed"
+    _private(db, tg_id, sender, section, None)
+    return "callback_navigation"
+
+
 def handle_update(db: Session, update: dict) -> str:
     """Process one verified update. Idempotent by update_id."""
     uid = update.get("update_id")
@@ -503,6 +648,8 @@ def handle_update(db: Session, update: dict) -> str:
     ).scalar()
     if fresh is None:
         return "duplicate"
+    if "callback_query" in update:
+        return _menu_callback(db, update["callback_query"])
     if "my_chat_member" in update:
         return _on_membership(db, update["my_chat_member"])
     msg = update.get("message")
@@ -632,15 +779,61 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
             locale,
         )
         return "help_unlinked"
+    if owner is None or owner.status != "ACTIVE":
+        _reply(
+            db,
+            chat_id,
+            T("OfficeFlow account is unavailable.", "Обліковий запис OfficeFlow недоступний."),
+            locale,
+        )
+        return "account_inactive"
+    if command == "assistant":
+        command = "ai"
+    if command in _PRIVATE_SECTIONS and arg is None:
+        markup = (
+            _navigation_markup(locale, command) if command in _account_sections(db, acc) else None
+        )
+        _reply(
+            db,
+            chat_id,
+            T(
+                "Open this section in OfficeFlow. "
+                "Your organization and permissions are checked there.",
+                "Відкрийте розділ OfficeFlow. Організація та права перевіряються в застосунку.",
+            )
+            if markup
+            else T("Mini App is unavailable.", "Mini App недоступний."),
+            locale,
+            markup,
+            user_id=acc.user_id,
+        )
+        return "navigation"
+    if command in ("organization", "organizations"):
+        _reply(
+            db,
+            chat_id,
+            T(
+                "Open OfficeFlow and choose your organization at the top.",
+                "Відкрийте OfficeFlow та виберіть організацію вгорі.",
+            ),
+            locale,
+            mini_app_markup(locale),
+            user_id=acc.user_id,
+        )
+        return "organization"
     _reply(
         db,
         chat_id,
         T(
-            "OfficeFlow. Commands: /notifications_on, /notifications_off, /unlink.",
-            "OfficeFlow. Команди: /notifications_on, /notifications_off, /unlink.",
+            "OfficeFlow: choose a section or send /events, /bookings, /food, /finance, "
+            "/approvals, /activity, /ai, /organization. Notifications: /notifications_on, "
+            "/notifications_off. Unlink: /unlink.",
+            "OfficeFlow: виберіть розділ або надішліть /events, /bookings, /food, /finance, "
+            "/approvals, /activity, /ai, /organization. Сповіщення: /notifications_on, "
+            "/notifications_off. Від'єднати: /unlink.",
         ),
         locale,
-        mini_app_markup(locale),
+        _callback_menu_markup(db, acc, locale),
         user_id=acc.user_id,
     )
     return "help"
@@ -881,6 +1074,26 @@ outbox.register_consumer(outbox.Consumer(GROUP_CONSUMER, _group, accepts=_has_de
 TRANSPORT: httpx.BaseTransport | None = None
 
 
+def acknowledge_callback(callback: Any) -> None:
+    """Clear Telegram's callback loading state after the webhook transaction commits."""
+    if not isinstance(callback, dict):
+        return
+    callback_id = callback.get("id")
+    if not isinstance(callback_id, str) or not 1 <= len(callback_id) <= 128:
+        return
+    if get_settings().telegram_mode != "live" and TRANSPORT is None:
+        return
+    try:
+        with httpx.Client(timeout=2.0, transport=TRANSPORT, follow_redirects=False) as client:
+            client.post(
+                f"https://api.telegram.org/bot{_bot_token()}/answerCallbackQuery",
+                json={"callback_query_id": callback_id},
+            )
+    except httpx.HTTPError:
+        # Best effort: no credentials, request URL or private data in logs.
+        return
+
+
 def _send(client: httpx.Client | None, m: TelegramMessage) -> tuple[str, str | None, float]:
     """-> (outcome: sent|retry|dead|blocked, error, retry_after seconds)."""
     if get_settings().telegram_mode == "mock":
@@ -992,7 +1205,7 @@ def set_webhook(url: str) -> dict:
             json={
                 "url": url,
                 "secret_token": s.telegram_webhook_secret.get_secret_value(),
-                "allowed_updates": ["message", "my_chat_member"],
+                "allowed_updates": ["message", "my_chat_member", "callback_query"],
                 "drop_pending_updates": False,
             },
         )

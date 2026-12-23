@@ -196,6 +196,7 @@ def webhook(
         raise Unauthenticated("Bad webhook secret", code="bad_webhook_secret")
     outcome = telegram.handle_update(db, update)
     db.commit()
+    telegram.acknowledge_callback(update.get("callback_query"))
     return {"ok": True, "outcome": outcome}
 
 

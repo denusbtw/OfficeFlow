@@ -1,5 +1,5 @@
 /** Deep links: the bot (or a t.me link) passes `startapp`, e.g. `event_<id>` or `bookings`. */
-const SECTIONS: Record<string, string> = { events: "/events", food: "/food", bookings: "/bookings", activity: "/activity", ai: "/ai" };
+const SECTIONS: Record<string, string> = { events: "/events", food: "/food", bookings: "/bookings", activity: "/activity", approvals: "/activity", finance: "/finance", ai: "/ai" };
 const OBJECTS: Record<string, string> = { event: "/events/", food: "/food/", finance: "/finance/" };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

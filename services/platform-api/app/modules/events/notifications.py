@@ -3,9 +3,10 @@ an event they were invited to is published, changed or cancelled; approvers when
 waits for them; the organizer what they decided."""
 
 import uuid
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.l10n import T
@@ -168,10 +169,53 @@ def _group(prefix: T):
     return render
 
 
+def _group_reminder(db: Session, ev: OutboxEvent) -> str | None:
+    event = db.get(Event, uuid.UUID(ev.payload["event_id"]))
+    if (
+        event is None
+        or event.organization_id != ev.organization_id
+        or event.status != "SCHEDULED"
+        or event.starts_at <= datetime.now(UTC)
+    ):
+        return None
+    message = _group(REMINDER)(db, ev)
+    if message is None:
+        return None
+    count = (
+        db.scalar(
+            select(func.count())
+            .select_from(EventParticipant)
+            .join(
+                Membership,
+                (Membership.user_id == EventParticipant.user_id)
+                & (Membership.organization_id == event.organization_id),
+            )
+            .where(
+                EventParticipant.event_id == event.id,
+                EventParticipant.rsvp_status == "ACCEPTED",
+                Membership.status == "ACTIVE",
+                Membership.kind == "MEMBER",
+            )
+        )
+        or 0
+    )
+    if count >= 10:
+        from app.core.models import Organization
+
+        org = db.get(Organization, event.organization_id)
+        message += "\n" + T(
+            "{count}+ confirmed", "Підтвердили участь: {count}+", count=(count // 10) * 10
+        ).render(org.locale if org else None)
+    return message
+
+
 def register_group() -> None:
     from app.core.telegram import register_group_renderer
+    from app.modules.events.jobs import OUTBOX_REMINDER
     from app.modules.events.service import OUTBOX_CANCELLED, OUTBOX_PUBLISHED, OUTBOX_UPDATED
 
     register_group_renderer(OUTBOX_PUBLISHED, _group(NEW))
     register_group_renderer(OUTBOX_CANCELLED, _group(CANCELLED))
     register_group_renderer(OUTBOX_UPDATED, _group(CHANGED))
+    # Opt-in only; group destinations explicitly select this event type.
+    register_group_renderer(OUTBOX_REMINDER, _group_reminder)

@@ -5,7 +5,7 @@
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
-import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import { ApiError, errorMessage, get, post } from "../api/client";
 import type { EventT, FoodSession, Page } from "../api/types";
 import { SessionProvider, useAuthState, useSession } from "../app/session";
@@ -14,6 +14,8 @@ import { Activity } from "../pages/activity/Activity";
 import { Assistant } from "../pages/ai/Assistant";
 import { EventDetail } from "../pages/events/EventDetail";
 import { FinanceRequestPage } from "../pages/finance/Request";
+import { Finance } from "../pages/finance/Finance";
+import { SeriesDetail } from "../pages/events/Series";
 import { FoodSessionPage } from "../pages/food/Food";
 import { FindAndBook } from "../pages/resources/FindAndBook";
 import { MyBookings } from "../pages/resources/MyBookings";
@@ -90,14 +92,15 @@ function MiniSession() {
 /** Telegram's own back button, plus the same action in the page for clients that lack it. */
 function useBack(): (() => void) | null {
   const { pathname, key } = useLocation();
+  const navType = useNavigationType();
   const navigate = useNavigate();
   const [section, detail] = pathname.split("/").filter(Boolean);
-  const parent = section === "finance" ? "/activity" : `/${section}`;
+  const parent = `/${section}`;
   const back = useCallback(() => {
     // A deep link has no history to return to.
-    if (key === "default") void navigate(parent, { replace: true });
+    if (key === "default" || navType === "REPLACE") void navigate(parent, { replace: true });
     else void navigate(-1);
-  }, [key, navigate, parent]);
+  }, [key, navType, navigate, parent]);
   useEffect(() => {
     const button = telegramWebApp()?.BackButton;
     if (!detail || !button) return;
@@ -122,6 +125,7 @@ export function MiniShell() {
     { to: "/events", label: t("nav.events"), show: events },
     { to: "/food", label: t("mini.food"), show: food },
     { to: "/bookings", label: t("mini.bookings"), show: booking },
+    { to: "/finance", label: t("nav.finance"), show: finance },
     { to: "/activity", label: t("mini.inbox"), show: true },
     { to: "/ai", label: t("mini.ai"), show: true },
   ]).filter((x) => x.show);
@@ -129,7 +133,12 @@ export function MiniShell() {
   return (
     <div className="mini-app">
       <header className="row between">
-        <strong>{s.organization?.name}</strong>
+        {s.me.memberships.length > 1 ? (
+          <select aria-label={t("nav.organization")} value={s.orgId ?? ""}
+            onChange={(e) => { s.switchOrg(e.target.value); void navigate("/activity", { replace: true }); }}>
+            {s.me.memberships.map((m) => <option key={m.organization_id} value={m.organization_id}>{m.organization_name}</option>)}
+          </select>
+        ) : <strong>{s.organization?.name}</strong>}
         <LanguageSelect />
       </header>
       <main>
@@ -139,10 +148,14 @@ export function MiniShell() {
             <Route path="/" element={<Navigate to={deepLink(startParam()) ?? home} replace />} />
             {events ? <Route path="/events" element={<MiniEvents />} /> : null}
             {events ? <Route path="/events/:id" element={<EventDetail />} /> : null}
+            {events ? <Route path="/events/series/:id" element={<SeriesDetail />} /> : null}
             {food ? <Route path="/food" element={<MiniFood />} /> : null}
             {food ? <Route path="/food/:id" element={<FoodSessionPage />} /> : null}
             {booking ? <Route path="/bookings" element={<div className="stack"><FindAndBook /><MyBookings /></div>} /> : null}
+            {finance ? <Route path="/finance" element={<Finance />} /> : null}
             {finance ? <Route path="/finance/:id" element={<FinanceRequestPage />} /> : null}
+            {booking ? <Route path="/resources" element={<Navigate to="/bookings" replace />} /> : null}
+            <Route path="/assistant" element={<Navigate to="/ai" replace />} />
             <Route path="/activity" element={<Activity />} />
             <Route path="/ai" element={<Assistant />} />
             <Route path="*" element={<div className="notice">{t("mini.webOnly")} <Link to={home}>{t("common.back")}</Link></div>} />
