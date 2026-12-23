@@ -34,9 +34,7 @@ def csv_order(group, currency, text):
         )
         or any(
             len(r) != 4 or r[:3] != [k, "", ""]
-            for r, k in zip(
-                rows[-3:], ("subtotal", "delivery_fee", "total"), strict=True
-            )
+            for r, k in zip(rows[-3:], ("subtotal", "delivery_fee", "total"), strict=True)
         )
         or any(len(r) != 5 for r in rows[5:-3])
     ):
@@ -77,9 +75,7 @@ def build(org, secret, api, provider):
 
     def dispatch(gid, currency):
         hdr = {"X-Organization-Id": org}
-        org_data = (
-            api.get("/organizations/current", headers=hdr).raise_for_status().json()
-        )
+        org_data = api.get("/organizations/current", headers=hdr).raise_for_status().json()
         if str(UUID(org_data["id"])) != org:
             raise ValueError("Unexpected organization")
         with api.stream("GET", f"/food/groups/{gid}/export.csv", headers=hdr) as export:
@@ -91,9 +87,7 @@ def build(org, secret, api, provider):
                 if len(buf) + len(chunk) > 1_000_000:
                     raise ValueError("Oversize export")
                 buf.extend(chunk)
-        order = csv_order(
-            gid, currency or org_data["currency"], buf.decode("utf-8-sig")
-        )
+        order = csv_order(gid, currency or org_data["currency"], buf.decode("utf-8-sig"))
         receipt = (
             provider.post(
                 f"/v1/organizations/{org}/orders",
@@ -153,10 +147,8 @@ def build(org, secret, api, provider):
         try:
             return await run_in_threadpool(dispatch, gid, currency)
         except (httpx.HTTPError, ValueError, KeyError, TypeError, csv.Error):
-            # OfficeFlow owns retry/backoff and delivery history. Never return sensitive upstream bodies.
-            raise HTTPException(
-                503, "Catering synchronization did not complete"
-            ) from None
+            # OfficeFlow owns retry/backoff and delivery history. Upstream bodies are never returned.
+            raise HTTPException(503, "Catering synchronization did not complete") from None
 
     return app
 
@@ -176,9 +168,7 @@ def private_base(raw, hostname):
 
 
 def factory():
-    config = json.loads(
-        Path(os.environ["CATERING_BRIDGE_CONFIG_FILE"]).read_text(encoding="utf-8")
-    )
+    config = json.loads(Path(os.environ["CATERING_BRIDGE_CONFIG_FILE"]).read_text(encoding="utf-8"))
 
     def client(base, hostname, token):
         return httpx.Client(
@@ -192,7 +182,5 @@ def factory():
         config["organization_id"],
         config["webhook_secret"],
         client(config["officeflow_api"], "platform-api", config["officeflow_token"]),
-        client(
-            config["provider_url"], "catering-mock", config["provider_submit_token"]
-        ),
+        client(config["provider_url"], "catering-mock", config["provider_submit_token"]),
     )

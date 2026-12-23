@@ -177,11 +177,7 @@ class CloudWorkbook:
                 (self.org, self.provider, self.target),
             ).fetchall()
         last = next(
-            (
-                r["at"]
-                for r in rows
-                if r["state"] in ("APPLIED_VERIFIED", "UNCHANGED_VERIFIED")
-            ),
+            (r["at"] for r in rows if r["state"] in ("APPLIED_VERIFIED", "UNCHANGED_VERIFIED")),
             None,
         )
         return {
@@ -203,9 +199,7 @@ class CloudWorkbook:
             url = f"https://graph.microsoft.com/v1.0/me/drive/items/{self.target}/workbook/worksheets/{TAB}/range(address='{address}')"
             query = {"$select": "values,formulas"} if method == "GET" else {}
         secret = self.credential()
-        if not isinstance(secret, str) or not re.fullmatch(
-            r"[A-Za-z0-9._~+/-]+={0,2}", secret
-        ):
+        if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9._~+/-]+={0,2}", secret):
             raise ValueError("Invalid provider credential")
         with self.http.stream(
             method,
@@ -329,9 +323,7 @@ class CloudBridge(Adapter):
     def write(self, op, rows, replace):
         if not replace:
             raise ValueError("Full snapshots only")
-        batch = Batch(
-            operation_id=self.originating.op, rows=rows, replace_snapshot=True
-        )
+        batch = Batch(operation_id=self.originating.op, rows=rows, replace_snapshot=True)
         self.originating.at_cloud = True
         return self.provider.sync(batch.operation_id, batch.rows)
 
@@ -351,8 +343,7 @@ def factory():
         f = file_json(token_path)
         expiry = datetime.fromisoformat(f["expires_at"])
         if (
-            (f["provider"], f["organization_id"], f["workbook_id"])
-            != (provider, org, target)
+            (f["provider"], f["organization_id"], f["workbook_id"]) != (provider, org, target)
             or expiry.tzinfo is None
             or (expiry - datetime.now(UTC)).total_seconds() < 30
         ):
@@ -372,9 +363,7 @@ def factory():
         trust_env=False,
         follow_redirects=False,
     )
-    app = build(
-        CloudBridge(org, api, dst), cfg["webhook_secret"], cfg["operator_token"]
-    )
+    app = build(CloudBridge(org, api, dst), cfg["webhook_secret"], cfg["operator_token"])
 
     @app.get("/status")
     def status(authorization: str = Header(default="")):

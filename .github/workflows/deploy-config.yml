@@ -59,6 +59,8 @@ jobs:
           POSTGRES_PASSWORD: ci-only
           AI_DB_PASSWORD: ci-only
         run: docker compose -f infrastructure/compose/docker-compose.yml --profile ai --profile mail --profile observability --profile automation config -q
+      - name: Optional Telegram AI overlay is valid, unpublished and off by default
+        run: python3 infrastructure/compose/check_telegram_ai.py
       - name: Prometheus config and alert rules
         run: |
           docker run --rm -v "$PWD/infrastructure/monitoring/prometheus:/etc/prometheus:ro" \

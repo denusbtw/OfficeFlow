@@ -5,7 +5,8 @@ on:
     branches: [main]
     paths: &paths
       - services/platform-api/**
-      - automation/n8n/**
+      - automation/**
+      - infrastructure/compose/*.py
       - data/**
       - packages/api-contracts/openapi.json
       - scripts/**
@@ -36,8 +37,8 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen
-      - run: uv run ruff check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py ../../scripts/load_test.py ../../scripts/dr_verify.py ../../scripts/coverage_notice.py ../../scripts/rotate_secrets.py
-      - run: uv run ruff format --check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py ../../scripts/load_test.py ../../scripts/dr_verify.py ../../scripts/coverage_notice.py ../../scripts/rotate_secrets.py
+      - run: uv run ruff check . ../../automation ../../data ../../infrastructure ../../scripts
+      - run: uv run ruff format --check . ../../automation ../../data ../../infrastructure ../../scripts
       - run: uv run mypy
       - name: OpenAPI contract is up to date
         run: uv run python ../../scripts/export_openapi.py platform --check
@@ -72,8 +73,8 @@ jobs:
           uv run alembic upgrade head
           uv run alembic downgrade base
           uv run alembic upgrade head
-      - name: n8n workflow checks
-        run: uv run pytest ../../automation/n8n/tests -q --junitxml=../../ci-evidence/n8n-pytest.xml
+      - name: Automation checks (n8n workflows, finance sheets, catering, demo sidecars)
+        run: uv run pytest ../../automation -q --junitxml=../../ci-evidence/automation-pytest.xml
       - name: Retain synthetic test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -81,7 +82,7 @@ jobs:
           name: officeflow-platform-tests
           path: |
             ci-evidence/platform-pytest.xml
-            ci-evidence/n8n-pytest.xml
+            ci-evidence/automation-pytest.xml
           if-no-files-found: warn
           retention-days: 30
 
@@ -96,49 +97,8 @@ jobs:
       - run: uv sync --frozen
       - run: uv export --frozen --no-emit-project --format requirements-txt -o /tmp/requirements.txt
       - run: uvx pip-audit==2.10.1 -r /tmp/requirements.txt --disable-pip --progress-spinner off
-      - name: Dependency license check (OSI allowlist + n8n SUL notice)
-        run: |
-          uv run python - <<'PY'
-          import importlib.metadata as m, re, sys
-
-          ALLOW = {
-              "MIT", "MIT-0", "MIT LICENSE", "APACHE-2.0", "APACHE 2.0",
-              "APACHE LICENSE, VERSION 2.0", "BSD-2-CLAUSE", "BSD-3-CLAUSE",
-              "BSD LICENSE", "ISC", "PSF-2.0", "PYTHON-2.0", "MPL-2.0",
-              "LGPL-3.0-ONLY", "LGPL-3.0-OR-LATER", "LGPL-2.1-ONLY",
-              "LGPL-2.1-OR-LATER", "UNLICENSE", "0BSD", "CC0-1.0",
-              "CNRI-PYTHON", "ZLIB", "HPND",
-          }
-          DENY = ("AGPL", "SSPL", "BSL", "SUL", "PROPRIETARY")
-
-          bad = []
-          for dist in sorted(m.distributions(), key=lambda d: d.metadata["Name"].lower()):
-              name = dist.metadata["Name"]
-              if name == "officeflow-platform-api":
-                  continue
-              raw = (dist.metadata.get("License-Expression") or dist.metadata.get("License") or "").strip()
-              classifiers = [c for c in (dist.metadata.get_all("Classifier") or []) if c.startswith("License ::")]
-              osi_cls = [c for c in classifiers if "OSI Approved" in c and not any(x in c.upper() for x in ("AGPL", "GPLV3", "GENERAL PUBLIC LICENSE (GPL)"))]
-              first_line = raw.splitlines()[0].strip() if raw else ""
-              upper = first_line.upper()
-              if any(x in upper for x in DENY):
-                  bad.append((name, first_line))
-                  continue
-              if first_line:
-                  tokens = [t.strip(" ()") for t in re.split(r"\b(?:AND|OR)\b", upper) if t.strip(" ()")]
-                  if all(t in ALLOW for t in tokens):
-                      continue
-              if osi_cls:
-                  continue
-              bad.append((name, first_line or "; ".join(classifiers) or "UNKNOWN"))
-
-          print("NOTICE: Optional automation runtime n8nio/n8n uses Sustainable Use License (SUL, non-OSI).")
-          if bad:
-              for name, lic in bad:
-                  print(f"DISALLOWED/UNKNOWN LICENSE: {name} -> {lic}", file=sys.stderr)
-              sys.exit(1)
-          print("OK: All platform-api Python dependencies satisfy OSI-approved license policy.")
-          PY
+      - name: Dependency licences
+        run: uv run python ../../scripts/check_licenses.py python
 
   image:
     runs-on: ubuntu-24.04

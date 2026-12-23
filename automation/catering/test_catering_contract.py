@@ -52,30 +52,19 @@ def test_contract_conflict_and_status_guards(tmp_path):
         assert c.post(url, json=body).status_code == 403
         assert c.post(url, json=body, headers=auth).status_code == 201
         assert c.post(url, json=body, headers=auth).status_code == 200
+        assert c.post(url, json={**body, "vendor": "Other demo"}, headers=auth).status_code == 409
+        assert c.post(url, json={**body, "total_minor": 1}, headers=auth).status_code == 422
         assert (
-            c.post(url, json={**body, "vendor": "Other demo"}, headers=auth).status_code
-            == 409
-        )
-        assert (
-            c.post(url, json={**body, "total_minor": 1}, headers=auth).status_code
-            == 422
-        )
-        assert (
-            c.post(
-                url + f"/{gid}/status", headers=op, json={"status": "DELIVERED"}
-            ).status_code
+            c.post(url + f"/{gid}/status", headers=op, json={"status": "DELIVERED"}).status_code
             == 409
         )
         for _ in range(2):
             assert (
-                c.post(
-                    url + f"/{gid}/status", headers=op, json={"status": "CANCELLED"}
-                ).status_code
+                c.post(url + f"/{gid}/status", headers=op, json={"status": "CANCELLED"}).status_code
                 == 200
             )
         assert [
-            v["result"]
-            for v in c.get(url + f"/{gid}/history", headers=op).json()["history"]
+            v["result"] for v in c.get(url + f"/{gid}/history", headers=op).json()["history"]
         ] == ["ACCEPTED", "DUPLICATE", "CONFLICT", "CANCELLED"]
 
 
@@ -88,9 +77,7 @@ def test_only_authenticated_signed_tenant_events_are_accepted():
         pytest.fail("Nonmatching events must not reach business APIs")
 
     def client():
-        return httpx.Client(
-            base_url="http://127.0.0.1", transport=httpx.MockTransport(no_calls)
-        )
+        return httpx.Client(base_url="http://127.0.0.1", transport=httpx.MockTransport(no_calls))
 
     with TestClient(
         bridge(org, "whsec_" + base64.b64encode(key).decode(), client(), client())
@@ -143,9 +130,7 @@ def test_the_order_is_placed_in_the_currency_of_the_session(tmp_path):
 
     with TestClient(build(tmp_path / "vendor.sqlite", {org: keys})) as vendor:
         vendor.headers["Authorization"] = "Bearer " + keys["submit"]
-        api = httpx.Client(
-            base_url="http://127.0.0.1", transport=httpx.MockTransport(platform)
-        )
+        api = httpx.Client(base_url="http://127.0.0.1", transport=httpx.MockTransport(platform))
         secret = "whsec_" + base64.b64encode(key).decode()
         with TestClient(bridge(org, secret, api, vendor)) as receiver:
             for data, expected in (({"currency": "UAH"}, "UAH"), ({}, "EUR")):
@@ -168,9 +153,9 @@ def test_the_order_is_placed_in_the_currency_of_the_session(tmp_path):
                 r = receiver.post("/webhooks/catering", content=raw, headers=headers)
                 assert r.status_code == 200, r.text
                 read = {"Authorization": "Bearer " + keys["operator"]}
-                order = vendor.get(
-                    f"/v1/organizations/{org}/orders/{gid}", headers=read
-                ).json()["order"]
+                order = vendor.get(f"/v1/organizations/{org}/orders/{gid}", headers=read).json()[
+                    "order"
+                ]
                 assert order["currency"] == expected
 
 

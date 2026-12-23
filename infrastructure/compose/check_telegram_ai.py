@@ -96,9 +96,7 @@ def check_compose():
         worker = services["telegram-ai-worker"]
         assert not worker.get("ports") and not worker.get("expose")
         assert worker.get("read_only") and worker["user"] == "10001"
-        assert worker["networks"] == {"default": None} or set(worker["networks"]) == {
-            "default"
-        }
+        assert worker["networks"] == {"default": None} or set(worker["networks"]) == {"default"}
         assert "ALL" in worker["cap_drop"] and not worker.get("privileged", False)
         assert not worker.get("healthcheck")
         for name in ("platform-api", "ai-agent", "telegram-ai-worker"):
@@ -113,9 +111,7 @@ def check_compose():
                 "OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_SECRET",
             } & set(service["environment"])
             assert service["volumes"][-1]["read_only"]
-            assert any(
-                s["source"] == "telegram_ai_channel_key" for s in service["secrets"]
-            )
+            assert any(s["source"] == "telegram_ai_channel_key" for s in service["secrets"])
         assert all(p["host_ip"] == "127.0.0.1" for p in services["ai-agent"]["ports"])
         assert len(services["ai-agent"]["ports"]) == 1
         assert all(key not in worker["environment"] for key in entry.WORKER_SECRETS)
@@ -125,14 +121,9 @@ def check_compose():
             "telegram_ai_booking_cancel_key",
             *entry.WORKER_SECRETS.values(),
         }
-        assert (
-            worker["depends_on"]["migrate"]["condition"]
-            == "service_completed_successfully"
-        )
+        assert worker["depends_on"]["migrate"]["condition"] == "service_completed_successfully"
         assert worker["depends_on"]["ai-agent"]["condition"] == "service_healthy"
-        print(
-            "PASS Compose: opt-in, loopback AI, unpublished worker, secret scope and conditions"
-        )
+        print("PASS Compose: opt-in, loopback AI, unpublished worker, secret scope and conditions")
 
 
 def refused(fn, exception):
@@ -144,9 +135,7 @@ def refused(fn, exception):
 
 
 def check_launcher():
-    with patch.dict(
-        os.environ, {"AI_TELEGRAM_CHANNEL_SECRET": "unexpected"}, clear=True
-    ):
+    with patch.dict(os.environ, {"AI_TELEGRAM_CHANNEL_SECRET": "unexpected"}, clear=True):
         entry.configure("ai")
         assert "AI_TELEGRAM_CHANNEL_SECRET" not in os.environ
         entry.configure("platform")
@@ -180,9 +169,7 @@ def check_db():
         or target.username != "officeflow_test"
         or target.database != "of_telegram_ai_preflight"
     ):
-        raise ValueError(
-            "Refusing any database except the dedicated loopback verification sandbox"
-        )
+        raise ValueError("Refusing any database except the dedicated loopback verification sandbox")
     engine = create_engine(url, hide_parameters=True)
     with engine.connect() as conn:
         assert (
@@ -200,9 +187,7 @@ def check_db():
         command.upgrade(cfg, "0020")
         refused(entry.schema_preflight, RuntimeError)
         with engine.begin() as conn:
-            conn.execute(
-                text("CREATE TABLE public.probe_preserved(value text not null)")
-            )
+            conn.execute(text("CREATE TABLE public.probe_preserved(value text not null)"))
             conn.execute(
                 text("INSERT INTO public.probe_preserved VALUES (:value)"),
                 {"value": marker},
@@ -210,26 +195,16 @@ def check_db():
         command.upgrade(cfg, "head")
         entry.schema_preflight()
         with engine.begin() as conn:
-            count = conn.scalar(
-                text("SELECT count(*) FROM integration.telegram_ai_jobs")
-            )
+            count = conn.scalar(text("SELECT count(*) FROM integration.telegram_ai_jobs"))
             assert count == 0
-            assert (
-                conn.scalar(text("SELECT value FROM public.probe_preserved")) == marker
-            )
+            assert conn.scalar(text("SELECT value FROM public.probe_preserved")) == marker
         with engine.begin() as conn:
             conn.execute(
-                text(
-                    "ALTER TABLE integration.telegram_ai_jobs DISABLE ROW LEVEL SECURITY"
-                )
+                text("ALTER TABLE integration.telegram_ai_jobs DISABLE ROW LEVEL SECURITY")
             )
         refused(entry.schema_preflight, RuntimeError)
         with engine.begin() as conn:
-            conn.execute(
-                text(
-                    "ALTER TABLE integration.telegram_ai_jobs ENABLE ROW LEVEL SECURITY"
-                )
-            )
+            conn.execute(text("ALTER TABLE integration.telegram_ai_jobs ENABLE ROW LEVEL SECURITY"))
         entry.schema_preflight()
         # Exercise the actual worker settings + first poll without producing any Telegram traffic.
         import base64
@@ -277,13 +252,8 @@ def check_db():
         command.downgrade(cfg, "0020")
         refused(entry.schema_preflight, RuntimeError)
         with engine.connect() as conn:
-            assert (
-                conn.scalar(text("SELECT value FROM public.probe_preserved")) == marker
-            )
-            assert (
-                conn.scalar(text("SELECT to_regclass('integration.telegram_ai_jobs')"))
-                is None
-            )
+            assert conn.scalar(text("SELECT value FROM public.probe_preserved")) == marker
+            assert conn.scalar(text("SELECT to_regclass('integration.telegram_ai_jobs')")) is None
         command.upgrade(cfg, "head")
         entry.schema_preflight()
     engine.dispose()

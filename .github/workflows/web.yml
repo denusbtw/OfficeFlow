@@ -6,6 +6,7 @@ on:
     paths: &paths
       - apps/web/**
       - packages/api-contracts/**
+      - scripts/check_licenses.py
       - .github/workflows/web.yml
   pull_request:
     paths: *paths
@@ -48,36 +49,8 @@ jobs:
           console.log("::notice title=Web coverage::lines " + t.lines.pct + " %, branches " + t.branches.pct + " %")'
       - run: npm run build
       - run: npm audit --audit-level=high
-      - name: Dependency license check (OSI allowlist + n8n SUL notice)
-        run: |
-          node - <<'JS'
-          const lock = require('./package-lock.json');
-          const ALLOW = new Set([
-            'MIT', 'ISC', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause',
-            'MPL-2.0', 'Python-2.0', '0BSD', 'Unlicense', 'CC0-1.0',
-            'BlueOak-1.0.0', 'CC-BY-4.0', 'Zlib',
-          ]);
-          const bad = [];
-          for (const [pkg, info] of Object.entries(lock.packages || {})) {
-            if (!pkg) continue;
-            const raw = String(info.license || '').trim();
-            if (!raw) {
-              bad.push([pkg, 'UNKNOWN']);
-              continue;
-            }
-            const tokens = raw.replace(/[()]/g, ' ').split(/\b(?:OR|AND)\b/i).map((s) => s.trim()).filter(Boolean);
-            const ok = raw.includes(' OR ')
-              ? tokens.some((t) => ALLOW.has(t))
-              : tokens.every((t) => ALLOW.has(t));
-            if (!ok) bad.push([pkg, raw]);
-          }
-          console.log('NOTICE: Optional automation runtime n8nio/n8n uses Sustainable Use License (SUL, non-OSI).');
-          if (bad.length) {
-            for (const [pkg, lic] of bad) console.error(`DISALLOWED/UNKNOWN LICENSE: ${pkg} -> ${lic}`);
-            process.exit(1);
-          }
-          console.log('OK: All web npm dependencies satisfy OSI-approved license policy.');
-          JS
+      - name: Dependency licences
+        run: python3 ../../scripts/check_licenses.py npm package-lock.json
 
   image:
     runs-on: ubuntu-24.04

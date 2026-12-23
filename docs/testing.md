@@ -23,7 +23,7 @@ Principles, applied throughout:
 ```bash
 OFFICEFLOW_TEST_ADMIN_URL=postgresql://postgres@localhost:5432/postgres make test     # platform
 AI_TEST_ADMIN_URL=postgresql://postgres@localhost:5432/postgres make test-ai          # AI
-make eval-ai test-n8n test-web lint contracts-check
+make eval-ai test-automation test-web lint contracts-check
 make e2e                                   # stack must be running, see tests/e2e/README.md
 make perf                                  # stack must be running and seeded
 ```

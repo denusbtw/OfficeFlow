@@ -1,0 +1,13 @@
+extend = "../services/platform-api/pyproject.toml"
+
+[lint]
+# The formatter limits code; what remains is SQL, HTML and messages.
+extend-ignore = ["E501"]
+
+[lint.per-file-ignores]
+# Test tooling: asserts, fixed test tokens, subprocess/docker calls.
+"**/tests/*" = ["S101", "S105", "S108", "S310", "S603", "S607"]
+"**/test_*.py" = ["S101", "S105", "S106"]
+# Fixed `whoami`/`icacls` calls on Windows; servers inside a container without published ports.
+"demo-compose/provision.py" = ["S603", "S607"]
+"demo-compose/runtime.py" = ["S104", "S108"]
