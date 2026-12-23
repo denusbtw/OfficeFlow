@@ -1,5 +1,7 @@
+import "./Food.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router";
 import { downloadFile, errorMessage, get, patch, post } from "../../api/client";
 import type { MenuItem, Vendor } from "../../api/types";
 import { useOrgFormat, useSession } from "../../app/session";
@@ -40,33 +42,46 @@ function VendorAdmin() {
   const save = useSave();
   const selected = q.data?.find((v) => v.id === menuOf);
   return (
-    <>
+    <div className="food-workspace">
+      <Link className="domain-back" to="/food">← {t("food.title")}</Link>
       <PageHeader title={t("food.vendorsMenus")} actions={<Button variant="primary" onClick={() => setEditing("new")}>{t("food.addVendor")}</Button>} />
       <Card title={t("food.vendors")}>
         <Query q={q} empty={(d) => d.length === 0}>
           {(rows) => (
-            <DataTable caption={t("food.vendors")} rows={rows} rowKey={(v) => v.id} columns={[
-              { header: t("food.name"), cell: (v) => v.name },
-              { header: t("food.vendorKind"), cell: (v) => `${enumLabel(v.kind, locale)} · ${enumLabel(v.integration, locale)}` },
-              { header: t("food.minOrder"), numeric: true, cell: (v) => <Money minor={v.min_order_minor} currency={v.currency} /> },
-              { header: t("food.deliveryFee"), numeric: true, cell: (v) => <Money minor={v.delivery_fee_minor} currency={v.currency} /> },
-              { header: t("common.status"), cell: (v) => <Badge value={v.status} /> },
-              { header: t("common.actions"), cell: (v) => (
-                <span className="row">
-                  <Button aria-expanded={menuOf === v.id} onClick={() => setMenuOf(menuOf === v.id ? null : v.id)}>{t("food.menu")}</Button>
-                  <Button variant="ghost" onClick={() => setEditing(v)}>{t("common.edit")}</Button>
-                  <Button variant="ghost" onClick={() => save.mutate(() => patch(`food/vendors/${v.id}`, { status: v.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" }))}>
-                    {t(v.status === "ACTIVE" ? "food.deactivate" : "food.activate")}
-                  </Button>
-                </span>
-              ) },
-            ]} />
+            <table className="food-vendor-table" role="table" aria-label={t("food.vendors")}>
+              <thead className="sr-only" role="rowgroup"><tr role="row"><th scope="col" role="columnheader">{t("food.vendors")}</th></tr></thead>
+              <tbody className="food-vendor-grid" role="rowgroup">
+              {rows.map((v) => (
+                <tr key={v.id} role="row" aria-label={v.name}><td role="cell">
+                <article className="food-vendor-card" data-selected={menuOf === v.id}>
+                  <div className="food-card-heading">
+                    <span className="food-card-mark" aria-hidden="true">{v.name.trim().slice(0, 1).toUpperCase()}</span>
+                    <Badge value={v.status} />
+                  </div>
+                  <h3>{v.name}</h3>
+                  <p className="small muted">{enumLabel(v.kind, locale)} · {enumLabel(v.integration, locale)}</p>
+                  <dl className="food-meta">
+                    <dt>{t("food.minOrder")}</dt><dd><Money minor={v.min_order_minor} currency={v.currency} /></dd>
+                    <dt>{t("food.deliveryFee")}</dt><dd><Money minor={v.delivery_fee_minor} currency={v.currency} /></dd>
+                  </dl>
+                  <div className="row food-vendor-actions">
+                    <Button variant={menuOf === v.id ? "primary" : "secondary"} aria-expanded={menuOf === v.id} onClick={() => setMenuOf(menuOf === v.id ? null : v.id)}>{t("food.menu")}</Button>
+                    <Button variant="ghost" onClick={() => setEditing(v)}>{t("common.edit")}</Button>
+                    <Button variant="ghost" onClick={() => save.mutate(() => patch(`food/vendors/${v.id}`, { status: v.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" }))}>
+                      {t(v.status === "ACTIVE" ? "food.deactivate" : "food.activate")}
+                    </Button>
+                  </div>
+                </article>
+                </td></tr>
+              ))}
+              </tbody>
+            </table>
           )}
         </Query>
       </Card>
       {selected ? <Menu vendor={selected} /> : null}
       {editing ? <VendorDialog vendor={editing === "new" ? null : editing} onClose={() => setEditing(null)} /> : null}
-    </>
+    </div>
   );
 }
 

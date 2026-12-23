@@ -49,6 +49,16 @@ const fill = (label: string | RegExp, value: string) => fireEvent.change(screen.
 const dialog = async () => within(await screen.findByRole("dialog"));
 
 describe("event list", () => {
+  it("filters displayed events by human-readable category, title or location without changing pagination", async () => {
+    const server = start().on("GET /events", page([event({ title: "Annual review", category: "company_meeting", location_text: "HQ" }), event({ id: uuid(99), title: "Planning session", category: "workshop", location_text: "East room" })], 20));
+    renderApp("/events");
+    expect(await screen.findByRole("link", { name: "Annual review" })).toBeInTheDocument();
+    expect(screen.getByText("Company meeting")).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Search displayed events"), "East room");
+    expect(screen.getByRole("link", { name: "Planning session" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Annual review" })).not.toBeInTheDocument();
+    expect(server.called("GET", "/events")).toHaveLength(1);
+  });
   it("filters on the server and turns pages", async () => {
     const server = start([...ADMIN, "events.manage_templates"]).on("GET /events", { ...page([event()], 20), total: 45 });
     renderApp("/events");

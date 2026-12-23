@@ -30,6 +30,29 @@ export function Reports() {
   };
   return (
     <>
+      <Card title={t("finance.approvalStats")}>
+        <Query q={stats}>
+          {(d) => (
+            <div className="finance-report-summary">
+            {d.pending + d.approved + d.rejected + d.cancelled > 0 ? (
+              <div className="finance-status-distribution" aria-hidden="true">
+                <span data-tone="pending" style={{ flexGrow: d.pending }} />
+                <span data-tone="approved" style={{ flexGrow: d.approved }} />
+                <span data-tone="rejected" style={{ flexGrow: d.rejected }} />
+                <span data-tone="cancelled" style={{ flexGrow: d.cancelled }} />
+              </div>
+            ) : null}
+            <div className="stats finance-report-stats">
+              <Stat label={t("finance.pending")} value={formatNumber(d.pending, locale)} />
+              <Stat label={t("finance.approved")} value={formatNumber(d.approved, locale)} />
+              <Stat label={t("finance.rejected")} value={formatNumber(d.rejected, locale)} />
+              <Stat label={t("finance.cancelled")} value={formatNumber(d.cancelled, locale)} />
+              <Stat label={t("finance.avgHours")} value={formatNumber(d.avg_hours_to_decision, locale, { maximumFractionDigits: 1 })} />
+            </div>
+            </div>
+          )}
+        </Query>
+      </Card>
       <Card title={t("finance.variance")} actions={<Button busy={exporting} onClick={() => void exportCsv()}>{t("common.exportCsv")}</Button>}>
         <div className="row">
           <TextInput label={t("finance.from")} type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
@@ -48,19 +71,7 @@ export function Reports() {
           )}
         </Query>
       </Card>
-      <Card title={t("finance.approvalStats")}>
-        <Query q={stats}>
-          {(d) => (
-            <div className="stats">
-              <Stat label={t("finance.pending")} value={formatNumber(d.pending, locale)} />
-              <Stat label={t("finance.approved")} value={formatNumber(d.approved, locale)} />
-              <Stat label={t("finance.rejected")} value={formatNumber(d.rejected, locale)} />
-              <Stat label={t("finance.cancelled")} value={formatNumber(d.cancelled, locale)} />
-              <Stat label={t("finance.avgHours")} value={formatNumber(d.avg_hours_to_decision, locale, { maximumFractionDigits: 1 })} />
-            </div>
-          )}
-        </Query>
-      </Card>
+
     </>
   );
 }

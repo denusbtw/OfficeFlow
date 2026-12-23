@@ -113,4 +113,8 @@ export const food: Record<keyof typeof source, string> = {
   "food.importNote": "Ціни вказуйте в {currency}, наприклад 120.50. Алергени й позначки розділяйте знаком |. Позиції з такою самою назвою оновляться, відсутні у файлі залишаться.",
   "food.dietaryNote": "Примітка щодо дієти / алергій",
   "food.timezone": "Часовий пояс сесії",
+  "food.orderOverview": "Огляд замовлень",
+  "food.matchingOrders": "Замовлень за фільтром",
+  "food.openForOrders": "Приймають замовлення",
+  "food.cartEmpty": "Ваше замовлення порожнє. Виберіть позиції з меню.",
 };

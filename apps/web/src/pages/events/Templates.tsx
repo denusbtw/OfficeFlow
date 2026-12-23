@@ -34,7 +34,7 @@ export function Templates() {
           {(rows) => (
             <DataTable caption={t("templates.title")} rows={rows} rowKey={(x) => x.id} columns={[
               { header: t("templates.name"), cell: (x) => <>{x.name} {x.archived ? <span className="muted small">({t("templates.archived")})</span> : null}</> },
-              { header: t("events.colCategory"), cell: (x) => x.category },
+              { header: t("events.colCategory"), cell: (x) => enumLabel(x.category, locale) },
               { header: t("builder.capabilities"), cell: (x) => x.capabilities.map((c) => t(CAP_LABEL[c as Cap])).join(", ") },
               { header: t("events.approval"), cell: (x) => x.requires_approval ? <Badge value="PENDING_APPROVAL" /> : "—" },
               { header: t("events.visibility"), cell: (x) => enumLabel(x.default_visibility, locale) },

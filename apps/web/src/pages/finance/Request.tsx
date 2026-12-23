@@ -1,3 +1,4 @@
+import "./Finance.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
@@ -8,7 +9,7 @@ import { todayIn } from "../../app/time";
 import { enumLabel, roleLabel, useI18n } from "../../i18n";
 import { DateOnly, DateTime, Money } from "../../ui/format";
 import {
-  Badge, Button, Card, ConfirmButton, DataTable, Dialog, ErrorState, PageHeader, Query, SelectInput, TextArea, TextInput, useToast,
+  Badge, Button, Card, ConfirmButton, DataTable, Dialog, ErrorState, PageHeader, Query, SelectInput, Stat, TextArea, TextInput, useToast,
 } from "../../ui/ui";
 import { parseAmount, parseSigned, toInput, useIdempotencyKey } from "./amount";
 import { inDepartment, stepScope, useCanDecide } from "./approver";
@@ -122,7 +123,8 @@ function RequestView({ r }: { r: FinanceRequest }) {
     act.mutate({ action: "approve", body: Object.keys(body).length ? body : undefined });
   };
   return (
-    <>
+    <div className="finance-workspace finance-detail">
+      <Link className="domain-back" to="/finance">← {t("finance.title")}</Link>
       <PageHeader title={r.title} actions={
         <>
           {canDecide ? <Button variant="primary" busy={act.isPending} disabled={approvedBad} onClick={approve}>{t("common.approve")}</Button> : null}
@@ -146,12 +148,14 @@ function RequestView({ r }: { r: FinanceRequest }) {
         <div className="row"><Badge value={r.status} /><span className="muted">{enumLabel(r.kind, locale)}</span></div>
       </PageHeader>
       {r.status_reason ? <div className="notice warn">{r.status_reason}</div> : null}
-      <div className="grid-2">
+      <section className="finance-metrics" aria-label={t("finance.overview")}>
+        <Stat label={t("finance.estimated")} value={<Money minor={r.estimated_amount_minor} currency={r.currency} />} />
+        <Stat label={t("finance.approved")} value={r.approved_amount_minor != null ? <Money minor={r.approved_amount_minor} currency={r.currency} /> : "—"} />
+        <Stat label={t("finance.actual")} value={<Money minor={r.actual_amount_minor} currency={r.currency} />} />
+      </section>
+      <div className="finance-detail-grid">
         <Card title={t("finance.request")}>
           <dl className="dl">
-            <dt>{t("finance.estimated")}</dt><dd><Money minor={r.estimated_amount_minor} currency={r.currency} /></dd>
-            <dt>{t("finance.approved")}</dt><dd>{r.approved_amount_minor != null ? <Money minor={r.approved_amount_minor} currency={r.currency} /> : "—"}</dd>
-            <dt>{t("finance.actual")}</dt><dd><Money minor={r.actual_amount_minor} currency={r.currency} /></dd>
             {r.payout_status ? <><dt>{t("finance.payoutStatus")}</dt><dd><Badge value={r.payout_status} /></dd></> : null}
             {spent && r.paid_out_minor != null ? <><dt>{t("finance.paidOut")}</dt><dd><Money minor={r.paid_out_minor} currency={r.currency} /></dd></> : null}
             {spent && r.owed_minor !== 0 ? <><dt>{t(r.owed_minor > 0 ? "finance.owed" : "finance.overpaid")}</dt><dd><Money minor={Math.abs(r.owed_minor)} currency={r.currency} /></dd></> : null}
@@ -182,11 +186,11 @@ function RequestView({ r }: { r: FinanceRequest }) {
             </div>
           ) : null}
         </Card>
-        <Card title={t("finance.chain")}>
+        <Card className="finance-approval-card" title={t("finance.chain")}>
           {(r.steps ?? []).length === 0 ? <p className="muted">{t("finance.noSteps")}</p> : (
-            <ol className="list">
+            <ol className="finance-timeline" aria-label={t("finance.chain")}>
               {(r.steps ?? []).map((st) => (
-                <li key={st.id}>
+                <li key={st.id} data-step-status={st.status}>
                   <div className="row between"><span>{t("finance.step", { round: st.round, position: st.position, role: roleLabel(st.role, locale) })}</span><Badge value={st.status} /></div>
                   {st.comment ? <div className="small">“{st.comment}”</div> : null}
                   {st.decided_at ? <div className="muted small"><DateTime iso={st.decided_at} />{st.on_behalf_of_user_id ? ` (${t("finance.delegated")})` : ""}</div> : null}
@@ -249,7 +253,7 @@ function RequestView({ r }: { r: FinanceRequest }) {
       {dialog === "adjust" ? <AdjustDialog r={r} onClose={() => setDialog(null)} /> : null}
       {dialog === "edit" ? <EditDialog r={r} onClose={() => setDialog(null)} /> : null}
       {dialog === "reassign" ? <ReassignDialog r={r} onClose={() => setDialog(null)} /> : null}
-    </>
+    </div>
   );
 }
 

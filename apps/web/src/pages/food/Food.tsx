@@ -1,3 +1,4 @@
+import "./Food.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
@@ -5,10 +6,10 @@ import { errorMessage, get, post } from "../../api/client";
 import type { Category, Department, FoodSession, Vendor } from "../../api/types";
 import { useOrgFormat, useSession } from "../../app/session";
 import { zonedToIso } from "../../app/time";
-import { enumLabel, useI18n, type MessageKey } from "../../i18n";
+import { enumLabel, formatNumber, useI18n, type MessageKey } from "../../i18n";
 import { DateTime, Money } from "../../ui/format";
 import {
-  Badge, Button, Card, ConfirmButton, Dialog, ErrorState, Loading, PageHeader, Query, SelectInput, TextInput, useToast,
+  Badge, Button, Card, ConfirmButton, Dialog, ErrorState, Loading, PageHeader, Query, SelectInput, Stat, TextInput, useToast,
 } from "../../ui/ui";
 import { parseAmount, useIdempotencyKey } from "../finance/amount";
 import { MyOrderEditor } from "./Order";
@@ -29,7 +30,7 @@ export function FoodList() {
     queryFn: () => get<FoodSession[]>("food/sessions", { status: status || undefined }),
   });
   return (
-    <>
+    <div className="food-workspace">
       <PageHeader title={t("food.title")}
         actions={
           <>
@@ -37,18 +38,35 @@ export function FoodList() {
             {s.can("food.create_session") ? <Button variant="primary" onClick={() => setCreating(true)}>{t("food.newSession")}</Button> : null}
           </>
         } />
-      <Card>
-        <SelectInput label={t("common.status")} value={status} onChange={(e) => setStatus(e.target.value)}>
+      {q.data ? (
+        <section className="food-metrics" aria-label={t("food.orderOverview")}>
+          <Stat label={t("food.matchingOrders")} value={formatNumber(q.data.length, locale)} />
+          <Stat label={t("food.openForOrders")} value={formatNumber(q.data.filter((f) => f.status === "OPEN" && new Date(f.deadline_at) > new Date()).length, locale)} />
+        </section>
+      ) : null}
+      <Card title={t("food.orders")}>
+        <div className="food-list-tools"><SelectInput label={t("common.status")} value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">{t("common.all")}</option>
           {STATUSES.map((x) => <option key={x} value={x}>{enumLabel(x, locale)}</option>)}
-        </SelectInput>
+        </SelectInput></div>
         <Query q={q} empty={(d) => d.length === 0}>
           {(rows) => (
-            <ul className="list">
+            <ul className="food-session-grid">
               {rows.map((f) => (
-                <li key={f.id} className="row between">
-                  <span><Link to={`/food/${f.id}`}>{f.title}</Link> <Badge value={f.status} /></span>
-                  <span className="muted small">{t("food.deadline")}: <DateTime iso={f.deadline_at} /> · {t(FUNDING[f.funding] ?? "food.fundEmployee")}</span>
+                <li key={f.id} className="food-session-card">
+                  <div className="food-card-heading">
+                    <span className="food-card-mark" aria-hidden="true">{f.title.trim().slice(0, 1).toUpperCase()}</span>
+                    <Badge value={f.status} />
+                  </div>
+                  <Link className="food-card-title" to={`/food/${f.id}`}>{f.title}</Link>
+                  <dl className="food-meta">
+                    <dt>{t("food.deadline")}</dt><dd><DateTime iso={f.deadline_at} /></dd>
+                    {f.delivery_at ? <><dt>{t("food.deliveryAt")}</dt><dd><DateTime iso={f.delivery_at} /></dd></> : null}
+                    <dt>{t("food.funding")}</dt><dd>{t(FUNDING[f.funding] ?? "food.fundEmployee")}</dd>
+                    <dt>{t("food.vendors")}</dt><dd>{formatNumber(f.vendor_ids.length, locale)}</dd>
+                    {f.threshold_percent != null ? <><dt>{t("food.threshold")}</dt><dd>{formatNumber(f.threshold_percent / 100, locale, { style: "percent" })}</dd></> : null}
+                  </dl>
+                  {f.status === "OPEN" && new Date(f.deadline_at) <= new Date() ? <p className="small food-deadline-warning">{t("food.deadlinePassed")}</p> : null}
                 </li>
               ))}
             </ul>
@@ -56,7 +74,7 @@ export function FoodList() {
         </Query>
       </Card>
       {creating ? <NewSession onClose={() => setCreating(false)} /> : null}
-    </>
+    </div>
   );
 }
 
@@ -170,7 +188,8 @@ function SessionView({ fs }: { fs: FoodSession }) {
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   return (
-    <>
+    <div className="food-workspace">
+      <Link className="domain-back" to="/food">← {t("food.title")}</Link>
       <PageHeader title={fs.title} actions={manage ? (
         <>
           {fs.status === "OPEN" ? <ConfirmButton variant="secondary" message={t("food.closeConfirm")} busy={act.isPending} onConfirm={() => act.mutate("close")}>{t("food.close")}</ConfirmButton> : null}
@@ -179,7 +198,7 @@ function SessionView({ fs }: { fs: FoodSession }) {
             ? <ConfirmButton message={t("food.cancelConfirm")} onConfirm={() => act.mutate("cancel")}>{t("food.cancelSession")}</ConfirmButton> : null}
         </>
       ) : null}>
-        <div className="row"><Badge value={fs.status} />
+        <div className="food-session-subhead"><Badge value={fs.status} />
           <span className="muted">{t("food.deadline")}: <DateTime iso={fs.deadline_at} /></span>
           {fs.delivery_at ? <span className="muted">{t("food.deliveryAt")}: <DateTime iso={fs.delivery_at} /></span> : null}
           <span className="muted">{t("food.funding")}: {t(FUNDING[fs.funding] ?? "food.fundEmployee")}
@@ -189,8 +208,8 @@ function SessionView({ fs }: { fs: FoodSession }) {
       </PageHeader>
       {fs.status_reason ? <div className="notice warn">{fs.status_reason}</div> : null}
       {!open && fs.status === "OPEN" ? <div className="notice warn">{t("food.deadlinePassed")}</div> : null}
-      <MyOrderEditor fs={fs} editable={open} />
-      {manage ? <SummaryCard fs={fs} /> : null}
-    </>
+      <MyOrderEditor fs={fs} editable={open} showSummary={manage} />
+      {manage ? <div id="food-order-summary" tabIndex={-1} className="food-jump-target" role="region" aria-label={t("food.summary")}><SummaryCard fs={fs} /></div> : null}
+    </div>
   );
 }

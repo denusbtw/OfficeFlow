@@ -19,7 +19,7 @@ export function TimeRange({ start, end }: { start: string; end: string }) {
   const sameDay = formatDate(start, tz, locale) === formatDate(end, tz, locale);
   return (
     <span>
-      {formatDateTime(start, tz, locale)} – {sameDay ? formatTime(end, tz, locale) : formatDateTime(end, tz, locale)}
+      <time dateTime={start}>{formatDateTime(start, tz, locale)}</time> – <time dateTime={end}>{sameDay ? formatTime(end, tz, locale) : formatDateTime(end, tz, locale)}</time>
     </span>
   );
 }

@@ -289,4 +289,13 @@ export const core: Record<keyof typeof source, string> = {
   "plugin.actionDone": "Дію виконано",
   "plugin.empty": "Записів ще немає.",
   "plugin.noPage": "Модуль не має сторінки для показу.",
+  "dash.organizerActions": "Швидкі дії",
+  "dash.kpiFood": "Відкриті замовлення їжі",
+  "dash.resourceChart": "Найпопулярніші ресурси",
+  "integrations.subtitle": "Керуйте підключеннями, станом доставки та робочими інтеграціями.",
+  "integrations.calendarOverview": "Огляд підключень календарів",
+  "integrations.activeConnections": "Активні підключення",
+  "integrations.mockConnections": "Тестові підключення",
+  "activity.notifications": "Сповіщення",
+  "activity.noApprovals": "Усе опрацьовано. Немає заявок на погодження.",
 };

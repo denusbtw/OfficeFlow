@@ -30,20 +30,20 @@ export function Modules() {
     : "";
   const label = asking?.state === "UNINSTALLED" ? t("admin.uninstall") : asking?.state === "ARCHIVED" ? t("admin.archive") : t("admin.disable");
   return (
-    <Card>
+    <Card className="admin-modules-card" title={t("admin.modules")}>
       <Query q={q}>
         {(rows) => (
-          <ul className="list">
+          <ul className="list admin-module-grid">
             {rows.map((m) => (
-              <li key={m.id} className="row between">
-                <span>
-                  <strong>{moduleName(m.id, locale)}</strong>{" "}
+              <li key={m.id} className="admin-module-panel">
+                <div className="admin-module-description">
+                  <div className="admin-module-heading"><strong>{moduleName(m.id, locale)}</strong><Badge value={m.lifecycle_state} /></div>
                   <span className="muted small">{t("admin.version", { version: m.version })}
                     {m.depends_on.length ? ` · ${t("admin.needs", { modules: m.depends_on.map((d) => moduleName(d, locale)).join(", ") })}` : ""}
-                  </span> <Badge value={m.lifecycle_state} />
-                  <br /><span className="small" lang="en">{m.description}</span>
-                </span>
-                <span className="row">
+                  </span>
+                  <p className="small muted" lang="en">{m.description}</p>
+                </div>
+                <div className="row admin-module-actions">
                   <label className="check">
                     <input type="checkbox" role="switch" aria-label={t("admin.moduleSwitch", { name: moduleName(m.id, locale) })}
                       checked={m.enabled} disabled={move.isPending}
@@ -54,7 +54,7 @@ export function Modules() {
                     ? <Button onClick={() => setAsking({ m, state: "ARCHIVED" })}>{t("admin.archive")}</Button> : null}
                   {m.lifecycle_state !== "UNINSTALLED"
                     ? <Button variant="ghost" onClick={() => setAsking({ m, state: "UNINSTALLED" })}>{t("admin.uninstall")}</Button> : null}
-                </span>
+                </div>
               </li>
             ))}
           </ul>

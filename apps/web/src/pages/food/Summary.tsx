@@ -47,19 +47,25 @@ export function SummaryCard({ fs }: { fs: FoodSession }) {
     }
   };
   return (
-    <Card title={t("food.summary")}>
+    <Card className="food-summary-card" title={t("food.summary")}>
       <Query q={q}>
         {(sm) => (
           <>
-            <div className="stats">
+            <div className="food-metrics">
               <Stat label={t("food.participants")} value={sm.participants_total} />
               <Stat label={t("food.total")} value={<Money minor={sm.total_minor} currency={fs.currency} />} />
               <Stat label={t("food.companyPays")} value={<Money minor={sm.company_total_minor} currency={fs.currency} />} />
               <Stat label={t("food.employeesPay")} value={<Money minor={sm.employee_total_minor} currency={fs.currency} />} />
             </div>
+            {sm.company_total_minor >= 0 && sm.employee_total_minor >= 0 && sm.company_total_minor + sm.employee_total_minor > 0 ? (
+              <div className="food-cost-split" aria-hidden="true">
+                <span className="food-cost-company" style={{ flexGrow: sm.company_total_minor }} />
+                <span className="food-cost-employees" style={{ flexGrow: sm.employee_total_minor }} />
+              </div>
+            ) : null}
             {sm.groups.map((g) => (
-              <section key={g.vendor_id} className="subcard" aria-label={g.vendor_name}>
-                <div className="row between">
+              <section key={g.vendor_id} className="subcard food-group-card" aria-label={g.vendor_name}>
+                <div className="row between food-group-heading">
                   <strong>{g.vendor_name} <Badge value={g.status} /></strong>
                   <span className="row">
                     {g.id ? groupActions(sm.session.status, g.status).map((a) => (

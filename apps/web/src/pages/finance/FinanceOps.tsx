@@ -4,15 +4,15 @@ import { errorMessage, get, post } from "../../api/client";
 import type { CostCenter, ExchangeRate, FinanceRequest, Invoice, Page, Project } from "../../api/types";
 import { useOrgFormat, useSession } from "../../app/session";
 import { todayIn } from "../../app/time";
-import { useI18n } from "../../i18n";
+import { formatNumber, useI18n } from "../../i18n";
 import { DateOnly, Money } from "../../ui/format";
-import { Badge, Button, Card, ConfirmButton, DataTable, Pagination, Query, SelectInput, TextInput, useToast } from "../../ui/ui";
+import { Badge, Button, Card, ConfirmButton, DataTable, Pagination, Query, SelectInput, Stat, TextInput, useToast } from "../../ui/ui";
 import { parseAmount } from "./amount";
 
 const LIMIT = 20;
 
 export function FinanceOps() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const s = useSession();
   const { tz, currency } = useOrgFormat();
   const qc = useQueryClient();
@@ -92,6 +92,65 @@ export function FinanceOps() {
 
   return (
     <div className="stack">
+      {invQ.data ? (
+        <section className="finance-metrics" aria-label={t("finance.invoices")}>
+          <Stat label={t("finance.invoices")} value={formatNumber(invQ.data.total, locale)} />
+          <Stat label={t("finance.pageRequests")} value={formatNumber(invQ.data.items.length, locale)} />
+        </section>
+      ) : null}
+      <Card title={t("finance.invoices")}>
+        <div className="stack">
+          <Query q={invQ} empty={(d) => d.items.length === 0}>
+            {(d) => (
+              <>
+              <DataTable caption={t("finance.invoices")} rows={d.items} rowKey={(x) => x.id} columns={[
+                { header: t("finance.invoiceNumber"), cell: (x) => x.invoice_number },
+                { header: t("finance.vendorName"), cell: (x) => x.vendor_name },
+                { header: t("finance.amount"), numeric: true, cell: (x) => <Money minor={x.amount_minor} currency={x.currency} /> },
+                { header: t("finance.issuedOn"), cell: (x) => <DateOnly iso={x.issue_date} /> },
+                { header: t("finance.dueOn"), cell: (x) => <DateOnly iso={x.due_date} /> },
+                { header: t("common.status"), cell: (x) => <Badge value={x.status} /> },
+                { header: t("finance.reconciliationStatus"), cell: (x) => <Badge value={x.reconciled_at ? "RECONCILED" : "UNRECONCILED"} /> },
+                ...(manage ? [{
+                  header: t("common.actions"),
+                  cell: (x: Invoice) => (
+                    <span className="row">
+                      {x.status === "RECEIVED" || x.status === "DISPUTED" ? <Button variant="ghost" onClick={() => invTransition.mutate({ id: x.id, status: "APPROVED" })}>{t("common.approve")}</Button> : null}
+                      {x.status === "APPROVED" ? <Button variant="ghost" onClick={() => invTransition.mutate({ id: x.id, status: "PAID" })}>{t("finance.markPaid")}</Button> : null}
+                      {x.status === "PAID" && !x.reconciled_at ? <Button variant="ghost" onClick={() => invReconcile.mutate(x.id)}>{t("finance.reconcile")}</Button> : null}
+                      {x.status !== "PAID" && x.status !== "VOID" ? (
+                        <ConfirmButton message={t("finance.voidConfirm", { number: x.invoice_number })}
+                          onConfirm={() => invTransition.mutate({ id: x.id, status: "VOID" })}>{t("finance.void")}</ConfirmButton>
+                      ) : null}
+                    </span>
+                  ),
+                }] : []),
+              ]} />
+              <Pagination total={d.total} limit={LIMIT} offset={invOffset} onChange={setInvOffset} />
+              </>
+            )}
+          </Query>
+          {manage ? (
+            <div className="form-row finance-inline-form">
+              <TextInput label={t("finance.invoiceNumber")} value={inv.number} onChange={(e) => setInv({ ...inv, number: e.target.value })} />
+              <TextInput label={t("finance.vendorName")} value={inv.vendor} onChange={(e) => setInv({ ...inv, vendor: e.target.value })} />
+              <TextInput label={`${t("finance.amount")} (${invCurrency})`} inputMode="decimal" value={inv.amount} onChange={(e) => setInv({ ...inv, amount: e.target.value })} />
+              <SelectInput label={t("finance.invoiceRequest")} hint={t("finance.invoiceRequestHint")} value={inv.request}
+                onChange={(e) => setInv({ ...inv, request: e.target.value })}>
+                <option value="">{t("common.none")}</option>
+                {(purchases.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
+              </SelectInput>
+              <TextInput label={t("finance.issuedOn")} type="date" value={inv.issued} onChange={(e) => setInv({ ...inv, issued: e.target.value })} />
+              <TextInput label={t("finance.dueOn")} type="date" value={inv.due} onChange={(e) => setInv({ ...inv, due: e.target.value })}
+                error={dueBad ? t("finance.dueInvalid") : null} />
+              <Button variant="primary" disabled={!inv.number.trim() || !inv.vendor.trim() || invAmt === null || !inv.issued || dueBad} busy={addInv.isPending} onClick={() => addInv.mutate()}>
+                {t("finance.newInvoice")}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      </Card>
+
       <div className="grid-2">
         <Card title={t("finance.costCenters")}>
           <Query q={ccQ} empty={(r) => r.length === 0}>
@@ -133,59 +192,6 @@ export function FinanceOps() {
           ) : null}
         </Card>
       </div>
-
-      <Card title={t("finance.invoices")}>
-        <div className="stack">
-          <Query q={invQ} empty={(d) => d.items.length === 0}>
-            {(d) => (
-              <>
-              <DataTable caption={t("finance.invoices")} rows={d.items} rowKey={(x) => x.id} columns={[
-                { header: t("finance.invoiceNumber"), cell: (x) => x.invoice_number },
-                { header: t("finance.vendorName"), cell: (x) => x.vendor_name },
-                { header: t("finance.amount"), numeric: true, cell: (x) => <Money minor={x.amount_minor} currency={x.currency} /> },
-                { header: t("finance.issuedOn"), cell: (x) => <DateOnly iso={x.issue_date} /> },
-                { header: t("finance.dueOn"), cell: (x) => <DateOnly iso={x.due_date} /> },
-                { header: t("common.status"), cell: (x) => <Badge value={x.status} /> },
-                { header: t("finance.reconciliationStatus"), cell: (x) => <Badge value={x.reconciled_at ? "RECONCILED" : "UNRECONCILED"} /> },
-                ...(manage ? [{
-                  header: t("common.actions"),
-                  cell: (x: Invoice) => (
-                    <span className="row">
-                      {x.status === "RECEIVED" || x.status === "DISPUTED" ? <Button variant="ghost" onClick={() => invTransition.mutate({ id: x.id, status: "APPROVED" })}>{t("common.approve")}</Button> : null}
-                      {x.status === "APPROVED" ? <Button variant="ghost" onClick={() => invTransition.mutate({ id: x.id, status: "PAID" })}>{t("finance.markPaid")}</Button> : null}
-                      {x.status === "PAID" && !x.reconciled_at ? <Button variant="ghost" onClick={() => invReconcile.mutate(x.id)}>{t("finance.reconcile")}</Button> : null}
-                      {x.status !== "PAID" && x.status !== "VOID" ? (
-                        <ConfirmButton message={t("finance.voidConfirm", { number: x.invoice_number })}
-                          onConfirm={() => invTransition.mutate({ id: x.id, status: "VOID" })}>{t("finance.void")}</ConfirmButton>
-                      ) : null}
-                    </span>
-                  ),
-                }] : []),
-              ]} />
-              <Pagination total={d.total} limit={LIMIT} offset={invOffset} onChange={setInvOffset} />
-              </>
-            )}
-          </Query>
-          {manage ? (
-            <div className="form-row">
-              <TextInput label={t("finance.invoiceNumber")} value={inv.number} onChange={(e) => setInv({ ...inv, number: e.target.value })} />
-              <TextInput label={t("finance.vendorName")} value={inv.vendor} onChange={(e) => setInv({ ...inv, vendor: e.target.value })} />
-              <TextInput label={`${t("finance.amount")} (${invCurrency})`} inputMode="decimal" value={inv.amount} onChange={(e) => setInv({ ...inv, amount: e.target.value })} />
-              <SelectInput label={t("finance.invoiceRequest")} hint={t("finance.invoiceRequestHint")} value={inv.request}
-                onChange={(e) => setInv({ ...inv, request: e.target.value })}>
-                <option value="">{t("common.none")}</option>
-                {(purchases.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
-              </SelectInput>
-              <TextInput label={t("finance.issuedOn")} type="date" value={inv.issued} onChange={(e) => setInv({ ...inv, issued: e.target.value })} />
-              <TextInput label={t("finance.dueOn")} type="date" value={inv.due} onChange={(e) => setInv({ ...inv, due: e.target.value })}
-                error={dueBad ? t("finance.dueInvalid") : null} />
-              <Button variant="primary" disabled={!inv.number.trim() || !inv.vendor.trim() || invAmt === null || !inv.issued || dueBad} busy={addInv.isPending} onClick={() => addInv.mutate()}>
-                {t("finance.newInvoice")}
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      </Card>
 
       <Card title={t("finance.exchangeRates")}>
         <div className="stack">

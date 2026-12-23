@@ -188,4 +188,10 @@ export const finance = {
   "finance.taxApplied": "Tax snapshot saved to request",
   "finance.taxSnapshot": "Saved tax calculation",
   "finance.taxUnverifiedBanner": "Advisory estimate only — this tax rule is not legally certified for official filing.",
+  "finance.overview": "Request overview",
+  "finance.matchedRequests": "Matching requests",
+  "finance.pageRequests": "On this page",
+  "finance.pageEstimate": "Estimated amount on this page",
+  "finance.overLimit": "Over budget",
+  "finance.pipeline": "Approval & commitments",
 } as const;

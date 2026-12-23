@@ -35,8 +35,8 @@ export function Invitations() {
   });
   const valid = email.includes("@") && !scopeError(role, scope);
   return (
-    <Card>
-      <form className="form-row" onSubmit={(e) => { e.preventDefault(); if (valid) invite.mutate(); }}>
+    <Card className="admin-invitations-card" title={t("admin.invitations")}>
+      <form className="form-row admin-form-toolbar" onSubmit={(e) => { e.preventDefault(); if (valid) invite.mutate(); }}>
         <TextInput label={t("admin.email")} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
         <RoleFields role={role} departmentId={scope} departments={depts.data ?? []} onChange={(r, d) => { setRole(r); setScope(d); }} />
         <SelectInput label={t("admin.department")} value={dept} onChange={(e) => setDept(e.target.value)}>

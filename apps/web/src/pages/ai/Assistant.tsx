@@ -11,6 +11,8 @@ import {
 import { aiCodeText, aiError } from "./errors";
 import { Knowledge } from "./Knowledge";
 import { streamMessage } from "./stream";
+import { AnswerText } from "./AnswerText";
+import "./assistant.css";
 
 export { aiError } from "./errors";
 
@@ -41,10 +43,10 @@ export function Assistant() {
     );
   }
   return (
-    <>
+    <div className="assistant-workspace">
       <PageHeader title={t("ai.title")}>
         {status.data ? (
-          <p className="muted small">{t("ai.model", { model: `${status.data.model.provider}/${status.data.model.model}` })}
+          <p className="assistant-model muted small"><span className="assistant-model-dot" aria-hidden="true" />{t("ai.model", { model: `${status.data.model.provider}/${status.data.model.model}` })}
             {status.data.can_use_tools ? "" : ` · ${t("ai.noTools")}`}</p>
         ) : null}
       </PageHeader>
@@ -57,7 +59,7 @@ export function Assistant() {
           <TabPanel idPrefix="assistant" id={tab} active>{tab === "chat" ? <Chat /> : <Knowledge />}</TabPanel>
         </>
       ) : <Chat />}
-    </>
+    </div>
   );
 }
 
@@ -66,9 +68,11 @@ function Chat() {
   const qc = useQueryClient();
   const toast = useToast();
   const [picked, setActive] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
   const convs = useQuery({ queryKey: ["ai", "conversations"], queryFn: () => get<Conversation[]>("ai/conversations") });
   // Derived, not synced in an effect: the newest conversation until the user picks one.
   const active = picked ?? convs.data?.[0]?.id ?? null;
+  const filtered = (convs.data ?? []).filter((c) => c.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const create = useMutation({
     mutationFn: (title: string) => post<Conversation>("ai/conversations", { title }),
     onSuccess: (c) => {
@@ -78,24 +82,26 @@ function Chat() {
     onError: (e) => toast(aiError(e), "bad"),
   });
   return (
-    <div className="chat">
-      <Card className="convs">
-        <Button variant="primary" busy={create.isPending} onClick={() => create.mutate(t("ai.newChat"))}>{t("ai.newChat")}</Button>
+    <div className="chat assistant-chat">
+      <Card className="convs assistant-history">
+        <div className="assistant-history-header"><h2>{t("ai.conversations")}</h2><Button variant="primary" busy={create.isPending} onClick={() => create.mutate(t("ai.newChat"))}>{t("ai.newChat")}</Button></div>
+        {(convs.data?.length ?? 0) > 3 ? <input type="search" aria-label={t("ai.searchConversations")} placeholder={t("ai.searchConversations")} value={search} onChange={(e) => setSearch(e.target.value)} /> : null}
         {convs.isPending ? <Loading /> : null}
         {convs.error ? <ErrorState error={convs.error} onRetry={() => convs.refetch()} /> : null}
         <ul className="list" aria-label={t("ai.conversations")}>
-          {(convs.data ?? []).map((c) => (
+          {filtered.map((c) => (
             <li key={c.id}>
               <button type="button" className={`btn btn-ghost ${c.id === active ? "active" : ""}`} aria-current={c.id === active || undefined}
-                onClick={() => setActive(c.id)}>{c.title}<br /><span className="muted small"><DateTime iso={c.updated_at} /></span></button>
+                onClick={() => setActive(c.id)}><span className="assistant-conv-title">{c.title}</span><span className="muted small"><DateTime iso={c.updated_at} /></span></button>
             </li>
           ))}
         </ul>
+        {search.trim() && filtered.length === 0 ? <p className="muted small">{t("ai.noConversations")}</p> : null}
       </Card>
       {/* While a conversation is being created, the old composer must not take text: it would
           be lost, or sent to the wrong conversation, when the new one becomes active. */}
       {create.isPending ? <Card><Loading /></Card> : active ? <Conversation key={active} id={active} /> : (
-        <Card><p className="muted">{t("ai.start")}</p></Card>
+        <Card className="assistant-empty"><span className="assistant-spark" aria-hidden="true"><SparkIcon /></span><h2>{t("ai.title")}</h2><p className="muted">{t("ai.start")}</p></Card>
       )}
     </div>
   );
@@ -126,17 +132,20 @@ function Conversation({ id }: { id: string }) {
   });
   useEffect(() => {
     logRef.current?.scrollTo?.({ top: logRef.current.scrollHeight });
-  }, [q.data?.messages.length]);
+  }, [q.data?.messages.length, partial]);
   const messages = q.data?.messages ?? [];
   const lastRunId = [...messages].reverse().find((m) => m.role === "assistant")?.run_id;
   return (
-    <Card>
+    <Card className="assistant-conversation">
+      {q.data ? <header className="assistant-thread-heading"><div><h2>{q.data.title}</h2><span className="small muted"><DateTime iso={q.data.updated_at} /></span></div></header> : null}
       {q.isPending ? <Loading /> : null}
       {q.error ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : null}
-      <div className="chat-log" ref={logRef} aria-live="polite" aria-label={t("ai.messages")}>
+      <div className="chat-log" ref={logRef} role="log" aria-live="polite" aria-label={t("ai.messages")}>
+        {q.data && !messages.length && !send.isPending ? <div className="assistant-empty"><span className="assistant-spark" aria-hidden="true"><SparkIcon /></span><h2>{t("ai.title")}</h2><p className="muted">{t("ai.start")}</p></div> : null}
         {messages.map((m) => (
           <div key={m.id} className={`msg msg-${m.role}`}>
-            <div className="pre">{m.content}</div>
+            <div className="assistant-message-meta">{m.role === "assistant" ? <span className="assistant-message-symbol" aria-hidden="true"><SparkIcon /></span> : null}<strong>{m.role === "assistant" ? t("ai.title") : t("ai.message")}</strong><span className="muted"><DateTime iso={m.created_at} /></span></div>
+            {m.role === "assistant" ? <AnswerText text={m.content} /> : <div className="pre">{m.content}</div>}
             {m.role === "assistant" ? <AssistantExtras m={m} latest={m.run_id === lastRunId} /> : null}
           </div>
         ))}
@@ -153,20 +162,24 @@ function Conversation({ id }: { id: string }) {
         ) : null}
       </div>
       {err ? <div className="notice bad" role="alert">{err}</div> : null}
-      <form className="composer" onSubmit={(e) => { e.preventDefault(); if (text.trim()) send.mutate(text.trim()); }}>
+      <form className="composer" onSubmit={(e) => { e.preventDefault(); if (text.trim() && !send.isPending) send.mutate(text.trim()); }}>
         <label className="sr-only" htmlFor="ai-input">{t("ai.message")}</label>
         <textarea id="ai-input" value={text} maxLength={4000} placeholder={t("ai.placeholder")}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               if (text.trim() && !send.isPending) send.mutate(text.trim());
             }
           }} />
-        <Button type="submit" variant="primary" busy={send.isPending} disabled={!text.trim()}>{t("ai.send")}</Button>
+        <div className="assistant-composer-actions"><span className="muted small">{text.length}/4000</span><Button type="submit" variant="primary" busy={send.isPending} disabled={!text.trim()}>{t("ai.send")}</Button></div>
       </form>
     </Card>
   );
+}
+
+function SparkIcon() {
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5l2.3 7.2 7.2 2.3-7.2 2.3-2.3 7.2-2.3-7.2L2.5 12l7.2-2.3L12 2.5Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/></svg>;
 }
 
 function AssistantExtras({ m, latest }: { m: ChatMessage; latest: boolean }) {
@@ -193,7 +206,7 @@ function Citations({ a }: { a: Answer }) {
         <details>
           <summary>{t("ai.sources")} ({a.citations.length})</summary>
           {a.citations.map((c) => (
-            <div key={c.ref}>
+            <div className="assistant-source" key={c.ref}>
               <strong>[{c.ref}] {c.title}</strong> <span className="muted small">v{c.version_no} · {c.section}{c.approved ? "" : ` · ${t("ai.notApproved")}`}</span>
               <blockquote>{c.quote ?? c.snippet}</blockquote>
             </div>
@@ -284,13 +297,13 @@ export function ProposalReview({ run, onDone }: { run: AiRun; onDone: (r: AiRun)
   const expired = new Date(action.expires_at) <= new Date();
   return (
     <section className="proposal" aria-label={t("ai.review")}>
-      <h3>{t("ai.review")}</h3>
+      <header className="assistant-proposal-heading"><h3>{t("ai.review")}</h3><Badge value="AWAITING_CONFIRMATION" /></header>
       {p.kind === "module_tool" ? <ToolCallReview p={p} /> : <PlanReview p={p} />}
       <p className="muted small">{t("ai.p.nothingYet")} <DateTime iso={action.expires_at} /></p>
       {err ? <div className="notice bad" role="alert">{err}</div> : null}
-      <div className="row">
-        <Button variant="primary" disabled={expired} busy={confirm.isPending} onClick={() => confirm.mutate()}>{t("common.confirm")}</Button>
-        <Button busy={reject.isPending} onClick={() => reject.mutate()}>{t("common.reject")}</Button>
+      <div className="row assistant-proposal-actions">
+        <Button variant="primary" disabled={expired || reject.isPending} busy={confirm.isPending} onClick={() => confirm.mutate()}>{t("common.confirm")}</Button>
+        <Button busy={reject.isPending} disabled={confirm.isPending} onClick={() => reject.mutate()}>{t("common.reject")}</Button>
       </div>
     </section>
   );

@@ -110,4 +110,6 @@ export const ai: Record<keyof typeof source, string> = {
   "kb.delete": "Видалити документ",
   "kb.deleteConfirm": "Видалити «{title}» з усіма версіями? Асистент припинить його використовувати. Це незворотно.",
   "kb.deleted": "Документ видалено",
+  "ai.searchConversations": "Пошук розмов",
+  "ai.noConversations": "За вашим запитом розмов не знайдено.",
 };

@@ -1,3 +1,4 @@
+import "./Finance.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
@@ -5,11 +6,11 @@ import { errorMessage, get, post } from "../../api/client";
 import type { Category, FinanceRequest, Page } from "../../api/types";
 import { useOrgFormat, useSession } from "../../app/session";
 import { todayIn } from "../../app/time";
-import { enumLabel, useI18n, type MessageKey } from "../../i18n";
+import { enumLabel, formatNumber, useI18n, type MessageKey } from "../../i18n";
 import { CsvImport } from "../../ui/CsvImport";
 import { DateOnly, DateTime, Money } from "../../ui/format";
 import {
-  Badge, Button, Card, DataTable, Dialog, PageHeader, Pagination, Query, SelectInput, TabPanel, Tabs, TextArea, TextInput, useToast,
+  Badge, Button, Card, DataTable, Dialog, PageHeader, Pagination, Query, SelectInput, Stat, TabPanel, Tabs, TextArea, TextInput, useToast,
 } from "../../ui/ui";
 import { parseAmount, useIdempotencyKey } from "./amount";
 import { useApprover } from "./approver";
@@ -57,7 +58,7 @@ export function Finance() {
   const asked = params.get("tab") as Tab | null;
   const tab: Tab = asked && ids.includes(asked) ? asked : approver ? "inbox" : "mine";
   return (
-    <>
+    <div className="finance-workspace">
       <PageHeader title={t("finance.title")}
         actions={s.can("finance.create_request") ? (
           <>
@@ -84,7 +85,7 @@ export function Finance() {
           }} />
       ) : null}
       {creating ? <NewRequest onClose={() => setCreating(false)} /> : null}
-    </>
+    </div>
   );
 }
 
@@ -99,19 +100,32 @@ function RequestList({ mode }: { mode: "mine" | "inbox" | "all" }) {
       status: status || undefined, limit: LIMIT, offset,
     }),
   });
+  const data = q.data;
+  const pageAmount = new Map<string, number>();
+  for (const request of data?.items ?? []) {
+    pageAmount.set(request.currency, (pageAmount.get(request.currency) ?? 0) + request.estimated_amount_minor);
+  }
   return (
-    <Card>
+    <div className="finance-overview stack">
+      {data ? (
+        <section className="finance-metrics" aria-label={t("finance.overview")}>
+          <Stat label={t(mode === "inbox" ? "finance.inbox" : "finance.matchedRequests")} value={formatNumber(data.total, locale)} />
+          <Stat label={t("finance.pageRequests")} value={formatNumber(data.items.length, locale)} />
+          <Stat label={t("finance.pageEstimate")} value={pageAmount.size ? [...pageAmount].map(([currency, minor]) => <Money key={currency} minor={minor} currency={currency} />) : "—"} />
+        </section>
+      ) : null}
+      <Card title={t("finance.requests")}>
       {mode !== "inbox" ? (
-        <SelectInput label={t("common.status")} value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0); }}>
+        <div className="finance-list-tools"><SelectInput label={t("common.status")} value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0); }}>
           <option value="">{t("common.all")}</option>
           {STATUSES.map((x) => <option key={x} value={x}>{enumLabel(x, locale)}</option>)}
-        </SelectInput>
+        </SelectInput></div>
       ) : null}
       <Query q={q} empty={(d) => d.items.length === 0}>
         {(d) => (
           <>
             <DataTable caption={t("finance.requests")} rows={d.items} rowKey={(r) => r.id} columns={[
-              { header: t("finance.colTitle"), cell: (r) => <Link to={`/finance/${r.id}`}>{r.title}</Link> },
+              { header: t("finance.colTitle"), cell: (r) => <div className="finance-record-title"><Link to={`/finance/${r.id}`}>{r.title}</Link><span className="muted small">{enumLabel(r.kind, locale)}</span></div> },
               { header: t("finance.amount"), numeric: true, cell: (r) => <Money minor={r.estimated_amount_minor} currency={r.currency} /> },
               { header: t("finance.expectedOn"), cell: (r) => <DateOnly iso={r.expected_on} /> },
               { header: t("common.status"), cell: (r) => <Badge value={r.status} /> },
@@ -121,7 +135,8 @@ function RequestList({ mode }: { mode: "mine" | "inbox" | "all" }) {
           </>
         )}
       </Query>
-    </Card>
+      </Card>
+    </div>
   );
 }
 

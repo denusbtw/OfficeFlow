@@ -278,4 +278,6 @@ export const events = {
   "events.qrCheckInBtn": "Check in with QR code",
   "events.qrAlready": "You are already checked in",
   "series.fromDate": "Apply from date (optional, this & following)",
+  "events.searchOnPage": "Search displayed events",
+  "events.monthToday": "Today",
 } as const;

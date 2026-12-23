@@ -18,15 +18,17 @@ export function Catalog() {
   const manage = s.can("bookings.manage_resources");
   const [editing, setEditing] = useState<Resource | "new" | null>(null);
   const [queue, setQueue] = useState<Resource | null>(null);
+  const [search, setSearch] = useState("");
   const q = useQuery({
     queryKey: ["resources", "catalog", manage],
     queryFn: () => get<Resource[]>("resources", { include_inactive: manage }),
   });
   return (
-    <Card actions={manage ? <Button variant="primary" onClick={() => setEditing("new")}>{t("resources.add")}</Button> : null}>
+    <Card title={t("resources.catalog")} className="resource-catalog-card" actions={manage ? <Button variant="primary" onClick={() => setEditing("new")}>{t("resources.add")}</Button> : null}>
+      <div className="resource-catalog-search"><TextInput label={t("resources.searchResources")} type="search" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
       <Query q={q} empty={(d) => d.length === 0}>
         {(rows) => (
-          <DataTable caption={t("resources.catalog")} rows={rows} rowKey={(r) => r.id} columns={[
+          <DataTable caption={t("resources.catalog")} rows={rows.filter((r) => !search.trim() || [r.name,r.location,r.floor,r.zone,typeName(t,r)].some((v) => v?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))} rowKey={(r) => r.id} columns={[
             { header: t("resources.colName"), cell: (r) => r.name },
             { header: t("resources.colType"), cell: (r) => typeName(t, r) },
             { header: t("resources.colLocation"), cell: (r) => r.location ?? "—" },

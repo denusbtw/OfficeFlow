@@ -34,8 +34,8 @@ export function Departments() {
   });
   const rows = q.data ?? [];
   return (
-    <Card>
-      <form className="form-row" onSubmit={(e) => { e.preventDefault(); if (name.trim()) create.mutate(); }}>
+    <Card title={t("admin.departments")} className="admin-department-card">
+      <form className="form-row admin-form-toolbar" onSubmit={(e) => { e.preventDefault(); if (name.trim()) create.mutate(); }}>
         <TextInput label={t("admin.newDepartment")} value={name} onChange={(e) => setName(e.target.value)} />
         <SelectInput label={t("admin.parent")} value={parent} onChange={(e) => setParent(e.target.value)}>
           <option value="">—</option>
@@ -45,12 +45,12 @@ export function Departments() {
       </form>
       <Query q={q} empty={(d) => d.length === 0}>
         {(list) => (
-          <ul className="list">
+          <ul className="list admin-department-list">
             {list.map((d) => (
               <li key={d.id} className="row between">
-                <span>{d.name}
+                <span className="admin-department-name"><span className="admin-department-mark" aria-hidden="true">{d.name.slice(0,1)}</span><span>{d.name}
                   {d.parent_id ? <span className="muted small"> · {t("admin.inParent", { name: list.find((x) => x.id === d.parent_id)?.name ?? "—" })}</span> : null}
-                </span>
+                </span></span>
                 <span className="row">
                   <Button aria-label={t("admin.editNamed", { name: d.name })} onClick={() => setEditing(d)}>{t("common.edit")}</Button>
                   <Button variant="ghost" aria-label={t("admin.deleteNamed", { name: d.name })} onClick={() => setRemoving(d)}>{t("common.delete")}</Button>

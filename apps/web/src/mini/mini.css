@@ -1,0 +1,374 @@
+/* Telegram uses the same theme tokens as the main workspace. The Telegram color
+   scheme is resolved by applyTheme(); the shell keeps a predictable contrast. */
+body.mini {
+  background: var(--bg);
+  color: var(--text);
+}
+
+body.mini .mini-app {
+  display: flex;
+  flex-direction: column;
+  max-width: 680px;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: 0;
+}
+
+body.mini .mini-app .card,
+body.mini .mini-app .btn:not(.btn-primary):not(.btn-danger),
+body.mini .mini-app input,
+body.mini .mini-app select,
+body.mini .mini-app textarea,
+body.mini .mini-app .dialog {
+  background: var(--surface);
+  color: var(--text);
+}
+
+body.mini .mini-app .btn.btn-ghost:not(.btn-primary):not(.btn-danger) {
+  background: transparent;
+}
+
+body.mini .mini-app .btn:not(.btn-primary):not(.btn-danger):hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+body.mini .mini-app .btn-primary:hover:not(:disabled) {
+  background: var(--brand-hover, var(--brand));
+}
+
+body.mini .mini-app .btn-primary {
+  background: var(--brand);
+  color: var(--brand-ink, #fff);
+}
+
+body.mini .mini-app .muted { color: var(--muted); }
+body.mini .mini-app a { color: var(--link, var(--brand)); }
+
+.mini-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .65rem 1rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  padding: max(.8rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) .8rem max(1rem, env(safe-area-inset-left));
+}
+
+.mini-identity {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  flex: 1 1 170px;
+  min-width: 0;
+}
+
+.mini-brand {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  border-radius: var(--radius-sm);
+  background: var(--brand);
+  color: var(--brand-ink, #fff);
+  font-weight: 750;
+  letter-spacing: -.035em;
+  font-size: 1rem;
+}
+
+.mini-account {
+  display: grid;
+  gap: .1rem;
+  min-width: 0;
+}
+
+.mini-product {
+  font-size: .95rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.mini-org {
+  color: var(--muted);
+  font-size: .83rem;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.mini-account select {
+  max-width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  font-size: .85rem;
+  margin-top: .15rem;
+  padding: .45rem .55rem;
+}
+
+.mini-language {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.mini-language label {
+  display: grid;
+  gap: .18rem;
+  color: var(--muted);
+  font-size: .78rem;
+}
+
+.mini-language select {
+  width: auto;
+  max-width: 100%;
+  min-height: 44px;
+  padding: .38rem .5rem;
+}
+
+.mini-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding: 1rem max(1rem, env(safe-area-inset-right)) 1.25rem max(1rem, env(safe-area-inset-left));
+  scroll-margin-block: 1rem;
+}
+
+.mini-content:focus { outline: none; }
+
+.mini-content > *,
+.mini-content .card,
+.mini-content .stack,
+.mini-content .grid,
+.mini-content .grid-2,
+.mini-content .chat,
+.mini-content .table-wrap,
+.mini-content .field,
+.mini-content .page-actions {
+  min-width: 0;
+  max-width: 100%;
+}
+
+body.mini .mini-content .grid,
+body.mini .mini-content .grid-2,
+body.mini .mini-content .chat {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.mini-content .page-head {
+  gap: .65rem;
+  margin-bottom: 1rem;
+}
+
+.mini-content h1 { line-height: 1.25; overflow-wrap: anywhere; }
+.mini-content .card-head { gap: .75rem; align-items: flex-start; }
+.mini-content .card-head h2 { overflow-wrap: anywhere; }
+.mini-content .card { padding: 1rem; }
+.mini-content .form-row .field { flex: 1 1 180px; min-width: 0; }
+.mini-content input:not([type="checkbox"]):not([type="radio"]),
+.mini-content select,
+.mini-content textarea,
+.mini-content .btn,
+.mini-content .tab { min-height: 44px; }
+.mini-content input, .mini-content select, .mini-content textarea { max-width: 100%; }
+
+.mini-content .page-actions .btn,
+.mini-content .card-head .btn { white-space: normal; }
+.mini-content .btn { max-width: 100%; overflow-wrap: anywhere; }
+
+.mini-content .table-wrap {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.mini-content .tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+}
+.mini-content .tab { flex: 0 0 auto; }
+
+.mini-content .composer {
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.mini-content .composer textarea { min-width: 0; flex: 1 1 220px; }
+.mini-content .composer .btn { flex: 0 1 auto; }
+
+.mini-back {
+  display: inline-flex;
+  align-items: center;
+  gap: .2rem;
+  margin-bottom: .75rem;
+}
+
+body.mini .mini-nav {
+  display: grid;
+  position: sticky;
+  z-index: 12;
+  bottom: 0;
+  gap: .25rem;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding: .45rem max(.5rem, env(safe-area-inset-right)) calc(.45rem + env(safe-area-inset-bottom)) max(.5rem, env(safe-area-inset-left));
+}
+
+body.mini .mini-nav[data-tabs="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+body.mini .mini-nav[data-tabs="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+body.mini .mini-nav[data-tabs="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+body.mini .mini-nav[data-tabs="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+body.mini .mini-nav[data-tabs="6"] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+
+body.mini .mini-nav button {
+  min-width: 0;
+  min-height: 55px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .2rem;
+  padding: .35rem .15rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  text-align: center;
+  font-size: .77rem;
+  line-height: 1.15;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+body.mini .mini-nav button span { max-width: 100%; overflow-wrap: anywhere; }
+body.mini .mini-nav button svg, .mini-list-link svg { flex-shrink: 0; }
+body.mini .mini-nav button:hover { background: var(--surface-2); color: var(--text); }
+
+body.mini .mini-nav button[aria-current="page"] {
+  color: var(--link, var(--brand));
+  background: var(--brand-soft);
+  font-weight: 700;
+  border-color: var(--brand-soft);
+}
+
+body.mini .mini-nav button:focus-visible,
+body.mini .mini-list-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.mini-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  display: grid;
+  gap: .5rem;
+}
+
+body.mini .mini-list-link {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 20px;
+  align-items: start;
+  gap: .65rem;
+  padding: .75rem;
+  min-height: 62px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  text-decoration: none;
+  touch-action: manipulation;
+}
+
+body.mini .mini-list-link:hover {
+  background: var(--surface-2);
+  border-color: var(--control-line);
+  text-decoration: none;
+}
+
+.mini-list-link > svg { color: var(--muted); align-self: center; }
+.mini-list-symbol {
+  display: grid;
+  place-items: center;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  color: var(--link, var(--brand));
+  background: var(--brand-soft);
+}
+
+.mini-list-copy {
+  display: grid;
+  gap: .3rem;
+  align-items: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mini-list-copy strong { font-size: .96rem; line-height: 1.35; font-weight: 650; }
+.mini-list-copy .badge { justify-self: start; max-width: 100%; white-space: normal; }
+.mini-list-date, .mini-list-meta { color: var(--muted); font-size: .83rem; line-height: 1.35; }
+
+.mini-count {
+  min-width: 28px;
+  display: inline-grid;
+  place-items: center;
+  padding: .12rem .5rem;
+  font-size: .83rem;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+body.mini .mini-gate {
+  justify-content: center;
+  align-items: flex-start;
+  gap: .8rem;
+  max-width: 400px;
+  padding: 1.5rem;
+}
+
+.mini-gate h1 { margin: 0; font-size: 1.35rem; }
+.mini-gate .notice { width: 100%; margin: 0; }
+.mini-gate .btn-primary { width: 100%; min-height: 44px; }
+.mini-gate select { display: block; margin-top: .25rem; min-height: 44px; }
+
+@media (max-width: 425px) {
+  /* A six-column row squeezes localized labels into unreadable 50px cells.
+     Preserve all available modules in a compact two-row touch grid. */
+  body.mini .mini-nav[data-tabs="5"],
+  body.mini .mini-nav[data-tabs="6"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  body.mini .mini-nav button {
+    min-height: 46px;
+    flex-direction: row;
+    gap: .3rem;
+    text-align: start;
+  }
+  body.mini .mini-nav button svg { width: 17px; height: 17px; }
+  body.mini .mini-nav[data-tabs="2"] button,
+  body.mini .mini-nav[data-tabs="3"] button,
+  body.mini .mini-nav[data-tabs="4"] button { flex-direction: column; }
+  .mini-content { padding: .8rem; }
+  .mini-content .card { padding: .85rem; }
+  .mini-header { padding: max(.7rem, env(safe-area-inset-top)) .75rem .7rem; }
+  .mini-language label { font-size: .74rem; }
+  .mini-content .composer .btn { width: 100%; justify-content: center; }
+}
+
+@media (max-width: 340px) {
+  .mini-header { flex-wrap: wrap; align-items: flex-start; }
+  .mini-language { flex: 1 0 auto; }
+  .mini-language label { display: flex; align-items: center; gap: .4rem; }
+  .mini-list-link { gap: .45rem; padding: .6rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mini-app * { scroll-behavior: auto; }
+}

@@ -8,6 +8,7 @@ import { FindAndBook } from "./FindAndBook";
 import { MaintenanceBlockDialog } from "./dialogs";
 import { MyBookings } from "./MyBookings";
 import { OfficeMap } from "./OfficeMap";
+import "./resources.css";
 
 export { bookingError, RESOURCE_TYPES } from "./common";
 
@@ -27,7 +28,7 @@ export function Resources() {
     { id: "catalog", label: t("resources.catalog") },
   ];
   return (
-    <>
+    <div className="resources-page">
       <PageHeader title={t("resources.title")}
         actions={manage ? <Button onClick={() => setBlocking(true)}>{t("resources.maintenanceBlock")}</Button> : null} />
       <Tabs idPrefix="res" label={t("resources.tabs")} tabs={tabs} value={tab} onChange={setTab} />
@@ -49,6 +50,6 @@ export function Resources() {
         <Catalog />
       </TabPanel>
       {blocking ? <MaintenanceBlockDialog onClose={() => setBlocking(false)} /> : null}
-    </>
+    </div>
   );
 }

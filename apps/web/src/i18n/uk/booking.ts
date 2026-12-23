@@ -154,4 +154,7 @@ export const booking: Record<keyof typeof source, string> = {
   "resources.quotaDeleted": "Квоту відділу видалено",
   "resources.viewMap": "Мапа поверху",
   "resources.viewList": "Доступний список",
+  "resources.availableOnly": "Лише доступні",
+  "resources.availableCount": "Доступно {available} із {total}",
+  "resources.searchResources": "Пошук ресурсів",
 };

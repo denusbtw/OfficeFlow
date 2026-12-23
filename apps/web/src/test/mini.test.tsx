@@ -26,6 +26,8 @@ describe("Telegram Mini App", () => {
     renderWith(<MiniApp initData="query_id=1&hash=abc" />);
     const nav = await screen.findByRole("navigation", { name: "Sections" });
     expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Events", "Food", "Bookings", "Finance", "Inbox", "AI"]);
+    await waitFor(() => expect(within(nav).getByRole("button", { name: "Events" })).toHaveAttribute("aria-current", "page"));
+    expect(within(nav).getAllByRole("button").every((button) => button.querySelector("svg")?.getAttribute("aria-hidden") === "true")).toBe(true);
     expect(server.called("POST", "/auth/telegram/mini-app")[0].body).toEqual({ init_data: "query_id=1&hash=abc" });
     expect(await screen.findByRole("heading", { name: "Upcoming events" })).toBeInTheDocument();
   });
@@ -75,9 +77,35 @@ describe("Telegram Mini App", () => {
     renderWith(<MiniApp initData="query_id=1&hash=abc" />);
     await userEvent.click(await screen.findByRole("button", { name: "Finance" }));
     expect(await screen.findByRole("heading", { name: "Finance" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Finance" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Events" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("main")).toHaveFocus();
     expect(screen.getByRole("tab", { name: "My requests" })).toHaveAttribute("aria-selected", "true");
     await waitFor(() => expect(server.called("GET", "/finance/requests")).toHaveLength(1));
     expect(server.called("POST", "/auth/telegram/mini-app")).toHaveLength(1);
+  });
+
+  it("shows real event and food details as accessible, full-row links", async () => {
+    const eventId = "11111111-2222-4333-8444-555555555555";
+    const foodId = "11111111-2222-4333-8444-555555555556";
+    const when = new Date(Date.now() + 7 * 86400000).toISOString();
+    linked()
+      .on("GET /events", { ...EMPTY, total: 1, items: [{
+        id: eventId, title: "Planning session", starts_at: when, ends_at: when,
+        location_text: "Meeting room B", status: "SCHEDULED",
+      }] })
+      .on("GET /food/sessions", [{ id: foodId, title: "Team lunch", deadline_at: when, status: "OPEN" }]);
+    renderWith(<MiniApp initData="query_id=1&hash=abc" />);
+    const event = await screen.findByRole("link", { name: /Planning session/ });
+    expect(event).toHaveAttribute("href", `/events/${eventId}`);
+    expect(event).toHaveTextContent("Meeting room B");
+    expect(event).toHaveTextContent(/scheduled/i);
+    await userEvent.click(screen.getByRole("button", { name: "Food" }));
+    const meal = await screen.findByRole("link", { name: /Team lunch/ });
+    expect(meal).toHaveAttribute("href", `/food/${foodId}`);
+    expect(meal).toHaveTextContent(/orders close/i);
+    expect(meal).toHaveTextContent(/open/i);
+    expect(screen.getByRole("button", { name: "Food" })).toHaveAttribute("aria-current", "page");
   });
 
   it("opens the event deep link in the signed-in Mini App and sends an RSVP", async () => {

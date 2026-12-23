@@ -15,6 +15,7 @@ export const common = {
   "nav.organization": "Organization",
   "nav.language": "Language",
   "nav.menu": "Menu",
+  "nav.openMenu": "Open navigation",
   "common.loading": "Loading…",
   "common.retry": "Try again",
   "common.save": "Save",

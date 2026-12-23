@@ -11,30 +11,33 @@ import { moduleName } from "./admin/moduleName";
 import { DateTime, Money, TimeRange } from "../ui/format";
 import { useApprover } from "./finance/approver";
 import { Badge, Card, Empty, Loading, PageHeader, Query, Stat } from "../ui/ui";
+import "./Dashboard.css";
 
 const now = () => new Date().toISOString();
 const inDays = (d: number) => new Date(Date.now() + d * 86400000).toISOString();
 
 const CLOSED = ["CANCELLED", "REJECTED", "NO_SHOW"];
 
-/** What is still going to happen: the lists of the API include cancelled items. */
-function withoutClosed<T extends { status: string }>(page: Page<T>) {
-  const open = page.items.filter((x) => !CLOSED.includes(x.status));
-  return { items: open.slice(0, 5), total: page.total - (page.items.length - open.length) };
+/** Count actual open records across API pages; a capped result is a lower bound. */
+async function openPage<T extends { status: string }>(resource: string, params: Record<string, string | number | boolean>) {
+  const first = await get<Page<T>>(resource, { ...params, limit: 200 });
+  const all = [...first.items];
+  while (all.length < first.total && all.length < 2000) {
+    const next = await get<Page<T>>(resource, { ...params, limit: 200, offset: all.length });
+    if (!next.items.length) break;
+    all.push(...next.items);
+  }
+  const open = all.filter((x) => !CLOSED.includes(x.status));
+  return { items: open.slice(0, 5), total: open.length, truncated: all.length < first.total };
 }
-
 const useUpcomingEvents = (enabled = true) => useQuery({
-  queryKey: ["events", "upcoming"],
-  queryFn: () => get<Page<EventT>>("events", { from: now(), limit: 50 }),
-  select: withoutClosed<EventT>,
-  enabled,
+  queryKey: ["events", "upcoming"], queryFn: () => openPage<EventT>("events", { from: now() }), enabled,
 });
-
 const useMyUpcomingBookings = (enabled = true) => useQuery({
-  queryKey: ["bookings", "mine", "upcoming"],
-  queryFn: () => get<Page<Booking>>("bookings", { mine: true, from: now(), limit: 50 }),
-  select: withoutClosed<Booking>,
-  enabled,
+  queryKey: ["bookings", "mine", "upcoming"], queryFn: () => openPage<Booking>("bookings", { mine: true, from: now() }), enabled,
+});
+const useOpenFood = (enabled = true) => useQuery({
+  queryKey: ["food", "sessions", "OPEN"], queryFn: () => get<FoodSession[]>("food/sessions", { status: "OPEN" }), enabled,
 });
 
 function UpcomingEvents() {
@@ -84,7 +87,7 @@ function Notifications({ title, filter }: { title: string; filter?: (n: Notifica
 
 function OpenFood() {
   const { t } = useI18n();
-  const q = useQuery({ queryKey: ["food", "sessions", "OPEN"], queryFn: () => get<FoodSession[]>("food/sessions", { status: "OPEN" }) });
+  const q = useOpenFood();
   return (
     <Card title={t("dash.food")} actions={<Link to="/food">{t("dash.all")}</Link>}>
       <Query q={q} empty={(d) => d.length === 0}>
@@ -105,7 +108,7 @@ function MyBookings() {
   const { t } = useI18n();
   const q = useMyUpcomingBookings();
   const rq = useQuery({ queryKey: ["resources"], queryFn: () => get<Resource[]>("resources") });
-  const name = (id: string) => rq.data?.find((r) => r.id === id)?.name ?? "…";
+  const name = (id: string) => rq.data?.find((r) => r.id === id)?.name ?? t("resources.unnamed");
   return (
     <Card title={t("dash.bookings")} actions={<Link to="/resources">{t("dash.book")}</Link>}>
       <Query q={q} empty={(d) => d.items.length === 0}>
@@ -154,6 +157,7 @@ function AttendanceSummaries() {
             {d.map(({ e, s }) => (
               <li key={e.id}>
                 <Link to={`/events/${e.id}`}>{e.title}</Link>
+                <div className="dash-response-bar" aria-hidden="true">{([["ok", s.ACCEPTED ?? 0], ["bad", s.DECLINED ?? 0], ["muted", (s.INVITED ?? 0) + (s.TENTATIVE ?? 0)]] as const).map(([tone, amount]) => <span key={tone} className={tone} style={{ flexGrow: amount }} />)}</div>
                 <dl className="dashboard-counts">
                   <div><dt>{t("dash.accepted")}</dt><dd>{s.ACCEPTED ?? 0}</dd></div>
                   <div><dt>{t("dash.declined")}</dt><dd>{s.DECLINED ?? 0}</dd></div>
@@ -188,7 +192,7 @@ function ResourceUse() {
           hours: items.filter((b) => b.resource_id === r.id)
             .reduce((h, b) => h + (new Date(b.ends_at).getTime() - new Date(b.starts_at).getTime()) / 3600000, 0),
           count: items.filter((b) => b.resource_id === r.id).length,
-        })),
+        })).sort((a, b) => b.hours - a.hours || a.r.name.localeCompare(b.r.name)),
       };
     },
   });
@@ -199,9 +203,10 @@ function ResourceUse() {
           <>
             {d.truncated ? <p className="notice" role="status">{t("dash.truncated")}</p> : null}
             <ul className="list" aria-label={t("dash.resource")}>
-              {d.rows.map(({ r, hours, count }) => (
+              {d.rows.filter(({ count }) => count > 0).map(({ r, hours, count }) => (
                 <li key={r.id}>
                   <strong>{r.name}</strong>
+                  <div className="dash-resource-bar" aria-hidden="true"><span style={{ width: (d.rows[0]?.hours ?? 0) > 0 ? (hours / d.rows[0].hours) * 100 + "%" : "0%" }} /></div>
                   <dl className="dashboard-counts">
                     <div><dt>{t("dash.bookingCount")}</dt><dd>{count}</dd></div>
                     <div><dt>{t("dash.hours")}</dt><dd>{formatNumber(hours, locale, { maximumFractionDigits: 1 })}</dd></div>
@@ -209,6 +214,7 @@ function ResourceUse() {
                 </li>
               ))}
             </ul>
+            {d.rows.some(({ count }) => count === 0) ? <details className="dash-zero-resources"><summary>{t("dash.all")} ({d.rows.filter(({ count }) => count === 0).length})</summary><ul className="list">{d.rows.filter(({ count }) => count === 0).map(({ r }) => <li key={r.id} className="row between"><span>{r.name}</span><span className="muted num">0</span></li>)}</ul></details> : null}
           </>
         )}
       </Query>
@@ -323,6 +329,7 @@ function KpiStrip() {
   const approver = useApprover();
   const evQ = useUpcomingEvents(s.moduleOn("events"));
   const bkQ = useMyUpcomingBookings(s.moduleOn("booking"));
+  const foodQ = useOpenFood(s.moduleOn("food"));
   const notifQ = useQuery({
     queryKey: ["notifications", "unread"],
     queryFn: () => get<Page<Notification>>("notifications", { unread_only: true, limit: 20 }),
@@ -333,22 +340,34 @@ function KpiStrip() {
     enabled: approver,
   });
   const cards = [
-    ...(s.moduleOn("events") && evQ.data ? [{ label: t("dash.kpiEvents"), value: evQ.data.total, to: "/events" }] : []),
-    ...(s.moduleOn("booking") && bkQ.data ? [{ label: t("dash.kpiBookings"), value: bkQ.data.total, to: "/resources" }] : []),
-    ...(notifQ.data ? [{ label: t("dash.kpiUnread"), value: notifQ.data.total, to: "/activity" }] : []),
-    ...(approver && finQ.data ? [{ label: t("dash.kpiApprovals"), value: finQ.data.total, to: "/finance?tab=inbox" }] : []),
+    ...(s.moduleOn("events") && evQ.data ? [{ label: t("dash.kpiEvents"), value: (evQ.data.truncated ? "≥" : "") + evQ.data.total, to: "/events", icon: "calendar" }] : []),
+    ...(s.moduleOn("booking") && bkQ.data ? [{ label: t("dash.kpiBookings"), value: (bkQ.data.truncated ? "≥" : "") + bkQ.data.total, to: "/resources", icon: "booking" }] : []),
+    ...(s.moduleOn("food") && foodQ.data ? [{ label: t("dash.food"), value: foodQ.data.length, to: "/food", icon: "food" }] : []),
+    ...(notifQ.data ? [{ label: t("dash.kpiUnread"), value: notifQ.data.total, to: "/activity", icon: "bell" }] : []),
+    ...(approver && finQ.data ? [{ label: t("dash.kpiApprovals"), value: finQ.data.total, to: "/finance?tab=inbox", icon: "check" }] : []),
   ];
   if (!cards.length) return null;
   return (
-    <div className="kpi-strip">
+    <div className="kpi-strip dashboard-kpis">
       {cards.map((c) => (
         <Link key={c.label} to={c.to} className="kpi-card">
-          <span className="kpi-label">{c.label}</span>
-          <span className="kpi-value">{c.value}</span>
+          <span className="dash-kpi-top"><span className="dash-kpi-icon"><DashIcon name={c.icon} /></span><span className="dash-kpi-arrow" aria-hidden="true">↗</span></span>
+          <span className="kpi-value">{c.value}</span><span className="kpi-label">{c.label}</span>
         </Link>
       ))}
     </div>
   );
+}
+
+function DashIcon({ name }: { name: string }) {
+  const paths: Record<string, string> = {
+    calendar: "M7 3v4m10-4v4M4 10h16M5 5h14a1 1 0 0 1 1 1v14H4V6a1 1 0 0 1 1-1z",
+    booking: "M4 20V6h16v14M3 20h18M8 10h2m4 0h2M8 14h2m4 0h2m-5 6v-3h2v3",
+    food: "M5 3v7a2 2 0 0 0 4 0V3M7 12v9M15 21V9c0-3 2-5 4-6v18",
+    bell: "M6 9a6 6 0 0 1 12 0v4l2 4H4l2-4V9zm4 11h4",
+    check: "M5 4h14v16H5zM8 12l3 3 5-6",
+  };
+  return <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name] ?? paths.check} /></svg>;
 }
 
 export function Dashboard() {
@@ -361,23 +380,30 @@ export function Dashboard() {
   const reports = s.moduleOn("finance") && s.can("finance.view_reports");
   const admin = s.can("organization.manage") || s.can("modules.configure");
   return (
-    <>
-      <PageHeader title={t("dash.title")}><p className="muted">{s.organization?.name}</p></PageHeader>
+    <div className="dashboard-layout">
+      <PageHeader title={t("dash.title")} actions={<>
+        {events && s.can("events.create") ? <Link className="btn btn-secondary" to="/events/new">{t("events.new")}</Link> : null}
+        {s.moduleOn("booking") && s.can("bookings.create") ? <Link className="btn btn-primary" to="/resources">{t("dash.book")}</Link> : null}
+      </>}><p className="muted">{s.organization?.name}</p></PageHeader>
       <KpiStrip />
-      <div className="grid">
-        {events ? <UpcomingEvents /> : null}
-        {events ? <Notifications title={t("dash.invitations")} filter={(n) => n.kind.startsWith("events.")} /> : null}
-        {s.moduleOn("food") ? <OpenFood /> : null}
-        {s.moduleOn("booking") ? <MyBookings /> : null}
-        <Notifications title={t("dash.notifications")} />
-        {hr ? <PendingEvents /> : null}
-        {hr ? <AttendanceSummaries /> : null}
-        {office ? <ResourceUse /> : null}
-        {approver ? <Approvals /> : null}
-        {reports ? <BudgetBars /> : null}
-        {reports ? <SpendSummary /> : null}
-        {admin ? <AdminHealth /> : null}
+      <div className="dashboard-grid">
+        <div className="dashboard-stream">
+          {events ? <UpcomingEvents /> : null}
+          {s.moduleOn("booking") ? <MyBookings /> : null}
+          {s.moduleOn("food") ? <OpenFood /> : null}
+          {office ? <ResourceUse /> : null}
+          {reports ? <SpendSummary /> : null}
+        </div>
+        <div className="dashboard-stream">
+          {approver ? <Approvals /> : null}
+          <Notifications title={t("dash.notifications")} />
+          {hr ? <PendingEvents /> : null}
+          {events ? <Notifications title={t("dash.invitations")} filter={(n) => n.kind.startsWith("events.")} /> : null}
+          {hr ? <AttendanceSummaries /> : null}
+          {reports ? <BudgetBars /> : null}
+          {admin ? <AdminHealth /> : null}
+        </div>
       </div>
-    </>
+    </div>
   );
 }

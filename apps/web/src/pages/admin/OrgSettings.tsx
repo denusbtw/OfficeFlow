@@ -24,8 +24,8 @@ export function OrgSettings() {
   });
   const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [org.timezone];
   return (
-    <Card>
-      <form className="stack narrow" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+    <Card className="admin-settings" title={t("admin.org")}>
+      <form className="admin-settings-grid" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }}>
         <TextInput label={t("org.name")} required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         <SelectInput label={t("org.timezone")} value={f.timezone} onChange={(e) => setF({ ...f, timezone: e.target.value })}>
           {(zones.includes(f.timezone) ? zones : [f.timezone, ...zones]).map((z) => <option key={z} value={z}>{z}</option>)}
@@ -34,8 +34,7 @@ export function OrgSettings() {
         <SelectInput label={t("admin.locale")} value={f.locale} onChange={(e) => setF({ ...f, locale: e.target.value })}>
           <option value="en" lang="en">English</option><option value="uk" lang="uk">Українська</option>
         </SelectInput>
-        <p className="muted small">{t("admin.slugIs", { slug: org.slug })}</p>
-        <Button type="submit" variant="primary" busy={save.isPending}>{t("common.save")}</Button>
+        <div className="admin-settings-footer"><p className="muted small">{t("admin.slugIs", { slug: org.slug })}</p><Button type="submit" variant="primary" busy={save.isPending}>{t("common.save")}</Button></div>
       </form>
     </Card>
   );

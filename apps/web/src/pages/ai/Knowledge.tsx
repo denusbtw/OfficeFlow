@@ -64,6 +64,8 @@ export function Knowledge() {
   const manage = s.canOrgWide("knowledge.manage_acl");
   const docs = useQuery({ queryKey: ["knowledge", "documents"], queryFn: () => get<KnowledgeDocument[]>("knowledge/documents") });
   const [open, setOpen] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [indexState, setIndexState] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [inputKey, setInputKey] = useState(0);
   const [title, setTitle] = useState("");
@@ -99,11 +101,15 @@ export function Knowledge() {
     onError: (e) => toast(aiError(e), "bad"),
   });
   const ready = !!file && !!title.trim() && complete(acl);
+  const indexed = (d: KnowledgeDocument) => String(d.active_version?.status ?? d.status);
+  const shown = (rows: KnowledgeDocument[]) => rows.filter((d) => d.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()) && (!indexState || indexed(d) === indexState));
+  const indexedStates = [...new Set((docs.data ?? []).map(indexed))].sort();
   return (
-    <div className="stack">
+    <div className="stack assistant-knowledge">
+      {docs.data ? <div className="knowledge-metrics"><div><span>{t("kb.documents")}</span><strong className="num">{docs.data.length}</strong></div><div><span>{t("kb.approved")}</span><strong className="num">{docs.data.filter((d) => d.approved).length}</strong></div><div><span>{t("kb.index")}: {enumLabel("READY", locale)}</span><strong className="num">{docs.data.filter((d) => indexed(d) === "READY" && d.status === "ACTIVE").length}</strong></div></div> : null}
       {s.can("knowledge.upload") ? (
-        <Card title={t("kb.upload")}>
-          <form className="form-row" onSubmit={(e) => { e.preventDefault(); if (ready) upload.mutate(); }}>
+        <Card title={t("kb.upload")} className="knowledge-upload">
+          <form className="form-row knowledge-upload-grid" onSubmit={(e) => { e.preventDefault(); if (ready && !upload.isPending) upload.mutate(); }}>
             <div className="field"><label htmlFor="kfile">{t("kb.file")}</label>
               <input key={inputKey} id="kfile" type="file" accept={ACCEPT} onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></div>
             <TextInput label={t("kb.title")} value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -116,16 +122,17 @@ export function Knowledge() {
           </form>
         </Card>
       ) : null}
-      <Card title={t("kb.documents")} actions={manage
+      <Card title={t("kb.documents")} className="knowledge-list-card" actions={manage
         ? <Button busy={reindexAll.isPending} onClick={() => reindexAll.mutate()}>{t("kb.reindexStale")}</Button> : undefined}>
+        <div className="knowledge-toolbar"><TextInput type="search" label={t("common.search")} value={search} onChange={(e) => setSearch(e.target.value)} /><SelectInput label={t("kb.index")} value={indexState} onChange={(e) => setIndexState(e.target.value)}><option value="">{t("common.all")}</option>{indexedStates.map((value) => <option key={value} value={value}>{enumLabel(value, locale)}</option>)}</SelectInput></div>
         <Query q={docs} empty={(d) => d.length === 0}>
           {(rows) => (
-            <DataTable caption={t("kb.documents")} rows={rows} rowKey={(d) => d.id} columns={[
-              { header: t("kb.title"), cell: (d) => d.title },
+            <DataTable caption={t("kb.documents")} rows={shown(rows)} rowKey={(d) => d.id} columns={[
+              { header: t("kb.title"), cell: (d) => <div className="knowledge-title"><span className="knowledge-document-mark" aria-hidden="true"><svg viewBox="0 0 20 20" width="17" height="17" fill="none"><path d="M5 2.5h6l4 4V17a.5.5 0 0 1-.5.5h-9A.5.5 0 0 1 5 17V3a.5.5 0 0 1 .5-.5ZM11 2.5v4h4M7.5 10h5M7.5 13h5" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" strokeLinecap="round"/></svg></span><span>{d.title}</span></div> },
               { header: t("kb.kind"), cell: (d) => enumLabel(d.kind, locale) },
               { header: t("kb.visibility"), cell: (d) => t(`kb.vis.${d.visibility as Visibility}`) },
-              { header: t("kb.approved"), cell: (d) => (d.approved ? t("common.yes") : t("common.no")) },
-              { header: t("kb.index"), cell: (d) => <><Badge value={String(d.active_version?.status ?? d.status)} />{d.status === "INACTIVE" ? <Badge value="INACTIVE" /> : null}</> },
+              { header: t("kb.approved"), cell: (d) => <span className={d.approved ? "knowledge-approval is-approved" : "knowledge-approval"}>{t(d.approved ? "common.yes" : "common.no")}</span> },
+              { header: t("kb.index"), cell: (d) => <div className="knowledge-index"><Badge value={indexed(d)} />{d.status === "INACTIVE" && indexed(d) !== "INACTIVE" ? <Badge value="INACTIVE" /> : null}{d.active_version ? <span className="muted small">{t("kb.chunks", { count: d.active_version.chunk_count })}</span> : null}</div> },
               { header: t("kb.updated"), cell: (d) => <DateTime iso={d.updated_at} /> },
               { header: t("common.actions"), cell: (d) => <Button aria-label={t("kb.openNamed", { title: d.title })} onClick={() => setOpen(d.id)}>{t("kb.open")}</Button> },
             ]} />
@@ -181,7 +188,8 @@ function DocumentBody({ doc, onClose }: { doc: KnowledgeDocument; onClose: () =>
     onError: fail,
   });
   return (
-    <div className="stack">
+    <div className="stack knowledge-document-details">
+      <div className="row between"><div className="row"><Badge value={doc.status} />{doc.active_version ? <Badge value={doc.active_version.status} /> : null}</div><span className="muted small"><DateTime iso={doc.updated_at} /></span></div>
       <h3>{t("kb.versions")}</h3>
       <ul className="list small">
         {(doc.versions ?? []).map((v) => (

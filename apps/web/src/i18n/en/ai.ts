@@ -108,4 +108,6 @@ export const ai = {
   "kb.delete": "Delete document",
   "kb.deleteConfirm": "Delete “{title}” with all versions? The assistant stops using it. This cannot be undone.",
   "kb.deleted": "Document deleted",
+  "ai.searchConversations": "Search conversations",
+  "ai.noConversations": "No conversations match your search.",
 } as const;

@@ -6,6 +6,7 @@ import { applyTheme } from "../app/theme";
 import { I18nProvider } from "../i18n";
 import { makeQueryClient } from "../queryClient";
 import "../styles.css";
+import "./mini.css";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { ToastProvider } from "../ui/ui";
 import { MiniApp } from "./Mini";

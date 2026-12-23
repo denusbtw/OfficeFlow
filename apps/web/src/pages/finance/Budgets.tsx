@@ -5,7 +5,7 @@ import type { BudgetUtilization, Category, Department } from "../../api/types";
 import { useOrgFormat, useSession } from "../../app/session";
 import { formatNumber, useI18n } from "../../i18n";
 import { DateOnly, Money } from "../../ui/format";
-import { Button, Card, ConfirmButton, DataTable, Dialog, Query, SelectInput, TextInput, useToast } from "../../ui/ui";
+import { Button, Card, ConfirmButton, DataTable, Dialog, Query, SelectInput, Stat, TextInput, useToast } from "../../ui/ui";
 import { parseAmount, toInput } from "./amount";
 
 export function Budgets() {
@@ -22,26 +22,37 @@ export function Budgets() {
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   return (
-    <Card title={t("finance.budgets")} actions={manage ? <Button variant="primary" onClick={() => setEditing("new")}>{t("finance.newBudget")}</Button> : null}>
+    <div className="stack">
+    {q.data ? (
+      <section className="finance-metrics" aria-label={t("finance.budgets")}>
+        <Stat label={t("finance.budgets")} value={formatNumber(q.data.length, locale)} />
+        <Stat label={t("finance.overLimit")} value={formatNumber(q.data.filter((b) => b.utilization_percent > 100).length, locale)} />
+      </section>
+    ) : null}
+    <Card className="finance-budget-card" title={t("finance.budgets")} actions={manage ? <Button variant="primary" onClick={() => setEditing("new")}>{t("finance.newBudget")}</Button> : null}>
       <Query q={q} empty={(d) => d.length === 0}>
         {(rows) => (
           <DataTable caption={t("finance.budgets")} rows={rows} rowKey={(b) => b.id} columns={[
             { header: t("finance.budget"), cell: (b) => b.name },
-            { header: t("finance.period"), cell: (b) => <><DateOnly iso={b.period_start} /> – <DateOnly iso={b.period_end} /></> },
+            { header: t("finance.period"), cell: (b) => <span className="finance-period"><DateOnly iso={b.period_start} /><span>– <DateOnly iso={b.period_end} /></span></span> },
             { header: t("finance.limit"), numeric: true, cell: (b) => <Money minor={b.limit_minor} currency={b.currency} /> },
-            { header: t("finance.pendingPipeline"), numeric: true, cell: (b) => <Money minor={b.pending_minor ?? 0} currency={b.currency} /> },
-            { header: t("finance.reservedPending"), numeric: true, cell: (b) => <Money minor={b.reserved_pending_minor} currency={b.currency} /> },
-            { header: t("finance.outstanding"), numeric: true, cell: (b) => <Money minor={b.outstanding_minor} currency={b.currency} /> },
+            { header: t("finance.pipeline"), cell: (b) => (
+              <dl className="finance-budget-breakdown">
+                <dt>{t("finance.pendingPipeline")}</dt><dd><Money minor={b.pending_minor ?? 0} currency={b.currency} /></dd>
+                <dt>{t("finance.reservedPending")}</dt><dd><Money minor={b.reserved_pending_minor} currency={b.currency} /></dd>
+                <dt>{t("finance.outstanding")}</dt><dd><Money minor={b.outstanding_minor} currency={b.currency} /></dd>
+              </dl>
+            ) },
             { header: t("finance.actual"), numeric: true, cell: (b) => <Money minor={b.actual_minor} currency={b.currency} /> },
             { header: t("finance.remaining"), numeric: true, cell: (b) => <Money minor={b.remaining_minor} currency={b.currency} /> },
             { header: t("finance.used"), cell: (b) => (
-              <>
+              <div className="finance-utilization">
                 <div className={`bar ${b.utilization_percent > 100 ? "over" : ""}`} role="meter" aria-valuemin={0} aria-valuemax={100}
                   aria-valuenow={Math.max(0, Math.min(100, Math.round(b.utilization_percent)))} aria-valuetext={formatNumber(b.utilization_percent / 100, locale, { style: "percent", maximumFractionDigits: 1 })} aria-label={t("finance.usedOf", { name: b.name })}>
                   <span style={{ width: `${Math.max(0, Math.min(100, b.utilization_percent))}%` }} />
                 </div>
                 <span className="small num">{formatNumber(b.utilization_percent / 100, locale, { style: "percent", maximumFractionDigits: 1 })}</span>
-              </>
+              </div>
             ) },
             ...(manage ? [{ header: t("common.actions"), cell: (b: BudgetUtilization) => (
               <span className="row">
@@ -54,6 +65,7 @@ export function Budgets() {
       </Query>
       {editing ? <BudgetDialog budget={editing === "new" ? null : editing} onClose={() => setEditing(null)} /> : null}
     </Card>
+    </div>
   );
 }
 

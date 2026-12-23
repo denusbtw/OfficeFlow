@@ -280,4 +280,6 @@ export const events: Record<keyof typeof source, string> = {
   "events.qrCheckInBtn": "Відмітитись за QR-кодом",
   "events.qrAlready": "Ви вже відмітилися на події",
   "series.fromDate": "Застосувати з дати (необов'язково, ця й наступні)",
+  "events.searchOnPage": "Пошук серед показаних подій",
+  "events.monthToday": "Сьогодні",
 };

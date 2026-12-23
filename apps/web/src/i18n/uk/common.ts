@@ -17,6 +17,7 @@ export const common: Record<keyof typeof source, string> = {
   "nav.organization": "Організація",
   "nav.language": "Мова",
   "nav.menu": "Меню",
+  "nav.openMenu": "Відкрити меню",
   "common.loading": "Завантаження…",
   "common.retry": "Спробувати ще",
   "common.save": "Зберегти",

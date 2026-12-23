@@ -50,6 +50,20 @@ const fill = (label: string | RegExp, value: string) => fireEvent.change(screen.
 const dialog = async () => within(await screen.findByRole("dialog"));
 
 describe("booking a resource", () => {
+  it("keeps availability counts accurate and filters visible resource cards locally", async () => {
+    const server = start(EMPLOYEE);
+    renderApp("/resources");
+    expect(await screen.findByText("1 available of 2")).toBeInTheDocument();
+    expect(screen.getByText("Desk 1")).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("Available only"));
+    expect(screen.getByText("Blue room")).toBeInTheDocument();
+    expect(screen.queryByText("Desk 1")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("Available only"));
+    await userEvent.type(screen.getByLabelText("Search resources"), "Desk");
+    expect(screen.getByText("Desk 1")).toBeInTheDocument();
+    expect(screen.queryByText("Blue room")).not.toBeInTheDocument();
+    expect(server.called("GET", "/resources/availability")).toHaveLength(1);
+  });
   const open = async (perms = ADMIN) => {
     const server = start(perms);
     renderApp("/resources");
@@ -258,6 +272,20 @@ describe("catalog", () => {
 });
 
 describe("office map", () => {
+  it("adapts marker widths to stored plan spacing without moving resource centers", async () => {
+    const other = { ...room, id: uuid(88), name: "Desk 02", map_x: 215, map_y: 80 };
+    start(EMPLOYEE).on("GET /resources", [room, other]).on("GET /resources/availability", [{ resource: room, available: true }, { resource: other, available: true }]);
+    renderApp("/resources");
+    await tab("Office map");
+    await userEvent.selectOptions(screen.getByLabelText("Floor plan"), PLAN);
+    const a = (await screen.findByRole("button", { name: "Blue room: Free" })).querySelector("rect")!;
+    const b = screen.getByRole("button", { name: "Desk 02: Free" }).querySelector("rect")!;
+    const x1 = Number(a.getAttribute("x")), x2 = Number(b.getAttribute("x"));
+    const width1 = Number(a.getAttribute("width")), width2 = Number(b.getAttribute("width"));
+    expect(x1 + width1).toBeLessThan(x2);
+    expect(x1 + width1 / 2).toBe(room.map_x);
+    expect(x2 + width2 / 2).toBe(other.map_x);
+  });
   it("filters by plan and books the selected resource from the keyboard", async () => {
     const server = start(EMPLOYEE).on("POST /bookings", booking());
     renderApp("/resources");

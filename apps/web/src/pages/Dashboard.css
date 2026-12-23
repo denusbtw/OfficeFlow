@@ -1,0 +1,50 @@
+
+.dashboard-layout { min-width: 0; }
+.dashboard-layout .kpi-strip { grid-template-columns: repeat(auto-fit,minmax(min(100%,166px),1fr)); gap: 14px; }
+.dashboard-layout .kpi-card { min-width:0; gap:9px; padding:16px; min-height:132px; color:var(--text); text-decoration:none; transition:border-color .15s,box-shadow .15s,background-color .15s; }
+.dashboard-layout .kpi-card:hover { border-color:var(--brand); box-shadow:var(--shadow); background:var(--surface); }
+.dashboard-layout .kpi-card .kpi-value { font-size:clamp(30px,2.9vw,39px); line-height:1.1; letter-spacing:-.035em; font-weight:720; }
+.dashboard-layout .kpi-label { font-weight:500; color:var(--muted); font-size:.89rem; white-space:normal; }
+.dash-kpi-top { display:flex; justify-content:space-between; align-items:center; }
+.dash-kpi-icon { display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:var(--radius-sm); color:var(--link); background:var(--brand-soft); }
+.dash-kpi-arrow { color:var(--muted); font-size:18px; }
+.dashboard-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; }
+.dashboard-grid > * { min-width:0; }
+.dashboard-grid > .card .list li { padding-block:11px; gap:8px; }
+.dashboard-grid > .card .list li > span { min-width:0; }
+.dashboard-grid > .card .list li a { font-weight:600; text-decoration:none; color:var(--text); overflow-wrap:anywhere; }
+.dashboard-grid > .card .list li a:hover { color:var(--brand); text-decoration:underline; }
+.dashboard-grid .card-head { min-height:31px; }
+.dash-response-bar,.dash-resource-bar { display:flex; width:100%; height:6px; border-radius:10px; background:var(--surface-2); overflow:hidden; margin-block:9px 4px; }
+.dash-response-bar span.ok { background:var(--ok); }
+.dash-response-bar span.bad { background:var(--bad); }
+.dash-response-bar span.muted { background:var(--control-line); }
+.dash-resource-bar span { display:block; background:var(--brand); border-radius:10px; }
+.dash-zero-resources { margin-top:12px; color:var(--muted); }
+.dash-zero-resources summary { cursor:pointer; font-size:.85rem; padding:6px 0; }
+.dashboard-grid .dashboard-counts { gap:14px; }
+@media(max-width:1020px) { .dashboard-grid{grid-template-columns:minmax(0,1fr);} }
+@media(max-width:540px) { .dashboard-layout .kpi-strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;} .dashboard-layout .kpi-card{padding:11px;min-height:115px;} .dashboard-layout .kpi-card .kpi-value{font-size:29px;} .dashboard-layout .kpi-label{font-size:.8rem;} }
+
+
+.dashboard-grid { grid-template-columns:minmax(0,1.12fr) minmax(0,1fr); }
+.dashboard-stream { display:flex; flex-direction:column; gap:14px; min-width:0; }
+.dashboard-stream > .card { min-width:0; }
+.dashboard-stream > .card .list li { padding-block:11px; gap:8px; }
+.dashboard-stream > .card .list li > span { min-width:0; }
+.dashboard-stream > .card .list li a { font-weight:600; text-decoration:none; color:var(--text); overflow-wrap:anywhere; }
+.dashboard-stream > .card .list li a:hover { color:var(--brand); text-decoration:underline; }
+@media(max-width:1020px){ .dashboard-grid { grid-template-columns:minmax(0,1fr); } .dashboard-stream:empty { display:none; } }
+
+
+@media (min-width:541px) and (max-width:1020px) {
+  .dashboard-layout .dashboard-kpis { grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; }
+  .dashboard-layout .dashboard-kpis > .kpi-card { grid-column:span 2; min-height:114px; padding:13px; }
+  .dashboard-layout .dashboard-kpis > :nth-child(3n + 1):nth-last-child(2),
+  .dashboard-layout .dashboard-kpis > :last-child:nth-child(3n + 2) { grid-column:span 3; }
+  .dashboard-layout .dashboard-kpis > :last-child:nth-child(3n + 1) { grid-column:span 6; min-height:82px; }
+}
+@media (max-width:540px) {
+  .dashboard-layout .dashboard-kpis > :last-child:nth-child(odd) { grid-column:1/-1; display:grid; grid-template-columns:42px auto minmax(0,1fr); align-items:center; gap:10px; min-height:76px; }
+  .dashboard-layout .dashboard-kpis > :last-child:nth-child(odd) .dash-kpi-arrow { display:none; }
+}

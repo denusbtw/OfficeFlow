@@ -21,16 +21,16 @@ export function Members() {
   });
   const dept = (id: string | null) => depts.data?.find((d) => d.id === id)?.name ?? "—";
   return (
-    <Card>
-      <TextInput label={t("common.search")} type="search" value={query} onChange={(e) => { setQuery(e.target.value); setOffset(0); }} />
+    <Card className="admin-members-card" title={t("admin.members")} actions={q.data ? <span className="admin-visible-count num">{q.data.total}</span> : undefined}>
+      <div className="admin-members-toolbar"><TextInput label={t("common.search")} type="search" value={query} onChange={(e) => { setQuery(e.target.value); setOffset(0); }} /></div>
       <Query q={q} empty={(d) => d.items.length === 0}>
         {(d) => (
           <>
             <DataTable caption={t("admin.members")} rows={d.items} rowKey={(m) => m.membership_id} columns={[
-              { header: t("admin.fullName"), cell: (m) => m.full_name },
-              { header: t("admin.email"), cell: (m) => m.email },
-              { header: t("admin.department"), cell: (m) => dept(m.department_id) },
-              { header: t("admin.rolesCol"), cell: (m) => <span className="small">{m.roles.map((r) => `${roleLabel(r.role, locale)}${r.department_id ? ` (${dept(r.department_id)})` : ""}`).join(", ")}</span> },
+              { header: t("admin.fullName"), cell: (m) => <div className="admin-member-name"><span className="admin-member-avatar" aria-hidden="true">{m.full_name.trim().split(/\s+/).slice(0, 2).map((word) => word.slice(0, 1)).join("")}</span><strong>{m.full_name}</strong></div> },
+              { header: t("admin.email"), cell: (m) => <span className="admin-member-email">{m.email}</span> },
+              { header: t("admin.department"), cell: (m) => <span className="admin-member-department">{dept(m.department_id)}</span> },
+              { header: t("admin.rolesCol"), cell: (m) => <div className="admin-role-tags">{m.roles.map((r) => <span key={`${r.role}-${r.department_id ?? ""}`} className="admin-role-tag small">{roleLabel(r.role, locale)}{r.department_id ? ` (${dept(r.department_id)})` : ""}</span>)}</div> },
               { header: t("common.status"), cell: (m) => <Badge value={m.status} /> },
               { header: t("common.actions"), cell: (m) => <Button aria-label={t("admin.editNamed", { name: m.full_name })} onClick={() => setEditing(m)}>{t("common.edit")}</Button> },
             ]} />

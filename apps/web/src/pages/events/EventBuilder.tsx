@@ -1,3 +1,4 @@
+import "./events.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
@@ -257,18 +258,19 @@ export function EventBuilder() {
 
   return (
     <>
-      <PageHeader title={t("builder.title")} actions={<Link to="/events">{t("common.cancel")}</Link>} />
-      <ol className="steps" aria-label={t("builder.steps")}>
+      <div className="event-breadcrumb"><Link to="/events">{t("events.title")}</Link><span aria-hidden="true">/</span><span>{t("builder.title")}</span></div>
+      <PageHeader title={t("builder.title")} actions={<Link className="btn btn-secondary" to="/events">{t("common.cancel")}</Link>} />
+      <ol className="steps event-builder-steps" aria-label={t("builder.steps")}>
         {steps.map((x, i) => (
-          <li key={x} aria-current={x === step ? "step" : undefined} className={i < idx ? "done" : ""}>{i + 1}. {t(`builder.${x}`)}</li>
+          <li key={x} aria-current={x === step ? "step" : undefined} className={i < idx ? "done" : ""}><span className="event-step-index">{i < idx ? "✓" : i + 1}</span><span>{t(`builder.${x}`)}</span></li>
         ))}
       </ol>
-      <Card>
+      <Card className="event-builder-card" title={t(`builder.${step}`)}>
         {step === "template" ? (
           <Query q={templates}>
             {(rows) => (
-              <fieldset>
-                <legend>{t("builder.template")}</legend>
+              <fieldset className="event-choice-list">
+                <legend className="sr-only">{t("builder.template")}</legend>
                 {rows.filter((x) => !x.archived).map((tpl) => (
                   <label key={tpl.id} className="check">
                     <input type="radio" name="template" checked={draft.templateId === tpl.id} onChange={() => chooseTemplate(tpl)} />
@@ -504,7 +506,7 @@ export function EventBuilder() {
         ) : null}
 
         {errors.length ? <ul className="error-text small" aria-live="polite">{errors.map((e) => <li key={e}>{e}</li>)}</ul> : null}
-        <div className="row between">
+        <div className="row between event-builder-actions">
           <Button disabled={idx <= 0} onClick={() => setStep(steps[idx - 1])}>{t("common.back")}</Button>
           {step !== "review" ? (
             <Button variant="primary" disabled={errors.length > 0} onClick={() => setStep(steps[idx + 1])}>{t("common.next")}</Button>

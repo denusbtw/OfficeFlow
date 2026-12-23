@@ -287,4 +287,13 @@ export const core = {
   "plugin.actionDone": "Action completed",
   "plugin.empty": "No records yet.",
   "plugin.noPage": "This module has no page to show here.",
+  "dash.organizerActions": "Quick actions",
+  "dash.kpiFood": "Open meal orders",
+  "dash.resourceChart": "Most-booked resources",
+  "integrations.subtitle": "Manage connections, delivery status and operational integrations.",
+  "integrations.calendarOverview": "Calendar connections overview",
+  "integrations.activeConnections": "Active connections",
+  "integrations.mockConnections": "Mock connections",
+  "activity.notifications": "Notifications",
+  "activity.noApprovals": "You're all caught up. No approvals need your attention.",
 } as const;

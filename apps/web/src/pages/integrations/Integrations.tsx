@@ -10,8 +10,10 @@ import { enumLabel, useI18n } from "../../i18n";
 import { DateTime } from "../../ui/format";
 import { NumberInput } from "../../ui/NumberInput";
 import {
-  Badge, Button, Card, ConfirmButton, Dialog, Forbidden, PageHeader, Pagination, Query, Tabs, TextInput, useToast,
+  Badge, Button, Card, ConfirmButton, Dialog, Forbidden, PageHeader, Pagination, Query, TabPanel, Tabs, TextInput, useToast,
 } from "../../ui/ui";
+
+import "./integrations.css";
 
 type Tab = "webhooks" | "tokens" | "calendars" | "telegram" | "outbox" | "jobs";
 
@@ -30,14 +32,16 @@ export function Integrations() {
   if (!tab) return <Forbidden />;
   return (
     <>
-      <PageHeader title={t("integrations.title")} />
-      <Tabs label={t("integrations.title")} tabs={tabs} value={tab} onChange={setTab} />
+      <PageHeader title={t("integrations.title")}><p className="muted">{t("integrations.subtitle")}</p></PageHeader>
+      <Tabs idPrefix="integrations" label={t("integrations.title")} tabs={tabs} value={tab} onChange={setTab} />
+      <TabPanel idPrefix="integrations" id={tab} active>
       {tab === "webhooks" ? <Webhooks /> : null}
       {tab === "tokens" ? <Tokens /> : null}
       {tab === "calendars" ? <Calendars /> : null}
       {tab === "telegram" ? <Telegram /> : null}
       {tab === "outbox" ? <Outbox /> : null}
       {tab === "jobs" ? <Jobs /> : null}
+      </TabPanel>
     </>
   );
 }
@@ -167,7 +171,8 @@ function Deliveries({ subId, active }: { subId: string; active: boolean }) {
   return (
     <Query q={q} empty={(d) => d.items.length === 0}>
       {(d) => (
-        <table className="small">
+        <div className="table-wrap" role="region" aria-label={t("integrations.webhooks")} tabIndex={0}>
+          <table className="small">
           <thead><tr><th>{t("integrations.created")}</th><th>{t("integrations.event")}</th><th>{t("common.status")}</th><th>{t("integrations.attempts")}</th><th>{t("integrations.lastResult")}</th><th>{t("common.actions")}</th></tr></thead>
           <tbody>
             {d.items.map((x) => (
@@ -180,6 +185,7 @@ function Deliveries({ subId, active }: { subId: string; active: boolean }) {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </Query>
   );
@@ -272,14 +278,20 @@ function Calendars() {
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   return (
-    <div className="stack">
+    <div className="stack integrations-status">
+      {conns.data && issues.data ? <div className="integration-kpis" aria-label={t("integrations.calendarOverview")}>
+        <div className="integration-kpi"><span>{t("integrations.connections")}</span><strong>{conns.data.length}</strong></div>
+        <div className="integration-kpi"><span>{t("integrations.activeConnections")}</span><strong className="kpi-ok">{conns.data.filter(c => c.status === "ACTIVE" && !c.revoked_at).length}</strong></div>
+        <div className="integration-kpi"><span>{t("integrations.mockConnections")}</span><strong>{conns.data.filter(c => c.provider === "MOCK" && !c.revoked_at).length}</strong></div>
+        <div className="integration-kpi"><span>{t("integrations.syncIssues")}</span><strong className={issues.data.total > 0 ? "kpi-warn" : "kpi-ok"}>{issues.data.total}</strong></div>
+      </div> : null}
       <Card title={t("integrations.connections")}>
         <Query q={conns} empty={(d) => d.length === 0}>
           {(rows) => (
             <ul className="list">
               {rows.map((c) => (
-                <li key={c.id} className="row between">
-                  <span>{c.name} <span className="muted small">{enumLabel(c.provider)}</span> <Badge value={c.status} />
+                <li key={c.id} className="integration-connection">
+                  <span className="integration-connection-info"><strong>{c.name}</strong> <span className="muted small">{enumLabel(c.provider)}</span> <Badge value={c.status} />
                     {c.provider === "MOCK" ? <span className="badge badge-warn">{t("integrations.mockAdapter")}</span> : null}
                     {c.last_error ? <div className="error-text small">{c.last_error}</div> : null}
                     <div className="muted small">{t("integrations.lastChecked")} <DateTime iso={c.last_checked_at} /></div></span>

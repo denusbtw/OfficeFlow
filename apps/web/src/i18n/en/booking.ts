@@ -152,4 +152,7 @@ export const booking = {
   "resources.quotaDeleted": "Department quota removed",
   "resources.viewMap": "Floor map",
   "resources.viewList": "Accessible list",
+  "resources.availableOnly": "Available only",
+  "resources.availableCount": "{available} available of {total}",
+  "resources.searchResources": "Search resources",
 } as const;

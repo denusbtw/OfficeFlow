@@ -1,5 +1,5 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { errorMessage, del, get, post, put } from "../../api/client";
 import type { FoodSession, Member, MenuItem, MyOrder, Page, Vendor } from "../../api/types";
 import { useSession } from "../../app/session";
@@ -19,8 +19,16 @@ export function cartToLines(cart: Record<string, number>, dietary: Record<string
     }));
 }
 
-export function MyOrderEditor({ fs, editable }: { fs: FoodSession; editable: boolean }) {
-  const { t } = useI18n();
+function jumpToSection(event: MouseEvent<HTMLAnchorElement>, id: string) {
+  const target = document.getElementById(id);
+  if (!target) return;
+  event.preventDefault();
+  target.focus({ preventScroll: true });
+  target.scrollIntoView?.({ block: "start" });
+}
+
+export function MyOrderEditor({ fs, editable, showSummary = false }: { fs: FoodSession; editable: boolean; showSummary?: boolean }) {
+  const { t, locale } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
   const vendorIds = fs.vendor_ids ?? [];
@@ -39,11 +47,16 @@ export function MyOrderEditor({ fs, editable }: { fs: FoodSession; editable: boo
   const dietary = dietaryEdits ?? savedDietary;
   const [sharing, setSharing] = useState<MenuItem | null>(null);
   const [exclude, setExclude] = useState("");
+  const [search, setSearch] = useState("");
+  const [menuVendor, setMenuVendor] = useState("");
   const menuLoading = menus.some((m) => m.isPending);
   const menuError = menus.find((m) => m.error);
   const items = menus.flatMap((m) => m.data ?? []).filter((i) => i.available);
   const allergens = [...new Set(items.flatMap((i) => i.allergens ?? []))].sort();
-  const shown = items.filter((i) => !exclude || !(i.allergens ?? []).includes(exclude));
+  const needle = search.trim().toLocaleLowerCase(locale);
+  const shown = items.filter((i) => (!exclude || !(i.allergens ?? []).includes(exclude))
+    && (!menuVendor || i.vendor_id === menuVendor)
+    && (!needle || `${i.name} ${i.category} ${i.description ?? ""}`.toLocaleLowerCase(locale).includes(needle)));
   // A saved line whose item can no longer be ordered would make the server refuse the whole save.
   const gone = menuLoading || menuError ? [] : lines.filter((l) => !items.some((i) => i.id === l.menu_item_id));
   const orderable = Object.fromEntries(Object.entries(cart).filter(([id]) => !gone.some((g) => g.menu_item_id === id)));
@@ -78,41 +91,54 @@ export function MyOrderEditor({ fs, editable }: { fs: FoodSession; editable: boo
   const vendorName = (id: string) => vendors.data?.find((v) => v.id === id)?.name ?? "";
   if (order.error) return <ErrorState error={order.error} onRetry={() => order.refetch()} />;
   return (
-    <div className="grid-2">
-      <Card title={t("food.menu")}>
+    <div className="food-order-grid">
+      <Card className="food-menu-card" title={t("food.menu")}>
         {menuLoading ? <Loading /> : null}
         {menuError ? <ErrorState error={menuError.error} onRetry={() => menuError.refetch()} /> : null}
+        <div className="food-menu-tools">
+        <TextInput type="search" label={t("common.search")} value={search} onChange={(e) => setSearch(e.target.value)} />
+        {vendorIds.length > 1 ? (
+          <SelectInput label={t("food.vendors")} value={menuVendor} onChange={(e) => setMenuVendor(e.target.value)}>
+            <option value="">{t("common.all")}</option>
+            {vendorIds.map((id) => <option key={id} value={id}>{vendorName(id) || id}</option>)}
+          </SelectInput>
+        ) : null}
         {allergens.length ? (
           <SelectInput label={t("food.allergenFilter")} value={exclude} onChange={(e) => setExclude(e.target.value)}>
             <option value="">{t("common.none")}</option>
             {allergens.map((a) => <option key={a} value={a}>{a}</option>)}
           </SelectInput>
         ) : null}
+        </div>
+        <nav className="food-menu-shortcuts" aria-label={t("food.orders")}>
+          <a className="btn btn-secondary" href="#food-order-cart" onClick={(event) => jumpToSection(event, "food-order-cart")}>{t("food.myOrder")} <span aria-hidden="true">↓</span></a>
+          {showSummary ? <a className="btn btn-secondary" href="#food-order-summary" onClick={(event) => jumpToSection(event, "food-order-summary")}>{t("food.summary")} <span aria-hidden="true">↓</span></a> : null}
+        </nav>
         {shown.length === 0 && !menuLoading && !menuError ? <p className="muted">{t("state.empty")}</p> : null}
-        <ul className="list">
+        <ul className="food-menu-grid">
           {shown.map((i) => (
-            <li key={i.id} className="row between">
-              <span>
-                <strong>{i.name}</strong> <span className="muted small">{vendorName(i.vendor_id)} · {i.category}</span>
-                {i.dietary_labels.length ? <span className="small"> {i.dietary_labels.map((d) => <span key={d} className="badge badge-info">{d}</span>)}</span> : null}
-                {i.description ? <span className="small muted"><br />{i.description}</span> : null}
-                <br />
-                <span className="small">{t("food.allergens")}: {i.allergens?.length ? i.allergens.join(", ") : t("food.noAllergensListed")}</span>
-                <br /><Money minor={price(i)} currency={fs.currency} />
-              </span>
+            <li key={i.id} className="food-menu-item" data-selected={(cart[i.id] ?? 0) > 0}>
+              <div className="food-menu-top">
+                <div><strong>{i.name}</strong><div className="small muted">{vendorName(i.vendor_id)} · {i.category}</div></div>
+                <span className="food-menu-price"><Money minor={price(i)} currency={fs.currency} /></span>
+              </div>
+              {i.dietary_labels.length ? <div className="food-dietary-tags">{i.dietary_labels.map((d) => <span key={d} className="badge badge-info">{d}</span>)}</div> : null}
+              {i.description ? <p className="small muted">{i.description}</p> : null}
+              <span className="food-allergens small">{t("food.allergens")}: {i.allergens?.length ? i.allergens.join(", ") : t("food.noAllergensListed")}</span>
               {editable ? (
-                <span className="row">
+                <div className="food-menu-controls">
                   <label className="sr-only" htmlFor={`q-${i.id}`}>{t("food.quantityOf", { name: i.name })}</label>
                   <input id={`q-${i.id}`} className="qty" type="number" min={0} max={50} value={cart[i.id] ?? 0}
                     onChange={(e) => setCart({ ...cart, [i.id]: Math.max(0, Math.min(50, Math.trunc(Number(e.target.value)) || 0)) })} />
                   <Button variant="ghost" aria-label={t("food.shareName", { name: i.name })} onClick={() => setSharing(i)}>{t("food.share")}</Button>
-                </span>
+                </div>
               ) : null}
             </li>
           ))}
         </ul>
       </Card>
-      <Card title={t("food.myOrder")}>
+      <div id="food-order-cart" tabIndex={-1} className="food-cart-anchor food-jump-target" role="region" aria-label={t("food.myOrder")}>
+      <Card className="food-cart" title={t("food.myOrder")}>
         {order.isPending ? <Loading /> : (
           <>
             {editable && gone.length ? (
@@ -120,7 +146,8 @@ export function MyOrderEditor({ fs, editable }: { fs: FoodSession; editable: boo
                 {t("food.unavailableRemoved", { names: gone.map((g) => g.name).join(", ") })}
               </div>
             ) : null}
-            <ul className="list">
+            {(editable ? !Object.values(orderable).some((q) => q > 0) : lines.length === 0) && !order.data?.shared.length ? <p className="food-cart-empty">{t(editable ? "food.cartEmpty" : "state.empty")}</p> : null}
+            <ul className="list food-cart-lines">
               {editable ? null : lines.map((l) => (
                 <li key={l.menu_item_id} className="stack">
                   <div className="row between"><span>{l.quantity} × {l.name}</span><Money minor={l.total_minor} currency={fs.currency} /></div>
@@ -144,12 +171,13 @@ export function MyOrderEditor({ fs, editable }: { fs: FoodSession; editable: boo
                 </li>
               ))}
             </ul>
-            <p className="row between"><strong>{t("food.items")}</strong><strong><Money minor={total} currency={fs.currency} /></strong></p>
+            <p className="row between food-cart-total" aria-live="polite"><strong>{t("food.items")}</strong><strong><Money minor={total} currency={fs.currency} /></strong></p>
             <p className="muted small">{t("food.splitLater")}</p>
             {editable ? <Button variant="primary" disabled={!dirty || menuLoading || !!menuError} busy={save.isPending} onClick={() => save.mutate()}>{t("common.save")}</Button> : null}
           </>
         )}
       </Card>
+      </div>
       {sharing ? <ShareDialog fs={fs} item={sharing} onClose={() => setSharing(null)} /> : null}
     </div>
   );

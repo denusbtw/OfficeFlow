@@ -91,14 +91,33 @@ export function Badge({ value }: { value: string }) {
   return <span className={`badge badge-${TONES[value] ?? "neutral"}`}>{enumLabel(value, locale)}</span>;
 }
 
+function StateIcon({ error = false }: { error?: boolean }) {
+  return (
+    <span className="state-icon" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+        strokeLinecap="round" strokeLinejoin="round">
+        {error ? <><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></>
+          : <><path d="M4 13 7 5h10l3 8v6H4v-6Z"/><path d="M4 13h5l1 3h4l1-3h5"/></>}
+      </svg>
+    </span>
+  );
+}
+function CloseIcon() {
+  return <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>;
+}
 export function Loading({ label }: { label?: string }) {
   const { t } = useI18n();
-  return <div className="state" role="status" aria-live="polite"><span className="spinner" aria-hidden /> {label ?? t("common.loading")}</div>;
+  return (
+    <div className="state state-loading" role="status" aria-live="polite">
+      <div className="row"><span className="spinner" aria-hidden /> {label ?? t("common.loading")}</div>
+      <div className="loading-lines" aria-hidden="true"><span/><span/><span/></div>
+    </div>
+  );
 }
 
 export function Empty({ children }: { children?: ReactNode }) {
   const { t } = useI18n();
-  return <div className="state state-empty">{children ?? t("state.empty")}</div>;
+  return <div className="state state-empty"><StateIcon/>{children ?? t("state.empty")}</div>;
 }
 
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
@@ -107,6 +126,7 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
   const network = error instanceof ApiError && error.code === "network_error";
   return (
     <div className="state state-error" role="alert">
+      <StateIcon error/>
       <p><strong>{network ? t("state.network") : t("state.error")}</strong></p>
       {!network ? <p className="muted">{apiErrorMessage(error, locale)}</p> : null}
       {onRetry ? <Button onClick={onRetry}>{t("common.retry")}</Button> : null}
@@ -118,6 +138,7 @@ export function Forbidden() {
   const { t } = useI18n();
   return (
     <div className="state state-error" role="alert">
+      <StateIcon error/>
       <p><strong>{t("state.forbidden")}</strong></p>
       <p className="muted">{t("state.forbiddenHint")}</p>
     </div>
@@ -157,7 +178,7 @@ export function Pagination({ total, limit, offset, onChange }: { total: number; 
   return (
     <nav className="pagination" aria-label={t("common.pagination")}>
       <Button disabled={page <= 1} onClick={() => onChange(offset - limit)}>{t("common.previous")}</Button>
-      <span>{t("common.page", { page, pages })}</span>
+      <span className="num" aria-live="polite">{t("common.page", { page, pages })}</span>
       <Button disabled={page >= pages} onClick={() => onChange(offset + limit)}>{t("common.next")}</Button>
     </nav>
   );
@@ -188,10 +209,14 @@ export function Dialog({ open, title, onClose, children, footer }: { open: boole
   return (
     <dialog ref={ref} className="dialog" aria-labelledby={titleId}
       onCancel={(e) => { e.preventDefault(); onClose(); }}
-      onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+      onClick={(e) => {
+        if (e.target !== ref.current) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) onClose();
+      }}>
       <div className="dialog-head">
         <h2 id={titleId}>{title}</h2>
-        <button type="button" className="btn btn-ghost dialog-close" aria-label={t("common.close")} onClick={onClose}>×</button>
+        <button type="button" className="btn btn-ghost dialog-close" aria-label={t("common.close")} onClick={onClose}><CloseIcon/></button>
       </div>
       <div className="dialog-body">{children}</div>
       {footer ? <div className="dialog-foot">{footer}</div> : null}
@@ -251,7 +276,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <div key={x.id} className={`toast toast-${x.tone}`}>
       <span>{x.text}</span>
       {x.tone === "bad" ? (
-        <button type="button" className="btn btn-ghost" aria-label={t("common.dismiss")} onClick={() => dismiss(x.id)}>×</button>
+        <button type="button" className="btn btn-ghost" aria-label={t("common.dismiss")} onClick={() => dismiss(x.id)}><CloseIcon/></button>
       ) : null}
     </div>
   ));
@@ -275,6 +300,30 @@ export function Tabs<T extends string>({ tabs, value, onChange, label, idPrefix 
   const autoPrefix = useId();
   const prefix = idPrefix ?? autoPrefix;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const tabList = useRef<HTMLDivElement>(null);
+  const activeIndex = tabs.findIndex((tab) => tab.id === value);
+
+  // Keep the selected tab fully visible on horizontal touch/keyboard strips.
+  // Adjust only the strip's horizontal position; never move page focus or scroll the document.
+  useEffect(() => {
+    const revealActiveTab = () => {
+      const list = tabList.current;
+      const active = refs.current[activeIndex];
+      if (!list || !active || list.clientWidth <= 0 || list.scrollWidth <= list.clientWidth) return;
+      const strip = list.getBoundingClientRect();
+      const item = active.getBoundingClientRect();
+      const inset = 5;
+      let delta = 0;
+      if (item.left < strip.left + inset) delta = item.left - strip.left - inset;
+      else if (item.right > strip.right - inset) delta = item.right - strip.right + inset;
+      if (delta !== 0) {
+        list.scrollLeft = Math.max(0, Math.min(list.scrollWidth - list.clientWidth, list.scrollLeft + delta));
+      }
+    };
+    revealActiveTab();
+    window.addEventListener("resize", revealActiveTab);
+    return () => window.removeEventListener("resize", revealActiveTab);
+  }, [activeIndex, tabs]);
   function onKeyDown(idx: number, key: string) {
     if (!tabs.length) return;
     let next: number | null = null;
@@ -284,11 +333,11 @@ export function Tabs<T extends string>({ tabs, value, onChange, label, idPrefix 
     else if (key === "End") next = tabs.length - 1;
     if (next !== null) {
       onChange(tabs[next].id);
-      refs.current[next]?.focus();
+      refs.current[next]?.focus({ preventScroll: true });
     }
   }
   return (
-    <div role="tablist" aria-label={label} className="tabs">
+    <div ref={tabList} role="tablist" aria-label={label} className="tabs">
       {tabs.map((tab, i) => {
         const active = value === tab.id;
         return (

@@ -59,6 +59,8 @@ function Calculator({ rules }: { rules: TaxRule[] }) {
   const out = calc.data;
   return (
     <Card title={t("finance.tax")}>
+      <div className="finance-tax-grid">
+      <div className="stack">
       <SelectInput label={t("finance.jurisdiction")} value={f.rule} onChange={(e) => set({ rule: e.target.value })}>
         {choices.map((c) => <option key={c} value={c}>{c.split("|").join(" · ")}</option>)}
       </SelectInput>
@@ -67,8 +69,9 @@ function Calculator({ rules }: { rules: TaxRule[] }) {
       <TextInput label={t("finance.onDate")} type="date" value={f.on} onChange={(e) => set({ on: e.target.value })} />
       <label className="check"><input type="checkbox" checked={f.filing} onChange={(e) => set({ filing: e.target.checked })} /> {t("finance.officialFiling")}</label>
       <Button variant="primary" disabled={amount === null || !f.on} busy={calc.isPending} onClick={() => calc.mutate()}>{t("finance.calculate")}</Button>
+      </div>
       {out ? (
-        <div role="status">
+        <div role="status" className="finance-tax-result">
           {!out.is_verified_legal ? <div className="notice warn">{t("finance.taxDisclaimer")}</div> : null}
           <dl className="dl">
             <dt>{t("finance.taxable")}</dt><dd><Money minor={out.taxable_minor} currency={out.currency} /></dd>
@@ -77,6 +80,7 @@ function Calculator({ rules }: { rules: TaxRule[] }) {
           </dl>
         </div>
       ) : null}
+      </div>
     </Card>
   );
 }

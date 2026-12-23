@@ -16,6 +16,7 @@ import { Attendance } from "./Attendance";
 import { Guests } from "./Guests";
 import { Participants } from "./Participants";
 import { Report } from "./Report";
+import "./events.css";
 
 export type Transition = "submit" | "approve" | "reject" | "revise" | "publish" | "start" | "complete" | "cancel";
 
@@ -125,6 +126,7 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
 
   return (
     <>
+      <div className="event-breadcrumb"><Link to="/events">{t("events.title")}</Link><span aria-hidden="true">/</span><span>{ev.title}</span></div>
       <PageHeader title={ev.title} actions={
         <>
           {EDITABLE.includes(ev.status) && manage
@@ -145,7 +147,7 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
           {actions.includes("cancel") ? <Button variant="danger" onClick={() => setReasonFor("cancel")}>{t("events.actCancel")}</Button> : null}
         </>
       }>
-        <div className="row"><Badge value={ev.status} /><span className="muted">{ev.category}</span>{ev.archived_at ? <span className="muted">· {t("events.archived")}</span> : null}</div>
+        <div className="row"><Badge value={ev.status} /><span className="event-category">{enumLabel(ev.category, locale)}</span>{ev.archived_at ? <span className="muted">· {t("events.archived")}</span> : null}</div>
       </PageHeader>
       {moving ? <Reschedule ev={ev} onClose={() => setMoving(false)} /> : null}
       {ev.status_reason ? <div className="notice warn">{t("events.statusReason", { reason: ev.status_reason })}</div> : null}
@@ -158,8 +160,8 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
       <Tabs idPrefix="event" label={t("events.sections")} tabs={tabs} value={tab} onChange={setTab} />
 
       <TabPanel idPrefix="event" id="overview" active={tab === "overview"}>
-        <div className="grid-2">
-          <Card title={t("events.details")}>
+        <div className="event-detail-grid">
+          <Card title={t("events.details")} className="event-detail-card">
             <dl className="dl">
               <dt>{t("events.when")}</dt><dd><TimeRange start={ev.starts_at} end={ev.ends_at} /> <span className="muted small">({ev.timezone})</span></dd>
               <dt>{t("events.where")}</dt><dd>{enumLabel(ev.location_mode, locale)} {ev.location_text ?? ""} {ev.online_url ? <a href={ev.online_url} rel="noreferrer noopener" target="_blank">{t("events.onlineLink")}</a> : null}</dd>

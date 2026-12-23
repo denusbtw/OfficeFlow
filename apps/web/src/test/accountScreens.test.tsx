@@ -159,8 +159,8 @@ describe("dashboard", () => {
     expect(events.queryByText("Event 1")).not.toBeInTheDocument();
     expect(await screen.findAllByText("Blue room")).toHaveLength(1);
     const kpi = (name: RegExp) => screen.getAllByRole("link", { name }).find((x) => x.className === "kpi-card");
-    expect(kpi(/events/i)).toHaveTextContent(/2$/);
-    expect(kpi(/bookings/i)).toHaveTextContent(/1$/);
+    expect(kpi(/events/i)?.querySelector(".kpi-value")?.textContent).toBe("2");
+    expect(kpi(/bookings/i)?.querySelector(".kpi-value")?.textContent).toBe("1");
   });
 
   it("gives an administrator the state of the week, money and integrations", async () => {

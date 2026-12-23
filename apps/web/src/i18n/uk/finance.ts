@@ -190,4 +190,10 @@ export const finance: Record<keyof typeof source, string> = {
   "finance.taxApplied": "Розрахунок податку збережено в заявці",
   "finance.taxSnapshot": "Збережений розрахунок податку",
   "finance.taxUnverifiedBanner": "Лише довідковий розрахунок — правило не має юридичної верифікації для офіційної звітності.",
+  "finance.overview": "Огляд заявок",
+  "finance.matchedRequests": "Заявок за фільтром",
+  "finance.pageRequests": "На цій сторінці",
+  "finance.pageEstimate": "Очікувана сума на цій сторінці",
+  "finance.overLimit": "Понад бюджет",
+  "finance.pipeline": "Погодження та зобовʼязання",
 };
