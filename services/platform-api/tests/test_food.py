@@ -143,7 +143,7 @@ def test_session_validation(food):
             "vendor_ids": [food["pizza"]["id"], food["sushi"]["id"]],
         },
     )
-    assert r.status_code == 422
+    assert r.status_code == 422 and "exactly one vendor" in r.text, r.text
     r = om.post(
         "food/sessions",
         {
@@ -153,7 +153,7 @@ def test_session_validation(food):
             "vendor_ids": [food["pizza"]["id"]],
         },
     )
-    assert r.status_code == 422
+    assert r.status_code == 422 and "company_allowance_minor" in r.text, r.text
     r = om.post(
         "food/sessions",
         {
@@ -163,7 +163,7 @@ def test_session_validation(food):
             "deadline_at": iso(datetime.now(UTC) - timedelta(minutes=1)),
         },
     )
-    assert r.status_code == 422
+    assert r.status_code == 422 and "deadline" in r.text, r.text
 
 
 def test_full_multi_vendor_flow_with_shared_pizza(food):

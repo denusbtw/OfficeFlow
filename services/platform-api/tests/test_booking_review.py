@@ -251,6 +251,18 @@ def test_the_quota_week_starts_on_monday_in_the_office(admin):
     refused(book(emp, rid, tuesday.astimezone(UTC)), "department_quota_exceeded")
 
 
+def test_the_quota_week_ends_with_sunday(admin):
+    dept = create_department(admin, "Sales")
+    emp = add_member(admin, department_id=dept)
+    rid = room(admin)
+    ok(admin.put("booking/quotas", {"department_id": dept, "max_hours_per_week": 1}))
+    monday, week = next_monday(), timedelta(days=7)
+    ok(book(emp, rid, (monday + week + HOUR / 2).astimezone(UTC)))
+    sunday = (monday + week - 2 * HOUR).astimezone(UTC)
+    ok(book(emp, rid, sunday))
+    refused(book(emp, rid, sunday - 5 * HOUR), "department_quota_exceeded")
+
+
 def test_booking_for_a_colleague_uses_only_the_colleagues_quota(admin):
     dept = create_department(admin, "Assistants")
     helper, boss = add_member(admin, department_id=dept), add_member(admin)
@@ -731,3 +743,12 @@ def test_a_person_can_leave_the_waiting_list(admin):
     assert mine(emp) == [] and mine(other) == ["CONFIRMED"]
     promoted = other.get(f"resources/{rid}/waitlist")
     assert ok(promoted) == []
+
+
+def test_seats_freed_at_an_instant_serve_the_booking_that_starts_then(admin):
+    rid = room(admin, is_shared_capacity=True, capacity=4)
+    start = future(50)
+    ok(book(admin, rid, start, attendee_count=3))
+    ok(book(admin, rid, start + HOUR, attendee_count=3))
+    refused(book(admin, rid, start, 2, attendee_count=2), "booking_conflict")
+    ok(book(admin, rid, start, 2, attendee_count=1))

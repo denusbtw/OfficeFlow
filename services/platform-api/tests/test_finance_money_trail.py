@@ -118,6 +118,92 @@ def test_each_cost_center_and_project_has_a_budget_of_its_own(org):
             refused(admin.post("finance/budgets", budget), "budget_exists")
 
 
+def test_the_limits_are_exact_to_one_minor_unit(org):
+    admin, emp, cat, _ = org
+    budget = {"name": "B", "currency": "UAH", "limit_minor": 100_00}
+    ok(
+        admin.post(
+            "finance/budgets",
+            {
+                **budget,
+                "period_start": TODAY.isoformat(),
+                "period_end": (TODAY + timedelta(days=60)).isoformat(),
+            },
+        )
+    )
+    exact = approved(admin, emp, cat, 99_99)
+    over = draft(emp, cat, 2)
+    ok(emp.post(f"finance/requests/{over['id']}/submit"))
+    refused(admin.post(f"finance/requests/{over['id']}/approve"), "budget_exceeded")
+    approved(admin, emp, cat, 1)
+    refused(spend(emp, exact["id"], 100_00), "overspend")
+    ok(spend(emp, exact["id"], 99_99))
+
+
+def test_a_pending_request_holds_budget_but_not_against_itself(org):
+    admin, emp, cat, _ = org
+    ok(admin.patch("modules/finance", {"settings": {"reserve_pending": True}}))
+    period = {
+        "period_start": TODAY.isoformat(),
+        "period_end": (TODAY + timedelta(days=60)).isoformat(),
+    }
+    ok(
+        admin.post(
+            "finance/budgets",
+            {"name": "B", "currency": "UAH", "limit_minor": 100_00, **period},
+        )
+    )
+    first, second = draft(emp, cat, 60_00), draft(emp, cat, 40_00)
+    for r in (first, second):
+        ok(emp.post(f"finance/requests/{r['id']}/submit"))
+    third = draft(emp, cat, 1)
+    refused(emp.post(f"finance/requests/{third['id']}/submit"), "budget_exceeded")
+    for r in (first, second):
+        ok(admin.post(f"finance/requests/{r['id']}/approve"))
+
+
+def test_a_budget_does_not_cover_the_day_it_ends(org):
+    admin, emp, cat, _ = org
+    period = {"period_start": TODAY.isoformat(), "period_end": DAY}
+    ok(
+        admin.post(
+            "finance/budgets",
+            {"name": "B", "currency": "UAH", "limit_minor": 1, **period},
+        )
+    )
+    approved(admin, emp, cat, 100_00)
+    before = (date.fromisoformat(DAY) - timedelta(days=1)).isoformat()
+    r = draft(emp, cat, 100_00, expected_on=before)
+    ok(emp.post(f"finance/requests/{r['id']}/submit"))
+    refused(admin.post(f"finance/requests/{r['id']}/approve"), "budget_exceeded")
+
+
+def test_a_deputy_is_not_the_second_approver_of_the_person_they_stand_in_for(org):
+    admin, emp, cat, _ = org
+    role = [{"role": "finance_approver"}]
+    first, second = add_member(admin, roles=role), add_member(admin, roles=role)
+    deputy = add_member(admin)
+    now = datetime.now(UTC)
+    ok(
+        first.post(
+            "finance/delegations",
+            {
+                "delegate_user_id": deputy.user_id,
+                "starts_at": (now - timedelta(minutes=1)).isoformat(),
+                "ends_at": (now + timedelta(days=1)).isoformat(),
+            },
+        )
+    )
+    policy = {"name": "Two", "priority": 1, "currency": "UAH", "steps": role * 2}
+    ok(admin.post("finance/policies", policy))
+    r = draft(emp, cat)
+    path = f"finance/requests/{r['id']}"
+    ok(emp.post(f"{path}/submit"))
+    ok(first.post(f"{path}/approve"))
+    refused(deputy.post(f"{path}/approve"), "approver_already_decided", 403)
+    assert ok(second.post(f"{path}/approve"))["status"] == "APPROVED"
+
+
 # ------------------------------------------------------------------ invoices
 
 
