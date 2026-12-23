@@ -734,10 +734,12 @@ def test_native_private_finance_menus(admin, tg):
     assert any("Native personal request" in m for m in _messages(1908))
     before = len(_messages(1908))
     assert _update(admin, _private(1908, "/finance_chat")).json()["outcome"] == "native_finance"
-    assert all("Native personal request" not in m for m in _messages(1908)[before:])
+    answer = _messages(1908)[before:]
+    assert answer and all("Native personal request" not in m for m in answer)
     before = len(_messages(1907))
     assert _update(u, _private(1907, "/approvals_chat")).json()["outcome"] == "native_approvals"
-    assert all("Native personal request" not in m for m in _messages(1907)[before:])
+    answer = _messages(1907)[before:]
+    assert answer and all("Native personal request" not in m for m in answer)
 
 
 def test_all_private_menu_buttons_dispatch_and_offer_back_and_main(admin, tg):
