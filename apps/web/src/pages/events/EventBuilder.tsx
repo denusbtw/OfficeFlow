@@ -7,6 +7,7 @@ import type {
   Availability, Category, Department, EventCreate, EventT, FinanceRequest, FoodSession, Member, Page,
   Template, Vendor,
 } from "../../api/types";
+import { toggled } from "../../app/lists";
 import { useOrgFormat, useSession } from "../../app/session";
 import { parseAmount } from "../finance/amount";
 import { addMinutes, isoToZoned, zonedToIso } from "../../app/time";
@@ -256,8 +257,6 @@ export function EventBuilder() {
     );
   }
 
-  const toggle = <T,>(xs: T[], x: T) => (xs.includes(x) ? xs.filter((y) => y !== x) : [...xs, x]);
-
   return (
     <>
       <div className="event-breadcrumb"><Link to="/events">{t("events.title")}</Link><span aria-hidden="true">/</span><span>{t("builder.title")}</span></div>
@@ -311,7 +310,7 @@ export function EventBuilder() {
                 return (
                   <label key={c} className="check">
                     <input type="checkbox" checked={draft.caps.includes(c)} disabled={locked}
-                      onChange={() => up({ caps: toggle(draft.caps, c) })} />
+                      onChange={() => up({ caps: toggled(draft.caps, c) })} />
                     {t(CAP_LABEL[c])}{locked ? <span className="muted small"> {t("builder.fromTemplate")}</span> : null}
                   </label>
                 );
@@ -385,7 +384,7 @@ export function EventBuilder() {
                       {WEEKDAYS.map((d) => (
                         <label key={d} className="check">
                           <input type="checkbox" checked={draft.repeat!.weekdays.includes(d)}
-                            onChange={() => up({ repeat: { ...draft.repeat!, weekdays: toggle(draft.repeat!.weekdays, d) } })} />
+                            onChange={() => up({ repeat: { ...draft.repeat!, weekdays: toggled(draft.repeat!.weekdays, d) } })} />
                           {weekdayName(d, locale)}
                         </label>
                       ))}
@@ -434,7 +433,7 @@ export function EventBuilder() {
                       {rows.filter((v) => v.status === "ACTIVE").map((v) => (
                         <label key={v.id} className="check">
                           <input type="checkbox" checked={draft.food!.vendorIds.includes(v.id)}
-                            onChange={() => up({ food: { ...draft.food!, vendorIds: toggle(draft.food!.vendorIds, v.id) } })} />
+                            onChange={() => up({ food: { ...draft.food!, vendorIds: toggled(draft.food!.vendorIds, v.id) } })} />
                           {v.name} <span className="muted small">{t("builder.deliveryFee")} <Money minor={v.delivery_fee_minor} currency={v.currency} /></span>
                         </label>
                       ))}
@@ -477,7 +476,7 @@ export function EventBuilder() {
             <h3>{t("events.departments")}</h3>
             {(departments.data ?? []).map((d) => (
               <label key={d.id} className="check"><input type="checkbox" checked={draft.inviteDepartments.includes(d.id)}
-                onChange={() => up({ inviteDepartments: toggle(draft.inviteDepartments, d.id) })} />{d.name}</label>
+                onChange={() => up({ inviteDepartments: toggled(draft.inviteDepartments, d.id) })} />{d.name}</label>
             ))}
             <h3>{t("events.people")}</h3>
             <Query q={members}>
@@ -485,7 +484,7 @@ export function EventBuilder() {
                 <div className="scroll">
                   {m.items.filter((x) => x.user_id !== s.me.user.id && x.status === "ACTIVE").map((x) => (
                     <label key={x.user_id} className="check"><input type="checkbox" checked={draft.inviteUsers.includes(x.user_id)}
-                      onChange={() => up({ inviteUsers: toggle(draft.inviteUsers, x.user_id) })} />{x.full_name} <span className="muted small">{x.email}</span></label>
+                      onChange={() => up({ inviteUsers: toggled(draft.inviteUsers, x.user_id) })} />{x.full_name} <span className="muted small">{x.email}</span></label>
                   ))}
                 </div>
               )}

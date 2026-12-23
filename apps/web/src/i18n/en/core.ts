@@ -300,7 +300,7 @@ export const core = {
   "integrations.probeFailure": "Check failed",
   "integrations.probeRevoked": "Connection revoked",
   "integrations.unknownTransport": "Unknown mode",
-  "integrations.transportHint": "LIVE and MOCK identify the configured adapter. A successful check does not prove a booking or event was synchronized.",
+  "integrations.transportHint": "The label shows whether the adapter is live or a mock. A successful check does not prove a booking or event was synchronized.",
   "integrations.noCalendars": "No calendars connected to this organization.",
   "integrations.manageCalendar": "Configure calendars and resource mappings",
   "integrations.issueFilter": "Show sync issues",

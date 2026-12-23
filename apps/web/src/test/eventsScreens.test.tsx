@@ -59,6 +59,12 @@ describe("event list", () => {
     expect(screen.queryByRole("link", { name: "Annual review" })).not.toBeInTheDocument();
     expect(server.called("GET", "/events")).toHaveLength(1);
   });
+  it("counts the results in the grammatical form of the language", async () => {
+    localStorage.setItem("officeflow.locale", "uk");
+    start().on("GET /events", { ...page([event()], 20), total: 18 });
+    renderApp("/events");
+    expect(await screen.findByText("18 подій")).toBeInTheDocument();
+  });
   it("filters on the server and turns pages", async () => {
     const server = start([...ADMIN, "events.manage_templates"]).on("GET /events", { ...page([event()], 20), total: 45 });
     renderApp("/events");

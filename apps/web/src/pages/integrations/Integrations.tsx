@@ -5,6 +5,7 @@ import { errorMessage, get, patch, post, del } from "../../api/client";
 import type {
   ApiToken, CalendarConnection, Job, OutboxDelivery, Page, Subscription, SyncIssue, TelegramDestination, WebhookDelivery,
 } from "../../api/types";
+import { toggled } from "../../app/lists";
 import { isWhole } from "../../app/numbers";
 import { useSession } from "../../app/session";
 import { enumLabel, useI18n } from "../../i18n";
@@ -140,7 +141,7 @@ function Webhooks() {
           <div className="scroll">
             {(types.data ?? []).map((x) => (
               <label key={x} className="check"><input type="checkbox" checked={f.types.includes(x)}
-                onChange={() => setF({ ...f, types: f.types.includes(x) ? f.types.filter((y) => y !== x) : [...f.types, x] })} /> <code>{x}</code></label>
+                onChange={() => setF({ ...f, types: toggled(f.types, x) })} /> <code>{x}</code></label>
             ))}
           </div>
         </fieldset>
@@ -256,7 +257,7 @@ function Tokens() {
           <div className="scroll">
             {(scopes.data ?? []).map((x) => (
               <label key={x} className="check"><input type="checkbox" checked={f.scopes.includes(x)}
-                onChange={() => setF({ ...f, scopes: f.scopes.includes(x) ? f.scopes.filter((y) => y !== x) : [...f.scopes, x] })} /> <code>{x}</code></label>
+                onChange={() => setF({ ...f, scopes: toggled(f.scopes, x) })} /> <code>{x}</code></label>
             ))}
           </div>
         </fieldset>
@@ -318,7 +319,7 @@ function Calendars() {
       <Card title={t("integrations.connections")} actions={session.moduleOn("booking") ? <Link to="/resources/calendars">{t("integrations.manageCalendar")}</Link> : undefined}>
         <p className="muted small">{t("integrations.transportHint")}</p>
         <Query q={conns}>
-          {(rows) => rows.length === 0 ? <p><span className="badge">DISCONNECTED</span> {t("integrations.noCalendars")}</p> : (
+          {(rows) => rows.length === 0 ? <p><Badge value="DISCONNECTED" /> {t("integrations.noCalendars")}</p> : (
             <ul className="list">
               {rows.map((c) => {
                 const { mode, check } = calendarEvidence(c);
@@ -326,7 +327,7 @@ function Calendars() {
                   <li key={c.id} className="integration-connection">
                     <div className="integration-connection-info">
                       <strong>{c.name}</strong> <span className="muted small">{enumLabel(c.provider, locale)}</span>
-                      <span className="badge">{mode ?? t("integrations.unknownTransport")}</span>
+                      {mode ? <Badge value={mode} /> : <span className="badge badge-neutral">{t("integrations.unknownTransport")}</span>}
                       <div className={check === "FAILED" ? "error-text small" : "small"}>{t(checkLabels[check])}</div>
                       {c.last_checked_at ? <div className="muted small">{t("integrations.lastChecked")}: <DateTime iso={c.last_checked_at} /></div> : null}
                       {c.last_error ? <div className="error-text small">{c.last_error}</div> : null}
@@ -419,7 +420,7 @@ function Telegram() {
                 <legend>{t("integrations.eventTypes")}</legend>
                 {all.map((x) => (
                   <label key={x} className="check"><input type="checkbox" checked={picking.event_types.includes(x)}
-                    onChange={() => setPicking({ ...picking, event_types: picking.event_types.includes(x) ? picking.event_types.filter((y) => y !== x) : [...picking.event_types, x] })} /> <code>{x}</code></label>
+                    onChange={() => setPicking({ ...picking, event_types: toggled(picking.event_types, x) })} /> <code>{x}</code></label>
                 ))}
               </fieldset>
             )}

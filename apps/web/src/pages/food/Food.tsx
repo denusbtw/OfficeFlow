@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { errorMessage, get, post } from "../../api/client";
 import type { Category, Department, FoodSession, Vendor } from "../../api/types";
+import { toggled } from "../../app/lists";
 import { useOrgFormat, useSession } from "../../app/session";
 import { zonedToIso } from "../../app/time";
 import { enumLabel, formatNumber, useI18n, type MessageKey } from "../../i18n";
@@ -132,7 +133,7 @@ function NewSession({ onClose }: { onClose: () => void }) {
         {(vendors.data ?? []).map((v) => (
           <label key={v.id} className="check">
             <input type="checkbox" checked={f.vendorIds.includes(v.id)}
-              onChange={() => setF({ ...f, vendorIds: f.vendorIds.includes(v.id) ? f.vendorIds.filter((x) => x !== v.id) : [...f.vendorIds, v.id] })} />
+              onChange={() => setF({ ...f, vendorIds: toggled(f.vendorIds, v.id) })} />
             {v.name}{" "}
             <span className="muted small">{t("food.minOrder")}: <Money minor={v.min_order_minor} currency={v.currency} />, {t("food.deliveryFee")}: <Money minor={v.delivery_fee_minor} currency={v.currency} /></span>
           </label>

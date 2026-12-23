@@ -51,6 +51,7 @@ export function ApprovalsAndQuotas() {
     onSuccess: (_, v) => {
       toast(t(v.verb === "approve" ? "resources.approved" : "resources.rejected"));
       void qc.invalidateQueries({ queryKey: ["bookings"] });
+      void qc.invalidateQueries({ queryKey: ["availability"] });
     },
     onError: (e) => toast(errorMessage(e), "bad"),
   });

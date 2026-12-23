@@ -149,11 +149,11 @@ describe("calendars and Telegram", () => {
     await open("Calendars");
     const result = (name: string) => within(screen.getByText(name).closest("li")!);
     await screen.findByText("Untested calendar");
-    expect(result("Untested calendar").getByText("LIVE")).toBeInTheDocument();
+    expect(result("Untested calendar").getByText("live")).toBeInTheDocument();
     expect(result("Untested calendar").getByText("Not checked")).toBeInTheDocument();
-    expect(result("Demo calendar").getByText("MOCK", { selector: ".badge" })).toBeInTheDocument();
+    expect(result("Demo calendar").getByText("mock", { selector: ".badge" })).toBeInTheDocument();
     expect(result("Demo calendar").getByText("Check passed")).toBeInTheDocument();
-    expect(result("Revoked calendar").getByText("DISCONNECTED")).toBeInTheDocument();
+    expect(result("Revoked calendar").getByText("disconnected")).toBeInTheDocument();
     expect(result("Revoked calendar").queryByRole("button")).not.toBeInTheDocument();
     expect(result("Failed calendar").getByText("Check failed")).toBeInTheDocument();
     expect(result("Failed calendar").getByText("Provider unavailable")).toBeInTheDocument();
@@ -165,7 +165,7 @@ describe("calendars and Telegram", () => {
       status: "RESOLVED", resolved_at: T, resolved_by_user_id: uuid(45), created_at: T };
     const server = start().on("GET /calendar-connections", []).on("GET /calendar-sync-issues", ({ query }: Call) => page(query.get("status") === "RESOLVED" ? [issue] : [], 50));
     await open("Calendars");
-    expect(await screen.findByText("DISCONNECTED")).toBeInTheDocument();
+    expect(await screen.findByText("disconnected")).toBeInTheDocument();
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Show sync issues" }), "RESOLVED");
     expect(await screen.findByText("Resolved overlap", { exact: false })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Resolved sync issues" })).toBeInTheDocument();
@@ -177,7 +177,7 @@ describe("calendars and Telegram", () => {
     start().on("GET /calendar-connections", error(500, "unavailable", "Cannot read calendars")).on("GET /calendar-sync-issues", page([], 50));
     await open("Calendars");
     await screen.findByText("Cannot read calendars");
-    expect(screen.queryByText("DISCONNECTED")).not.toBeInTheDocument();
+    expect(screen.queryByText("disconnected")).not.toBeInTheDocument();
     expect(screen.queryByText("Last check passed")).not.toBeInTheDocument();
   });
 

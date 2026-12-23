@@ -15,7 +15,7 @@ const STATUSES = ["", "DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "SCHE
 const LIMIT = 20;
 
 export function EventsList() {
-  const { t, locale } = useI18n();
+  const { t, plural, locale } = useI18n();
   const s = useSession();
   const [status, setStatus] = useState("");
   const [mine, setMine] = useState(false);
@@ -60,7 +60,7 @@ export function EventsList() {
             {(d) => {
               const rows = d.items.filter((e) => matchesEvent(e, search, locale));
               return <>
-                <div className="event-results" role="status">{search ? rows.length + " / " + d.items.length : d.total} {t("events.title").toLocaleLowerCase()}</div>
+                <div className="event-results" role="status">{search ? `${rows.length} / ${plural("count.events", d.items.length)}` : plural("count.events", d.total)}</div>
                 {!rows.length ? <Empty /> : <DataTable caption={t("events.title")} rows={rows} rowKey={(e) => e.id} columns={[
                   { header: t("events.colTitle"), cell: (e) => <div className="event-title-cell"><Link to={`/events/${e.id}`}>{e.title}</Link><span className="muted small">{e.location_text || enumLabel(e.location_mode, locale)}{e.capacity ? " · " + t("events.capacity") + ": " + e.capacity : ""}</span></div> },
                   { header: t("events.colWhen"), cell: (e) => <EventWhen event={e} /> },

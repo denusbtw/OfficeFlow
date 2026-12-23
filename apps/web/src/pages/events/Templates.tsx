@@ -3,6 +3,7 @@ import { useState } from "react";
 import { errorMessage, get, patch, post } from "../../api/client";
 import type { Template } from "../../api/types";
 import { useSession } from "../../app/session";
+import { toggled } from "../../app/lists";
 import { enumLabel, useI18n } from "../../i18n";
 import { Badge, Button, Card, DataTable, Dialog, Forbidden, PageHeader, Query, SelectInput, TextArea, TextInput, useToast } from "../../ui/ui";
 import { CAP_LABEL, type Cap, MAX_DURATION } from "./labels";
@@ -103,7 +104,7 @@ function TemplateDialog({ template, onClose }: { template: Template | null; onCl
         {(Object.keys(CAP_LABEL) as Cap[]).map((c) => (
           <label key={c} className="check">
             <input type="checkbox" checked={f.caps.includes(c)}
-              onChange={() => setF({ ...f, caps: f.caps.includes(c) ? f.caps.filter((x) => x !== c) : [...f.caps, c] })} />
+              onChange={() => setF({ ...f, caps: toggled(f.caps, c) })} />
             {t(CAP_LABEL[c])}
           </label>
         ))}

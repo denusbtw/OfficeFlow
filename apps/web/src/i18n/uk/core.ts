@@ -302,7 +302,7 @@ export const core: Record<keyof typeof source, string> = {
   "integrations.probeFailure": "Помилка перевірки",
   "integrations.probeRevoked": "Підключення відкликано",
   "integrations.unknownTransport": "Режим невідомий",
-  "integrations.transportHint": "LIVE і MOCK позначають налаштований адаптер. Успішна перевірка не підтверджує синхронізацію бронювання чи події.",
+  "integrations.transportHint": "Позначка показує, чи адаптер робочий, чи тестовий. Успішна перевірка не підтверджує синхронізацію бронювання чи події.",
   "integrations.noCalendars": "До цієї організації не підключено жодного календаря.",
   "integrations.manageCalendar": "Налаштувати календарі та прив’язки ресурсів",
   "integrations.issueFilter": "Показати проблеми синхронізації",
