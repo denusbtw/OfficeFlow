@@ -814,6 +814,14 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
         return telegram_native.booking_menu(
             db, acc, owner, locale, arg, create=command == "book_room"
         )
+    if (
+        command in ("food_chat", "finance_chat", "approvals_chat")
+        and arg is None
+        and chat_id == tg_id
+    ):
+        from app.core import telegram_native
+
+        return telegram_native.business_menu(db, acc, owner, locale, command)
     if command == "assistant":
         command = "ai"
     if command in _PRIVATE_SECTIONS and arg is None:
@@ -852,10 +860,13 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
         db,
         chat_id,
         T(
-            "OfficeFlow: /events_chat, /bookings_chat, /book_room; "
+            "OfficeFlow: /events_chat, /bookings_chat, /book_room, "
+            "/food_chat, /finance_chat, /approvals_chat; "
             "or send /events, /bookings, /food, /finance, "
             "/approvals, /activity, /ai, /organization. Notifications: /notifications_on, "
             "/notifications_off. Unlink: /unlink.",
+            "OfficeFlow: /events_chat, /bookings_chat, /book_room, "
+            "/food_chat, /finance_chat, /approvals_chat. "
             "OfficeFlow: виберіть розділ або надішліть /events, /bookings, /food, /finance, "
             "/approvals, /activity, /ai, /organization. Сповіщення: /notifications_on, "
             "/notifications_off. Від'єднати: /unlink.",

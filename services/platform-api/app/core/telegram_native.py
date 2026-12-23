@@ -18,11 +18,14 @@ from app.core.context import TenantContext, resolve_tenant_context
 from app.core.errors import AppError
 from app.core.l10n import T, resolve
 from app.core.models import Membership, Organization, User
+from app.core.money import format_minor
 from app.core.permissions import Perm
 from app.modules.booking import service as booking_service
 from app.modules.booking.schemas import BookingCreate
 from app.modules.events import service
 from app.modules.events.schemas import RsvpChoice
+from app.modules.finance import service as finance_service
+from app.modules.food import service as food_service
 
 TTL = 600
 CHOICES = {"y": RsvpChoice.ACCEPTED, "n": RsvpChoice.DECLINED, "m": RsvpChoice.TENTATIVE}
@@ -443,3 +446,72 @@ def booking_callback(db: Session, callback: dict[str, Any]) -> str:
         ).render(locale),
     )
     return "booking_created" if prefix == "b" else "booking_cancelled"
+
+
+def business_menu(
+    db: Session,
+    acc: telegram.TelegramAccount,
+    owner: User,
+    locale: str | None,
+    command: str,
+) -> str:
+    """Read the existing business services; never return sensitive information to groups."""
+    if acc.blocked_at is not None:
+        return "ignored"
+    module = "food" if command == "food_chat" else "finance"
+    ctx = _context(db, owner, module)
+    if ctx is None:
+        telegram._reply(
+            db,
+            acc.telegram_user_id,
+            T(
+                "Choose an organization in OfficeFlow first.",
+                "Спочатку виберіть організацію в OfficeFlow.",
+            ),
+            locale,
+            telegram.mini_app_markup(locale),
+            user_id=acc.user_id,
+        )
+        return "native_org_required"
+    if module == "food":
+        sessions = food_service.list_sessions(db, ctx, status="OPEN", limit=30)
+        sessions = [s for s in sessions if s.deadline_at > datetime.now(UTC)]
+        if not sessions:
+            _reply(
+                db,
+                ctx,
+                acc,
+                T("No open food orders.", "Немає відкритих замовлень харчування.").render(locale),
+            )
+        for session in sessions[:3]:
+            lines = [session.title, session.deadline_at.isoformat()]
+            for vid in food_service.vendor_ids(db, session)[:3]:
+                vendor = food_service.get_vendor(db, ctx, vid)
+                if vendor.status != "ACTIVE":
+                    continue
+                lines.append(vendor.name)
+                for item in food_service.menu(db, ctx, vid)[:5]:
+                    lines.append(
+                        f"  {item.name} - {format_minor(item.price_minor, session.currency)}"
+                    )
+            _reply(db, ctx, acc, "\n".join(lines)[:3900], telegram.mini_app_markup(locale))
+        return "native_food"
+    pending = command == "approvals_chat"
+    requests, _ = finance_service.list_requests(
+        db, ctx, mine=not pending, awaiting_my_approval=pending, limit=8
+    )
+    if not requests:
+        _reply(
+            db,
+            ctx,
+            acc,
+            T(
+                "No pending requests." if pending else "No personal requests.",
+                "Немає заявок для погодження." if pending else "Немає особистих фінансових заявок.",
+            ).render(locale),
+        )
+    for request in requests:
+        amount = format_minor(request.estimated_amount_minor, request.currency)
+        text = f"{request.title}\n{amount}\n{request.status}"
+        _reply(db, ctx, acc, text, telegram.mini_app_markup(locale))
+    return "native_approvals" if pending else "native_finance"

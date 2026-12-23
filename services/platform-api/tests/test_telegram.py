@@ -643,3 +643,74 @@ def test_native_private_room_booking_and_cancel(admin, tg):
     assert cancel.startswith("c:") and len(cancel) <= 64
     assert click(cancel) == "booking_cancelled"
     assert u.get("bookings?mine=true").json()["items"][0]["status"] == "CANCELLED"
+
+
+def test_native_private_food_menu(admin, tg):
+    u = add_member(admin)
+    link(u, 1906)
+    vendor = admin.post(
+        "food/vendors",
+        {
+            "name": "Native vendor",
+            "kind": "RESTAURANT",
+            "currency": "UAH",
+            "integration": "MANUAL",
+        },
+    )
+    assert vendor.status_code == 201, vendor.text
+    vid = vendor.json()["id"]
+    assert (
+        admin.post(
+            f"food/vendors/{vid}/menu",
+            {
+                "name": "Native soup",
+                "price_minor": 12000,
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        admin.post(
+            "food/sessions",
+            {
+                "title": "Native lunch",
+                "vendor_ids": [vid],
+                "vendor_policy": "SINGLE",
+                "funding": "EMPLOYEE",
+                "deadline_at": iso(future(3)),
+            },
+        ).status_code
+        == 201
+    )
+    assert _update(u, _private(1906, "/food_chat")).json()["outcome"] == "native_food"
+    assert any(
+        "Native lunch" in m and "Native soup" in m and "120.00 UAH" in m for m in _messages(1906)
+    )
+
+
+def test_native_private_finance_menus(admin, tg):
+    u = add_member(admin)
+    link(u, 1907)
+    link(admin, 1908)
+    cat = admin.post("finance/categories", {"name": "Native expense"}).json()["id"]
+    req = u.post(
+        "finance/requests",
+        {
+            "title": "Native personal request",
+            "category_id": cat,
+            "estimated_amount_minor": 15000,
+            "expected_on": future(10).date().isoformat(),
+        },
+    )
+    assert req.status_code == 201, req.text
+    assert u.post(f"finance/requests/{req.json()['id']}/submit").status_code == 200
+    assert _update(u, _private(1907, "/finance_chat")).json()["outcome"] == "native_finance"
+    assert any("Native personal request" in m and "150.00 UAH" in m for m in _messages(1907))
+    assert _update(admin, _private(1908, "/approvals_chat")).json()["outcome"] == "native_approvals"
+    assert any("Native personal request" in m for m in _messages(1908))
+    before = len(_messages(1908))
+    assert _update(admin, _private(1908, "/finance_chat")).json()["outcome"] == "native_finance"
+    assert all("Native personal request" not in m for m in _messages(1908)[before:])
+    before = len(_messages(1907))
+    assert _update(u, _private(1907, "/approvals_chat")).json()["outcome"] == "native_approvals"
+    assert all("Native personal request" not in m for m in _messages(1907)[before:])
