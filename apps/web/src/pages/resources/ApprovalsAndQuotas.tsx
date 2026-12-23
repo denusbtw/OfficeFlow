@@ -8,6 +8,7 @@ import { useI18n } from "../../i18n";
 import { TimeRange } from "../../ui/format";
 import { NumberInput } from "../../ui/NumberInput";
 import { Badge, Button, Card, ConfirmButton, DataTable, Pagination, Query, SelectInput, useToast } from "../../ui/ui";
+import { usePageInRange } from "../../ui/usePageInRange";
 import { typeName } from "./common";
 
 const LIMIT = 50;
@@ -25,6 +26,7 @@ export function ApprovalsAndQuotas() {
     queryKey: ["bookings", "pending-approval", offset],
     queryFn: () => get<Page<Booking>>("bookings", { status: "PENDING_APPROVAL", limit: LIMIT, offset }),
   });
+  usePageInRange(pendingQ.data?.total, LIMIT, offset, setOffset);
   const membersQ = useQuery({
     queryKey: ["members", "all"],
     queryFn: () => get<Page<Member>>("organizations/current/members", { limit: 200 }),

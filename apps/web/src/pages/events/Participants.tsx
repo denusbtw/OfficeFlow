@@ -5,6 +5,7 @@ import type { Department, EventT, Member, Page, ParticipantsPage } from "../../a
 import { enumLabel, useI18n } from "../../i18n";
 import { DateTime } from "../../ui/format";
 import { Badge, Button, Card, ConfirmDialog, DataTable, Dialog, Pagination, Query, useToast } from "../../ui/ui";
+import { usePageInRange } from "../../ui/usePageInRange";
 
 const LIMIT = 50;
 
@@ -19,6 +20,7 @@ export function Participants({ ev, canInvite, canRemove }: { ev: EventT; canInvi
     queryKey: ["event", ev.id, "participants", offset],
     queryFn: () => get<ParticipantsPage>(`events/${ev.id}/participants`, { limit: LIMIT, offset }),
   });
+  usePageInRange(q.data?.total, LIMIT, offset, setOffset);
   const remove = useMutation({
     mutationFn: (userId: string) => del(`events/${ev.id}/participants/${userId}`),
     onSuccess: () => {

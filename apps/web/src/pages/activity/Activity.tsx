@@ -7,6 +7,7 @@ import { useOrgFormat } from "../../app/session";
 import { formatDate, useI18n } from "../../i18n";
 import { DateTime } from "../../ui/format";
 import { Button, Card, PageHeader, Pagination, Query, useToast } from "../../ui/ui";
+import { usePageInRange } from "../../ui/usePageInRange";
 import { Approvals } from "./Approvals";
 import "./activity.css";
 
@@ -41,6 +42,7 @@ export function Activity() {
     queryKey: ["notifications", unread, offset],
     queryFn: () => get<Page<Notification>>("notifications", { unread_only: unread || undefined, limit: LIMIT, offset }),
   });
+  usePageInRange(q.data?.total, LIMIT, offset, setOffset);
   const read = useMutation({
     mutationFn: (id: string) => post<Notification>(`notifications/${id}/read`),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["notifications"] }),

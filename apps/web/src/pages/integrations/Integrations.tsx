@@ -13,6 +13,7 @@ import { NumberInput } from "../../ui/NumberInput";
 import {
   Badge, Button, Card, ConfirmButton, Dialog, Forbidden, PageHeader, Pagination, Query, TabPanel, Tabs, TextInput, useToast,
 } from "../../ui/ui";
+import { usePageInRange } from "../../ui/usePageInRange";
 
 import "./integrations.css";
 
@@ -291,6 +292,7 @@ function Calendars() {
     queryKey: ["calendar", "issues", issueStatus, "list", offset],
     queryFn: () => get<Page<SyncIssue>>("calendar-sync-issues", { status: issueStatus, limit: 50, offset }),
   });
+  usePageInRange(issues.data?.total, 50, offset, setOffset);
   const test = useMutation({
     mutationFn: (id: string) => post<CalendarConnection>(`calendar-connections/${id}/test`),
     onSuccess: (c) => {
@@ -353,7 +355,7 @@ function Calendars() {
             </ul>
           )}
         </Query>
-        {issues.data && issues.data.total > 50 ? <Pagination total={issues.data.total} limit={50} offset={offset} onChange={setOffset} /> : null}
+        {issues.data ? <Pagination total={issues.data.total} limit={50} offset={offset} onChange={setOffset} /> : null}
       </Card>
     </div>
   );
@@ -450,6 +452,7 @@ function Outbox() {
     queryKey: ["outbox", status, offset],
     queryFn: () => get<Page<OutboxDelivery>>("outbox/deliveries", { status: status || undefined, limit: 25, offset }),
   });
+  usePageInRange(q.data?.total, 25, offset, setOffset);
   const replay = useMutation({
     mutationFn: (id: string) => post(`outbox/deliveries/${id}/replay`),
     onSuccess: () => { toast(t("integrations.replayQueued")); void qc.invalidateQueries({ queryKey: ["outbox"] }); },
