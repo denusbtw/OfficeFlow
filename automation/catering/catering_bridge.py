@@ -75,7 +75,7 @@ def build(org, secret, api, provider):
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
-    def dispatch(gid):
+    def dispatch(gid, currency):
         hdr = {"X-Organization-Id": org}
         org_data = (
             api.get("/organizations/current", headers=hdr).raise_for_status().json()
@@ -91,7 +91,9 @@ def build(org, secret, api, provider):
                 if len(buf) + len(chunk) > 1_000_000:
                     raise ValueError("Oversize export")
                 buf.extend(chunk)
-        order = csv_order(gid, org_data["currency"], buf.decode("utf-8-sig"))
+        order = csv_order(
+            gid, currency or org_data["currency"], buf.decode("utf-8-sig")
+        )
         receipt = (
             provider.post(
                 f"/v1/organizations/{org}/orders",
@@ -144,10 +146,12 @@ def build(org, secret, api, provider):
             ):
                 raise HTTPException(422, "Unsupported event")
             gid = str(UUID(body["data"]["group_id"]))
+            # Absent in events emitted before the field existed.
+            currency = body["data"].get("currency")
         except (TypeError, ValueError, AttributeError, KeyError):
             raise HTTPException(422, "Malformed event") from None
         try:
-            return await run_in_threadpool(dispatch, gid)
+            return await run_in_threadpool(dispatch, gid, currency)
         except (httpx.HTTPError, ValueError, KeyError, TypeError, csv.Error):
             # OfficeFlow owns retry/backoff and delivery history. Never return sensitive upstream bodies.
             raise HTTPException(

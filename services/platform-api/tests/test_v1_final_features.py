@@ -306,6 +306,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
     )
     assert proj.status_code == 201
 
+    this_year = local_today("Europe/Kyiv").year
     b = admin.post(
         "finance/budgets",
         {
@@ -313,8 +314,8 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
             "cost_center_id": cc.json()["id"],
             "project_id": proj.json()["id"],
             "currency": "USD",
-            "period_start": "2026-01-01",
-            "period_end": "2027-01-01",
+            "period_start": f"{this_year}-01-01",
+            "period_end": f"{this_year + 1}-01-01",
             "limit_minor": 500000,
         },
     )

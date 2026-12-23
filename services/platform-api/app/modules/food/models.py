@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     String,
     Text,
@@ -197,6 +198,7 @@ class OrderLine(Base):
         CheckConstraint(
             "status IN ('ACTIVE','DROPPED','SUBSTITUTED','REFUNDED','REMOVED')", name="status"
         ),
+        Index("ix_order_lines_session", "session_id", "user_id"),
         {"schema": "food"},
     )
 
@@ -227,6 +229,7 @@ class SharedItem(Base):
         CheckConstraint(
             "status IN ('ACTIVE','DROPPED','SUBSTITUTED','REFUNDED','REMOVED')", name="status"
         ),
+        Index("ix_shared_items_session", "session_id"),
         {"schema": "food"},
     )
 

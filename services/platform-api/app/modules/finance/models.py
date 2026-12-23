@@ -151,6 +151,8 @@ class Budget(Base):
             "organization_id",
             "department_id",
             "category_id",
+            "cost_center_id",
+            "project_id",
             "currency",
             "period_start",
             unique=True,
@@ -339,6 +341,7 @@ class ExpenseRecord(Base):
             unique=True,
             postgresql_where=text("external_ref IS NOT NULL"),
         ),
+        Index("ix_expense_records_request", "organization_id", "request_id"),
         {"schema": "finance"},
     )
 

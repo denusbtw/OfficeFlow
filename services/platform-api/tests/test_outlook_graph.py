@@ -232,6 +232,33 @@ def test_delta_cursor_roundtrip_scope_rollover_and_expiry():
         p.changes(CAL, "malformed")
 
 
+@pytest.mark.parametrize(
+    "days,known,expected",
+    [(1, False, TODAY + timedelta(days=1)), (110, False, None), (110, True, None), (None, 0, None)],
+)
+def test_an_event_reported_twice_is_read_again(days, known, expected):
+    """A round does not order the states of one event; the direct read decides."""
+
+    def handler(r):
+        if r.url.path.endswith("delta"):
+            return httpx.Response(
+                200,
+                json={
+                    "value": [row("A"), row("A", TODAY + timedelta(days=2))],
+                    "@odata.deltaLink": BASE + "/calendarView/delta?$deltatoken=abc",
+                },
+            )
+        if days is None:
+            return httpx.Response(404)
+        return httpx.Response(200, json=row("A", TODAY + timedelta(days=days)))
+
+    p, _ = adapter(handler, known={"ms:A"} if known else set())
+    items, _ = p.changes(CAL, None)
+    if known:
+        expected = TODAY + timedelta(days=days)
+    assert [e.starts_at for e in items] == ([expected] if expected else [])
+
+
 def test_ambiguous_removed_item_in_secondary_calendar_never_cancels_local():
     def handler(r):
         if r.url.path.endswith("delta"):

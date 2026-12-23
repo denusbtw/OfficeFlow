@@ -10,6 +10,7 @@ Request lifecycle (all transitions explicit):
 """
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -87,9 +88,6 @@ def _settings(db, org_id: uuid.UUID) -> FinanceSettings:
     return modules.module_settings(db, org_id, MODULE_ID)  # type: ignore[return-value]
 
 
-# ------------------------------------------------------------------ public cross-module API
-
-
 def get_active_category(db: Session, org_id: uuid.UUID, category_id: uuid.UUID) -> Category:
     """Public contract for other modules validating a finance category."""
     c = db.scalar(
@@ -98,177 +96,6 @@ def get_active_category(db: Session, org_id: uuid.UUID, category_id: uuid.UUID) 
     if c is None or c.archived:
         raise UnprocessableEntity("Unknown category", code="unknown_category")
     return c
-
-
-def cancel_linked_request(
-    db: Session,
-    org_id: uuid.UUID,
-    request_id: uuid.UUID,
-    reason: str,
-    *,
-    actor_user_id: uuid.UUID | None = None,
-    correlation_id: str | None = None,
-) -> bool:
-    """Public contract for sibling modules (e.g. food) cancelling a linked request."""
-    r = db.scalar(
-        select(ExpenseRequest)
-        .where(ExpenseRequest.organization_id == org_id, ExpenseRequest.id == request_id)
-        .with_for_update()
-    )
-    if r is None or not _cancel(db, r, reason):
-        return False
-    db.flush()
-    audit.record(
-        db,
-        action="finance.request_cancelled",
-        entity_type="finance_request",
-        entity_id=r.id,
-        organization_id=org_id,
-        actor_user_id=actor_user_id,
-        correlation_id=correlation_id,
-        data={"reason": reason},
-    )
-    outbox.emit(
-        db,
-        organization_id=org_id,
-        event_type=EV_CANCELLED,
-        payload={"request_id": str(r.id), "reason": reason},
-        correlation_id=correlation_id,
-    )
-    domain_events.publish(
-        db,
-        CANCELLED_EVENT,
-        {"organization_id": org_id, "request_id": r.id, "reason": reason},
-    )
-    return True
-
-
-def check_linked_spend(
-    db: Session, org_id: uuid.UUID, request_id: uuid.UUID, total_minor: int
-) -> None:
-    """Public contract: refuse a change that would push a linked request's spend
-    past its approved amount (plus tolerance) or past a budget."""
-    r = db.scalar(
-        select(ExpenseRequest)
-        .where(ExpenseRequest.organization_id == org_id, ExpenseRequest.id == request_id)
-        .with_for_update()
-    )
-    if r is not None and r.status == "APPROVED":
-        require_within_approval(db, org_id, r, total_minor)
-
-
-def record_linked_expense(
-    db: Session,
-    org_id: uuid.UUID,
-    request_id: uuid.UUID,
-    *,
-    amount_minor: int,
-    currency: str,
-    incurred_on: date,
-    note: str,
-    external_ref: str | None,
-    actor_user_id: uuid.UUID,
-    correlation_id: str | None = None,
-    auto_complete: bool = False,
-) -> ExpenseRecord | None:
-    """Public contract for sibling modules recording actual spend on a linked request."""
-    if amount_minor <= 0:
-        return None
-    r = db.scalar(
-        select(ExpenseRequest)
-        .where(ExpenseRequest.organization_id == org_id, ExpenseRequest.id == request_id)
-        .with_for_update()
-    )
-    if r is None or r.status != "APPROVED" or r.currency != currency:
-        return None
-    rec = ExpenseRecord(
-        organization_id=org_id,
-        request_id=r.id,
-        amount_minor=amount_minor,
-        currency=currency,
-        incurred_on=incurred_on,
-        note=note[:500],
-        external_ref=external_ref,
-        recorded_by_user_id=actor_user_id,
-    )
-    db.add(rec)
-    db.flush()
-    audit.record(
-        db,
-        action="finance.expense_recorded",
-        entity_type="finance_request",
-        entity_id=r.id,
-        organization_id=org_id,
-        actor_user_id=actor_user_id,
-        correlation_id=correlation_id,
-        data={"amount_minor": rec.amount_minor, "external_ref": rec.external_ref},
-    )
-    if auto_complete and not unsettled_invoices(db, r.id)["count"]:
-        r.status = "COMPLETED"
-        db.flush()
-        audit.record(
-            db,
-            action="finance.request_completed",
-            entity_type="finance_request",
-            entity_id=r.id,
-            organization_id=org_id,
-            actor_user_id=actor_user_id,
-            correlation_id=correlation_id,
-            data={"actual_minor": actual_amount(db, r.id)},
-        )
-    return rec
-
-
-def record_linked_adjustment(
-    db: Session,
-    org_id: uuid.UUID,
-    request_id: uuid.UUID,
-    *,
-    kind: str,
-    amount_minor: int,
-    currency: str,
-    reason: str,
-    actor_user_id: uuid.UUID,
-    correlation_id: str | None = None,
-) -> ExpenseAdjustment | None:
-    """Public contract for sibling modules recording a refund/adjustment on a linked request."""
-    if amount_minor == 0:
-        return None
-    r = db.scalar(
-        select(ExpenseRequest)
-        .where(ExpenseRequest.organization_id == org_id, ExpenseRequest.id == request_id)
-        .with_for_update()
-    )
-    if r is None or r.status not in ("APPROVED", "COMPLETED") or r.currency != currency:
-        return None
-    signed = -abs(amount_minor) if kind == "REFUND" else amount_minor
-    cur = actual_amount(db, r.id)
-    if cur + signed < 0:
-        signed = -cur
-    if signed == 0:
-        return None
-    adj = ExpenseAdjustment(
-        organization_id=org_id,
-        request_id=r.id,
-        kind=kind,
-        amount_minor=signed,
-        currency=currency,
-        reason=reason[:500],
-        recorded_by_user_id=actor_user_id,
-    )
-    db.add(adj)
-    db.flush()
-    audit.record(
-        db,
-        action="finance.expense_adjusted",
-        entity_type="finance_request",
-        entity_id=r.id,
-        organization_id=org_id,
-        actor_user_id=actor_user_id,
-        correlation_id=correlation_id,
-        data={"kind": kind, "amount_minor": signed, "reason": reason},
-    )
-    return adj
 
 
 # ------------------------------------------------------------------ configuration
@@ -556,24 +383,57 @@ def _covers(a: Authority, step: ApprovalStep, req: ExpenseRequest) -> bool:
     return step.scope == "REQUEST_DEPARTMENT" and a.department_id == req.department_id
 
 
-def _round_deciders(db, req: ExpenseRequest) -> set[uuid.UUID]:
-    out: set[uuid.UUID] = set()
-    for by, of in db.execute(
-        select(ApprovalStep.decided_by_user_id, ApprovalStep.on_behalf_of_user_id).where(
-            ApprovalStep.request_id == req.id,
-            ApprovalStep.round == req.approval_round,
-            ApprovalStep.status == "APPROVED",
+def _deciders(steps: Iterable[ApprovalStep]) -> set[uuid.UUID]:
+    return {
+        x
+        for s in steps
+        if s.status == "APPROVED"
+        for x in (s.decided_by_user_id, s.on_behalf_of_user_id)
+        if x
+    }
+
+
+def _round_steps(db: Session, requests: list[ExpenseRequest]) -> dict[uuid.UUID, list]:
+    """The steps of the current approval round of each request, in order."""
+    out: dict[uuid.UUID, list[ApprovalStep]] = {r.id: [] for r in requests}
+    for step in db.scalars(
+        select(ApprovalStep)
+        .join(
+            ExpenseRequest,
+            and_(
+                ExpenseRequest.id == ApprovalStep.request_id,
+                ExpenseRequest.approval_round == ApprovalStep.round,
+            ),
         )
+        .where(ApprovalStep.request_id.in_(out))
+        .order_by(ApprovalStep.position)
     ):
-        out |= {x for x in (by, of) if x}
+        out[step.request_id].append(step)
     return out
 
 
 def pick_authority(
-    db, ctx, req: ExpenseRequest, step: ApprovalStep, settings: FinanceSettings
+    db: Session,
+    ctx: TenantContext,
+    req: ExpenseRequest,
+    step: ApprovalStep,
+    settings: FinanceSettings,
 ) -> tuple[Authority | None, str | None]:
     """Returns (authority, None) or (None, reason_code)."""
-    candidates = [a for a in authorities(db, ctx) if _covers(a, step, req)]
+    decided = _deciders(_round_steps(db, [req])[req.id])
+    return _pick(ctx, authorities(db, ctx), req, step, decided, settings)
+
+
+def _pick(
+    ctx: TenantContext,
+    held: list[Authority],
+    req: ExpenseRequest,
+    step: ApprovalStep,
+    decided: set[uuid.UUID],
+    settings: FinanceSettings,
+) -> tuple[Authority | None, str | None]:
+    """`decided` are the users who already approved a step of this round."""
+    candidates = [a for a in held if _covers(a, step, req)]
     if not candidates:
         return None, "not_an_approver"
     if not settings.allow_self_approval:
@@ -585,9 +445,8 @@ def pick_authority(
         if not candidates:
             return None, "self_approval_forbidden"
     if settings.distinct_approvers:
-        used = _round_deciders(db, req)
         candidates = [
-            a for a in candidates if ctx.user_id not in used and a.on_behalf_of not in used
+            a for a in candidates if ctx.user_id not in decided and a.on_behalf_of not in decided
         ]
         if not candidates:
             return None, "approver_already_decided"
@@ -800,10 +659,13 @@ def list_requests(
                 ExpenseRequest.submitted_at, ExpenseRequest.id
             )
         ).all()
+        held = authorities(db, ctx)
+        rounds = _round_steps(db, rows)
         ready = [
             r
             for r in rows
-            if (s := current_step(db, r)) and pick_authority(db, ctx, r, s, settings)[0]
+            if (step := next((s for s in rounds[r.id] if s.status == "PENDING"), None))
+            and _pick(ctx, held, r, step, _deciders(rounds[r.id]), settings)[0]
         ]
         return ready[offset : offset + limit], len(ready)
     ordered = stmt.order_by(ExpenseRequest.created_at.desc(), ExpenseRequest.id)
@@ -1298,7 +1160,7 @@ def _require_invoices_settled(db, r: ExpenseRequest) -> None:
         )
 
 
-def _cancel(db, r: ExpenseRequest, reason: str) -> bool:
+def mark_cancelled(db, r: ExpenseRequest, reason: str) -> bool:
     if r.status not in CANCELLABLE:
         return False
     if r.status == "APPROVED" and _money_moved(db, r):
@@ -1317,7 +1179,7 @@ def cancel(db, ctx, request_id, reason=None) -> ExpenseRequest:
     if not (r.requester_user_id == ctx.user_id or ctx.has_org_wide(Perm.FINANCE_MANAGE_POLICIES)):
         raise Forbidden("Only the requester can cancel the request", code="permission_denied")
     _require_invoices_settled(db, r)
-    if not _cancel(db, r, reason or "cancelled"):
+    if not mark_cancelled(db, r, reason or "cancelled"):
         raise InvalidState(
             f"Request in status {r.status} cannot be cancelled"
             + (" (expenses already recorded)" if r.status == "APPROVED" else "")
@@ -1498,7 +1360,7 @@ def _cancel_for_event(db: Session, r: ExpenseRequest) -> bool:
     reason = "event cancelled"
     try:
         with db.begin_nested():
-            if not _cancel(db, r, reason):
+            if not mark_cancelled(db, r, reason):
                 return False
             db.flush()
             domain_events.publish(

@@ -73,7 +73,12 @@ def cell_row(r):
     ]
 
 
-def normalized(values, org):
+def blank(cells):
+    return all(c in ("", None) for c in cells)
+
+
+def grid(values):
+    """The provider's rows padded to six cells, without the empty rows at the end."""
     if not isinstance(values, list) or len(values) > CAP + 2:
         raise ValueError("Oversized or missing managed grid")
     rows = []
@@ -81,41 +86,46 @@ def normalized(values, org):
         if not isinstance(row, list) or len(row) > len(HEADER):
             raise ValueError("Malformed provider row")
         rows.append([*row, *([""] * (len(HEADER) - len(row)))])
-    while rows and all(c in ("", None) for c in rows[-1]):
+    while rows and blank(rows[-1]):
         rows.pop()
-    if (
-        not rows
-        or rows[0][:2] != [MARK, org]
-        or any(c not in ("", None) for c in rows[0][2:])
-    ):
+    return rows
+
+
+def integral(value):
+    # Both APIs return JSON numbers; preserve exact integral values only.
+    return int(value) if type(value) is float and value.is_integer() else value
+
+
+def owned_key(cells):
+    """The identity of a row this adapter wrote; anything else in the block is refused."""
+    typ, rid, status, currency, amount, day = cells
+    amount, day = integral(amount), integral(day)
+    if type(day) is not int or not 10000101 <= day <= 99991231:
+        raise ValueError("Unexpected managed date")
+    r = Row(
+        sheet=typ,
+        source_id=rid,
+        status=status,
+        currency=currency,
+        amount_minor=amount,
+        business_date=datetime.strptime(str(day), "%Y%m%d").date(),
+    )
+    if cell_row(r) != [typ, rid, status, currency, amount, day]:
+        raise ValueError("Foreign cell data in owned block")
+    return r.sheet, str(r.source_id)
+
+
+def normalized(values, org):
+    rows = grid(values)
+    if not rows or rows[0][:2] != [MARK, org] or not blank(rows[0][2:]):
         raise ValueError("Target workbook lacks the exact tenant marker")
     if len(rows) == 1:
         return None  # fresh operator-marked target; remainder of bounded range empty
     if rows[1] != HEADER:
         raise ValueError("Refusing to replace unknown cells")
-    keys = set()
-    for typ, rid, status, currency, amount, day in rows[2:]:
-        # Both APIs return JSON numbers; preserve exact integral values only.
-        if type(amount) is float and amount.is_integer():
-            amount = int(amount)
-        if type(day) is float and day.is_integer():
-            day = int(day)
-        if type(day) is not int or not 10000101 <= day <= 99991231:
-            raise ValueError("Unexpected managed date")
-        r = Row(
-            sheet=typ,
-            source_id=rid,
-            status=status,
-            currency=currency,
-            amount_minor=amount,
-            business_date=datetime.strptime(str(day), "%Y%m%d").date(),
-        )
-        key = (r.sheet, str(r.source_id))
-        if key in keys:
-            raise ValueError("Duplicate identities already present; review cloud edits")
-        keys.add(key)
-        if cell_row(r) != [typ, rid, status, currency, amount, day]:
-            raise ValueError("Foreign cell data in owned block")
+    keys = [owned_key(row) for row in rows[2:]]
+    if len(set(keys)) != len(keys):
+        raise ValueError("Duplicate identities already present; review cloud edits")
     return rows[2:]
 
 
@@ -212,6 +222,8 @@ class CloudWorkbook:
                     raise ValueError("Cloud response exceeds bound")
             if method == "GET":
                 data = json.loads(buf)
+                if not isinstance(data, dict):
+                    raise ValueError("Unexpected cloud response")
                 if self.provider == EXCEL and any(
                     isinstance(c, str) and c.startswith("=")
                     for row in data.get("formulas", [])

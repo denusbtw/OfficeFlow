@@ -280,35 +280,43 @@ def _validate(ev: Event, settings: EventsSettings) -> None:
         raise UnprocessableEntity("capacity exceeds organization limit", code="capacity_limit")
 
 
+# What an event gets when it is created without a template; never stored.
+NO_TEMPLATE = EventTemplate(
+    category="custom",
+    capabilities=[],
+    requires_approval=False,
+    default_duration_minutes=60,
+    default_visibility="ORGANIZATION",
+    archived=False,
+)
+
+
 def create_event(db, ctx, body: EventCreate) -> Event:
     ctx.require(Perm.EVENTS_CREATE)
     settings = _settings(db, ctx)
-    tpl = _template(db, ctx, body.template_id) if body.template_id else None
-    if tpl is not None and tpl.archived:
+    tpl = _template(db, ctx, body.template_id) if body.template_id else NO_TEMPLATE
+    if tpl.archived:
         raise UnprocessableEntity("Template is archived", code="template_archived")
-    caps = set(tpl.capabilities) if tpl else set()
-    caps |= {c.value for c in (body.capabilities or [])}
-    requires_approval = (tpl.requires_approval if tpl else False) or bool(body.requires_approval)
-    duration = timedelta(minutes=tpl.default_duration_minutes if tpl else 60)
+    caps = {*tpl.capabilities, *(c.value for c in body.capabilities or [])}
     _check_department(db, ctx, body.department_id)
     ev = Event(
         organization_id=ctx.org_id,
         organizer_user_id=ctx.user_id,
         organizer_membership_id=ctx.membership.id,
         department_id=body.department_id,
-        template_id=tpl.id if tpl else None,
-        template_version=tpl.version if tpl else None,
-        category=body.category or (tpl.category if tpl else "custom"),
+        template_id=tpl.id,
+        template_version=tpl.version,
+        category=body.category or tpl.category,
         capabilities=sorted(caps),
-        requires_approval=requires_approval,
+        requires_approval=tpl.requires_approval or bool(body.requires_approval),
         title=body.title,
         description=body.description or "",
-        visibility=(body.visibility or (tpl.default_visibility if tpl else "ORGANIZATION")),
+        visibility=body.visibility or tpl.default_visibility,
         location_mode=body.location_mode or "ONSITE",
         location_text=body.location_text,
         online_url=str(body.online_url) if body.online_url else None,
         starts_at=body.starts_at,
-        ends_at=body.ends_at or body.starts_at + duration,
+        ends_at=body.ends_at or body.starts_at + timedelta(minutes=tpl.default_duration_minutes),
         timezone=body.timezone or ctx.organization.timezone,
         capacity=body.capacity,
         registration_deadline=body.registration_deadline,
@@ -891,6 +899,18 @@ def _require_open_registration(ev: Event, now: datetime) -> None:
         raise InvalidState("Registration deadline has passed", code="registration_closed")
 
 
+def _seat_status(db, ev: Event, user_id: uuid.UUID, waitlist: bool) -> str:
+    """What accepting leads to: a seat, a place in the queue, or a refusal."""
+    if waitlist and not has_free_seat(db, ev, user_id):
+        return "WAITLISTED"
+    require_free_seat(db, ev, user_id)
+    return "ACCEPTED"
+
+
+def _announces_attendance(ev: Event) -> bool:
+    return ev.visibility == "ORGANIZATION" and ev.published_at is not None and not ev.archived_at
+
+
 def rsvp(db, ctx, event_id, choice: RsvpChoice, *, waitlist: bool = False) -> EventParticipant:
     # Row lock on the event serialises concurrent RSVPs, so capacity cannot be oversold.
     ev = get_visible(db, ctx, event_id, lock=True)
@@ -908,40 +928,30 @@ def rsvp(db, ctx, event_id, choice: RsvpChoice, *, waitlist: bool = False) -> Ev
             "Your participation was cancelled by the organizer", code="participation_cancelled"
         )
     was_accepted = p is not None and p.rsvp_status == "ACCEPTED"
-    target_status = choice.value
+    status = choice.value
     if choice == RsvpChoice.ACCEPTED and not was_accepted:
-        if waitlist and not has_free_seat(db, ev, ctx.user_id):
-            if p is not None and p.rsvp_status == "WAITLISTED":
-                return p  # asking again does not cost the place in the queue
-            target_status = "WAITLISTED"
-        else:
-            require_free_seat(db, ev, ctx.user_id)
-    track_public_count = (
-        was_accepted != (target_status == "ACCEPTED")
-        and ev.visibility == "ORGANIZATION"
-        and ev.published_at is not None
-        and ev.archived_at is None
-    )
-    before = public_attendance_bucket(db, ev) if track_public_count else 0
+        status = _seat_status(db, ev, ctx.user_id, waitlist)
+        if status == "WAITLISTED" and p is not None and p.rsvp_status == "WAITLISTED":
+            return p  # asking again does not cost the place in the queue
+    grows = status == "ACCEPTED" and not was_accepted and _announces_attendance(ev)
+    before = public_attendance_bucket(db, ev) if grows else 0
     if p is None:
         p = EventParticipant(
             organization_id=ctx.org_id,
             event_id=ev.id,
             user_id=ctx.user_id,
             source="SELF_REGISTRATION",
-            rsvp_status=target_status,
         )
         db.add(p)
-    p.rsvp_status = target_status
+    p.rsvp_status = status
     p.responded_at = now
     db.flush()
-    _audit(db, ctx, "event.rsvp", ev.id, {"status": target_status})
-    if was_accepted and target_status != "ACCEPTED":
+    _audit(db, ctx, "event.rsvp", ev.id, {"status": status})
+    if was_accepted and status != "ACCEPTED":
         _promote_waitlist(db, ctx, ev)
-    if track_public_count:
-        after = public_attendance_bucket(db, ev)
-        if after >= 10 and after != before:
-            emit(db, ctx, OUTBOX_ATTENDANCE_MILESTONE, ev.id, bucket=after)
+    # Only growth is news: a post after somebody left would say that they did.
+    if grows and (after := public_attendance_bucket(db, ev)) > before:
+        emit(db, ctx, OUTBOX_ATTENDANCE_MILESTONE, ev.id, bucket=after)
     return p
 
 
