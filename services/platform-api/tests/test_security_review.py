@@ -275,6 +275,8 @@ OVERRIDES = {
     "delegations": {"delegate_user_id": uuid.uuid4()},
     "module_configurations": {"lifecycle_state": "DISABLED"},
     "role_assignments": {"role": "employee"},
+    # A terminal private job intentionally has no stored plaintext/ciphertext.
+    "telegram_ai_jobs": {"status": "SUPPRESSED", "encrypted_question": None},
 }
 
 
@@ -367,13 +369,18 @@ def _body(op: dict, spec: dict):
 
 def _call(api, method: str, path: str, spec: dict, **kw):
     op = spec["paths"][path][method.lower()]
+    body = _body(op, spec)
+    if method == "PATCH" and "/mock/outlook/calendars/{calendar_id}/events/{event_id}" in path:
+        # GraphPatch has optional fields but requires at least one actual edit.
+        # Exercise the normal authorized route with a valid schema, not a 422.
+        body = {"subject": "Synthetic date update"}
     query = {
         p["name"]: _sample(p["schema"], spec)
         for p in op.get("parameters", [])
         if p["in"] == "query" and p.get("required")
     }
     return api.request(
-        method, _url(path), params=query, json=_body(op, spec), headers={"If-Match": '"1"'}, **kw
+        method, _url(path), params=query, json=body, headers={"If-Match": '"1"'}, **kw
     )
 
 

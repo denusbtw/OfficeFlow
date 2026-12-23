@@ -2398,6 +2398,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/calendar-connections/{connection_id}/mock/outlook/calendars/{calendar_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Events */
+        get: operations["list_events_api_v1_calendar_connections__connection_id__mock_outlook_calendars__calendar_id__events_get"];
+        put?: never;
+        /** Create Event */
+        post: operations["create_event_api_v1_calendar_connections__connection_id__mock_outlook_calendars__calendar_id__events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/calendar-connections/{connection_id}/mock/outlook/calendars/{calendar_id}/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Event */
+        delete: operations["delete_event_api_v1_calendar_connections__connection_id__mock_outlook_calendars__calendar_id__events__event_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Event */
+        patch: operations["patch_event_api_v1_calendar_connections__connection_id__mock_outlook_calendars__calendar_id__events__event_id__patch"];
+        trace?: never;
+    };
     "/api/v1/finance/categories": {
         parameters: {
             query?: never;
@@ -4070,6 +4106,18 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Provider Mode
+             * @description Configured transport, not evidence of a successful synchronization.
+             * @enum {string}
+             */
+            readonly provider_mode: "MOCK" | "LIVE" | "DISCONNECTED";
+            /**
+             * Check Status
+             * @description Administrative ACTIVE alone does not mean the provider has ever answered.
+             * @enum {string}
+             */
+            readonly check_status: "NOT_CHECKED" | "SUCCEEDED" | "FAILED" | "REVOKED";
         };
         /**
          * CalendarProvider
@@ -4807,6 +4855,39 @@ export interface components {
              * @default []
              */
             row_actions: components["schemas"]["RowAction"][];
+        };
+        /** GraphCreate */
+        GraphCreate: {
+            /** Subject */
+            subject: string;
+            start: components["schemas"]["GraphTime"];
+            end: components["schemas"]["GraphTime"];
+            /**
+             * Transactionid
+             * Format: uuid
+             */
+            transactionId: string;
+        };
+        /** GraphPatch */
+        GraphPatch: {
+            /** Subject */
+            subject?: string | null;
+            start?: components["schemas"]["GraphTime"] | null;
+            end?: components["schemas"]["GraphTime"] | null;
+        };
+        /** GraphTime */
+        GraphTime: {
+            /**
+             * Datetime
+             * Format: date-time
+             */
+            dateTime: string;
+            /**
+             * Timezone
+             * @default UTC
+             * @constant
+             */
+            timeZone: "UTC";
         };
         /** GroupAction */
         GroupAction: {
@@ -14911,6 +14992,188 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_events_api_v1_calendar_connections__connection_id__mock_outlook_calendars__calendar_id__events_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-organization-id"?: string | null;
+            };
+            path: {
+                connection_id: string;
+                calendar_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_event_api_v1_calendar_connections__connection_id__mock_outlook_calendars__calendar_id__events_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-organization-id"?: string | null;
+            };
+            path: {
+                connection_id: string;
+                calendar_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_event_api_v1_calendar_connections__connection_id__mock_outlook_calendars__calendar_id__events__event_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-match"?: string | null;
+                "x-organization-id"?: string | null;
+            };
+            path: {
+                connection_id: string;
+                calendar_id: string;
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    patch_event_api_v1_calendar_connections__connection_id__mock_outlook_calendars__calendar_id__events__event_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-match"?: string | null;
+                "x-organization-id"?: string | null;
+            };
+            path: {
+                connection_id: string;
+                calendar_id: string;
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
             };
             /** @description Validation error */
             422: {

@@ -34,7 +34,10 @@ test("K: employee on a phone answers an invitation and orders lunch", async ({ b
   await expect(page.locator("#main")).toBeVisible();
   await noHorizontalScroll(page, "dashboard");
   // Navigation collapses into a menu button on a narrow screen.
-  await page.getByRole("button", { name: /Menu/ }).tap();
+  const menu = page.getByRole("button", { name: /^Menu: / });
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await menu.tap();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
   await page.getByRole("link", { name: "Events", exact: true }).tap();
   await expect(page).toHaveURL(/\/events$/);
   await page.getByRole("link", { name: "Support team retro" }).click();
@@ -53,5 +56,12 @@ test("K: employee on a phone answers an invitation and orders lunch", async ({ b
 
   const parts = await org.owner.get(`events/${ev.id}/participants`);
   expect(parts.items.find((p: { user_id: string }) => p.user_id === emp.userId).rsvp_status).toBe("ACCEPTED");
+  // Voice users must be able to target the visible localized label as well.
+  await page.evaluate(() => localStorage.setItem("officeflow.locale", "uk"));
+  await page.reload();
+  const ukMenu = page.getByRole("button", { name: /^Меню: / });
+  await expect(ukMenu).toHaveText("Меню");
+  await ukMenu.tap();
+  await expect(ukMenu).toHaveAttribute("aria-expanded", "true");
   await context.close();
 });

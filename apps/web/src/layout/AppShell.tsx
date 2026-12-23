@@ -138,7 +138,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <span className="brand-mark" aria-hidden="true">OF</span>
           <strong>{t("app.name")}</strong>
         </div>
-        <button ref={toggle} type="button" className="btn btn-ghost" aria-expanded={open} aria-controls="sidebar" aria-label={t(open ? "nav.closeMenu" : "nav.openMenu")}
+        <button ref={toggle} type="button" className="btn btn-ghost" aria-expanded={open} aria-controls="sidebar" aria-label={`${t("nav.menu")}: ${t(open ? "nav.closeMenu" : "nav.openMenu")}`}
           onClick={() => open ? closeDrawer() : setOpen(true)}><NavIcon name={open ? "close" : "menu"}/>{t("nav.menu")}</button>
       </div>
       <div className="shell">

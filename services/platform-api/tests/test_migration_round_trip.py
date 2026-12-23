@@ -61,8 +61,12 @@ def test_downgrade_and_upgrade_keep_the_data(org, copy, monkeypatch):
     before = rows(url)
     assert before["finance.invoices"] == 1
 
+    # The two new feature tables are additive; downgrading below their
+    # revisions removes empty tables, not older business records.
+    additive = {"integration.telegram_ai_jobs", "integration.telegram_ai_rsvp_grants"}
+    assert all(before[name] == 0 for name in additive)
     command.downgrade(cfg, "0016")
-    assert rows(url) == before
+    assert rows(url) == {name: count for name, count in before.items() if name not in additive}
     command.upgrade(cfg, "head")
     assert rows(url) == before
     with psycopg.connect(url) as conn:
