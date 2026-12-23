@@ -412,16 +412,19 @@ def test_full_employee_offboarding_cascade_and_approval_reassignment(admin, monk
                 user_id=uuid.UUID(emp.user_id),
             )
             db.commit()
-            assert (
-                db.execute(
-                    text(
-                        "SELECT status FROM integration.telegram_messages "
-                        "WHERE user_id=:u AND kind='DIRECT' AND text='Pending DM'"
-                    ),
-                    {"u": emp.user_id},
-                ).scalar()
-                == "PENDING"
+            email_status = text(
+                "SELECT status FROM integration.email_messages "
+                "WHERE user_id=:u AND organization_id=:o "
+                "AND kind='NOTIFICATION' AND subject='Pending'"
             )
+            telegram_status = text(
+                "SELECT status FROM integration.telegram_messages "
+                "WHERE user_id=:u AND organization_id=:o "
+                "AND kind='DIRECT' AND text='Pending DM'"
+            )
+            queued = {"u": emp.user_id, "o": admin.org}
+            assert db.execute(email_status, queued).scalar_one() == "PENDING"
+            assert db.execute(telegram_status, queued).scalar_one() == "PENDING"
 
         # Execute offboarding
         r = admin.patch(
@@ -441,17 +444,8 @@ def test_full_employee_offboarding_cascade_and_approval_reassignment(admin, monk
                 text("SELECT revoked_at FROM finance.delegations WHERE id=:id"), {"id": deleg}
             ).scalar()
             assert rev_at is not None
-            em_st = db.execute(
-                text("SELECT status FROM integration.email_messages WHERE user_id=:u"),
-                {"u": emp.user_id},
-            ).scalar()
-            tg_st = db.execute(
-                text(
-                    "SELECT status FROM integration.telegram_messages "
-                    "WHERE user_id=:u AND kind='DIRECT' AND text='Pending DM'"
-                ),
-                {"u": emp.user_id},
-            ).scalar()
+            em_st = db.execute(email_status, queued).scalar_one()
+            tg_st = db.execute(telegram_status, queued).scalar_one()
             assert em_st == "SUPPRESSED" and tg_st == "SUPPRESSED"
 
         # Admin notified of deadlocked approval & reassigns to org_admin to unblock

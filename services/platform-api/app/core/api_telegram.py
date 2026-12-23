@@ -236,9 +236,10 @@ def mini_app_auth(body: MiniAppAuthIn, db: DbSession, request: Request, response
     if profiles.enabled() and acc is not None:
         auth_actor = profiles.actor(db, acc.telegram_user_id)
         scope = db.get(profiles.Scope, acc.id)
-        # initData predating the switch cannot authenticate the newly active user.
-        if scope.switched_at and int(data["auth_date"].timestamp()) <= int(
-            scope.switched_at.timestamp()
+        # Missing lineage or initData predating the switch cannot authenticate the active user.
+        if scope is None or (
+            scope.switched_at is not None
+            and int(data["auth_date"].timestamp()) <= int(scope.switched_at.timestamp())
         ):
             db.commit()
             raise Unauthenticated("Reopen the Mini App", code="telegram_profile_changed")
