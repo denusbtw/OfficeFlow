@@ -1,6 +1,7 @@
 """Wire Telegram channel adapters at the application composition boundary."""
 
 from app.channels import (
+    telegram_booking_cancel,
     telegram_finance_native,
     telegram_food_native,
     telegram_group_entry,
@@ -26,6 +27,7 @@ def _finance_overview(db, acc, owner, locale, command, arg):
 
 
 def register() -> None:
+    telegram.register_finance_approvals_visibility(telegram_finance_native.approvals_visible)
     telegram.register_native_command("events_chat", _events)
     telegram.register_native_command("group_entry", telegram_group_entry.open_entry)
     for command in telegram_profiles_native.COMMANDS:
@@ -42,4 +44,7 @@ def register() -> None:
     telegram.register_native_callback("c", telegram_native.booking_callback)
     telegram.register_native_callback("f", telegram_food_native.food_callback)
     telegram.register_native_callback("tf", telegram_finance_native.finance_callback)
+    telegram.register_ai_booking_cancel(
+        telegram_booking_cancel.handle, telegram_booking_cancel.configured
+    )
     telegram.register_ai_rsvp(telegram_rsvp_rpc.handle_callback, telegram_rsvp_rpc.configured)

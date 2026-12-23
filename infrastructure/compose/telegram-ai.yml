@@ -8,16 +8,24 @@ x-launcher: &launcher
   read_only: true
 x-enabled: &enabled ${OFFICEFLOW_TELEGRAM_AI_ENABLED:-false}
 x-rsvp-enabled: &rsvp_enabled ${OFFICEFLOW_TELEGRAM_RSVP_ENABLED:-false}
+x-cancel-enabled: &cancel_enabled ${OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_ENABLED:-false}
+x-profiles-enabled: &profiles_enabled ${OFFICEFLOW_TELEGRAM_MULTI_PROFILE_ENABLED:-false}
 
 services:
   platform-api:
     environment:
       OFFICEFLOW_TELEGRAM_AI_ENABLED: *enabled
       OFFICEFLOW_TELEGRAM_RSVP_ENABLED: *rsvp_enabled
+      OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_ENABLED: *cancel_enabled
+      OFFICEFLOW_TELEGRAM_MULTI_PROFILE_ENABLED: *profiles_enabled
       OFFICEFLOW_TELEGRAM_AI_BASE_URL: http://ai-agent:8100
     volumes: [*launcher]
-    secrets: [telegram_ai_channel_key, telegram_ai_rsvp_key]
+    secrets: [telegram_ai_channel_key, telegram_ai_rsvp_key, telegram_ai_booking_cancel_key]
     command: ["python", "/srv/telegram_ai_entrypoint.py", "platform"]
+
+  outbox-worker:
+    environment:
+      OFFICEFLOW_TELEGRAM_MULTI_PROFILE_ENABLED: *profiles_enabled
 
   ai-agent:
     # Override inherited publishing so a permissive override cannot expose this AI listener.
@@ -25,8 +33,10 @@ services:
     environment:
       OFFICEFLOW_TELEGRAM_AI_ENABLED: *enabled
       OFFICEFLOW_TELEGRAM_RSVP_ENABLED: *rsvp_enabled
+      OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_ENABLED: *cancel_enabled
+      OFFICEFLOW_TELEGRAM_MULTI_PROFILE_ENABLED: *profiles_enabled
     volumes: [*launcher]
-    secrets: [telegram_ai_channel_key, telegram_ai_rsvp_key]
+    secrets: [telegram_ai_channel_key, telegram_ai_rsvp_key, telegram_ai_booking_cancel_key]
     command: ["python", "/srv/telegram_ai_entrypoint.py", "ai"]
 
   telegram-ai-worker:
@@ -43,6 +53,7 @@ services:
     secrets:
       - telegram_ai_channel_key
       - telegram_ai_rsvp_key
+      - telegram_ai_booking_cancel_key
       - telegram_ai_worker_db_url
       - telegram_ai_worker_keyring
       - telegram_ai_worker_bot_token
@@ -53,6 +64,8 @@ services:
       OFFICEFLOW_TELEGRAM_BOT_USERNAME: ${OFFICEFLOW_TELEGRAM_BOT_USERNAME:-}
       OFFICEFLOW_TELEGRAM_AI_ENABLED: *enabled
       OFFICEFLOW_TELEGRAM_RSVP_ENABLED: *rsvp_enabled
+      OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_ENABLED: *cancel_enabled
+      OFFICEFLOW_TELEGRAM_MULTI_PROFILE_ENABLED: *profiles_enabled
       OFFICEFLOW_TELEGRAM_AI_BASE_URL: http://ai-agent:8100
       OFFICEFLOW_EXTRA_MODULES: ${OFFICEFLOW_EXTRA_MODULES:-}
       OFFICEFLOW_DB_POOL_SIZE: "2"
@@ -77,6 +90,8 @@ secrets:
     file: ${OFFICEFLOW_TELEGRAM_AI_CHANNEL_KEY_FILE:?set private channel-key file}
   telegram_ai_rsvp_key:
     file: ${OFFICEFLOW_TELEGRAM_AI_RSVP_KEY_FILE:?set private RSVP key file}
+  telegram_ai_booking_cancel_key:
+    file: ${OFFICEFLOW_TELEGRAM_AI_BOOKING_CANCEL_KEY_FILE:?set private booking cancel key file}
   telegram_ai_worker_db_url:
     file: ${OFFICEFLOW_TELEGRAM_AI_DB_URL_FILE:?set private platform DB URL file}
   telegram_ai_worker_keyring:

@@ -390,7 +390,7 @@ def pull_resource(db: Session, r: Resource) -> dict:
         seen.add(ev.id)
         outcome = _apply_external(db, r, conn, ev, freed)
         stats[outcome] = stats.get(outcome, 0) + 1
-    if full:
+    if full and prov.full_listing_is_complete:
         # A full listing omits deleted events: whatever we hold as synced and
         # upcoming but the provider no longer lists is gone there.
         missing = db.scalars(

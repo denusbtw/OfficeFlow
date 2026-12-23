@@ -45,6 +45,12 @@ def erase(db: Session, email: str) -> uuid.UUID:
     )
     if active or user.is_platform_operator:
         raise CannotErase("Deactivate the person in every organization and as operator first")
+    from app.core import telegram_profile_grants as profiles
+
+    # Erase this user's proof and binding, not other users' independently
+    # verified grants belonging to the same transport.
+    profiles.remove_grant(db, user.id)
+    db.execute(delete(profiles.Proof).where(profiles.Proof.user_id == user.id))
     for personal in (
         UserSession,
         PasswordResetToken,

@@ -149,6 +149,10 @@ def get_principal(
     if now - sess.last_seen_at > timedelta(minutes=1):
         sess.last_seen_at = now
         db.commit()
+    from app.core import telegram_profile_grants as profiles
+
+    if profiles.enabled():
+        profiles.check_session(db, user, sess)
     return Principal(user=user, session=sess)
 
 
@@ -207,6 +211,12 @@ def get_tenant(
             org_id = uuid.UUID(x_organization_id)
         except ValueError:
             raise NotFound("Organization not found") from None
+    from app.core import telegram_profile_grants as profiles
+
+    if profiles.enabled() and principal.session:
+        scope = profiles.check_session(db, principal.user, principal.session)
+        if scope is not None and scope.org_id is not None and scope.org_id != org_id:
+            raise NotFound("Organization not found")
     return resolve_tenant_context(
         db,
         principal.user,

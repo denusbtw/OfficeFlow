@@ -332,6 +332,10 @@ def register() -> None:
 
 # ------------------------------------------------------------------ sender (worker)
 
+# Load HTTPX's usual verified CA configuration once at process startup. On Windows
+# trust-store loading alone can exceed a short delivery deadline. Restart the worker
+# after changing its CA configuration. Clients, cookies and connections remain per send.
+_TLS_CONTEXT = httpx.create_ssl_context()
 _transport: httpx.AsyncBaseTransport | None = None  # tests inject httpx.MockTransport
 
 
@@ -341,7 +345,9 @@ async def _post(url: str, **request: Any) -> int:
     seconds = get_settings().webhook_timeout_seconds
     async with (
         asyncio.timeout(seconds),
-        httpx.AsyncClient(timeout=seconds, follow_redirects=False, transport=_transport) as client,
+        httpx.AsyncClient(
+            verify=_TLS_CONTEXT, timeout=seconds, follow_redirects=False, transport=_transport
+        ) as client,
         client.stream("POST", url, **request) as response,
     ):
         return response.status_code

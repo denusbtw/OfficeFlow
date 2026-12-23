@@ -151,13 +151,22 @@ def _resolve_fresh(binding: PrivateBinding) -> tuple[dict, AccessFingerprint]:
                 Organization.status == "ACTIVE",
             )
         ).all()
+        # Nonlocking snapshot by design: callback RPCs may already hold the
+        # stable Telegram scope lock in a DIFFERENT request transaction.
+        from app.core.telegram_profile_grants import Scope
+
+        scope = db.get(Scope, acc.id)
+        epoch = scope.epoch if scope else 0
+        if scope and (epoch or scope.organization_id is not None):
+            orgs = [org_id for org_id in orgs if org_id == scope.organization_id]
         if len(orgs) != 1:
             raise PrivateAiUnavailable("Private AI requires a single active organization")
         ctx = resolve_tenant_context(db, owner, orgs[0])
         access = json.loads(json.dumps(_access(db, ctx), default=str))
         if access.get("is_token") is not False or access.get("membership_kind") != "MEMBER":
             raise PrivateAiUnavailable("Private AI channel unavailable")
-        return access, AccessFingerprint(acc.user_id, ctx.org_id, _fingerprint(access))
+        bound = {"access": access, "telegram_profile_epoch": epoch} if epoch else access
+        return access, AccessFingerprint(acc.user_id, ctx.org_id, _fingerprint(bound))
 
 
 def _resolve(binding: PrivateBinding) -> tuple[dict, AccessFingerprint]:

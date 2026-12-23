@@ -64,6 +64,8 @@ from app.modules.food.schemas import (
 
 MODULE_ID = "food"
 EV_OPENED = "food.session_opened"
+EV_PARTICIPATION = "food.public_participation_milestone"
+EV_DEADLINE = "food.public_deadline_reminder"
 EV_LOCKED = "food.session_locked"
 EV_GROUP_DROPPED = "food.group_dropped"
 EV_GROUP_SUBMITTED = "food.group_submitted"
@@ -514,6 +516,57 @@ def _check_subsidy_limit(db: Session, s: FoodSession, user_ids: list[uuid.UUID])
             )
 
 
+def public_open(s: FoodSession, now: datetime) -> bool:
+    return (
+        s.status == "OPEN"
+        and s.audience == "ORGANIZATION"
+        and s.event_id is None
+        and s.deadline_at > now
+    )
+
+
+def public_order_bucket(db: Session, s: FoodSession) -> int:
+    """Count distinct active members with active personal lines or shared portions, never dishes."""
+    own = select(OrderLine.user_id).where(
+        OrderLine.organization_id == s.organization_id,
+        OrderLine.session_id == s.id,
+        OrderLine.status == "ACTIVE",
+    )
+    shares = (
+        select(SharedItemShare.user_id)
+        .join(SharedItem, SharedItem.id == SharedItemShare.shared_item_id)
+        .where(
+            SharedItemShare.organization_id == s.organization_id,
+            SharedItem.organization_id == s.organization_id,
+            SharedItem.session_id == s.id,
+            SharedItem.status == "ACTIVE",
+        )
+    )
+    members = (
+        select(func.count())
+        .select_from(Membership)
+        .where(
+            Membership.organization_id == s.organization_id,
+            Membership.status == "ACTIVE",
+            Membership.kind == "MEMBER",
+            Membership.user_id.in_(own.union(shares)),
+        )
+    )
+    return ((db.scalar(members) or 0) // 10) * 10
+
+
+def _before_public_edit(db, s):
+    return public_order_bucket(db, s) if public_open(s, datetime.now(UTC)) else None
+
+
+def _after_public_edit(db, ctx, s, before):
+    if before is None:
+        return
+    after = public_order_bucket(db, s)
+    if after >= 10 and after != before:
+        outbox.emit_by(db, ctx, EV_PARTICIPATION, {"session_id": str(s.id), "bucket": after})
+
+
 def set_my_order(db, ctx, session_id, body: MyOrderIn):
     s = get_session(db, ctx, session_id, lock=True)
     _require_open(s)
@@ -531,6 +584,7 @@ def set_my_order(db, ctx, session_id, body: MyOrderIn):
         )
     }
     items = [(_item_for(db, ctx, s, ln.menu_item_id), ln) for ln in body.lines]
+    before = _before_public_edit(db, s)
     db.execute(
         delete(OrderLine).where(OrderLine.session_id == s.id, OrderLine.user_id == ctx.user_id)
     )
@@ -551,6 +605,7 @@ def set_my_order(db, ctx, session_id, body: MyOrderIn):
         )
     db.flush()
     _check_subsidy_limit(db, s, [ctx.user_id])
+    _after_public_edit(db, ctx, s, before)
     audit.record_by(db, ctx, "food.order_set", "food_session", s.id, {"lines": len(items)})
     return s
 
@@ -582,6 +637,7 @@ def add_shared_item(db, ctx, session_id, body: SharedItemCreate) -> SharedItem:
         quantity=body.quantity,
         unit_price_minor=m.price_minor,
     )
+    before = _before_public_edit(db, s)
     db.add(si)
     db.flush()
     for sh in body.shares:
@@ -595,6 +651,7 @@ def add_shared_item(db, ctx, session_id, body: SharedItemCreate) -> SharedItem:
         )
     db.flush()
     _check_subsidy_limit(db, s, users)
+    _after_public_edit(db, ctx, s, before)
     audit.record_by(
         db,
         ctx,
@@ -618,8 +675,10 @@ def remove_shared_item(db, ctx, shared_item_id) -> None:
     if si.created_by_user_id != ctx.user_id:
         raise Forbidden("Only the creator can remove a shared item", code="permission_denied")
     _require_open(s)
+    before = _before_public_edit(db, s)
     db.delete(si)
     db.flush()
+    _after_public_edit(db, ctx, s, before)
     audit.record_by(
         db, ctx, "food.shared_item_removed", "food_session", s.id, {"shared_item_id": str(si.id)}
     )

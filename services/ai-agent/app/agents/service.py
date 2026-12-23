@@ -427,7 +427,8 @@ def _action(db: Session, caller: Caller, action_id: uuid.UUID) -> Action:
     act = db.get(Action, action_id)
     if (
         act is None
-        or act.proposal.get("kind") == "telegram_private_rsvp_v1"
+        or act.proposal.get("kind")
+        in {"telegram_private_rsvp_v1", "telegram_own_booking_cancel_v1"}
         or act.organization_id != caller.access.organization_id
         or act.user_id != caller.access.user_id
     ):

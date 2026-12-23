@@ -21,7 +21,7 @@ from typing import Any, Literal
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, String, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from app.core import audit, modules, telegram
+from app.core import audit, modules
 from app.core.context import resolve_tenant_context
 from app.core.db import Base
 from app.core.errors import AppError
@@ -52,6 +52,7 @@ class RsvpGrant(Base):
     account_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("identity.telegram_accounts.id", ondelete="CASCADE")
     )
+    profile_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id", ondelete="CASCADE"))
     event_id: Mapped[uuid.UUID]
     event_version: Mapped[int]
@@ -108,14 +109,11 @@ def _hash(value: str) -> str:
 
 
 def _ctx(db, tg_id: int):
-    acc = db.scalar(
-        select(telegram.TelegramAccount)
-        .where(
-            telegram.TelegramAccount.telegram_user_id == tg_id,
-            telegram.TelegramAccount.blocked_at.is_(None),
-        )
-        .with_for_update()
-    )
+    from app.core import telegram_profile_grants as profiles
+
+    st, acc = profiles.transport(db, tg_id)
+    if (st and st.blocked_at is not None) or (acc and acc.blocked_at is not None):
+        return None
     owner = db.get(User, acc.user_id) if acc else None
     if not acc or not owner or owner.status != "ACTIVE":
         return None
@@ -129,6 +127,8 @@ def _ctx(db, tg_id: int):
             Organization.status == "ACTIVE",
         )
     ).all()
+    if st and (st.epoch or st.organization_id is not None):
+        orgs = [org for org in orgs if org == st.organization_id]
     if len(orgs) != 1:
         return None
     ctx = resolve_tenant_context(db, owner, orgs[0])
@@ -137,6 +137,13 @@ def _ctx(db, tg_id: int):
     ):
         return None
     return acc, ctx
+
+
+def _epoch(db, acc):
+    from app.core.telegram_profile_grants import Scope
+
+    st = db.get(Scope, acc.id)
+    return st.epoch if st else 0
 
 
 def _snap(db, ctx, ev):
@@ -199,6 +206,7 @@ def create(db: Session, *, tg_id: int, action: BoundAction, locale: str) -> Card
     tokens = [secrets.token_urlsafe(24) for _ in range(2)]
     db.add(
         RsvpGrant(
+            profile_epoch=_epoch(db, acc),
             **vars(action),
             proposal_hash=action.digest,
             confirm_hash=_hash(tokens[0]),
@@ -242,6 +250,7 @@ def presented(db: Session, card: Card, *, chat_id: int, message_id: int) -> bool
     if (
         not g
         or (g.account_id, g.user_id, g.organization_id) != (acc.id, ctx.user_id, ctx.org_id)
+        or g.profile_epoch != _epoch(db, acc)
         or g.status != "CREATED"
         or g.expires_at <= datetime.now(UTC)
         or not hmac.compare_digest(g.proposal_hash, card.action.digest)
@@ -299,7 +308,7 @@ def decide(
         )
         .with_for_update()
     )
-    if not g or g.status != "PRESENTED":
+    if not g or g.status != "PRESENTED" or g.profile_epoch != _epoch(db, acc):
         return "ignored"
     action = BoundAction(
         g.action_id,

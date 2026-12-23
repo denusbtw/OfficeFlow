@@ -177,7 +177,9 @@ def login(body: LoginIn, db: DbSession, request: Request, response: Response):
     return start_session(db, user, request, response, method="password")
 
 
-def start_session(db, user: User, request: Request, response: Response, *, method: str) -> LoginOut:
+def start_session(
+    db, user: User, request: Request, response: Response, *, method: str, telegram_actor=None
+) -> LoginOut:
     """Create a cookie session (+ CSRF token), commit, set cookies."""
     s = get_settings()
     now = datetime.now(UTC)
@@ -192,6 +194,22 @@ def start_session(db, user: User, request: Request, response: Response, *, metho
         user_agent=(request.headers.get("user-agent") or "")[:300],
     )
     db.add(sess)
+    from app.core import telegram_profile_grants as profiles
+
+    if profiles.enabled():
+        if method == "telegram_mini_app" and (
+            telegram_actor is None or telegram_actor.user_id != user.id
+        ):
+            raise Unauthenticated("Inactive Telegram profile", code="telegram_profile_changed")
+        db.flush()
+        db.add(
+            profiles.SessionOrigin(
+                session_id=sess.id,
+                method=method,
+                account_id=telegram_actor.account_id if telegram_actor else None,
+                epoch=telegram_actor.epoch if telegram_actor else None,
+            )
+        )
     audit.record(
         db,
         action="user.login",

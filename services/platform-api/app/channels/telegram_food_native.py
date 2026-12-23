@@ -24,8 +24,18 @@ from app.core.errors import AppError, Forbidden, InvalidState
 from app.core.l10n import T, resolve
 from app.core.models import User
 from app.core.money import format_minor
+from app.core.telegram_profile_grants import lookup as _profile_lookup
+from app.core.telegram_profile_grants import signature_scope
 from app.modules.food import service
-from app.modules.food.models import FoodSession, MenuItem, OrderLine, Vendor
+from app.modules.food.models import (
+    FoodSession,
+    FulfillmentGroup,
+    MenuItem,
+    OrderLine,
+    SharedItem,
+    SharedItemShare,
+    Vendor,
+)
 from app.modules.food.schemas import LineIn, MyOrderIn
 
 TTL_MINUTES = 10
@@ -34,7 +44,15 @@ _CODE = re.compile(r"[A-Za-z0-9_-]{22}")
 _SHORT = re.compile(r"[A-Za-z0-9_-]{8}")
 _B36 = re.compile(r"[0-9a-z]{1,6}")
 _SIG = re.compile(r"[a-f0-9]{20}")
-COMMANDS = ("food_chat", "food_menu", "food_set")
+COMMANDS = (
+    "food_chat",
+    "food_menu",
+    "food_set",
+    "food_orders",
+    "food_order",
+    "food_clear",
+    "food_info",
+)
 
 
 def _code(value: uuid.UUID) -> str:
@@ -270,12 +288,270 @@ def _signature(acc, ctx, payload: str, state: str) -> str:
     if secret is None:
         raise RuntimeError("Telegram webhook is not configured")
     body = (
-        f"officeflow:telegram-food:v1:{acc.id}:{acc.telegram_user_id}:"
+        f"officeflow:telegram-food:v1:{signature_scope(acc)}:{acc.telegram_user_id}:"
         f"{ctx.user_id}:{ctx.org_id}:{payload}:{state}"
     )
     return hmac.new(secret.get_secret_value().encode(), body.encode(), hashlib.sha256).hexdigest()[
         :20
     ]
+
+
+_STATUS_UK = {
+    "OPEN": "Прийом замовлень",
+    "LOCKED": "Прийом завершено",
+    "PENDING_APPROVAL": "Очікує погодження",
+    "READY_FOR_SUBMISSION": "Готове до подання",
+    "SUBMITTED": "Подано",
+    "COMPLETED": "Завершено",
+    "CANCELLED": "Скасовано",
+    "PENDING": "Очікує подання",
+    "INELIGIBLE": "Не відповідає умовам",
+    "DROPPED": "Виключено",
+    "CONFIRMED": "Підтверджено",
+    "FAILED": "Не виконано",
+    "DELIVERED": "Доставлено",
+    "PARTIALLY_DELIVERED": "Доставлено частково",
+    "REFUNDED": "Кошти повернено",
+}
+
+
+def _status(value, locale):
+    return T(value.replace("_", " ").capitalize(), _STATUS_UK.get(value, value)).render(locale)
+
+
+def _personal_selects(ctx):
+    personal = select(OrderLine.session_id, OrderLine.vendor_id).where(
+        OrderLine.organization_id == ctx.org_id, OrderLine.user_id == ctx.user_id
+    )
+    shared = (
+        select(SharedItem.session_id, SharedItem.vendor_id)
+        .join(SharedItemShare, SharedItem.id == SharedItemShare.shared_item_id)
+        .where(
+            SharedItem.organization_id == ctx.org_id,
+            SharedItemShare.organization_id == ctx.org_id,
+            SharedItemShare.user_id == ctx.user_id,
+        )
+    )
+    return personal, shared
+
+
+def _history(db, ctx, acc, locale, page):
+    if not 1 <= page <= 100000:
+        raise ValueError("Invalid page")
+    personal, shared = _personal_selects(ctx)
+    stmt = (
+        select(FoodSession)
+        .where(
+            service._visible(ctx),
+            (FoodSession.audience == "ORGANIZATION")
+            | (
+                (FoodSession.audience == "DEPARTMENT")
+                & (FoodSession.department_id == ctx.membership.department_id)
+            ),
+            (
+                personal.where(OrderLine.session_id == FoodSession.id).exists()
+                | shared.where(SharedItem.session_id == FoodSession.id).exists()
+            ),
+        )
+        .order_by(FoodSession.deadline_at.desc(), FoodSession.id)
+        .limit(PAGE_SIZE + 1)
+        .offset((page - 1) * PAGE_SIZE)
+    )
+    rows = db.scalars(stmt).all()
+    lines = [T("Your food orders", "Ваші замовлення їжі").render(locale)]
+    for s in rows[:PAGE_SIZE]:
+        lines.append(
+            f"{_label(s.title)[:100]} · {_status(s.status, locale)}\n/food_order {_code(s.id)}"
+        )
+    if not rows:
+        lines.append(
+            T("No orders on this page.", "На цій сторінці немає замовлень.").render(locale)
+        )
+    if len(rows) > PAGE_SIZE:
+        lines.append(f"/food_orders {page + 1}")
+    _reply(db, ctx, acc, "\n".join(lines))
+    return "native_food_orders"
+
+
+def _order_view(db, ctx, acc, locale, code, page):
+    s = service.get_session(db, ctx, _decode(code))
+    if not service._in_audience(db, ctx, s, ctx.user_id):
+        raise Forbidden("Outside Food audience")
+    order = service.my_order(db, ctx, s.id)
+    breakdown = service.compute(
+        db, s, excluded_vendors=service._excluded_for_actual(db, s), fees=service._fees(db, s)
+    )
+    own = next(
+        (r for r in service.participant_costs(s, breakdown) if r["user_id"] == ctx.user_id), None
+    )
+
+    def money(n):
+        return format_minor(n, s.currency)
+
+    rows = [f"{_label(s.title)} · {_status(s.status, locale)}"]
+    if s.status != "CANCELLED" and own is not None:
+        rows.append(
+            (
+                T(
+                    "Current estimate; fees may change until closing.",
+                    "Попередній розрахунок. До закриття частка доставки може змінитися.",
+                )
+                if s.status == "OPEN"
+                else T(
+                    "Current allocation (not a payment receipt).",
+                    "Поточний розподіл вартості (не квитанція про оплату).",
+                )
+            ).render(locale)
+        )
+        for en, uk, field in [
+            (
+                "Items, including shared portions",
+                "Страви, включно зі спільними частками",
+                "items_minor",
+            ),
+            ("Your delivery share", "Ваша частка доставки", "delivery_fee_share_minor"),
+            ("Your total", "Разом за ваші позиції", "total_minor"),
+            ("Company covers", "Покриває компанія", "company_pays_minor"),
+            ("You cover", "Ваша доплата", "employee_pays_minor"),
+        ]:
+            rows.append(f"{T(en, uk).render(locale)}: {money(own[field])}")
+        if s.funding == "MIXED":
+            allowance = T("Allowance per person", "Ліміт компанії на особу").render(locale)
+            rows.append(f"{allowance}: {money(s.company_allowance_minor)}")
+    details = []
+    for line in sorted(order["lines"], key=lambda x: (x["name"], str(x["menu_item_id"]))):
+        details.append(
+            f"{line['quantity']} × {_label(line['name'])[:140]} · {money(line['total_minor'])}"
+        )
+    for line in sorted(order["shared"], key=lambda x: str(x["shared_item_id"])):
+        details.append(
+            T("Shared portion", "Ваша частка").render(locale)
+            + f": {_label(line['name'])[:140]} · {money(line['my_share_minor'])}"
+        )
+    personal, shared = _personal_selects(ctx)
+    vendors = (
+        personal.where(OrderLine.session_id == s.id)
+        .with_only_columns(OrderLine.vendor_id)
+        .union(shared.where(SharedItem.session_id == s.id).with_only_columns(SharedItem.vendor_id))
+    )
+    for name, status in db.execute(
+        select(Vendor.name, FulfillmentGroup.status)
+        .join(Vendor, Vendor.id == FulfillmentGroup.vendor_id)
+        .where(
+            FulfillmentGroup.organization_id == ctx.org_id,
+            FulfillmentGroup.session_id == s.id,
+            Vendor.organization_id == ctx.org_id,
+            Vendor.id.in_(vendors),
+        )
+        .order_by(Vendor.id)
+    ):
+        details.append(f"{_label(name)[:140]}: {_status(status, locale)}")
+    if not details:
+        details.append(
+            T("No personal or shared items.", "У вас немає особистих чи спільних позицій.").render(
+                locale
+            )
+        )
+    pages = (len(details) + PAGE_SIZE - 1) // PAGE_SIZE
+    if not 1 <= page <= pages:
+        raise ValueError("Invalid page")
+    rows.extend(details[(page - 1) * PAGE_SIZE : page * PAGE_SIZE])
+    if page < pages:
+        rows.append(f"/food_order {code} {page + 1}")
+    if s.status == "OPEN" and s.deadline_at > datetime.now(UTC):
+        rows.append(f"/food_menu {code}")
+        if order["lines"]:
+            rows.append(f"/food_clear {code}")
+    rows.append("/food_orders")
+    _reply(db, ctx, acc, "\n".join(rows))
+    return "native_food_order"
+
+
+def _info(db, ctx, acc, locale, code, item_code, page):
+    s = service.get_session(db, ctx, _decode(code))
+    _eligible(db, ctx, s)
+    item = service._item_for(db, ctx, s, _decode(item_code))
+    unknown = T("Not provided by the vendor", "Постачальник не вказав").render(locale)
+    labels = ", ".join(_label(v) for v in item.dietary_labels) or unknown
+    allergens = ", ".join(_label(v) for v in item.allergens) or unknown
+    body = (
+        f"{T('Declared allergens', 'Заявлені алергени').render(locale)}: {allergens}\n"
+        f"{T('Dietary labels', 'Дієтичні позначки').render(locale)}: {labels}"
+    )
+    n = (len(body) + 1499) // 1500
+    if not 1 <= page <= n:
+        raise ValueError("Invalid page")
+    text = f"{_label(item.name)} ({page}/{n})\n" + body[(page - 1) * 1500 : page * 1500]
+    if page < n:
+        text += f"\n/food_info {code} {item_code} {page + 1}"
+    _reply(db, ctx, acc, text + f"\n/food_menu {code}")
+    return "native_food_info"
+
+
+def _clear_state(db, ctx, s):
+    _eligible(db, ctx, s)
+    order = service.my_order(db, ctx, s.id)
+    lines = sorted(order["lines"], key=lambda x: str(x["menu_item_id"]))
+    raw = db.scalars(
+        select(OrderLine).where(
+            OrderLine.organization_id == ctx.org_id,
+            OrderLine.session_id == s.id,
+            OrderLine.user_id == ctx.user_id,
+        )
+    ).all()
+    if not lines or any(v.status != "ACTIVE" for v in raw) or len(raw) != len(lines):
+        raise InvalidState("No fully editable personal cart")
+    state = [
+        s.id,
+        s.title,
+        s.status,
+        s.deadline_at,
+        s.currency,
+        lines,
+        sorted(order["shared"], key=lambda x: str(x["shared_item_id"])),
+    ]
+    digest = hashlib.sha256(
+        json.dumps(jsonable_encoder(state), sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    return lines, digest
+
+
+def _clear_preview(db, ctx, acc, locale, code):
+    s = service.get_session(db, ctx, _decode(code))
+    lines, state = _clear_state(db, ctx, s)
+    expires = int(datetime.now(UTC).timestamp() // 60) + TTL_MINUTES
+    payload = f"f:{code}:clear:0:{telegram_native._b36(expires)}"
+    data = f"{payload}:{_signature(acc, ctx, payload, state)}"
+    text = T(
+        "Remove all {count} personal lines from {title} ({total}, before delivery)? "
+        "Their notes will be removed. Shared items and other employees’ orders stay unchanged. "
+        "Expires in 10 minutes.",
+        "Вилучити особисті позиції ({count}) із замовлення «{title}» на {total} без доставки? "
+        "Їхні примітки також буде вилучено. Спільні позиції та замовлення інших працівників "
+        "не зміняться. Підтвердження діє 10 хвилин.",
+        count=len(lines),
+        title=_label(s.title),
+        total=format_minor(sum(x["total_minor"] for x in lines), s.currency),
+    ).render(locale)
+    _reply(
+        db,
+        ctx,
+        acc,
+        text,
+        {
+            "inline_keyboard": [
+                [
+                    {
+                        "text": T(
+                            "Remove my personal items", "Вилучити мої особисті позиції"
+                        ).render(locale),
+                        "callback_data": data,
+                    }
+                ]
+            ]
+        },
+    )
+    return "food_confirmation_required"
 
 
 def _sessions(db, ctx, acc, locale) -> str:
@@ -286,9 +562,10 @@ def _sessions(db, ctx, acc, locale) -> str:
         if s.deadline_at > datetime.now(UTC) and service._in_audience(db, ctx, s, ctx.user_id)
     ]
     if not visible:
+        _reply(db, ctx, acc, "/food_orders")
         _reply(db, ctx, acc, T("No open food orders.", "Немає відкритих замовлень.").render(locale))
         return "native_food"
-    lines = [T("Open food orders", "Відкриті замовлення їжі").render(locale)]
+    lines = ["/food_orders", T("Open food orders", "Відкриті замовлення їжі").render(locale)]
     for session in visible[:10]:
         lines.append(
             f"{_label(session.title)}\n{session.deadline_at.isoformat()}\n"
@@ -330,15 +607,22 @@ def _menu(db, ctx, acc, locale, session_code: str, page: int) -> str:
         pages=pages,
     ).render(locale)
     lines = [header]
+    quantity = T("Quantity", "Кількість").render(locale)
+    info = T("Allergens and dietary labels", "Алергени й дієтичні позначки").render(locale)
     for item, vendor_name, price in items[start:end]:
+        item_code = _code(item.id)
+        name, vendor_label = _label(item.name)[:60], _label(vendor_name)[:40]
         lines.append(
-            f"{_label(item.name)} · {_label(vendor_name)} · {format_minor(price, s.currency)}\n"
-            f"/food_set {session_code} {_code(item.id)} 1"
+            f"{name} · {vendor_label} · {format_minor(price, s.currency)}\n"
+            f"{quantity}: /food_set {session_code} {item_code} 1\n"
+            f"{info}: /food_info {session_code} {item_code}"
         )
     if pages > page:
         lines.append(f"/food_menu {session_code} {page + 1}")
     _reply(db, ctx, acc, "\n".join(lines)[:3900])
     cart_lines = [
+        T("Cost breakdown and order status", "Розподіл вартості та стан замовлення").render(locale)
+        + f": /food_order {session_code}",
         T(
             "Your personal item subtotal: {total}.",
             "Сума ваших позицій: {total}.",
@@ -384,6 +668,18 @@ def food_command(
         parts = arg.split() if arg and len(arg) <= 150 else []
         if command == "food_chat" and arg is None:
             return _sessions(db, ctx, acc, locale)
+        if command == "food_orders" and len(parts) <= 1:
+            return _history(db, ctx, acc, locale, int(parts[0]) if parts else 1)
+        if command == "food_order" and len(parts) in (1, 2):
+            return _order_view(
+                db, ctx, acc, locale, parts[0], int(parts[1]) if len(parts) > 1 else 1
+            )
+        if command == "food_info" and len(parts) in (2, 3):
+            return _info(
+                db, ctx, acc, locale, parts[0], parts[1], int(parts[2]) if len(parts) > 2 else 1
+            )
+        if command == "food_clear" and len(parts) == 1:
+            return _clear_preview(db, ctx, acc, locale, parts[0])
         if command == "food_menu" and len(parts) in (1, 2):
             page = 1 if len(parts) == 1 else int(parts[1])
             return _menu(db, ctx, acc, locale, parts[0], page)
@@ -470,7 +766,7 @@ def food_callback(db: Session, callback: dict[str, Any]) -> str:
     if (
         prefix != "f"
         or not _CODE.fullmatch(session_code)
-        or not _SHORT.fullmatch(short)
+        or (not _SHORT.fullmatch(short) and (short != "clear" or qty != "0"))
         or not _B36.fullmatch(qty)
         or not _B36.fullmatch(expiry)
         or not _SIG.fullmatch(signature)
@@ -480,9 +776,7 @@ def food_callback(db: Session, callback: dict[str, Any]) -> str:
     now = int(datetime.now(UTC).timestamp() // 60)
     if quantity > 50 or not now <= expires <= now + TTL_MINUTES:
         return "callback_expired"
-    acc = db.scalar(
-        select(telegram.TelegramAccount).where(telegram.TelegramAccount.telegram_user_id == tg_id)
-    )
+    acc = _profile_lookup(db, tg_id)
     owner = db.get(User, acc.user_id) if acc else None
     if not acc or not owner or owner.status != "ACTIVE" or acc.blocked_at is not None:
         return "ignored"
@@ -496,11 +790,14 @@ def food_callback(db: Session, callback: dict[str, Any]) -> str:
     try:
         s = service.get_session(db, ctx, _decode(session_code), lock=True)
         _eligible(db, ctx, s)
-        item_id = _short_item(db, ctx, s, short)
-        preview = _prepare(db, ctx, s, item_id, quantity, lock=True)
-        if not hmac.compare_digest(
-            signature, _signature(acc, ctx, ":".join(parts[:-1]), preview.state)
-        ):
+        if short == "clear":
+            _, state = _clear_state(db, ctx, s)
+            body = MyOrderIn(lines=[])
+        else:
+            item_id = _short_item(db, ctx, s, short)
+            preview = _prepare(db, ctx, s, item_id, quantity, lock=True)
+            state, body = preview.state, preview.body
+        if not hmac.compare_digest(signature, _signature(acc, ctx, ":".join(parts[:-1]), state)):
             return _rejected(db, ctx, acc, locale)
     except (AppError, ValueError, ValidationError, OverflowError):
         return _rejected(db, ctx, acc, locale)
@@ -514,9 +811,20 @@ def food_callback(db: Session, callback: dict[str, Any]) -> str:
         return "callback_replayed"
     try:
         with db.begin_nested():
-            service.set_my_order(db, ctx, preview.session.id, preview.body)
+            service.set_my_order(db, ctx, s.id, body)
     except (AppError, ValueError, ValidationError):
         return _rejected(db, ctx, acc, locale)
+    if short == "clear":
+        _reply(
+            db,
+            ctx,
+            acc,
+            T(
+                "Your personal items were removed. Shared portions are unchanged.",
+                "Ваші особисті позиції вилучено. Спільні частки не змінено.",
+            ).render(locale),
+        )
+        return "food_order_cleared"
     _reply(
         db,
         ctx,

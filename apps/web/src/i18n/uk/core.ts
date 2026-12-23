@@ -250,6 +250,8 @@ export const core: Record<keyof typeof source, string> = {
   "account.tgExpires": "Діє до",
   "account.tgRefresh": "Оновити",
   "account.tgLink": "Прив'язати Telegram",
+  "account.tgActiveProfile": "Активний профіль у Telegram. Щоб змінити його, надішліть /profiles у приватному чаті з ботом.",
+  "account.tgInactiveProfile": "Профіль підтверджено, але він не активний. Виберіть його командою /profiles у приватному чаті з ботом.",
   "account.tgLinkedDone": "Telegram прив'язано",
   "account.tgUnlinked": "Telegram відв'язано",
   "auth.forgotLink": "Забули пароль?",

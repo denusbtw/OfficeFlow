@@ -248,6 +248,8 @@ export const core = {
   "account.tgExpires": "Expires",
   "account.tgRefresh": "Refresh",
   "account.tgLink": "Link Telegram",
+  "account.tgActiveProfile": "Active profile in Telegram. Use /profiles in the private bot chat to change it.",
+  "account.tgInactiveProfile": "Verified profile, not active. Choose it in the private bot chat with /profiles.",
   "account.tgLinkedDone": "Telegram linked",
   "account.tgUnlinked": "Telegram unlinked",
   "auth.forgotLink": "Forgot your password?",

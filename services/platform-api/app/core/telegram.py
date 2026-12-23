@@ -241,6 +241,13 @@ def queue(
     reply_markup=None,
     source_delivery_id=None,
 ) -> None:
+    from app.core import telegram_profile_grants as profiles
+
+    binding_id, epoch = None, None
+    if profiles.enabled() and kind in ("REPLY", "DIRECT"):
+        binding_id, epoch, reject = profiles.prepare_ticket(db, chat_id, user_id, organization_id)
+        if reject:
+            return
     stmt = insert(TelegramMessage).values(
         id=uuid.uuid4(),
         organization_id=organization_id,
@@ -257,7 +264,14 @@ def queue(
     )
     if source_delivery_id is not None:
         stmt = stmt.on_conflict_do_nothing(constraint="uq_telegram_messages_source")
-    db.execute(stmt)
+    if binding_id is None:
+        db.execute(stmt)
+    else:
+        message_id = db.execute(stmt.returning(TelegramMessage.id)).scalar()
+        if message_id is not None:
+            db.add(
+                profiles.DeliveryEpoch(message_id=message_id, account_id=binding_id, epoch=epoch)
+            )
 
 
 # ------------------------------------------------------------------ Mini App initData
@@ -383,6 +397,12 @@ def confirm_link(db: Session, user: User, correlation_id: str | None) -> Telegra
         raise InvalidState(
             "No Telegram account is waiting for confirmation", code="no_pending_link"
         )
+    from app.core import telegram_profile_grants as profiles
+
+    if profiles.enabled() and db.scalar(
+        select(profiles.ProfileGrant.id).where(profiles.ProfileGrant.user_id == user.id)
+    ):
+        raise Conflict("Profile already linked", code="profile_linked")
     if db.scalar(select(TelegramAccount.id).where(TelegramAccount.user_id == user.id)):
         raise Conflict("Unlink the current Telegram account first", code="telegram_linked")
     if db.scalar(
@@ -450,27 +470,31 @@ def unlink(
     actor_user_id: uuid.UUID | None,
     correlation_id: str | None = None,
 ) -> bool:
-    acc = db.scalar(
-        select(TelegramAccount).where(TelegramAccount.user_id == user_id).with_for_update()
-    )
-    if acc is None:
-        return False
-    db.delete(acc)
-    db.execute(
-        delete(TelegramMessage).where(
-            TelegramMessage.chat_id == acc.telegram_user_id, TelegramMessage.status == "PENDING"
+    from app.core import telegram_profile_grants as profiles
+    from app.core.tenancy import current_tenant
+
+    scope_org = current_tenant(db)
+
+    row = db.execute(
+        select(profiles.Scope.telegram_user_id)
+        .join(profiles.ProfileGrant, profiles.ProfileGrant.account_id == profiles.Scope.account_id)
+        .where(profiles.ProfileGrant.user_id == user_id)
+    ).scalar()
+    if row is None:
+        row = db.scalar(
+            select(TelegramAccount.telegram_user_id).where(TelegramAccount.user_id == user_id)
         )
-    )
-    db.flush()
+    if row is None or not profiles.remove_grant(db, user_id):
+        return False
     audit.record(
         db,
         action="telegram.unlinked",
         entity_type="user",
         entity_id=user_id,
-        organization_id=None,
+        organization_id=scope_org,
         actor_user_id=actor_user_id,
         correlation_id=correlation_id,
-        data={"telegram_user_id": acc.telegram_user_id},
+        data={} if scope_org is not None else {"telegram_user_id": row},
     )
     return True
 
@@ -501,7 +525,7 @@ _PRIVATE_SECTIONS = {
     "bookings": T("Bookings", "Бронювання"),
     "food": T("Food", "Харчування"),
     "finance": T("Finance", "Фінанси"),
-    "approvals": T("Approvals", "Погодження"),
+    "approvals": T("Financial approvals", "Фінансові погодження"),
     "activity": T("Inbox", "Сповіщення"),
     "ai": T("AI assistant", "AI-асистент"),
 }
@@ -548,6 +572,11 @@ def _account_sections(db: Session, acc: TelegramAccount) -> set[str]:
             Organization.status == "ACTIVE",
         )
     ).all()
+    from app.core import telegram_profile_grants as profiles
+
+    scope = db.get(profiles.Scope, acc.id) if profiles.enabled() else None
+    if scope is not None and (scope.epoch or scope.organization_id is not None):
+        org_ids = [org_id for org_id in org_ids if org_id == scope.organization_id]
     if not org_ids:
         return {"profile"}
     sections = {"profile", "activity", "ai"}
@@ -559,8 +588,11 @@ def _account_sections(db: Session, acc: TelegramAccount) -> set[str]:
     }.items():
         if any(modules.is_enabled(db, org_id, module) for org_id in org_ids):
             sections.add(section)
-    if "events" in sections or "finance" in sections:
-        sections.add("approvals")
+    # The private native queue handles Finance, not event approvals. Its own adapter
+    # checks the selected membership and any current delegated authority.
+    if "finance" in sections and len(org_ids) == 1 and _finance_approvals_visible is not None:
+        if _finance_approvals_visible(db, acc):
+            sections.add("approvals")
     return sections
 
 
@@ -722,6 +754,7 @@ def _menu_callback(db: Session, callback: Any) -> str:
 # Core owns the transport and verification, not domain service imports.
 NativeCommand = Callable[[Session, TelegramAccount, User, str | None, str, str | None], str]
 NativeCallback = Callable[[Session, dict[str, Any]], str]
+_finance_approvals_visible: Callable[[Session, TelegramAccount], bool] | None = None
 _native_commands: dict[str, NativeCommand] = {}
 _native_callbacks: dict[str, NativeCallback] = {}
 NativeVerifiedCallback = Callable[[Session, dict[str, Any], int], str]
@@ -733,6 +766,22 @@ def _rsvp_disabled() -> bool:
 
 
 _ai_rsvp_available: Callable[[], bool] = _rsvp_disabled
+
+
+_ai_cancel_available: Callable[[], bool] = _rsvp_disabled
+
+
+def register_ai_booking_cancel(
+    handler: NativeVerifiedCallback, configured: Callable[[], bool]
+) -> None:
+    global _ai_cancel_available
+    _native_verified_callbacks["acb"] = handler
+    _ai_cancel_available = configured
+
+
+def register_finance_approvals_visibility(rule: Callable[[Session, TelegramAccount], bool]) -> None:
+    global _finance_approvals_visible
+    _finance_approvals_visible = rule
 
 
 def register_native_command(command: str, handler: NativeCommand) -> None:
@@ -765,6 +814,11 @@ def handle_update(db: Session, update: dict) -> str:
     if "callback_query" in update:
         callback = update["callback_query"]
         if isinstance(callback, dict) and isinstance(callback.get("data"), str):
+            if callback["data"].startswith("pf:"):
+                from app.core import telegram_profile_grants as profiles
+
+                return profiles.choose(db, callback)
+
             prefix = callback["data"].partition(":")[0]
             verified_handler = _native_verified_callbacks.get(prefix)
             if verified_handler is not None:
@@ -833,6 +887,24 @@ def handle_update(db: Session, update: dict) -> str:
     if chat.get("type") == "private":
         if command == "ask" and arg:
             return _enqueue_ai_question(db, uid, chat, sender, arg)
+        if command == "ai_cancel_booking":
+            if not _ai_cancel_available() or not arg:
+                feedback = (
+                    T(
+                        "AI booking cancellation is unavailable.",
+                        "Скасування бронювань через AI зараз недоступне.",
+                    )
+                    if not _ai_cancel_available()
+                    else T(
+                        "Use /ai_cancel_booking followed by a resource name and time.",
+                        "Після /ai_cancel_booking вкажіть назву ресурсу та час бронювання.",
+                    )
+                )
+                _reply(db, chat["id"], feedback, sender.get("language_code"))
+                return (
+                    "private_ai_unavailable" if not _ai_cancel_available() else "private_ai_invalid"
+                )
+            return _enqueue_ai_question(db, uid, chat, sender, "/ai_cancel_booking " + arg)
         if command == "ai_rsvp" and arg:
             if _ai_rsvp_available():
                 return _enqueue_ai_question(db, uid, chat, sender, "/ai_rsvp " + arg)
@@ -887,12 +959,17 @@ def _enqueue_ai_question(
 
 def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | None) -> str:
     tg_id = sender["id"]
-    acc = db.scalar(select(TelegramAccount).where(TelegramAccount.telegram_user_id == tg_id))
+    from app.core import telegram_profile_grants as profiles
+
+    acc = profiles.lookup(db, tg_id)
     owner = db.get(User, acc.user_id) if acc is not None else None
     # Before an account is linked, the language of the Telegram app is all we know.
     locale = resolve(owner.locale if owner else None, sender.get("language_code"))
     from app.core import telegram_group_announcements
 
+    if command == "profiles" and not arg and profiles.switching_enabled() and chat_id == tg_id:
+        if profiles.member_choices(db, tg_id):
+            return profiles.show_choices(db, tg_id, locale)
     if command == "start" and (
         arg in ("of_group_events", "of_group_food")
         or telegram_group_announcements.decode_entry(arg) is not None
@@ -917,7 +994,14 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
             return "ignored"
         return handler(db, acc, owner, locale, target, arg if target == "group_entry" else None)
     if command == "start" and arg:
-        if acc is not None:
+        if chat_id != tg_id:
+            return "ignored"
+        scope, _ = profiles.transport(db, tg_id)
+        proof = db.get(profiles.Proof, _digest(arg)) if profiles.switching_enabled() else None
+        additional = bool(
+            scope and proof and not proof.used and proof.expires_at > datetime.now(UTC)
+        )
+        if (acc is not None or scope is not None) and not additional:
             _reply(
                 db,
                 chat_id,
@@ -954,6 +1038,15 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
                 locale,
             )
             return "code_taken"
+        if (
+            additional
+            and proof is not None
+            and scope is not None
+            and proof.claimed_account_id != scope.account_id
+        ):
+            profiles.claim(
+                db, verified_private_sender=tg_id, chat_id=chat_id, chat_type="private", token=arg
+            )
         c.claimed_telegram_user_id, c.claimed_at = tg_id, datetime.now(UTC)
         c.claimed_username = sender.get("username") or None
         c.claimed_first_name = sender.get("first_name") or None
@@ -1166,6 +1259,12 @@ def _connect_group(db: Session, chat: dict, sender: dict, code: str) -> str:
 def _on_membership(db: Session, upd: dict) -> str:
     chat = upd.get("chat") or {}
     status = (upd.get("new_chat_member") or {}).get("status")
+    if chat.get("type") == "private" and isinstance(chat.get("id"), int):
+        from app.core import telegram_profile_grants as profiles
+
+        st, _acc = profiles.transport(db, chat["id"])
+        if st and status in ("kicked", "left", "member"):
+            st.blocked_at = None if status == "member" else datetime.now(UTC)
     if status in ("left", "kicked"):
         if chat.get("type") == "private":
             acc = db.scalar(
@@ -1362,6 +1461,22 @@ def acknowledge_callback(callback: Any, outcome: str = "") -> None:
                 None, sender.get("language_code") if isinstance(sender, dict) else None
             )
             feedback = {
+                "profile_choice_expired": T(
+                    "Selection expired. Open /profiles again.",
+                    "Вибір застарів. Відкрийте /profiles знову.",
+                ),
+                "profile_unavailable": T(
+                    "Profile or organization unavailable.", "Профіль або організація недоступні."
+                ),
+                "profile_legacy_sessions": T(
+                    "Sign out your old OfficeFlow sessions, sign in again, then retry.",
+                    "Завершіть попередні сеанси OfficeFlow, увійдіть знову й повторіть.",
+                ),
+                "profile_switched": T("Profile selected.", "Профіль вибрано."),
+                "ai_booking_cancelled": T(
+                    "Your booking was cancelled.", "Ваше бронювання скасовано."
+                ),
+                "ai_booking_kept": T("Your booking was kept.", "Ваше бронювання збережено."),
                 "callback_expired": T(
                     "Button expired. Use the refreshed menu or /help.",
                     "Кнопка прострочена. Оновіть меню або /help.",
@@ -1455,6 +1570,16 @@ def send_due(
                 )
                 if m is None:
                     break
+                from app.core import telegram_profile_grants as profiles
+
+                if (
+                    profiles.enabled()
+                    and m.kind in ("DIRECT", "REPLY")
+                    and not profiles.deliverable(db, m)
+                ):
+                    m.status = "SUPPRESSED"
+                    db.commit()
+                    continue
                 if m.kind == "GROUP":
                     from app.core import telegram_group_announcements
 

@@ -35,6 +35,7 @@ from app.core.config import get_settings  # noqa: E402
 from app.core.db import reset_engine  # noqa: E402
 
 TABLES = [
+    "identity.telegram_profile_scopes",
     "food.fulfillment_groups",
     "food.shared_item_shares",
     "food.shared_items",

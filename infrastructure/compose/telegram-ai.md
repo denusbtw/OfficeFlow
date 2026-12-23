@@ -26,3 +26,18 @@ and channel key across a rollback (never remove a key needed by encrypted record
 Keep both internal API route families inaccessible from the public proxy. Disable
 RSVP admission before removing the worker. Real Telegram confirmation must be
 independently verified; isolated Ollama tests are not live delivery evidence.
+
+### Independently authenticated profiles and narrow booking cancellation
+Only after the reviewed, tested migration chain 0023 → 0024 is applied, enable
+`OFFICEFLOW_TELEGRAM_MULTI_PROFILE_ENABLED=true` and, separately if authorized,
+`OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_ENABLED=true`. Provision a distinct
+`OFFICEFLOW_TELEGRAM_AI_BOOKING_CANCEL_KEY_FILE`; never reuse the bot, keyring,
+channel or RSVP key. The narrow `/ai_cancel_booking <room and time>` intent
+offers only the active profile's eligible future personal internal reservation,
+with explicit Cancel booking / Keep booking. It cannot create a booking or
+choose a general API operation. Profile selection requires independent password
+authentication, private claim and same-Web-session confirmation for each grant.
+Existing one-to-one Telegram account and group links remain valid at migration.
+Keep the flag off until exact migration and epoch/revocation tests are verified;
+do not downgrade switched profile state. Both sensitive internal route families
+remain inaccessible from the public proxy.

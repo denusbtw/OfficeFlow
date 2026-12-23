@@ -140,6 +140,11 @@ def prepare_card(b: channel.PrivateBinding, question: str, expected: channel.Acc
     if _rpc("stage", b, {"action": _wire(a)}, expected=expected).get("proposal_hash") != a.digest:
         return None
     with session_factory().begin() as db:
+        from app.core.telegram_profile_grants import lock
+
+        lock(db, b.telegram_user_id)
+        if channel._resolve(b)[1] != expected:
+            return None
         return grant.create(db, tg_id=b.telegram_user_id, action=a, locale=b.locale)
 
 
@@ -198,6 +203,11 @@ def deliver_card(binding, question, expected, claim_deadline):
             pass
 
     with session_factory().begin() as db:
+        from app.core.telegram_profile_grants import lock
+
+        lock(db, binding.telegram_user_id)
+        if channel._resolve(binding)[1] != expected:
+            return "SUPPRESSED"
         live = grant._ctx(db, binding.telegram_user_id)
         if (
             not live
@@ -211,16 +221,18 @@ def deliver_card(binding, question, expected, claim_deadline):
             or grant._snap(db, live[1], ev) != card.action.participant_revision
         ):
             return "SUPPRESSED"
-    message = telegram.TelegramMessage(
-        kind="REPLY", chat_id=binding.chat_id, text=card.text, reply_markup=card.markup
-    )
-    with httpx.Client(
-        timeout=8.0, follow_redirects=False, trust_env=False, event_hooks={"response": [inspect]}
-    ) as client:
-        outcome, _, _ = telegram._send(client, message)
-    if outcome != "sent" or not result:
-        return "UNCERTAIN"
-    with session_factory().begin() as db:
+        message = telegram.TelegramMessage(
+            kind="REPLY", chat_id=binding.chat_id, text=card.text, reply_markup=card.markup
+        )
+        with httpx.Client(
+            timeout=8.0,
+            follow_redirects=False,
+            trust_env=False,
+            event_hooks={"response": [inspect]},
+        ) as client:
+            outcome, _, _ = telegram._send(client, message)
+        if outcome != "sent" or not result:
+            return "UNCERTAIN"
         ok = grant.presented(db, card, chat_id=binding.chat_id, message_id=result["id"])
     return "SENT" if ok else "UNCERTAIN"
 

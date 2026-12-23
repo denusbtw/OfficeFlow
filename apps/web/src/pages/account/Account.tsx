@@ -122,6 +122,7 @@ function TelegramLink() {
         {(st) => !st.enabled ? <p className="muted">{t("account.tgOff")}</p> : st.linked ? (
           <div className="stack">
             <p>{t("account.tgLinked", { name: st.linked.username ? `@${st.linked.username}` : st.linked.first_name ?? "Telegram" })} {t("account.tgSince")} <DateTime iso={st.linked.linked_at} /></p>
+            {st.profile_switch_available ? <p className="muted">{t(st.linked.active_profile === false ? "account.tgInactiveProfile" : "account.tgActiveProfile")}</p> : null}
             {st.linked.blocked ? <p className="notice warn">{t("account.tgBlocked")}</p> : null}
             <label className="check"><input type="checkbox" checked={st.linked.notifications_enabled} disabled={prefs.isPending}
               onChange={(e) => prefs.mutate(e.target.checked)} /> {t("account.tgNotify")}</label>

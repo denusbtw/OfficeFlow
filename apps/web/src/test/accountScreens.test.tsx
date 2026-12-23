@@ -99,6 +99,16 @@ describe("the first steps of a new person", () => {
 });
 
 describe("account", () => {
+  it("shows a confirmed inactive profile without asking to relink", async () => {
+    profile().on("GET /me/telegram", { enabled: true, profile_switch_available: true,
+      bot_username: "office_bot", linked: { active_profile: false, telegram_user_id: 1,
+      username: null, first_name: null, notifications_enabled: true, blocked: false,
+      linked_at: "2026-05-01T09:00:00Z" }, pending: null });
+    renderApp("/account");
+    expect(await screen.findByText(/Verified profile, not active.*\/profiles/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", {name:/Link Telegram/})).not.toBeInTheDocument();
+  });
+
   it("links Telegram: opens a link, confirms who opened it, then changes and removes the link", async () => {
     let status: Record<string, unknown> = { enabled: true, bot_username: "office_bot", linked: null, pending: null };
     const linked = (on: boolean) => ({

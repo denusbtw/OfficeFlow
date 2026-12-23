@@ -31,6 +31,7 @@ def check_compose():
                 for k in (
                     "CHANNEL_KEY",
                     "RSVP_KEY",
+                    "BOOKING_CANCEL_KEY",
                     "DB_URL",
                     "KEYRING",
                     "BOT_TOKEN",
@@ -108,6 +109,8 @@ def check_compose():
                 "AI_TELEGRAM_CHANNEL_SECRET",
                 "AI_TELEGRAM_RSVP_SECRET",
                 "OFFICEFLOW_TELEGRAM_RSVP_SECRET",
+                "AI_TELEGRAM_BOOKING_CANCEL_SECRET",
+                "OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_SECRET",
             } & set(service["environment"])
             assert service["volumes"][-1]["read_only"]
             assert any(
@@ -119,6 +122,7 @@ def check_compose():
         assert {item["source"] for item in worker["secrets"]} == {
             "telegram_ai_channel_key",
             "telegram_ai_rsvp_key",
+            "telegram_ai_booking_cancel_key",
             *entry.WORKER_SECRETS.values(),
         }
         assert (

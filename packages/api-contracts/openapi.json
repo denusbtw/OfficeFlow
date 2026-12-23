@@ -25767,6 +25767,11 @@
       },
       "LinkedOut": {
         "properties": {
+          "active_profile": {
+            "type": "boolean",
+            "title": "Active Profile",
+            "default": true
+          },
           "telegram_user_id": {
             "type": "integer",
             "title": "Telegram User Id"
@@ -31785,6 +31790,11 @@
       },
       "TelegramStatusOut": {
         "properties": {
+          "profile_switch_available": {
+            "type": "boolean",
+            "title": "Profile Switch Available",
+            "default": false
+          },
           "enabled": {
             "type": "boolean",
             "title": "Enabled"

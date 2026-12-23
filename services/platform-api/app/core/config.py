@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     telegram_bot_username: str | None = None
     telegram_mini_app_url: str | None = None
     telegram_init_data_max_age_seconds: int = Field(default=300, ge=30, le=86_400)
+    telegram_multi_profile_enabled: bool = False
     telegram_link_code_ttl_minutes: int = Field(default=10, ge=1, le=60)
 
     # E-mail (ADR-0016). off: nothing is queued. console: queued and logged

@@ -8,6 +8,7 @@ import importlib.util
 import pkgutil
 
 import app.modules
+from app.channels import telegram_booking_cancel as telegram_booking_cancel_models  # noqa: F401
 from app.channels import telegram_rsvp_grant as telegram_rsvp_model  # noqa: F401
 from app.core import api_tokens as api_token_models  # noqa: F401
 from app.core import mailer as mailer_models  # noqa: F401

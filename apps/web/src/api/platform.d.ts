@@ -5286,6 +5286,11 @@ export interface components {
         };
         /** LinkedOut */
         LinkedOut: {
+            /**
+             * Active Profile
+             * @default true
+             */
+            active_profile: boolean;
             /** Telegram User Id */
             telegram_user_id: number;
             /** Username */
@@ -7331,6 +7336,11 @@ export interface components {
         };
         /** TelegramStatusOut */
         TelegramStatusOut: {
+            /**
+             * Profile Switch Available
+             * @default false
+             */
+            profile_switch_available: boolean;
             /** Enabled */
             enabled: boolean;
             /** Bot Username */

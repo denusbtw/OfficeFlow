@@ -20,6 +20,8 @@ from app.core.l10n import T, resolve
 from app.core.models import Membership, Organization, User
 from app.core.money import format_minor
 from app.core.permissions import Perm
+from app.core.telegram_profile_grants import lookup as _profile_lookup
+from app.core.telegram_profile_grants import signature_scope
 from app.modules.booking import service as booking_service
 from app.modules.booking.schemas import BookingCreate
 from app.modules.events import service
@@ -37,6 +39,19 @@ LABELS = {
 
 
 def _context(db: Session, owner: User, module: str = "events") -> TenantContext | None:
+    from app.core import telegram_profile_grants as profiles
+
+    if profiles.enabled():
+        acc = db.scalar(
+            select(telegram.TelegramAccount).where(telegram.TelegramAccount.user_id == owner.id)
+        )
+        scope = db.get(profiles.Scope, acc.id) if acc else None
+        if scope is not None and scope.epoch and scope.organization_id is None:
+            return None
+        if scope is not None and scope.organization_id is not None:
+            if not modules.is_enabled(db, scope.organization_id, module):
+                return None
+            return profiles.eligible_context(db, owner, scope.organization_id)
     # Until native organization selection is implemented, ambiguity fails closed.
     orgs = db.scalars(
         select(Membership.organization_id)
@@ -60,7 +75,7 @@ def _signature(
     if secret is None:
         raise RuntimeError("Telegram webhook is not configured")
     body = (
-        f"officeflow:telegram-rsvp:v1:{acc.id}:{acc.telegram_user_id}:"
+        f"officeflow:telegram-rsvp:v1:{signature_scope(acc)}:{acc.telegram_user_id}:"
         f"{org}:{event}:{choice}:{expires}"
     )
     return hmac.new(secret.get_secret_value().encode(), body.encode(), hashlib.sha256).hexdigest()[
@@ -169,9 +184,7 @@ def rsvp_callback(db: Session, callback: dict[str, Any]) -> str:
     expires, now = int(exp), int(datetime.now(UTC).timestamp())
     if not now <= expires <= now + TTL:
         return "callback_expired"
-    acc = db.scalar(
-        select(telegram.TelegramAccount).where(telegram.TelegramAccount.telegram_user_id == tg_id)
-    )
+    acc = _profile_lookup(db, tg_id)
     owner = db.get(User, acc.user_id) if acc else None
     if not acc or not owner or owner.status != "ACTIVE" or acc.blocked_at is not None:
         return "ignored"
@@ -226,7 +239,9 @@ def _booking_sig(acc: telegram.TelegramAccount, org: uuid.UUID, data: str) -> st
     key = get_settings().telegram_webhook_secret
     if key is None:
         raise RuntimeError("Telegram webhook is not configured")
-    body = f"officeflow:telegram-booking:v1:{acc.id}:{acc.telegram_user_id}:{org}:{data}"
+    body = (
+        f"officeflow:telegram-booking:v1:{signature_scope(acc)}:{acc.telegram_user_id}:{org}:{data}"
+    )
     return hmac.new(key.get_secret_value().encode(), body.encode(), hashlib.sha256).hexdigest()[:20]
 
 
@@ -374,9 +389,7 @@ def booking_callback(db: Session, callback: dict[str, Any]) -> str:
     expiry, now = int(parts[-2], 36), int(datetime.now(UTC).timestamp() // 60)
     if not now <= expiry <= now + 10:
         return "callback_expired"
-    acc = db.scalar(
-        select(telegram.TelegramAccount).where(telegram.TelegramAccount.telegram_user_id == tg_id)
-    )
+    acc = _profile_lookup(db, tg_id)
     owner = db.get(User, acc.user_id) if acc else None
     if not acc or not owner or owner.status != "ACTIVE" or acc.blocked_at is not None:
         return "ignored"

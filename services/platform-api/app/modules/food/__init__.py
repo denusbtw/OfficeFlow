@@ -67,6 +67,8 @@ SPEC = ModuleSpec(
     events=EventContract(
         emits=(
             "food.session_opened",
+            "food.public_participation_milestone",
+            "food.public_deadline_reminder",
             "food.session_locked",
             "food.group_dropped",
             "food.group_submitted",

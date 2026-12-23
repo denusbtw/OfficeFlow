@@ -27,7 +27,7 @@ def _label(value: str) -> str:
 def describe(db, owner, locale):
     # Identity comes from the verified Telegram binding, never an argument, name
     # or contact address. This matches the private channel's one-org requirement.
-    orgs = db.execute(
+    stmt = (
         select(Organization.id, Organization.name)
         .join(Membership, Membership.organization_id == Organization.id)
         .where(
@@ -37,8 +37,17 @@ def describe(db, owner, locale):
             Organization.status == "ACTIVE",
         )
         .order_by(Organization.name, Organization.id)
-        .limit(7)
-    ).all()
+    )
+    from app.core.telegram_profile_grants import Scope
+
+    active = db.scalar(
+        select(Scope)
+        .join(telegram.TelegramAccount, telegram.TelegramAccount.id == Scope.account_id)
+        .where(telegram.TelegramAccount.user_id == owner.id)
+    )
+    if active and (active.epoch or active.organization_id):
+        stmt = stmt.where(Organization.id == active.organization_id)
+    orgs = db.execute(stmt.limit(7)).all()
     lines = [
         T("Account: {name}", "Обліковий запис: {name}", name=_label(owner.full_name)).render(locale)
     ]
@@ -118,5 +127,12 @@ def profile_command(db, acc, owner, locale, command, arg):
     ):
         return "ignored"
     text = describe(db, owner, locale)
+    from app.core.telegram_profile_grants import switching_enabled
+
+    if switching_enabled():
+        text += "\n" + T(
+            "Switch account or organization: /profiles",
+            "Змінити обліковий запис або організацію: /profiles",
+        ).render(locale)
     telegram._refresh_menu(db, acc, locale, T("{text}", "{text}", text=text))
     return "native_profile"

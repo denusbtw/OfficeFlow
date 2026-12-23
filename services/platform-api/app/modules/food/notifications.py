@@ -171,6 +171,52 @@ def _group_session(*, opening: bool):
     return render
 
 
+def _public_update(db: Session, ev: OutboxEvent):
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    from app.core import telegram_group_announcements as group
+    from app.modules.food import service
+    from app.modules.food.jobs import REMINDER_WINDOW
+
+    sid = group.entity_id(ev, "session_id")
+    s = db.get(FoodSession, sid) if sid else None
+    now = datetime.now(UTC)
+    if s is None or s.organization_id != ev.organization_id or not service.public_open(s, now):
+        return None
+    org = group.public_org(db, ev, "food")
+    if org is None:
+        return None
+    if ev.event_type == service.EV_PARTICIPATION:
+        count = service.public_order_bucket(db, s)
+        if count < 10 or ev.payload.get("bucket") != count:
+            return None
+        text = T(
+            "Food order: {n}+ participating.",
+            "У замовленні їжі беруть участь {n}+ працівників.",
+            n=count,
+        )
+    elif ev.event_type == service.EV_DEADLINE:
+        deadline = s.deadline_at.astimezone(UTC)
+        if (
+            ev.payload.get("deadline") != deadline.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+            or deadline > now + REMINDER_WINDOW
+        ):
+            return None
+        text = T(
+            "Food ordering closes at {when} ({zone}).",
+            "Прийом замовлень їжі завершується о {when} ({zone}).",
+            when=deadline.astimezone(ZoneInfo(org.timezone)).strftime("%Y-%m-%d %H:%M"),
+            zone=org.timezone,
+        )
+    else:
+        return None
+    # Do not copy even a free-text session title into counts or reminders.
+    return group.GroupAnnouncement(
+        text.render(org.locale), group.object_markup(s.id, ("f",), org.locale)
+    )
+
+
 def register() -> None:
     from app.core import outbox
     from app.core import telegram_group_announcements as group
@@ -182,6 +228,8 @@ def register() -> None:
 
     register_builder(service.EV_LOCKED, _locked)
     # Both event types must be explicitly selected on the linked destination.
+    group.register(service.EV_PARTICIPATION, _public_update)
+    group.register(service.EV_DEADLINE, _public_update)
     group.register(service.EV_OPENED, _group_session(opening=True))
     group.register(service.EV_LOCKED, _group_session(opening=False))
     register_builder(service.EV_GROUP_DROPPED, _dropped)

@@ -123,6 +123,9 @@ def enqueue_private_question(
     verified = db.get(telegram.TelegramUpdate, update_id)
     if verified is None or verified.received_at < now - timedelta(seconds=90):
         return "ignored"
+    from app.core.telegram_profile_grants import lock
+
+    lock(db, tg)
     row = db.execute(
         select(telegram.TelegramAccount, User)
         .join(User, User.id == telegram.TelegramAccount.user_id)
@@ -274,7 +277,9 @@ def _send_once(delivery: channel.NativeDelivery) -> str:
     return "SENT" if outcome == "sent" else "UNCERTAIN"
 
 
-def process_one(sessions: sessionmaker[Session], *, rsvp_consumer=None) -> str:
+def process_one(
+    sessions: sessionmaker[Session], *, rsvp_consumer=None, booking_cancel_consumer=None
+) -> str:
     if not enabled():
         return "disabled"
     claim = _claim(sessions)
@@ -290,14 +295,15 @@ def process_one(sessions: sessionmaker[Session], *, rsvp_consumer=None) -> str:
         question = crypto.decrypt(
             claim.encrypted_question, _aad(b.update_id, b.account_id, expected.organization_id)
         )
-        if question.startswith("/ai_rsvp "):
-            if rsvp_consumer is None or not _advance(sessions, b.update_id, "RUNNING", "SENDING"):
+        consumers = {"/ai_rsvp ": rsvp_consumer, "/ai_cancel_booking ": booking_cancel_consumer}
+        prefix = next((p for p in consumers if question.startswith(p)), None)
+        if prefix is not None:
+            consumer = consumers[prefix]
+            if consumer is None or not _advance(sessions, b.update_id, "RUNNING", "SENDING"):
                 _advance(sessions, b.update_id, "RUNNING", "SUPPRESSED")
                 return "suppressed"
             state = "SENDING"
-            outcome = rsvp_consumer(
-                b, question[len("/ai_rsvp ") :].strip(), expected, claim.expires_at
-            )
+            outcome = consumer(b, question[len(prefix) :].strip(), expected, claim.expires_at)
             _advance(sessions, b.update_id, state, outcome)
             return outcome.lower()
         receipt = channel.prepare_private(b, question)
@@ -320,7 +326,15 @@ def process_one(sessions: sessionmaker[Session], *, rsvp_consumer=None) -> str:
             or not channel.still_authorized(delivery)
         ):
             raise channel.PrivateAiUnavailable("Access changed")
-        outcome = _send_once(delivery)
+        # Final actor check and the single external delivery are serialized
+        # with every profile switch. Never retain the answer for a retry.
+        from app.core.telegram_profile_grants import lock
+
+        with sessions.begin() as guard:
+            lock(guard, b.telegram_user_id)
+            if not channel.still_authorized(delivery):
+                raise channel.PrivateAiUnavailable("Access changed")
+            outcome = _send_once(delivery)
     except channel.PrivateAiUnavailable:
         outcome = "SUPPRESSED"
     except Exception:  # noqa: BLE001 - never log sensitive question, answer, token or provider exception

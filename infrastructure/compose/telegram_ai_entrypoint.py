@@ -80,6 +80,36 @@ def schema_preflight() -> None:
             )
             if protected is not True:
                 raise RuntimeError("queue isolation missing")
+            if (
+                os.environ.get("OFFICEFLOW_TELEGRAM_MULTI_PROFILE_ENABLED", "").lower()
+                == "true"
+            ):
+                profile_protected = conn.scalar(
+                    text("""
+                    SELECT c.relrowsecurity AND EXISTS (
+                        SELECT 1 FROM pg_policy p WHERE p.polrelid=c.oid
+                          AND p.polname='tenant_isolation'
+                    ) FROM pg_class c
+                    WHERE c.oid=to_regclass('identity.telegram_profile_selections')
+                """)
+                )
+                if profile_protected is not True:
+                    raise RuntimeError("profile selection isolation missing")
+            if (
+                os.environ.get("OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_ENABLED", "").lower()
+                == "true"
+            ):
+                booking_protected = conn.scalar(
+                    text("""
+                    SELECT c.relrowsecurity AND EXISTS (
+                        SELECT 1 FROM pg_policy p WHERE p.polrelid=c.oid
+                          AND p.polname='tenant_isolation'
+                    ) FROM pg_class c
+                    WHERE c.oid=to_regclass('integration.telegram_ai_booking_cancel_grants')
+                """)
+                )
+                if booking_protected is not True:
+                    raise RuntimeError("booking grant isolation missing")
             if os.environ.get("OFFICEFLOW_TELEGRAM_RSVP_ENABLED", "").lower() == "true":
                 grant_protected = conn.scalar(
                     text("""
@@ -103,6 +133,8 @@ def configure(role: str) -> None:
         "OFFICEFLOW_TELEGRAM_AI_SECRET",
         "AI_TELEGRAM_RSVP_SECRET",
         "OFFICEFLOW_TELEGRAM_RSVP_SECRET",
+        "AI_TELEGRAM_BOOKING_CANCEL_SECRET",
+        "OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_SECRET",
     ):
         os.environ.pop(key, None)
     if os.environ.get("OFFICEFLOW_TELEGRAM_AI_ENABLED", "").lower() != "true":
@@ -150,6 +182,32 @@ def configure(role: str) -> None:
             if role == "ai"
             else "OFFICEFLOW_TELEGRAM_RSVP_SECRET"
         ] = rsvp
+    if (
+        os.environ.get("OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_ENABLED", "").lower()
+        == "true"
+    ):
+        cancel = mounted("telegram_ai_booking_cancel_key")
+        if (
+            len(cancel.encode()) < 32
+            or cancel == channel
+            or cancel
+            in {
+                os.environ.get(key, "")
+                for key in (
+                    "AI_TELEGRAM_RSVP_SECRET",
+                    "OFFICEFLOW_TELEGRAM_RSVP_SECRET",
+                    "OFFICEFLOW_TELEGRAM_BOT_TOKEN",
+                    "OFFICEFLOW_TELEGRAM_WEBHOOK_SECRET",
+                    "OFFICEFLOW_SECRETS_KEYS",
+                )
+            }
+        ):
+            raise ValueError("distinct booking cancellation key required")
+        os.environ[
+            "AI_TELEGRAM_BOOKING_CANCEL_SECRET"
+            if role == "ai"
+            else "OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_SECRET"
+        ] = cancel
     if role in ("platform", "worker"):
         # In particular, never allow the webhook to enqueue into an unmigrated DB.
         schema_preflight()
@@ -173,6 +231,15 @@ def configure(role: str) -> None:
             # The single route is restricted to four typed operations in its handler.
             if rsvp_paths != {"/internal/v1/telegram-rsvp/{op}"}:
                 raise ValueError("typed RSVP routes missing")
+        if (
+            os.environ.get("OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_ENABLED", "").lower()
+            == "true"
+        ):
+            from app.api import telegram_booking_cancel
+
+            cancel_paths = {r.path for r in telegram_booking_cancel.router.routes}
+            if cancel_paths != {"/internal/v1/telegram-booking-cancel/{op}"}:
+                raise ValueError("typed booking cancellation route missing")
         if (settings.llm_provider, settings.embedding_provider) != ("ollama", "ollama"):
             raise ValueError("real Ollama generation and embeddings required")
 

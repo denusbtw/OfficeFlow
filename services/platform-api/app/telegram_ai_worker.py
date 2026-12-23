@@ -4,6 +4,7 @@ import logging
 import signal
 from threading import Event
 
+from app.channels import telegram_booking_cancel
 from app.channels.telegram_rsvp_rpc import deliver_card, reconcile_one
 from app.core import telegram_ai_jobs
 from app.core.db import session_factory
@@ -22,9 +23,14 @@ def main() -> None:
     sessions = session_factory()
     while not stopping.is_set():
         try:
-            result = telegram_ai_jobs.process_one(sessions, rsvp_consumer=deliver_card)
+            result = telegram_ai_jobs.process_one(
+                sessions,
+                rsvp_consumer=deliver_card,
+                booking_cancel_consumer=telegram_booking_cancel.deliver,
+            )
             if result == "idle":
                 reconcile_one()
+                telegram_booking_cancel.reconcile_one()
         except Exception:  # noqa: BLE001 - no sensitive DB/network details in worker logs
             result = "unavailable"
         if result in ("disabled", "idle", "unavailable"):

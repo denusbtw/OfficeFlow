@@ -41,17 +41,47 @@ class Contract(BaseModel):
         return obj
 
 
-def _current(access: Access, account: uuid.UUID, c: Contract) -> bool:
+class BookingCancelContract(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    kind: Literal["telegram_own_booking_cancel_v1"] = "telegram_own_booking_cancel_v1"
+    action_id: uuid.UUID
+    account_id: uuid.UUID
+    user_id: uuid.UUID
+    organization_id: uuid.UUID
+    profile_epoch: int = Field(ge=0)
+    booking_id: uuid.UUID
+    booking_version: int = Field(ge=1)
+    resource_id: uuid.UUID
+    display_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    expires_at: datetime
+
+    def wire(self) -> dict:
+        obj = self.model_dump(mode="json")
+        obj["expires_at"] = self.expires_at.astimezone(UTC).isoformat()
+        return obj
+
+
+TypedAction = Contract | BookingCancelContract
+
+
+def _current(access: Access, account: uuid.UUID, c: TypedAction) -> bool:
     return (
         (access.organization_id, access.user_id, account)
         == (c.organization_id, c.user_id, c.account_id)
         and access.enabled_modules is not None
-        and "events" in access.enabled_modules
+        and (
+            (
+                "booking" in access.enabled_modules
+                and access.has("bookings.create", access.department_id)
+            )
+            if isinstance(c, BookingCancelContract)
+            else "events" in access.enabled_modules
+        )
         and access.has("ai.use_tools", access.department_id)
     )
 
 
-def persist(db: Session, access: Access, account: uuid.UUID, c: Contract) -> str:
+def persist(db: Session, access: Access, account: uuid.UUID, c: TypedAction) -> str:
     now = datetime.now(UTC)
     if (
         not _current(access, account, c)
@@ -67,7 +97,11 @@ def persist(db: Session, access: Access, account: uuid.UUID, c: Contract) -> str
             raise Conflict("Action unavailable")
         return digest
     info = model_info()
-    conv = Conversation(organization_id=c.organization_id, user_id=c.user_id, title="Telegram RSVP")
+    conv = Conversation(
+        organization_id=c.organization_id,
+        user_id=c.user_id,
+        title="Telegram booking" if isinstance(c, BookingCancelContract) else "Telegram RSVP",
+    )
     db.add(conv)
     db.flush()
     run = Run(
@@ -76,7 +110,7 @@ def persist(db: Session, access: Access, account: uuid.UUID, c: Contract) -> str
         conversation_id=conv.id,
         kind="AGENT",
         status="AWAITING_CONFIRMATION",
-        intent={"channel": KIND},
+        intent={"channel": c.kind},
         llm_provider=info["provider"],
         llm_model=info["model"],
     )
@@ -101,7 +135,7 @@ def decide(
     db: Session,
     access: Access,
     account: uuid.UUID,
-    c: Contract,
+    c: TypedAction,
     decision: Literal["confirm", "cancel"],
 ) -> dict:
     if decision not in ("confirm", "cancel") or not _current(access, account, c):
@@ -141,7 +175,7 @@ def decide(
     }
 
 
-def settle(db: Session, access: Access, account: uuid.UUID, c: Contract, outcome: str) -> dict:
+def settle(db: Session, access: Access, account: uuid.UUID, c: TypedAction, outcome: str) -> dict:
     """Record a durable platform result after its separate domain transaction has committed."""
     if not _current(access, account, c) or outcome not in ("EXECUTED", "CANCELLED", "STALE"):
         raise NotFound("Action unavailable")
@@ -169,7 +203,7 @@ def settle(db: Session, access: Access, account: uuid.UUID, c: Contract, outcome
         raise NotFound("Action unavailable")
     act.status = {"EXECUTED": "EXECUTED", "CANCELLED": "REJECTED", "STALE": "FAILED"}[outcome]
     run.status = {"EXECUTED": "DONE", "CANCELLED": "REJECTED", "STALE": "FAILED"}[outcome]
-    run.result = {"channel": KIND, "outcome": outcome}
+    run.result = {"channel": c.kind, "outcome": outcome}
     run.updated_at = run.finished_at = datetime.now(UTC)
     db.commit()
     return {"action_id": str(c.action_id), "outcome": outcome}

@@ -74,6 +74,10 @@ class SyncTokenExpired(Exception):
 
 
 class CalendarProvider:
+    # Google and PostgreSQL mock enumerate the whole calendar on a full pull.
+    # A windowed provider must opt out and perform individual reconciliation.
+    full_listing_is_complete = True
+
     def test(self, calendar_id: str | None = None) -> None:
         raise NotImplementedError
 

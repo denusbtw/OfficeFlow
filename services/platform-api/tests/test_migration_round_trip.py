@@ -61,14 +61,27 @@ def test_downgrade_and_upgrade_keep_the_data(org, copy, monkeypatch):
     before = rows(url)
     assert before["finance.invoices"] == 1
 
-    # The two new feature tables are additive; downgrading below their
-    # revisions removes empty tables, not older business records.
-    additive = {"integration.telegram_ai_jobs", "integration.telegram_ai_rsvp_grants"}
-    assert all(before[name] == 0 for name in additive)
+    # An older schema cannot store additive AI/Telegram metadata. Password
+    # session provenance is intentionally NOT guessed for sessions restored
+    # from 0016; the 0023 switch gate treats such sessions as unknown.
+    origins = "identity.telegram_session_origins"
+    additive = {
+        "integration.telegram_ai_jobs",
+        "integration.telegram_ai_rsvp_grants",
+        "integration.telegram_ai_booking_cancel_grants",
+        "identity.telegram_profile_scopes",
+        "identity.telegram_profile_grants",
+        "identity.telegram_profile_selections",
+        "identity.telegram_profile_proofs",
+        "integration.telegram_private_delivery_epochs",
+        origins,
+    }
+    assert all(before[name] == 0 for name in additive if name != origins)
+    assert 0 < before[origins] <= before["identity.sessions"]
     command.downgrade(cfg, "0016")
     assert rows(url) == {name: count for name, count in before.items() if name not in additive}
     command.upgrade(cfg, "head")
-    assert rows(url) == before
+    assert rows(url) == {**before, origins: 0}
     with psycopg.connect(url) as conn:
         paid = conn.execute(
             "SELECT paid_out_minor FROM finance.expense_requests WHERE id = %s", (r["id"],)

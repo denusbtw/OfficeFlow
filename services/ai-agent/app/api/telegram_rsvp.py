@@ -75,8 +75,25 @@ async def scoped_operation(op: str, request: Request):
         "decide": Decide,
         "settle": Settle,
     }
-    schema = schemas.get(op)
-    secret = os.getenv("AI_TELEGRAM_RSVP_SECRET", "")
+    env = await verified_envelope(
+        request,
+        op,
+        schemas.get(op),
+        os.getenv("AI_TELEGRAM_RSVP_SECRET", ""),
+        DOMAIN,
+        "x-officeflow-rsvp-signature",
+    )
+    return await run_in_threadpool(_run, env)
+
+
+async def verified_envelope(
+    request: Request,
+    op: str,
+    schema: type[Envelope] | None,
+    secret: str,
+    domain: bytes,
+    header: str,
+) -> Envelope:
     if not schema or len(secret.encode()) < 32:
         raise NotFound("Action unavailable")
     if request.headers.get("cookie") or request.headers.get("authorization"):
@@ -86,10 +103,10 @@ async def scoped_operation(op: str, request: Request):
         if len(raw) + len(chunk) > 32768:
             raise Unprocessable("Invalid channel request")
         raw.extend(chunk)
-    signed = request.headers.get("x-officeflow-rsvp-signature", "")
+    signed = request.headers.get(header, "")
     if not re.fullmatch(r"[a-f0-9]{64}", signed) or not hmac.compare_digest(
         signed,
-        hmac.new(secret.encode(), DOMAIN + op.encode() + b"\n" + raw, hashlib.sha256).hexdigest(),
+        hmac.new(secret.encode(), domain + op.encode() + b"\n" + raw, hashlib.sha256).hexdigest(),
     ):
         raise Unauthorized("Invalid channel request")
     try:
@@ -101,4 +118,4 @@ async def scoped_operation(op: str, request: Request):
         or env.telegram_user_id != env.private_chat_id
     ):
         raise Unauthorized("Invalid channel request")
-    return await run_in_threadpool(_run, env)
+    return env
