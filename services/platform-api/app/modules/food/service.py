@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -464,9 +464,18 @@ def _monthly_company_spend(
         end = start.replace(year=start.year + 1, month=1)
     else:
         end = start.replace(month=start.month + 1)
+    takes_part = or_(
+        exists().where(OrderLine.session_id == FoodSession.id, OrderLine.user_id == user_id),
+        exists().where(
+            SharedItem.session_id == FoodSession.id,
+            SharedItemShare.shared_item_id == SharedItem.id,
+            SharedItemShare.user_id == user_id,
+        ),
+    )
     sessions = db.scalars(
         select(FoodSession).where(
             FoodSession.organization_id == org_id,
+            takes_part,
             FoodSession.status != "CANCELLED",
             FoodSession.funding.in_(("COMPANY", "MIXED")),
             FoodSession.deadline_at >= start,
@@ -874,13 +883,18 @@ def participant_costs(s: FoodSession, b: Breakdown) -> list[dict]:
     return out
 
 
+def _item_names(db: Session, b: Breakdown) -> dict[uuid.UUID, str]:
+    ids = {ln.menu_item_id for ln in b.lines} | {si.menu_item_id for si, _ in b.shared}
+    return {
+        i: name
+        for i, name in db.execute(select(MenuItem.id, MenuItem.name).where(MenuItem.id.in_(ids)))
+    }
+
+
 def my_order(db, ctx, session_id) -> dict:
     s = get_session(db, ctx, session_id)
-    names = {
-        m.id: m.name
-        for m in db.scalars(select(MenuItem).where(MenuItem.organization_id == ctx.org_id))
-    }
     b = compute(db, s, excluded_vendors=_excluded_for_actual(db, s), fees=_fees(db, s))
+    names = _item_names(db, b)
     lines = [
         {
             "menu_item_id": ln.menu_item_id,
@@ -954,10 +968,7 @@ def summary(db, ctx, session_id) -> dict:
     fees = _fees(db, s)
     b = compute(db, s, excluded_vendors=_dropped(db, s), fees=fees)
     vendors = {v.id: v for v in db.scalars(select(Vendor).where(Vendor.id.in_(vendor_ids(db, s))))}
-    names = {
-        m.id: m.name
-        for m in db.scalars(select(MenuItem).where(MenuItem.organization_id == ctx.org_id))
-    }
+    names = _item_names(db, b)
     out_groups = []
     for vid in sorted(set(b.vendor_users) | set(groups), key=lambda v: vendors[v].name):
         g = groups.get(vid)

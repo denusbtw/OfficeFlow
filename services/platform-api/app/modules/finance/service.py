@@ -10,6 +10,7 @@ Request lifecycle (all transitions explicit):
 """
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -556,24 +557,57 @@ def _covers(a: Authority, step: ApprovalStep, req: ExpenseRequest) -> bool:
     return step.scope == "REQUEST_DEPARTMENT" and a.department_id == req.department_id
 
 
-def _round_deciders(db, req: ExpenseRequest) -> set[uuid.UUID]:
-    out: set[uuid.UUID] = set()
-    for by, of in db.execute(
-        select(ApprovalStep.decided_by_user_id, ApprovalStep.on_behalf_of_user_id).where(
-            ApprovalStep.request_id == req.id,
-            ApprovalStep.round == req.approval_round,
-            ApprovalStep.status == "APPROVED",
+def _deciders(steps: Iterable[ApprovalStep]) -> set[uuid.UUID]:
+    return {
+        x
+        for s in steps
+        if s.status == "APPROVED"
+        for x in (s.decided_by_user_id, s.on_behalf_of_user_id)
+        if x
+    }
+
+
+def _round_steps(db: Session, requests: list[ExpenseRequest]) -> dict[uuid.UUID, list]:
+    """The steps of the current approval round of each request, in order."""
+    out: dict[uuid.UUID, list[ApprovalStep]] = {r.id: [] for r in requests}
+    for step in db.scalars(
+        select(ApprovalStep)
+        .join(
+            ExpenseRequest,
+            and_(
+                ExpenseRequest.id == ApprovalStep.request_id,
+                ExpenseRequest.approval_round == ApprovalStep.round,
+            ),
         )
+        .where(ApprovalStep.request_id.in_(out))
+        .order_by(ApprovalStep.position)
     ):
-        out |= {x for x in (by, of) if x}
+        out[step.request_id].append(step)
     return out
 
 
 def pick_authority(
-    db, ctx, req: ExpenseRequest, step: ApprovalStep, settings: FinanceSettings
+    db: Session,
+    ctx: TenantContext,
+    req: ExpenseRequest,
+    step: ApprovalStep,
+    settings: FinanceSettings,
 ) -> tuple[Authority | None, str | None]:
     """Returns (authority, None) or (None, reason_code)."""
-    candidates = [a for a in authorities(db, ctx) if _covers(a, step, req)]
+    decided = _deciders(_round_steps(db, [req])[req.id])
+    return _pick(ctx, authorities(db, ctx), req, step, decided, settings)
+
+
+def _pick(
+    ctx: TenantContext,
+    held: list[Authority],
+    req: ExpenseRequest,
+    step: ApprovalStep,
+    decided: set[uuid.UUID],
+    settings: FinanceSettings,
+) -> tuple[Authority | None, str | None]:
+    """`decided` are the users who already approved a step of this round."""
+    candidates = [a for a in held if _covers(a, step, req)]
     if not candidates:
         return None, "not_an_approver"
     if not settings.allow_self_approval:
@@ -585,9 +619,8 @@ def pick_authority(
         if not candidates:
             return None, "self_approval_forbidden"
     if settings.distinct_approvers:
-        used = _round_deciders(db, req)
         candidates = [
-            a for a in candidates if ctx.user_id not in used and a.on_behalf_of not in used
+            a for a in candidates if ctx.user_id not in decided and a.on_behalf_of not in decided
         ]
         if not candidates:
             return None, "approver_already_decided"
@@ -800,10 +833,13 @@ def list_requests(
                 ExpenseRequest.submitted_at, ExpenseRequest.id
             )
         ).all()
+        held = authorities(db, ctx)
+        rounds = _round_steps(db, rows)
         ready = [
             r
             for r in rows
-            if (s := current_step(db, r)) and pick_authority(db, ctx, r, s, settings)[0]
+            if (step := next((s for s in rounds[r.id] if s.status == "PENDING"), None))
+            and _pick(ctx, held, r, step, _deciders(rounds[r.id]), settings)[0]
         ]
         return ready[offset : offset + limit], len(ready)
     ordered = stmt.order_by(ExpenseRequest.created_at.desc(), ExpenseRequest.id)
