@@ -156,6 +156,31 @@ def test_offline_ambiguous_response_and_retry(tmp_path, pct):
 
 
 @pytest.mark.parametrize("pct", [SHEETS, EXCEL])
+@pytest.mark.parametrize("answer", [[], None, "x", {}])
+def test_an_unexpected_answer_is_recorded_as_a_failed_attempt(tmp_path, pct, answer):
+    transport = httpx.MockTransport(lambda q: httpx.Response(200, json=answer))
+    b = CloudWorkbook(pct, TARGET, ORG, lambda: "token", tmp_path / "h.db", transport)
+    with pytest.raises(ValueError):
+        b.sync(uuid4(), [record()])
+    assert [h["state"] for h in b.status()["history"]] == ["FAILED_UNVERIFIED"]
+
+
+@pytest.mark.parametrize("pct", [SHEETS, EXCEL])
+@pytest.mark.parametrize(
+    "column,value",
+    [(2, " APPROVED"), (4, "501234"), (4, 1.5), (4, True), (5, 20261232), (5, "20261225")],
+)
+def test_a_hand_edited_row_is_never_overwritten(tmp_path, pct, column, value):
+    b, cloud = make(tmp_path, pct)
+    row = ["Requests", RID, "APPROVED", "UAH", 501234, 20261225]
+    row[column] = value
+    cloud.cells = [[MARK, ORG], HEADER, row]
+    with pytest.raises(ValueError):
+        b.sync(uuid4(), [record()])
+    assert cloud.writes == []
+
+
+@pytest.mark.parametrize("pct", [SHEETS, EXCEL])
 def test_refuse_wrong_tenant_foreign_rows_or_overflow(tmp_path, pct):
     w, r = make(tmp_path, pct)
     for cells in (
