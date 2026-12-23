@@ -33,7 +33,7 @@ export function Modules() {
     <Card className="admin-modules-card" title={t("admin.modules")}>
       <Query q={q}>
         {(rows) => (
-          <ul className="list admin-module-grid">
+          <ul className="admin-module-grid">
             {rows.map((m) => (
               <li key={m.id} className="admin-module-panel">
                 <div className="admin-module-description">

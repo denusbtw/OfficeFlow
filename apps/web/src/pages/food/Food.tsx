@@ -35,7 +35,7 @@ export function FoodList() {
       <PageHeader title={t("food.title")}
         actions={
           <>
-            {s.can("food.manage_vendors") ? <Link to="/food/vendors">{t("food.vendorsMenus")}</Link> : null}
+            {s.can("food.manage_vendors") ? <Link className="page-link" to="/food/vendors">{t("food.vendorsMenus")}</Link> : null}
             {s.can("food.create_session") ? <Button variant="primary" onClick={() => setCreating(true)}>{t("food.newSession")}</Button> : null}
           </>
         } />
@@ -190,7 +190,7 @@ function SessionView({ fs }: { fs: FoodSession }) {
   });
   return (
     <div className="food-workspace">
-      <Link className="domain-back" to="/food">← {t("food.title")}</Link>
+      <Link className="domain-back page-link" to="/food">← {t("food.title")}</Link>
       <PageHeader title={fs.title} actions={manage ? (
         <>
           {fs.status === "OPEN" ? <ConfirmButton variant="secondary" message={t("food.closeConfirm")} busy={act.isPending} onConfirm={() => act.mutate("close")}>{t("food.close")}</ConfirmButton> : null}

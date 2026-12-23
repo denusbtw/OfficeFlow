@@ -134,7 +134,7 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
 
   return (
     <>
-      <div className="event-breadcrumb"><Link to="/events">{t("events.title")}</Link><span aria-hidden="true">/</span><span>{ev.title}</span></div>
+      <div className="event-breadcrumb"><Link className="page-link" to="/events">{t("events.title")}</Link><span aria-hidden="true">/</span><span>{ev.title}</span></div>
       <PageHeader title={ev.title} actions={
         <>
           {EDITABLE.includes(ev.status) && manage

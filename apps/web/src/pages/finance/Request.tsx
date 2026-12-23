@@ -126,7 +126,7 @@ function RequestView({ r }: { r: FinanceRequest }) {
   };
   return (
     <div className="finance-workspace finance-detail">
-      <Link className="domain-back" to="/finance">← {t("finance.title")}</Link>
+      <Link className="domain-back page-link" to="/finance">← {t("finance.title")}</Link>
       <PageHeader title={r.title} actions={
         <>
           {canDecide ? <Button variant="primary" busy={act.isPending} disabled={approvedBad} onClick={approve}>{t("common.approve")}</Button> : null}

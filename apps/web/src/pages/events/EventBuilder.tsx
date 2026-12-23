@@ -259,7 +259,7 @@ export function EventBuilder() {
 
   return (
     <>
-      <div className="event-breadcrumb"><Link to="/events">{t("events.title")}</Link><span aria-hidden="true">/</span><span>{t("builder.title")}</span></div>
+      <div className="event-breadcrumb"><Link className="page-link" to="/events">{t("events.title")}</Link><span aria-hidden="true">/</span><span>{t("builder.title")}</span></div>
       <PageHeader title={t("builder.title")} actions={<Link className="btn btn-secondary" to="/events">{t("common.cancel")}</Link>} />
       <ol className="steps event-builder-steps" aria-label={t("builder.steps")}>
         {steps.map((x, i) => (

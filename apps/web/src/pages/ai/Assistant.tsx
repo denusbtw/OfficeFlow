@@ -84,7 +84,7 @@ function Chat() {
     onError: (e) => toast(aiError(e), "bad"),
   });
   return (
-    <div className="chat assistant-chat">
+    <div className="assistant-chat">
       <Card className="convs assistant-history">
         <div className="assistant-history-header"><h2>{t("ai.conversations")}</h2><Button variant="primary" busy={create.isPending} onClick={() => create.mutate(t("ai.newChat"))}>{t("ai.newChat")}</Button></div>
         {(convs.data?.length ?? 0) > 3 ? <input type="search" aria-label={t("ai.searchConversations")} placeholder={t("ai.searchConversations")} value={search} onChange={(e) => setSearch(e.target.value)} /> : null}
