@@ -49,7 +49,11 @@ export type Subscription = PS["SubscriptionOut"];
 export type WebhookDelivery = PS["app__core__api_webhooks__DeliveryOut"];
 export type OutboxDelivery = PS["app__core__api_outbox__DeliveryOut"];
 export type ApiToken = PS["TokenOut"];
-export type CalendarConnection = PS["CalendarConnectionOut"];
+export type CalendarConnection = PS["CalendarConnectionOut"] & {
+  /** Older calendar APIs omit these computed fields. */
+  readonly provider_mode?: "LIVE" | "MOCK" | "DISCONNECTED";
+  readonly check_status?: "NOT_CHECKED" | "SUCCEEDED" | "FAILED" | "REVOKED";
+};
 export type SyncIssue = PS["SyncIssueOut"];
 export type TelegramDestination = PS["DestinationOut"];
 export type TelegramStatus = PS["TelegramStatusOut"];

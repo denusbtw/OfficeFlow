@@ -58,6 +58,7 @@ class Handler(BaseHTTPRequestHandler):
                 "id": self.path.rsplit("/", 1)[1],
                 "title": "Summer party",
                 "visibility": "ORGANIZATION",
+                "status": "SCHEDULED",
                 "starts_at": "2026-07-01T15:00:00+00:00",
             }
             return self._send(200, json.dumps(ev).encode())

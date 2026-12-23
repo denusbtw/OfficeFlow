@@ -220,3 +220,81 @@ def test_sync_issues_are_resolved_once(admin):
     assert admin.post(f"calendar-sync-issues/{NOBODY}/resolve").status_code == 404
     left = admin.get("calendar-sync-issues", params={"status": "OPEN"}).json()["items"]
     assert issues[0]["id"] not in [i["id"] for i in left]
+
+
+def test_busy_event_on_later_page_prevents_write(sa_key):  # noqa: F811
+    start, end = future(10), future(11)
+    calls = []
+
+    def reply(req):
+        calls.append((req.method, dict(req.url.params)))
+        assert req.method == "GET"  # A later-page conflict must not create an event.
+        if "pageToken" not in req.url.params:
+            return httpx.Response(
+                200,
+                json={
+                    "items": [{"id": "free", "transparency": "transparent"}],
+                    "nextPageToken": "next",
+                },
+            )
+        return httpx.Response(
+            200, json={"items": [{"id": "already-booked", "status": "confirmed"}]}
+        )
+
+    with pytest.raises(providers.SlotTaken):
+        google(sa_key[1], reply).upsert(CAL, "of1", start, end, "OfficeFlow demo")
+    assert [params.get("pageToken") for _, params in calls] == [None, "next"]
+    assert all(
+        p["timeMin"] == start.isoformat() and p["timeMax"] == end.isoformat() for _, p in calls
+    )
+
+
+def test_calendar_page_chain_ends_before_writing(sa_key):  # noqa: F811
+    start, end = future(10), future(11)
+    calls = []
+
+    def reply(req):
+        calls.append(req.method)
+        if req.method == "GET":
+            body = {} if "pageToken" in req.url.params else {"nextPageToken": "next"}
+            return httpx.Response(200, json=body)
+        return httpx.Response(
+            201,
+            json={
+                "id": "of1",
+                "start": {"dateTime": start.isoformat()},
+                "end": {"dateTime": end.isoformat()},
+                "etag": "demo",
+            },
+        )
+
+    created = google(sa_key[1], reply).upsert(CAL, "of1", start, end, "OfficeFlow demo")
+    assert created.id == "of1" and calls == ["GET", "GET", "POST"]
+
+
+def test_repeated_page_token_does_not_report_a_free_slot(sa_key):  # noqa: F811
+    with pytest.raises(providers.ProviderError, match="continuation"):
+        google(sa_key[1], status(200, nextPageToken="repeated")).upsert(
+            CAL, "of1", future(10), future(11), "OfficeFlow demo"
+        )
+
+
+def test_provider_error_does_not_expose_upstream_body(sa_key):  # noqa: F811
+    with pytest.raises(providers.AuthError) as err:
+        google(sa_key[1], status(403, error="private-room@example.invalid")).test(CAL)
+    assert "403" in str(err.value)
+    assert "private-room" not in str(err.value)
+
+
+def test_calendar_status_separates_configured_from_checked(admin):
+    created = admin.post("calendar-connections", {"name": "Mock status", "provider": "MOCK"})
+    assert created.status_code == 201
+    cid = created.json()["id"]
+    assert created.json()["provider_mode"] == "MOCK"
+    assert created.json()["check_status"] == "NOT_CHECKED"
+    assert created.json()["last_checked_at"] is None
+    verified = admin.post(f"calendar-connections/{cid}/test", {"calendar_id": "demo"}).json()
+    assert verified["check_status"] == "SUCCEEDED" and verified["last_checked_at"]
+    assert verified["provider_mode"] == "MOCK"
+    revoked = admin.post(f"calendar-connections/{cid}/revoke").json()
+    assert revoked["provider_mode"] == "DISCONNECTED" and revoked["check_status"] == "REVOKED"

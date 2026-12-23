@@ -8,7 +8,7 @@ OfficeFlow database.
 
 | File | Trigger | Does |
 |---|---|---|
-| `workflows/event-announcement.json` | webhook `events.event_published` | Verifies the `v1,` signature + UUID, fetches the event via API, posts title + time to a chat webhook for organization-wide events only. |
+| `workflows/event-announcement.json` | webhook `events.event_published`, `events.event_updated`, `events.event_reminder` or `events.event_cancelled` | Verifies the `v1,` signature + UUID, fetches the event via API, posts title + time to a chat webhook for organization-wide events only. |
 | `workflows/vendor-order-preparation.json` | webhook `food.group_submitted` | Verifies the `v1,` signature + UUID, exports the order CSV via API, e-mails it to procurement. Confirmation stays a human action. |
 | `workflows/integration-failure-digest.json` | hourly | Dead outbox deliveries + dead webhook deliveries across subscriptions + open calendar sync issues -> deduplicated ops e-mail, counts only. |
 | `workflows/approval-reminder.json` | weekdays 09:00 | Counts finance requests in `PENDING_APPROVAL` and `PARTIALLY_APPROVED` waiting > 24 h -> chat reminder without amounts or names. |
@@ -46,6 +46,8 @@ OfficeFlow database.
 | `OFFICEFLOW_EVENTS_WEBHOOK_SECRET` | per-workflow secret for `event-announcement.json` (`whsec_...`; supports comma-separated dual-secret rotation; falls back to `OFFICEFLOW_WEBHOOK_SECRET`) |
 | `OFFICEFLOW_FOOD_WEBHOOK_SECRET` | per-workflow secret for `vendor-order-preparation.json` (`whsec_...`; supports comma-separated dual-secret rotation; falls back to `OFFICEFLOW_WEBHOOK_SECRET`) |
 | `OFFICEFLOW_WEBHOOK_SECRET` | shared fallback webhook secret (`whsec_...`, supports comma-separated dual-secret rotation) |
+| `OFFICEFLOW_CHAT_PROVIDER` | `SLACK` (default) or `TEAMS` for Microsoft Teams Workflows Adaptive Card envelope; event-announcement only. |
+| `OFFICEFLOW_CHAT_ORG_ID` | Pin the event-announcement workflow to this organization UUID; use a separate per-tenant subscription, signing secret, API credential and destination. |
 | `OFFICEFLOW_CHAT_WEBHOOK_URL` | chat posts (Slack/Mattermost-compatible `{"text": ...}` incoming webhook) |
 | `OFFICEFLOW_TIMEZONE` | formatting times in chat messages (IANA name) |
 | `OFFICEFLOW_AUTOMATION_FROM_EMAIL` | sender of workflow e-mails |
@@ -100,3 +102,61 @@ A deliberately failing fixture invokes the original error trigger. The harness c
 delivery counts, reminder text, the digest total, signature rejection and duplicate handling.
 OfficeFlow responses and chat are local fixtures. Mail goes only to Mailpit.
 Calendar timing and external provider delivery require separate verification.
+
+### Dedicated chat provider demo (no paid account)
+
+The event-announcement workflow sends one provider per workflow deployment. The
+scheduled finance/food workflows remain Slack-format; do **not** point them at a
+Teams-only target. For simultaneous organizations/providers, use separate
+isolated workflow deployments with distinct webhook paths, credentials and
+signing secrets. Set `OFFICEFLOW_CHAT_ORG_ID` to the allowed org and configure
+`OFFICEFLOW_CHAT_PROVIDER=SLACK` or `TEAMS` in its n8n container.
+Only current organization-visible event titles and local start times are sent,
+not notes, user names, registration lists or expenses. Define subscriptions for
+each of the four supported event types; reminder delivery is opt-in.
+
+`providers/chat_mock.py` is a stateful **MOCK**, not a Slack/Teams account.
+It binds only loopback by default, uses SQLite, and never opens outbound
+connections. Give `OFFICEFLOW_CHAT_MOCK_ROUTES_FILE` the path to a private JSON
+array outside Git; each object contains `tenant`, `provider` (`slack` or
+`teams`), `channel`, a unique write `key` and distinct operator `read_key`
+(at least 32 URL-safe characters, generated with a secure random generator).
+Optional `fail_first` (0–5) returns HTTP 503 for that many initial attempts per
+delivery. No example credentials are provided. Launch locally:
+
+    python automation/n8n/providers/chat_mock.py --port 9918 --db /local/private/chat.sqlite
+
+The optional `automation/n8n/providers/compose.chat-mock.yml` overlay (base
+`infrastructure/compose/docker-compose.yml` first, profile `chat-mock`) provides
+a dedicated volume, private-only service, readiness check and mounted secret.
+`GET /healthz` reports only service readiness, never delivery success.
+For containerized n8n, run the mock on the same private integration network
+with `--host internal-container`, a durable SQLite volume and a read-only
+mount for the routes file. **Do not publish the port or expose it through the
+Telegram tunnel.** Configure the callback URL privately as
+`http://<internal-service>:9918/<provider>/hooks/<write-key>`; never print or
+commit the full URL. The existing node supplies `X-OfficeFlow-Delivery`.
+One persistent receipt is recorded per tenant/provider/channel/delivery, with
+HTTP 409 for inconsistent duplicate content. Authenticated GET
+`/<provider>/history` with `Authorization: Bearer <read-key>` returns its own
+last 100 message/attempt rows (JSON, or HTML via `Accept: text/html`); the write
+key cannot view history. Timestamps and status derive from actual local calls.
+Remove the test DB and private route config when no longer needed. Idempotency
+of this mock does not imply providers guarantee exactly-once live delivery.
+
+**LIVE prerequisites, not validated by local tests:**
+- Slack: install a Slack app with Incoming Webhooks in the dedicated test
+  workspace, select the intended member-accessible channel and approve the
+  webhook. Store the generated channel-scoped URL outside Git. See
+  [Slack incoming webhooks](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/).
+- Teams: use the **Workflows** app in the dedicated approved team/channel
+  (the legacy Office 365 connector webhook is retired). Configure the webhook
+  trigger and Adaptive Card post action; specify an owner/co-owner and an
+  authentication policy approved by that tenant. A trigger requiring an
+  Entra-authenticated caller also needs an appropriate n8n credential/config;
+  a webhook URL alone is insufficient. See
+  [Microsoft Teams incoming webhooks](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook).
+
+The tests execute the saved workflow's code and actual local HTTP/SQLite
+provider calls. They are not evidence of OfficeFlow->n8n live subscription
+delivery, a real Teams/Slack post, or a working cloud credential.

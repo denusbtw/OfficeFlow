@@ -22,7 +22,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Verify OfficeFlow webhook (Standard Webhooks, ADR-0010) on the RAW body.\n// Supports per-workflow secret OFFICEFLOW_EVENTS_WEBHOOK_SECRET (fallback OFFICEFLOW_WEBHOOK_SECRET)\n// and comma-separated dual-secret rotation. Records webhook_id in store.inFlight immediately\n// before side effects so concurrent retries are deduplicated; cleared on error or moved to\n// seenWebhookIds on success.\nconst crypto = require('crypto');\nconst UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst IN_FLIGHT_TTL_MS = 60000;\nconst item = $input.first();\nconst h = item.json.headers || {};\nconst id = h['webhook-id'];\nconst ts = h['webhook-timestamp'];\nconst sigHeader = h['webhook-signature'] || '';\nconst secretRaw = $env.OFFICEFLOW_EVENTS_WEBHOOK_SECRET || $env.OFFICEFLOW_WEBHOOK_SECRET || '';\nconst secrets = secretRaw.split(',').map((s) => s.trim()).filter(Boolean);\nif (!secrets.length) return [{ json: { valid: false, status: 401, reason: 'webhook_secret_missing' } }];\nif (!id || !ts || !sigHeader) return [{ json: { valid: false, status: 401, reason: 'missing_signature_headers' } }];\nconst now = Math.floor(Date.now() / 1000);\nif (!/^\\d+$/.test(ts) || Math.abs(now - Number(ts)) > 300) {\n  return [{ json: { valid: false, status: 401, reason: 'stale_or_invalid_timestamp' } }];\n}\nconst raw = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst expectedList = secrets.map((sec) => {\n  const key = Buffer.from(sec.replace(/^whsec_/, ''), 'base64');\n  return crypto.createHmac('sha256', key).update(`${id}.${ts}.`).update(raw).digest('base64');\n});\nconst ok = sigHeader.split(' ').some((entry) => {\n  if (!entry.startsWith('v1,')) return false;\n  const sig = entry.slice(3);\n  if (!sig) return false;\n  const v = Buffer.from(sig);\n  return expectedList.some((exp) => {\n    const e = Buffer.from(exp);\n    return v.length === e.length && crypto.timingSafeEqual(v, e);\n  });\n});\nif (!ok) return [{ json: { valid: false, status: 401, reason: 'invalid_signature' } }];\nlet body;\ntry {\n  body = JSON.parse(raw.toString('utf8'));\n} catch {\n  return [{ json: { valid: false, status: 400, reason: 'invalid_json' } }];\n}\nif (body.type === 'events.event_published') {\n  const eventId = body.data && body.data.event_id;\n  if (typeof eventId !== 'string' || !UUID_RE.test(eventId)) {\n    return [{ json: { valid: false, status: 400, reason: 'invalid_event_id' } }];\n  }\n}\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nconst inFlight = store.inFlight || {};\nconst nowMs = Date.now();\nfor (const [k, startedAt] of Object.entries(inFlight)) {\n  if (typeof startedAt !== 'number' || nowMs - startedAt > IN_FLIGHT_TTL_MS) {\n    delete inFlight[k];\n  }\n}\nconst duplicate = seen.includes(id) || Object.prototype.hasOwnProperty.call(inFlight, id);\nif (!duplicate && body.type === 'events.event_published') {\n  inFlight[id] = nowMs;\n}\nstore.inFlight = inFlight;\nreturn [{ json: { ...body, valid: true, webhook_id: id, duplicate } }];\n"
+        "jsCode": "// Verify OfficeFlow webhook (Standard Webhooks, ADR-0010) on the RAW body.\n// Supports per-workflow secret OFFICEFLOW_EVENTS_WEBHOOK_SECRET (fallback OFFICEFLOW_WEBHOOK_SECRET)\n// and comma-separated dual-secret rotation. Records webhook_id in store.inFlight immediately\n// before side effects so concurrent retries are deduplicated; cleared on error or moved to\n// seenWebhookIds on success.\nconst crypto = require('crypto');\nconst UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst IN_FLIGHT_TTL_MS = 60000;\nconst item = $input.first();\nconst h = item.json.headers || {};\nconst id = h['webhook-id'];\nconst ts = h['webhook-timestamp'];\nconst sigHeader = h['webhook-signature'] || '';\nconst secretRaw = $env.OFFICEFLOW_EVENTS_WEBHOOK_SECRET || $env.OFFICEFLOW_WEBHOOK_SECRET || '';\nconst secrets = secretRaw.split(',').map((s) => s.trim()).filter(Boolean);\nif (!secrets.length) return [{ json: { valid: false, status: 401, reason: 'webhook_secret_missing' } }];\nif (!id || !ts || !sigHeader) return [{ json: { valid: false, status: 401, reason: 'missing_signature_headers' } }];\nconst now = Math.floor(Date.now() / 1000);\nif (!/^\\d+$/.test(ts) || Math.abs(now - Number(ts)) > 300) {\n  return [{ json: { valid: false, status: 401, reason: 'stale_or_invalid_timestamp' } }];\n}\nconst raw = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst expectedList = secrets.map((sec) => {\n  const key = Buffer.from(sec.replace(/^whsec_/, ''), 'base64');\n  return crypto.createHmac('sha256', key).update(`${id}.${ts}.`).update(raw).digest('base64');\n});\nconst ok = sigHeader.split(' ').some((entry) => {\n  if (!entry.startsWith('v1,')) return false;\n  const sig = entry.slice(3);\n  if (!sig) return false;\n  const v = Buffer.from(sig);\n  return expectedList.some((exp) => {\n    const e = Buffer.from(exp);\n    return v.length === e.length && crypto.timingSafeEqual(v, e);\n  });\n});\nif (!ok) return [{ json: { valid: false, status: 401, reason: 'invalid_signature' } }];\nlet body;\ntry {\n  body = JSON.parse(raw.toString('utf8'));\n} catch {\n  return [{ json: { valid: false, status: 400, reason: 'invalid_json' } }];\n}\nconst handled = [\"events.event_published\", \"events.event_updated\", \"events.event_reminder\", \"events.event_cancelled\"].includes(body.type);\nconst org = $env.OFFICEFLOW_CHAT_ORG_ID;\nif (org && body.organization_id !== org) return [{ json: {valid:false,status:403,reason:'organization_mismatch'} }];\nif (handled) {\n  const eventId = body.data && body.data.event_id;\n  if (typeof eventId !== 'string' || !UUID_RE.test(eventId)) {\n    return [{ json: { valid: false, status: 400, reason: 'invalid_event_id' } }];\n  }\n}\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nconst inFlight = store.inFlight || {};\nconst nowMs = Date.now();\nfor (const [k, startedAt] of Object.entries(inFlight)) {\n  if (typeof startedAt !== 'number' || nowMs - startedAt > IN_FLIGHT_TTL_MS) {\n    delete inFlight[k];\n  }\n}\nconst duplicate = seen.includes(id) || Object.prototype.hasOwnProperty.call(inFlight, id);\nif (!duplicate && handled) {\n  inFlight[id] = nowMs;\n}\nstore.inFlight = inFlight;\nreturn [{ json: { ...body, valid: true, webhook_id: id, duplicate, handled } }];\n"
       },
       "id": "87557775-767e-5ba6-b42e-2edff08b17c2",
       "name": "Verify signature",
@@ -94,7 +94,7 @@
           "conditions": [
             {
               "id": "3511052c-1f50-564b-9931-bb169c623df9",
-              "leftValue": "={{ $json.type === 'events.event_published' && !$json.duplicate }}",
+              "leftValue": "={{ $json.handled && !$json.duplicate }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -153,11 +153,12 @@
           "conditions": [
             {
               "id": "6980ca71-ac95-51c6-b8ef-3f7cf3304a1f",
-              "leftValue": "={{ $json.visibility }}",
-              "rightValue": "ORGANIZATION",
+              "leftValue": "={{ $json.deliver === true }}",
+              "rightValue": "",
               "operator": {
-                "type": "string",
-                "operation": "equals"
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
               }
             }
           ],
@@ -180,9 +181,18 @@
         "url": "={{ $env.OFFICEFLOW_CHAT_WEBHOOK_URL }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ text: 'New event: ' + $json.title + ' (' + DateTime.fromISO($json.starts_at).setZone($env.OFFICEFLOW_TIMEZONE || 'UTC').toFormat('yyyy-LL-dd HH:mm') + ')' }) }}",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
         "options": {
           "timeout": 2000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-OfficeFlow-Delivery",
+              "value": "={{ $json.delivery }}"
+            }
+          ]
         }
       },
       "id": "3402d3ce-c791-53be-8075-f1497624e60e",
@@ -198,7 +208,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Clear webhook_id from inFlight on downstream error so OfficeFlow retries cleanly.\nconst store = $getWorkflowStaticData('global');\nconst inFlight = store.inFlight || {};\nconst id = $('Verify signature').first().json.webhook_id;\nif (id) delete inFlight[id];\nstore.inFlight = inFlight;\nconst err = ($input.first() || {}).json || {};\nreturn [{ json: { valid: false, status: 502, reason: err.error || err.message || 'downstream_failed', cleared: id } }];\n"
+        "jsCode": "// Clear webhook_id from inFlight on downstream error so OfficeFlow retries cleanly.\nconst store = $getWorkflowStaticData('global');\nconst inFlight = store.inFlight || {};\nconst id = $('Verify signature').first().json.webhook_id;\nif (id) delete inFlight[id];\nstore.inFlight = inFlight;\nconst err = ($input.first() || {}).json || {};\nreturn [{ json: { valid: false, status: 502, reason: 'downstream_failed', cleared: id } }];\n"
       },
       "id": "9f2a1d11-1c01-4a7b-8c11-0011223344aa",
       "name": "Clear in-flight",
@@ -237,6 +247,20 @@
         1760,
         240
       ]
+    },
+    {
+      "id": "d0233612-f188-42a6-a785-e561846bcb84",
+      "name": "Render public chat message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        100
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "jsCode": "const evt = $input.first().json;\nconst notice = $('Verify signature').first().json;\nconst labels = {\n  'events.event_published': 'New event', 'events.event_updated': 'Event changed',\n  'events.event_reminder': 'Reminder', 'events.event_cancelled': 'Event cancelled'\n};\nconst date = new Date(evt.starts_at);\nconst relevant = notice.type === 'events.event_cancelled' ? evt.status === 'CANCELLED' :\n  evt.status === 'SCHEDULED';\nif (!Object.hasOwn(labels, notice.type) || evt.id !== notice.data.event_id ||\n    evt.visibility !== 'ORGANIZATION' || !relevant || evt.archived_at ||\n    !Number.isFinite(date.getTime()) || typeof evt.title !== 'string' ||\n    (notice.type === 'events.event_reminder' && date.getTime() <= Date.now())) {\n  return [{json:{deliver:false}}];\n}\nconst tz = $env.OFFICEFLOW_TIMEZONE || 'UTC';\nconst parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {\n  timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',\n  hourCycle:'h23'\n}).formatToParts(date).map(p=>[p.type,p.value]));\nconst title = evt.title.replace(/\\s+/g,' ').trim().slice(0,200);\nif (!title) return [{json:{deliver:false}}];\nconst mark = parts.year+'-'+parts.month+'-'+parts.day+' '+parts.hour+':'+parts.minute;\nconst text=labels[notice.type]+': '+title+' ('+mark+')';\nconst provider=($env.OFFICEFLOW_CHAT_PROVIDER || 'SLACK').toUpperCase();\nlet payload;\nif(provider === 'TEAMS') {\n  // Plain text only: neutralize Markdown links, formatting and mention-like tags.\n  const safe=text.replace(/[\\\\*_\\x60\\[\\]()<>~]/g, c=>'\\\\'+c);\n  payload={type:'message',attachments:[{contentType:'application/vnd.microsoft.card.adaptive',\n    content:{type:'AdaptiveCard',version:'1.2',body:[{type:'TextBlock',text:safe,wrap:true}]}}]};\n} else if(provider === 'SLACK'){\n  const safe=text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\n  payload={text:safe,unfurl_links:false,unfurl_media:false,mrkdwn:false};\n} else { throw new Error('unsupported_chat_provider'); }\nreturn [{json:{deliver:true,payload,delivery:notice.webhook_id}}];"
+      }
     }
   ],
   "connections": {
@@ -302,7 +326,7 @@
       "main": [
         [
           {
-            "node": "Organization-wide?",
+            "node": "Render public chat message",
             "type": "main",
             "index": 0
           }
@@ -373,6 +397,24 @@
           }
         ]
       ]
+    },
+    "Render public chat message": {
+      "main": [
+        [
+          {
+            "node": "Organization-wide?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Clear in-flight",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
@@ -380,7 +422,8 @@
     "executionOrder": "v1",
     "saveDataSuccessExecution": "none",
     "saveManualExecutions": false,
-    "callerPolicy": "workflowsFromSameOwner"
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveDataErrorExecution": "none"
   },
   "pinData": {},
   "meta": {

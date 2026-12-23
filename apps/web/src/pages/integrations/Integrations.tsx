@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router";
 import { errorMessage, get, patch, post, del } from "../../api/client";
 import type {
   ApiToken, CalendarConnection, Job, OutboxDelivery, Page, Subscription, SyncIssue, TelegramDestination, WebhookDelivery,
@@ -28,7 +29,8 @@ export function Integrations() {
     { id: "outbox", label: t("integrations.outbox"), show: s.can("outbox.operate") },
     { id: "jobs", label: t("integrations.jobs"), show: s.me.is_platform_operator === true },
   ] as { id: Tab; label: string; show: boolean }[]).filter((x) => x.show);
-  const [tab, setTab] = useState<Tab | undefined>(tabs[0]?.id);
+  const [selected, setTab] = useState<Tab | undefined>(tabs[0]?.id);
+  const tab = tabs.some((entry) => entry.id === selected) ? selected : tabs[0]?.id;
   if (!tab) return <Forbidden />;
   return (
     <>
@@ -101,6 +103,7 @@ function Webhooks() {
   });
   return (
     <Card actions={<Button variant="primary" onClick={() => setAdding(true)}>{t("integrations.addWebhook")}</Button>}>
+      <details className="small muted"><summary>{t("integrations.webhookEvidence")}</summary><p>{t("integrations.webhookScope")}</p></details>
       <Query q={q} empty={(d) => d.length === 0}>
         {(rows) => (
           <ul className="list">
@@ -173,13 +176,14 @@ function Deliveries({ subId, active }: { subId: string; active: boolean }) {
       {(d) => (
         <div className="table-wrap" role="region" aria-label={t("integrations.webhooks")} tabIndex={0}>
           <table className="small">
-          <thead><tr><th>{t("integrations.created")}</th><th>{t("integrations.event")}</th><th>{t("common.status")}</th><th>{t("integrations.attempts")}</th><th>{t("integrations.lastResult")}</th><th>{t("common.actions")}</th></tr></thead>
+          <thead><tr><th>{t("integrations.created")}</th><th>{t("integrations.event")}</th><th>{t("common.status")}</th><th>{t("integrations.attempts")}</th><th>{t("integrations.lastResult")}</th><th>{t("integrations.deliveredAt")}</th><th>{t("common.actions")}</th></tr></thead>
           <tbody>
             {d.items.map((x) => (
               <tr key={x.id}>
                 <td><DateTime iso={x.created_at} /></td><td><code>{x.event_type}</code></td><td><Badge value={x.status} /></td>
                 <td className="num">{x.attempts}</td>
                 <td>{x.last_status_code ?? ""} {x.last_error ? <span className="error-text">{x.last_error}</span> : null}</td>
+                <td>{x.delivered_at ? <DateTime iso={x.delivered_at} /> : "—"}</td>
                 <td>{active && x.status === "DEAD" ? <Button variant="ghost" onClick={() => redeliver.mutate(x.id)}>{t("integrations.redeliver")}</Button> : null}</td>
               </tr>
             ))}
@@ -261,15 +265,39 @@ function Tokens() {
   );
 }
 
+const checkLabels = {
+  NOT_CHECKED: "integrations.probeUnknown", SUCCEEDED: "integrations.probeSuccess",
+  FAILED: "integrations.probeFailure", REVOKED: "integrations.probeRevoked",
+} as const;
+
+function calendarEvidence(c: CalendarConnection) {
+  if (c.revoked_at || c.status === "REVOKED" || c.provider_mode === "DISCONNECTED" || c.check_status === "REVOKED") {
+    return { mode: "DISCONNECTED", check: "REVOKED" } as const;
+  }
+  const mode = c.provider_mode ?? (c.provider === "MOCK" ? "MOCK" : c.provider === "GOOGLE" ? "LIVE" : null);
+  const check = c.check_status ?? (c.last_error || c.status === "ERROR" ? "FAILED" : c.last_checked_at && c.status === "ACTIVE" ? "SUCCEEDED" : "NOT_CHECKED");
+  return { mode, check };
+}
+
 function Calendars() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const session = useSession();
   const qc = useQueryClient();
   const toast = useToast();
+  const [issueStatus, setIssueStatus] = useState("OPEN");
+  const [offset, setOffset] = useState(0);
   const conns = useQuery({ queryKey: ["calendar-connections"], queryFn: () => get<CalendarConnection[]>("calendar-connections") });
-  const issues = useQuery({ queryKey: ["calendar", "issues", "OPEN", "list"], queryFn: () => get<Page<SyncIssue>>("calendar-sync-issues", { status: "OPEN", limit: 50 }) });
+  const issues = useQuery({
+    queryKey: ["calendar", "issues", issueStatus, "list", offset],
+    queryFn: () => get<Page<SyncIssue>>("calendar-sync-issues", { status: issueStatus, limit: 50, offset }),
+  });
   const test = useMutation({
     mutationFn: (id: string) => post<CalendarConnection>(`calendar-connections/${id}/test`),
-    onSuccess: (c) => { toast(t("integrations.connectionStatus", { status: enumLabel(c.status) }), c.last_error ? "bad" : "ok"); void qc.invalidateQueries({ queryKey: ["calendar-connections"] }); },
+    onSuccess: (c) => {
+      const { check } = calendarEvidence(c);
+      toast(t("integrations.connectionStatus", { status: t(checkLabels[check]) }), check === "SUCCEEDED" ? "ok" : "bad");
+      void qc.invalidateQueries({ queryKey: ["calendar-connections"] });
+    },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   const resolve = useMutation({
@@ -279,42 +307,53 @@ function Calendars() {
   });
   return (
     <div className="stack integrations-status">
-      {conns.data && issues.data ? <div className="integration-kpis" aria-label={t("integrations.calendarOverview")}>
+      {conns.data ? <div className="integration-kpis" aria-label={t("integrations.calendarOverview")}>
         <div className="integration-kpi"><span>{t("integrations.connections")}</span><strong>{conns.data.length}</strong></div>
-        <div className="integration-kpi"><span>{t("integrations.activeConnections")}</span><strong className="kpi-ok">{conns.data.filter(c => c.status === "ACTIVE" && !c.revoked_at).length}</strong></div>
-        <div className="integration-kpi"><span>{t("integrations.mockConnections")}</span><strong>{conns.data.filter(c => c.provider === "MOCK" && !c.revoked_at).length}</strong></div>
-        <div className="integration-kpi"><span>{t("integrations.syncIssues")}</span><strong className={issues.data.total > 0 ? "kpi-warn" : "kpi-ok"}>{issues.data.total}</strong></div>
+        <div className="integration-kpi"><span>{t("integrations.checksPassed")}</span><strong>{conns.data.filter(c => calendarEvidence(c).check === "SUCCEEDED").length}</strong></div>
+        <div className="integration-kpi"><span>{t("integrations.mockConnections")}</span><strong>{conns.data.filter(c => calendarEvidence(c).mode === "MOCK").length}</strong></div>
+        <div className="integration-kpi"><span>{t(issueStatus === "OPEN" ? "integrations.openIssues" : "integrations.resolvedIssues")}</span><strong className={issueStatus === "OPEN" && issues.data?.total ? "kpi-warn" : undefined}>{issues.data?.total ?? "—"}</strong></div>
       </div> : null}
-      <Card title={t("integrations.connections")}>
-        <Query q={conns} empty={(d) => d.length === 0}>
-          {(rows) => (
+      <Card title={t("integrations.connections")} actions={session.moduleOn("booking") ? <Link to="/resources/calendars">{t("integrations.manageCalendar")}</Link> : undefined}>
+        <p className="muted small">{t("integrations.transportHint")}</p>
+        <Query q={conns}>
+          {(rows) => rows.length === 0 ? <p><span className="badge">DISCONNECTED</span> {t("integrations.noCalendars")}</p> : (
             <ul className="list">
-              {rows.map((c) => (
-                <li key={c.id} className="integration-connection">
-                  <span className="integration-connection-info"><strong>{c.name}</strong> <span className="muted small">{enumLabel(c.provider)}</span> <Badge value={c.status} />
-                    {c.provider === "MOCK" ? <span className="badge badge-warn">{t("integrations.mockAdapter")}</span> : null}
-                    {c.last_error ? <div className="error-text small">{c.last_error}</div> : null}
-                    <div className="muted small">{t("integrations.lastChecked")} <DateTime iso={c.last_checked_at} /></div></span>
-                  {!c.revoked_at ? <Button busy={test.isPending} onClick={() => test.mutate(c.id)}>{t("integrations.test")}</Button> : null}
-                </li>
-              ))}
+              {rows.map((c) => {
+                const { mode, check } = calendarEvidence(c);
+                return (
+                  <li key={c.id} className="integration-connection">
+                    <div className="integration-connection-info">
+                      <strong>{c.name}</strong> <span className="muted small">{enumLabel(c.provider, locale)}</span>
+                      <span className="badge">{mode ?? t("integrations.unknownTransport")}</span>
+                      <div className={check === "FAILED" ? "error-text small" : "small"}>{t(checkLabels[check])}</div>
+                      {c.last_checked_at ? <div className="muted small">{t("integrations.lastChecked")}: <DateTime iso={c.last_checked_at} /></div> : null}
+                      {c.last_error ? <div className="error-text small">{c.last_error}</div> : null}
+                    </div>
+                    {mode !== "DISCONNECTED" ? <Button disabled={test.isPending} busy={test.isPending && test.variables === c.id} onClick={() => test.mutate(c.id)}>{t("integrations.test")}</Button> : null}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </Query>
       </Card>
-      <Card title={t("integrations.syncIssues")}>
+      <Card title={t(issueStatus === "OPEN" ? "integrations.openIssues" : "integrations.resolvedIssues")} actions={
+        <label>{t("integrations.issueFilter")} <select value={issueStatus} onChange={(e) => { setIssueStatus(e.target.value); setOffset(0); }}>
+          {["OPEN", "RESOLVED"].map((s) => <option key={s} value={s}>{enumLabel(s, locale)}</option>)}
+        </select></label>}>
         <Query q={issues} empty={(d) => d.items.length === 0}>
           {(d) => (
             <ul className="list">
               {d.items.map((i) => (
                 <li key={i.id} className="row between">
                   <span><Badge value={i.kind.toUpperCase()} /> {i.detail} <span className="muted small"><DateTime iso={i.created_at} /></span></span>
-                  <Button onClick={() => resolve.mutate(i.id)}>{t("integrations.markResolved")}</Button>
+                  {i.status === "OPEN" ? <Button disabled={resolve.isPending} onClick={() => resolve.mutate(i.id)}>{t("integrations.markResolved")}</Button> : i.resolved_at ? <span className="small">{t("integrations.resolved")}: <DateTime iso={i.resolved_at} /></span> : null}
                 </li>
               ))}
             </ul>
           )}
         </Query>
+        {issues.data && issues.data.total > 50 ? <Pagination total={issues.data.total} limit={50} offset={offset} onChange={setOffset} /> : null}
       </Card>
     </div>
   );
@@ -428,6 +467,7 @@ function Outbox() {
   });
   return (
     <Card>
+      <p className="muted small">{t("integrations.consumerScope")}</p>
       <ConfirmButton variant="secondary" message={t("integrations.replayAllConfirm")} onConfirm={() => replayAll.mutate()}>{t("integrations.replayAll")}</ConfirmButton>
       <label>{t("common.status")}{" "}
         <select value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0); }}>
@@ -439,12 +479,12 @@ function Outbox() {
           <>
             <div className="table-wrap" role="region" aria-label={t("integrations.outbox")} tabIndex={0}>
               <table className="small">
-                <thead><tr><th>{t("integrations.created")}</th><th>{t("integrations.event")}</th><th>{t("integrations.consumer")}</th><th>{t("common.status")}</th><th>{t("integrations.attempts")}</th><th>{t("integrations.error")}</th><th>{t("common.actions")}</th></tr></thead>
+                <thead><tr><th>{t("integrations.created")}</th><th>{t("integrations.event")}</th><th>{t("integrations.consumer")}</th><th>{t("common.status")}</th><th>{t("integrations.deliveredAt")}</th><th>{t("integrations.attempts")}</th><th>{t("integrations.error")}</th><th>{t("common.actions")}</th></tr></thead>
                 <tbody>
                   {d.items.map((x) => (
                     <tr key={x.id}>
                       <td><DateTime iso={x.created_at} /></td><td><code>{x.event_type}</code></td><td>{x.consumer}</td>
-                      <td><Badge value={x.status} /></td><td className="num">{x.attempts}</td>
+                      <td><Badge value={x.status} /></td><td>{x.delivered_at ? <DateTime iso={x.delivered_at} /> : "—"}</td><td className="num">{x.attempts}</td>
                       <td className="error-text">{x.last_error ?? ""}</td>
                       <td>{x.status === "DEAD" ? (
                         <span className="row">

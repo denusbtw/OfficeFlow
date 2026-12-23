@@ -285,12 +285,12 @@ def resolve_issue(db, ctx, issue_id) -> CalendarSyncIssue:
 # ------------------------------------------------------------------ mock controls
 
 
-def _mock(db, ctx, connection_id) -> providers.MockCalendarProvider:
+def _mock(db, ctx, connection_id, *, lock=False) -> providers.MockCalendarProvider:
     from app.core.config import get_settings
 
     if get_settings().environment not in ("development", "test"):
         raise NotFound("Mock calendar controls are disabled in this environment")
-    c = get_connection(db, ctx, connection_id)
+    c = get_connection(db, ctx, connection_id, lock=lock)
     if c.provider != "MOCK":
         raise InvalidState("Only mock connections can be driven directly", code="not_mock")
     return providers.MockCalendarProvider(db, c)

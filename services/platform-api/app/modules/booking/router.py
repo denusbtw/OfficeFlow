@@ -462,4 +462,7 @@ def build_router() -> APIRouter:
         db.commit()
         return Response(status_code=204)
 
+    from app.modules.booking import outlook_mock
+
+    r.include_router(outlook_mock.build_router())
     return r

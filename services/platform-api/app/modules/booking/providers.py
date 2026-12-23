@@ -295,7 +295,7 @@ class GoogleCalendarProvider(CalendarProvider):
         except httpx.HTTPError as e:
             raise ProviderError(f"token endpoint unreachable: {type(e).__name__}") from None
         if r.status_code in (400, 401, 403):
-            raise AuthError(f"token request rejected: {r.status_code} {r.text[:200]}")
+            raise AuthError(f"token request rejected: HTTP {r.status_code}")
         if r.status_code != 200:
             raise ProviderError(f"token endpoint returned {r.status_code}")
         body = r.json()
@@ -317,7 +317,7 @@ class GoogleCalendarProvider(CalendarProvider):
             # userRateLimitExceeded): transient, not an authorization failure.
             raise ProviderError("Google Calendar rate limit exceeded")
         if r.status_code in (401, 403):
-            raise AuthError(f"Google Calendar refused access: {r.status_code} {r.text[:200]}")
+            raise AuthError(f"Google Calendar refused access: HTTP {r.status_code}")
         if r.status_code == 429 or r.status_code >= 500:
             raise ProviderError(f"Google Calendar returned {r.status_code}")
         return r
@@ -351,25 +351,20 @@ class GoogleCalendarProvider(CalendarProvider):
         cal = self._cal(calendar_id)
         # Conflict check: Calendar API has no atomic "insert if free"; resource
         # calendars with auto-decline close the remaining race (ADR-0014).
-        r = self._call(
-            "GET",
-            cal + "/events",
-            params={
-                "timeMin": starts_at.isoformat(),
-                "timeMax": ends_at.isoformat(),
-                "singleEvents": "true",
-                "maxResults": "50",
-            },
-        )
-        if r.status_code != 200:
-            raise ProviderError(f"events.list returned {r.status_code}")
-        for e in r.json().get("items", []):
-            if (
-                e.get("id") != event_id
-                and e.get("status") != "cancelled"
-                and e.get("transparency") != "transparent"
-            ):
-                raise SlotTaken("the calendar already has an event in this period")
+        params = {
+            "timeMin": starts_at.isoformat(),
+            "timeMax": ends_at.isoformat(),
+            "singleEvents": "true",
+            "maxResults": "50",
+        }
+        for page in self._event_pages(cal, params):
+            for e in page.get("items", []):
+                if (
+                    e.get("id") != event_id
+                    and e.get("status") != "cancelled"
+                    and e.get("transparency") != "transparent"
+                ):
+                    raise SlotTaken("the calendar already has an event in this period")
         body = {
             "id": event_id,
             "summary": summary,
@@ -381,7 +376,7 @@ class GoogleCalendarProvider(CalendarProvider):
         if r.status_code == 409:  # already exists (our earlier attempt): update it
             r = self._call("PUT", f"{cal}/events/{event_id}", json=body)
         if r.status_code not in (200, 201):
-            raise ProviderError(f"event write returned {r.status_code} {r.text[:200]}")
+            raise ProviderError(f"event write returned HTTP {r.status_code}")
         return self._out(r.json())
 
     def delete(self, calendar_id, event_id) -> None:
@@ -397,19 +392,40 @@ class GoogleCalendarProvider(CalendarProvider):
         else:
             params["timeMin"] = datetime.now(UTC).isoformat()
         items: list[ExternalEvent] = []
+        for page in self._event_pages(cal, params):
+            zone = _zone(page.get("timeZone"))
+            items += [self._out(e, zone) for e in page.get("items", [])]
+            if not page.get("nextPageToken"):
+                if not isinstance(token := page.get("nextSyncToken"), str) or not token:
+                    raise ProviderError("events.list returned no next sync token")
+                return items, token
+        raise ProviderError("events.list returned no final page")
+
+    def _event_pages(self, cal: str, params: dict[str, str]):
+        """Follow every page before declaring an interval free or a pull complete."""
+        seen = set()
         while True:
             r = self._call("GET", cal + "/events", params=params)
-            if r.status_code == 410:
+            if r.status_code == 410 and "syncToken" in params:
                 raise SyncTokenExpired("Google returned 410 Gone for the sync token")
             if r.status_code != 200:
                 raise ProviderError(f"events.list returned {r.status_code}")
-            body = r.json()
-            zone = _zone(body.get("timeZone"))
-            items += [self._out(e, zone) for e in body.get("items", [])]
-            if body.get("nextPageToken"):
-                params = {**params, "pageToken": body["nextPageToken"]}
-                continue
-            return items, body["nextSyncToken"]
+            try:
+                body = r.json()
+            except ValueError:
+                raise ProviderError("events.list returned invalid JSON") from None
+            if not isinstance(body, dict) or not isinstance(body.get("items", []), list):
+                raise ProviderError("events.list returned an invalid page")
+            if any(not isinstance(item, dict) for item in body.get("items", [])):
+                raise ProviderError("events.list returned an invalid event")
+            yield body
+            token = body.get("nextPageToken")
+            if not token:
+                return
+            if not isinstance(token, str) or token in seen:
+                raise ProviderError("events.list returned an invalid continuation token")
+            seen.add(token)
+            params = {**params, "pageToken": token}
 
 
 def validate_google_credentials(creds: dict) -> dict:

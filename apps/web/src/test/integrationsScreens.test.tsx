@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkContract, contractServer, page, uuid } from "./contract";
 import { ADMIN, EMPLOYEE, me, signedIn } from "./fixtures";
 import { renderApp } from "./render";
-import { error } from "./server";
+import { error, type Call } from "./server";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -138,6 +138,49 @@ describe("API tokens", () => {
 });
 
 describe("calendars and Telegram", () => {
+  it("separates configured transport from observed checks and hides revoked actions", async () => {
+    const row = { id: uuid(40), name: "Untested calendar", provider: "GOOGLE", status: "ACTIVE", has_credentials: true,
+      last_checked_at: null, last_error: null, revoked_at: null, created_at: T };
+    start().on("GET /calendar-connections", [
+      row, { ...row, id: uuid(41), name: "Demo calendar", provider: "MOCK", last_checked_at: T, provider_mode: "MOCK", check_status: "SUCCEEDED" },
+      { ...row, id: uuid(42), name: "Revoked calendar", status: "REVOKED", last_checked_at: T, revoked_at: T },
+      { ...row, id: uuid(43), name: "Failed calendar", status: "ERROR", last_checked_at: T, last_error: "Provider unavailable" },
+    ]).on("GET /calendar-sync-issues", page([], 50));
+    await open("Calendars");
+    const result = (name: string) => within(screen.getByText(name).closest("li")!);
+    await screen.findByText("Untested calendar");
+    expect(result("Untested calendar").getByText("LIVE")).toBeInTheDocument();
+    expect(result("Untested calendar").getByText("Not checked")).toBeInTheDocument();
+    expect(result("Demo calendar").getByText("MOCK", { selector: ".badge" })).toBeInTheDocument();
+    expect(result("Demo calendar").getByText("Check passed")).toBeInTheDocument();
+    expect(result("Revoked calendar").getByText("DISCONNECTED")).toBeInTheDocument();
+    expect(result("Revoked calendar").queryByRole("button")).not.toBeInTheDocument();
+    expect(result("Failed calendar").getByText("Check failed")).toBeInTheDocument();
+    expect(result("Failed calendar").getByText("Provider unavailable")).toBeInTheDocument();
+    expect(screen.getByText("Last check passed").nextElementSibling).toHaveTextContent(/^1$/);
+  });
+
+  it("shows disconnected only after a successful empty connection response and reads resolved sync history", async () => {
+    const issue = { id: uuid(44), resource_id: null, booking_id: null, kind: "conflict", detail: "Resolved overlap",
+      status: "RESOLVED", resolved_at: T, resolved_by_user_id: uuid(45), created_at: T };
+    const server = start().on("GET /calendar-connections", []).on("GET /calendar-sync-issues", ({ query }: Call) => page(query.get("status") === "RESOLVED" ? [issue] : [], 50));
+    await open("Calendars");
+    expect(await screen.findByText("DISCONNECTED")).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Show sync issues" }), "RESOLVED");
+    expect(await screen.findByText("Resolved overlap", { exact: false })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Resolved sync issues" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mark resolved" })).not.toBeInTheDocument();
+    expect(server.called("GET", "/calendar-sync-issues").at(-1)?.query.get("status")).toBe("RESOLVED");
+  });
+
+  it("does not turn an API read error into disconnected health", async () => {
+    start().on("GET /calendar-connections", error(500, "unavailable", "Cannot read calendars")).on("GET /calendar-sync-issues", page([], 50));
+    await open("Calendars");
+    await screen.findByText("Cannot read calendars");
+    expect(screen.queryByText("DISCONNECTED")).not.toBeInTheDocument();
+    expect(screen.queryByText("Last check passed")).not.toBeInTheDocument();
+  });
+
   it("tests a connection and resolves a sync issue", async () => {
     const connection = {
       id: uuid(10), name: "Main", provider: "MOCK", status: "ACTIVE", has_credentials: false, last_checked_at: null, last_error: null, revoked_at: null, created_at: T,

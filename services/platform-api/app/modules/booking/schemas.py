@@ -1,8 +1,9 @@
 import uuid
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, computed_field, model_validator
 
 from app.core.schemas import Out, Strict, TimeZoneName
 
@@ -260,6 +261,22 @@ class CalendarConnectionOut(Out):
     last_error: str | None
     revoked_at: datetime | None
     created_at: datetime
+
+    @computed_field
+    def provider_mode(self) -> Literal["MOCK", "LIVE", "DISCONNECTED"]:
+        """Configured transport, not evidence of a successful synchronization."""
+        if self.status == "REVOKED" or self.revoked_at:
+            return "DISCONNECTED"
+        return "MOCK" if self.provider == "MOCK" else "LIVE"
+
+    @computed_field
+    def check_status(self) -> Literal["NOT_CHECKED", "SUCCEEDED", "FAILED", "REVOKED"]:
+        """Administrative ACTIVE alone does not mean the provider has ever answered."""
+        if self.status == "REVOKED" or self.revoked_at:
+            return "REVOKED"
+        if self.last_error or self.status == "ERROR":
+            return "FAILED"
+        return "SUCCEEDED" if self.last_checked_at else "NOT_CHECKED"
 
     @model_validator(mode="before")
     @classmethod
