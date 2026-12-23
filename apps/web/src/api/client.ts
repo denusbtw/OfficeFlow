@@ -10,7 +10,7 @@
 import { apiErrorMessage } from "../i18n/labels";
 import { ApiError } from "./error";
 
-export const CSRF_COOKIE = "of_csrf";
+const CSRF_COOKIE = "of_csrf";
 const ORG_KEY = "officeflow.org";
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -51,7 +51,8 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
-export async function api<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+/** Sends an authenticated request and returns the successful response; every failure becomes an ApiError. */
+export async function request(method: string, path: string, opts: RequestOptions = {}): Promise<Response> {
   const url = new URL(`/api/v1/${path.replace(/^\//, "")}`, window.location.origin);
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
@@ -75,23 +76,27 @@ export async function api<T>(method: string, path: string, opts: RequestOptions 
     if ((e as Error).name === "AbortError") throw e;
     throw new ApiError(0, "network_error", "Network error: the server could not be reached.");
   }
-  if (res.status === 204) return undefined as T;
+  if (res.ok) return res;
+  const err = ((await readBody(res)) as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
+  const e = new ApiError(res.status, err?.code ?? "error", err?.message ?? res.statusText, err?.details);
+  if (res.status === 401) listeners.forEach((fn) => fn(e));
+  throw e;
+}
+
+/** Parsed JSON, the plain text of any other body, or null for an empty one. */
+async function readBody(res: Response): Promise<unknown> {
   const text = await res.text();
-  let data: unknown = null;
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = text;
-    }
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
   }
-  if (!res.ok) {
-    const err = (data as { error?: { code?: string; message?: string; details?: unknown } })?.error;
-    const e = new ApiError(res.status, err?.code ?? "error", err?.message ?? res.statusText, err?.details);
-    if (res.status === 401) listeners.forEach((fn) => fn(e));
-    throw e;
-  }
-  return data as T;
+}
+
+export async function api<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+  const res = await request(method, path, opts);
+  return (res.status === 204 ? undefined : await readBody(res)) as T;
 }
 
 export const get = <T>(path: string, query?: RequestOptions["query"], opts?: RequestOptions) =>
@@ -104,33 +109,9 @@ export const put = <T>(path: string, body?: unknown, opts?: RequestOptions) =>
   api<T>("PUT", path, { ...opts, body });
 export const del = <T>(path: string, opts?: RequestOptions) => api<T>("DELETE", path, opts);
 
-/** Authenticated blob download (CSV, ICS, etc.) using session cookies and X-Organization-Id. */
+/** Saves an authenticated download (CSV, ICS) as a file. */
 export async function downloadFile(path: string, filename: string, query?: RequestOptions["query"]): Promise<void> {
-  const url = new URL(`/api/v1/${path.replace(/^\//, "")}`, window.location.origin);
-  for (const [k, v] of Object.entries(query ?? {})) {
-    if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
-  }
-  const headers: Record<string, string> = {};
-  if (currentOrg) headers["X-Organization-Id"] = currentOrg;
-  let res: Response;
-  try {
-    res = await fetch(url, { method: "GET", headers, credentials: "same-origin" });
-  } catch (e) {
-    if ((e as Error).name === "AbortError") throw e;
-    throw new ApiError(0, "network_error", "Network error: the server could not be reached.");
-  }
-  if (!res.ok) {
-    const text = await res.text();
-    let err: { code?: string; message?: string; details?: unknown } | undefined;
-    try {
-      err = (JSON.parse(text) as { error?: { code?: string; message?: string; details?: unknown } })?.error;
-    } catch {
-      err = undefined;
-    }
-    const e = new ApiError(res.status, err?.code ?? "error", err?.message ?? res.statusText, err?.details);
-    if (res.status === 401) listeners.forEach((fn) => fn(e));
-    throw e;
-  }
+  const res = await request("GET", path, { query, headers: { Accept: "*/*" } });
   const blob = await res.blob();
   const objUrl = URL.createObjectURL(blob);
   const a = document.createElement("a");

@@ -108,6 +108,29 @@ describe("who decides on a request", () => {
     await waitFor(() => expect(screen.queryByRole("link", { name: "Projector" })).not.toBeInTheDocument());
   });
 
+  it("updates the budgets after a request was approved", async () => {
+    const spent = (committed: number) => [{
+      id: uuid(60), name: "Marketing", department_id: null, category_id: null, currency: "UAH", period_start: "2026-01-01", period_end: "2027-01-01",
+      limit_minor: 1000000, committed_minor: committed, actual_minor: 0, pending_minor: 0, remaining_minor: 1000000 - committed, status: "OK", utilization_percent: 1,
+    }];
+    const server = start().on("GET /finance/reports/budgets", spent(0)).on("GET /finance/requests", awaiting(request()))
+      .on(`GET /finance/requests/${Q}`, request());
+    server.on(`POST /finance/requests/${Q}/approve`, () => {
+      server.on("GET /finance/reports/budgets", spent(100000));
+      return request({ status: "APPROVED", steps: [] });
+    }).on("GET /finance/requests/:id/expenses", []).on("GET /finance/requests/:id/adjustments", []);
+    renderApp("/finance?tab=budgets");
+    await screen.findByText("Marketing");
+    await userEvent.click(screen.getByRole("tab", { name: "Approval inbox" }));
+    await userEvent.click(await screen.findByRole("link", { name: "Projector" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument());
+    const before = server.called("GET", "/finance/reports/budgets").length;
+    await userEvent.click(screen.getAllByRole("link", { name: "Finance" })[0]);
+    await userEvent.click(await screen.findByRole("tab", { name: "Budgets" }));
+    await waitFor(() => expect(server.called("GET", "/finance/reports/budgets").length).toBeGreaterThan(before));
+  });
+
   it("reassigns to a department manager only in the department of the request", async () => {
     const server = start().on(`GET /finance/requests/${Q}`, request()).on("GET /finance/requests", awaiting())
       .on(`POST /finance/requests/${Q}/reassign`, request());

@@ -1,8 +1,4 @@
-import { EventBuilder } from "../../pages/events/EventBuilder";
-import { EventDetail } from "../../pages/events/EventDetail";
-import { EventsList } from "../../pages/events/EventsList";
-import { SeriesDetail, SeriesList } from "../../pages/events/Series";
-import { Templates } from "../../pages/events/Templates";
+import { EventBuilder, EventDetail, EventsList, SeriesDetail, SeriesList, Templates } from "../pages";
 import type { AppRoute } from "./types";
 
 export const eventsRoutes: AppRoute[] = [

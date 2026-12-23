@@ -4,7 +4,6 @@ import type { components as A } from "./ai";
 type PS = P["schemas"];
 export type User = PS["UserOut"];
 export type Me = PS["MeOut"];
-export type Membership = PS["MembershipSummary"];
 export type Organization = PS["OrganizationOut"];
 export type Access = PS["MyAccessOut"];
 export type Department = PS["DepartmentOut"];
@@ -16,7 +15,6 @@ export type Notification = PS["NotificationOut"];
 export type EventT = PS["EventOut"];
 export type EventCreate = PS["EventCreate"];
 export type Template = PS["TemplateOut"];
-export type Participant = PS["ParticipantOut"];
 export type ParticipantsPage = PS["ParticipantsPage"];
 export type AttendanceReport = PS["AttendanceReport"];
 export type EventReport = PS["EventReport"];
@@ -37,7 +35,6 @@ export type FoodSummary = PS["SummaryOut"];
 export type FinanceRequest = PS["RequestOut"];
 export type Adjustment = PS["AdjustmentOut"];
 export type Category = PS["CategoryOut"];
-export type Budget = PS["BudgetOut"];
 export type BudgetUtilization = PS["BudgetUtilizationOut"];
 export type Policy = PS["PolicyOut"];
 export type Delegation = PS["DelegationOut"];
@@ -70,7 +67,6 @@ export type ExchangeRate = PS["ExchangeRateOut"];
 
 /** Module manifest: the server's typed contract, so a plugin page cannot drift from it. */
 export type FrontendRouteManifest = PS["FrontendRoute"];
-export type ModuleManifestEntry = PS["ModuleManifestOut"];
 export type ModuleManifest = PS["ManifestOut"];
 export interface RolePermissions {
   role: Role;

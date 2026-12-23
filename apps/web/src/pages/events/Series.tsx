@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { errorMessage, get, patch, post } from "../../api/client";
@@ -7,7 +7,9 @@ import { useOrgFormat, useSession } from "../../app/session";
 import { enumLabel, useI18n } from "../../i18n";
 import { DateTime, TimeRange } from "../../ui/format";
 import { Badge, Button, Card, ConfirmButton, DataTable, Dialog, PageHeader, Query, TextArea, TextInput, useToast } from "../../ui/ui";
+import { useVersionGuard } from "../../ui/useVersionGuard";
 import { InviteDialog } from "./Participants";
+import { useEventsChanged } from "./refresh";
 import { approvalForAll, MAX_DURATION, weekdayName } from "./labels";
 
 interface Occurrence { id: string; starts_at: string; ends_at: string; status: string; is_exception: boolean }
@@ -78,15 +80,14 @@ function useSeriesActions(s: SeriesOut) {
 
 function SeriesView({ s }: { s: SeriesOut }) {
   const { t } = useI18n();
-  const qc = useQueryClient();
+  const changed = useEventsChanged();
   const toast = useToast();
   const [dialog, setDialog] = useState<"edit" | "invite" | null>(null);
   const act = useMutation({
     mutationFn: (action: "publish" | "submit" | "end") => post(`event-series/${s.id}/${action}`, {}),
     onSuccess: () => {
       toast(t("series.updated"));
-      void qc.invalidateQueries({ queryKey: ["series"] });
-      void qc.invalidateQueries({ queryKey: ["events"] });
+      changed();
     },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
@@ -124,38 +125,40 @@ function SeriesView({ s }: { s: SeriesOut }) {
 function EditSeries({ s, onClose }: { s: SeriesOut; onClose: () => void }) {
   const { t } = useI18n();
   const { tz } = useOrgFormat();
-  const qc = useQueryClient();
-  const [f, setF] = useState({ title: s.title, description: "", time: "", duration: String(s.duration_minutes), fromDate: "" });
+  const changed = useEventsChanged();
+  const initial = (x: SeriesOut) => ({ title: x.title, description: "", time: "", duration: String(x.duration_minutes), fromDate: "" });
+  const [f, setF] = useState(() => initial(s));
+  const guard = useVersionGuard(s, {
+    path: `event-series/${s.id}`, queryKey: ["series", s.id], message: t("series.conflictNotice"), refill: (latest) => setF(initial(latest)),
+  });
   const toast = useToast();
-  const [err, setErr] = useState<string | null>(null);
   const minutes = Number(f.duration);
   const durationOk = Number.isInteger(minutes) && minutes >= 5 && minutes <= MAX_DURATION;
   const save = useMutation({
     // Only changed fields: an omitted field keeps each occurrence's value.
     mutationFn: () => patch(`event-series/${s.id}`, {
-      ...(f.title.trim() !== s.title ? { title: f.title.trim() } : {}),
+      ...(f.title.trim() !== guard.base.title ? { title: f.title.trim() } : {}),
       ...(f.description ? { description: f.description } : {}),
       ...(f.time ? { start_time: f.time } : {}),
-      ...(Number(f.duration) !== s.duration_minutes ? { duration_minutes: Number(f.duration) } : {}),
+      ...(Number(f.duration) !== guard.base.duration_minutes ? { duration_minutes: Number(f.duration) } : {}),
       ...(f.fromDate ? { from_date: f.fromDate } : {}),
-    }, { headers: { "If-Match": `"${s.version}"` } }),
+    }, guard.ifMatch),
     onSuccess: () => {
       toast(t("series.updated"));
-      void qc.invalidateQueries({ queryKey: ["series"] });
-      void qc.invalidateQueries({ queryKey: ["events"] });
+      changed();
       onClose();
     },
-    onError: (e) => { setErr(errorMessage(e)); void qc.invalidateQueries({ queryKey: ["series", s.id] }); },
+    onError: (e) => { guard.caught(e); },
   });
   return (
     <Dialog open title={t("series.edit")} onClose={onClose} footer={
       <>
         <Button onClick={onClose}>{t("common.cancel")}</Button>
-        <Button variant="primary" disabled={!f.title.trim() || !durationOk} busy={save.isPending} onClick={() => save.mutate()}>{t("common.save")}</Button>
+        <Button variant="primary" disabled={guard.conflict || !f.title.trim() || !durationOk} busy={save.isPending} onClick={() => save.mutate()}>{t("common.save")}</Button>
       </>
     }>
       <p className="muted small">{t("series.editHint")}</p>
-      {err ? <div className="notice bad" role="alert">{err}</div> : null}
+      {guard.notice ?? (save.error ? <div className="notice bad" role="alert">{errorMessage(save.error)}</div> : null)}
       <TextInput label={t("events.fieldTitle")} required value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
       <TextArea label={t("events.fieldDescription")} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
       <TextInput label={t("series.startTime", { tz })} type="time" value={f.time} onChange={(e) => setF({ ...f, time: e.target.value })} />

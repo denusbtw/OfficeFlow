@@ -2,9 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { del, errorMessage, get, post } from "../../api/client";
 import type { Department, EventT, Member, Page, ParticipantsPage } from "../../api/types";
+import { toggled } from "../../app/lists";
 import { enumLabel, useI18n } from "../../i18n";
 import { DateTime } from "../../ui/format";
 import { Badge, Button, Card, ConfirmDialog, DataTable, Dialog, Pagination, Query, useToast } from "../../ui/ui";
+import { usePageInRange } from "../../ui/usePageInRange";
 
 const LIMIT = 50;
 
@@ -19,6 +21,7 @@ export function Participants({ ev, canInvite, canRemove }: { ev: EventT; canInvi
     queryKey: ["event", ev.id, "participants", offset],
     queryFn: () => get<ParticipantsPage>(`events/${ev.id}/participants`, { limit: LIMIT, offset }),
   });
+  usePageInRange(q.data?.total, LIMIT, offset, setOffset);
   const remove = useMutation({
     mutationFn: (userId: string) => del(`events/${ev.id}/participants/${userId}`),
     onSuccess: () => {
@@ -88,7 +91,6 @@ export function InviteDialog({ title, path, invalidate, onClose }: {
     },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
-  const toggle = (xs: string[], x: string) => (xs.includes(x) ? xs.filter((y) => y !== x) : [...xs, x]);
   return (
     <Dialog open title={title} onClose={onClose} footer={
       <>
@@ -99,7 +101,7 @@ export function InviteDialog({ title, path, invalidate, onClose }: {
       <fieldset>
         <legend>{t("events.departments")}</legend>
         {(departments.data ?? []).map((d) => (
-          <label key={d.id} className="check"><input type="checkbox" checked={depts.includes(d.id)} onChange={() => setDepts(toggle(depts, d.id))} /> {d.name}</label>
+          <label key={d.id} className="check"><input type="checkbox" checked={depts.includes(d.id)} onChange={() => setDepts(toggled(depts, d.id))} /> {d.name}</label>
         ))}
       </fieldset>
       <fieldset>
@@ -108,7 +110,7 @@ export function InviteDialog({ title, path, invalidate, onClose }: {
           {(m) => (
             <div className="scroll">
               {m.items.filter((x) => x.status === "ACTIVE").map((x) => (
-                <label key={x.user_id} className="check"><input type="checkbox" checked={users.includes(x.user_id)} onChange={() => setUsers(toggle(users, x.user_id))} /> {x.full_name} <span className="muted small">{x.email}</span></label>
+                <label key={x.user_id} className="check"><input type="checkbox" checked={users.includes(x.user_id)} onChange={() => setUsers(toggled(users, x.user_id))} /> {x.full_name} <span className="muted small">{x.email}</span></label>
               ))}
             </div>
           )}

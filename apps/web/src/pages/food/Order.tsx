@@ -2,6 +2,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { useState, type MouseEvent } from "react";
 import { errorMessage, del, get, post, put } from "../../api/client";
 import type { FoodSession, Member, MenuItem, MyOrder, Page, Vendor } from "../../api/types";
+import { toggled } from "../../app/lists";
 import { useSession } from "../../app/session";
 import { useI18n } from "../../i18n";
 import { Money } from "../../ui/format";
@@ -128,7 +129,7 @@ export function MyOrderEditor({ fs, editable, showSummary = false }: { fs: FoodS
               {editable ? (
                 <div className="food-menu-controls">
                   <label className="sr-only" htmlFor={`q-${i.id}`}>{t("food.quantityOf", { name: i.name })}</label>
-                  <input id={`q-${i.id}`} className="qty" type="number" min={0} max={50} value={cart[i.id] ?? 0}
+                  <input id={`q-${i.id}`} className="qty" type="number" min={0} max={50} disabled={order.isPending} value={cart[i.id] ?? 0}
                     onChange={(e) => setCart({ ...cart, [i.id]: Math.max(0, Math.min(50, Math.trunc(Number(e.target.value)) || 0)) })} />
                   <Button variant="ghost" aria-label={t("food.shareName", { name: i.name })} onClick={() => setSharing(i)}>{t("food.share")}</Button>
                 </div>
@@ -222,7 +223,7 @@ function ShareDialog({ fs, item, onClose }: { fs: FoodSession; item: MenuItem; o
           {(members.data?.items ?? []).filter((m) => m.status === "ACTIVE").map((m) => (
             <label key={m.user_id} className="check">
               <input type="checkbox" checked={who.includes(m.user_id)} disabled={m.user_id === s.me.user.id}
-                onChange={() => setWho(who.includes(m.user_id) ? who.filter((x) => x !== m.user_id) : [...who, m.user_id])} />
+                onChange={() => setWho(toggled(who, m.user_id))} />
               {m.full_name}
             </label>
           ))}

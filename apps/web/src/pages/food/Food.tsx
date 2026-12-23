@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { errorMessage, get, post } from "../../api/client";
 import type { Category, Department, FoodSession, Vendor } from "../../api/types";
+import { toggled } from "../../app/lists";
 import { useOrgFormat, useSession } from "../../app/session";
 import { zonedToIso } from "../../app/time";
 import { enumLabel, formatNumber, useI18n, type MessageKey } from "../../i18n";
@@ -34,7 +35,7 @@ export function FoodList() {
       <PageHeader title={t("food.title")}
         actions={
           <>
-            {s.can("food.manage_vendors") ? <Link to="/food/vendors">{t("food.vendorsMenus")}</Link> : null}
+            {s.can("food.manage_vendors") ? <Link className="page-link" to="/food/vendors">{t("food.vendorsMenus")}</Link> : null}
             {s.can("food.create_session") ? <Button variant="primary" onClick={() => setCreating(true)}>{t("food.newSession")}</Button> : null}
           </>
         } />
@@ -132,7 +133,7 @@ function NewSession({ onClose }: { onClose: () => void }) {
         {(vendors.data ?? []).map((v) => (
           <label key={v.id} className="check">
             <input type="checkbox" checked={f.vendorIds.includes(v.id)}
-              onChange={() => setF({ ...f, vendorIds: f.vendorIds.includes(v.id) ? f.vendorIds.filter((x) => x !== v.id) : [...f.vendorIds, v.id] })} />
+              onChange={() => setF({ ...f, vendorIds: toggled(f.vendorIds, v.id) })} />
             {v.name}{" "}
             <span className="muted small">{t("food.minOrder")}: <Money minor={v.min_order_minor} currency={v.currency} />, {t("food.deliveryFee")}: <Money minor={v.delivery_fee_minor} currency={v.currency} /></span>
           </label>
@@ -189,7 +190,7 @@ function SessionView({ fs }: { fs: FoodSession }) {
   });
   return (
     <div className="food-workspace">
-      <Link className="domain-back" to="/food">← {t("food.title")}</Link>
+      <Link className="domain-back page-link" to="/food">← {t("food.title")}</Link>
       <PageHeader title={fs.title} actions={manage ? (
         <>
           {fs.status === "OPEN" ? <ConfirmButton variant="secondary" message={t("food.closeConfirm")} busy={act.isPending} onConfirm={() => act.mutate("close")}>{t("food.close")}</ConfirmButton> : null}

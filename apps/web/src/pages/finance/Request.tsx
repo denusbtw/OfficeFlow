@@ -1,9 +1,10 @@
 import "./Finance.css";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { ApiError, errorMessage, get, patch, post } from "../../api/client";
+import { errorMessage, get, patch, post } from "../../api/client";
 import type { Adjustment, Category, FinanceRequest, Role, TaxRule } from "../../api/types";
+import { useRefreshAreas } from "../../app/cache";
 import { useOrgFormat, useSession } from "../../app/session";
 import { todayIn } from "../../app/time";
 import { enumLabel, roleLabel, useI18n } from "../../i18n";
@@ -11,6 +12,7 @@ import { DateOnly, DateTime, Money } from "../../ui/format";
 import {
   Badge, Button, Card, ConfirmButton, DataTable, Dialog, ErrorState, PageHeader, Query, SelectInput, Stat, TextArea, TextInput, useToast,
 } from "../../ui/ui";
+import { useVersionGuard } from "../../ui/useVersionGuard";
 import { parseAmount, parseSigned, toInput, useIdempotencyKey } from "./amount";
 import { inDepartment, stepScope, useCanDecide } from "./approver";
 
@@ -35,7 +37,9 @@ export function FinanceRequestPage() {
 function RequestView({ r }: { r: FinanceRequest }) {
   const { t, locale } = useI18n();
   const s = useSession();
-  const qc = useQueryClient();
+  const refresh = useRefreshAreas();
+  const changed = (updated?: FinanceRequest) =>
+    refresh(["finance"], updated && { key: ["finance", "request", r.id], data: updated });
   const toast = useToast();
   const [rejecting, setRejecting] = useState(false);
   const [comment, setComment] = useState("");
@@ -76,7 +80,7 @@ function RequestView({ r }: { r: FinanceRequest }) {
       country_code: rule.country_code, regime: rule.regime, on_date: r.expected_on, official_filing: false,
     }),
     onSuccess: (u) => {
-      qc.setQueryData(["finance", "request", r.id], u);
+      changed(u);
       toast(t("finance.taxApplied"));
     },
     onError: (e) => toast(errorMessage(e), "bad"),
@@ -86,14 +90,14 @@ function RequestView({ r }: { r: FinanceRequest }) {
     mutationFn: (eid: string) => post(`finance/expenses/${eid}/reconcile`, { status: "RECONCILED", reconciliation_ref: refs[eid]?.trim() }),
     onSuccess: () => {
       toast(t("finance.reconciled"));
-      void qc.invalidateQueries({ queryKey: ["finance", "request", r.id] });
+      changed();
     },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
   const reconcileReq = useMutation({
     mutationFn: (payout_status: "PAID" | "RECONCILED") => post<FinanceRequest>(`finance/requests/${r.id}/payout`, { payout_status }),
     onSuccess: (u) => {
-      qc.setQueryData(["finance", "request", r.id], u);
+      changed(u);
       toast(t("finance.reconciled"));
     },
     onError: (e) => toast(errorMessage(e), "bad"),
@@ -101,16 +105,14 @@ function RequestView({ r }: { r: FinanceRequest }) {
   const act = useMutation({
     mutationFn: ({ action, body }: { action: string; body?: unknown }) => post<FinanceRequest>(`finance/requests/${r.id}/${action}`, body),
     onSuccess: (u) => {
-      qc.setQueryData(["finance", "request", r.id], u);
-      void qc.invalidateQueries({ queryKey: ["finance", "requests"] });
-      void qc.invalidateQueries({ queryKey: ["finance", "inbox"] });
+      changed(u);
       toast(t("finance.statusNow", { status: enumLabel(u.status, locale) }));
       setRejecting(false);
       setComment("");
     },
     onError: (e) => {
       toast(errorMessage(e), "bad");
-      void qc.invalidateQueries({ queryKey: ["finance", "request", r.id] });
+      changed();
     },
   });
   const approvedMinor = approved.trim() ? parseAmount(approved, r.currency) : null;
@@ -124,7 +126,7 @@ function RequestView({ r }: { r: FinanceRequest }) {
   };
   return (
     <div className="finance-workspace finance-detail">
-      <Link className="domain-back" to="/finance">← {t("finance.title")}</Link>
+      <Link className="domain-back page-link" to="/finance">← {t("finance.title")}</Link>
       <PageHeader title={r.title} actions={
         <>
           {canDecide ? <Button variant="primary" busy={act.isPending} disabled={approvedBad} onClick={approve}>{t("common.approve")}</Button> : null}
@@ -259,13 +261,13 @@ function RequestView({ r }: { r: FinanceRequest }) {
 
 /** Shared mutation outcome for the small record dialogs: close and refetch, or show why not. */
 function useDone(message: string, onClose: () => void) {
-  const qc = useQueryClient();
+  const refresh = useRefreshAreas();
   const toast = useToast();
   return {
     onSuccess: () => {
       toast(message);
       onClose();
-      void qc.invalidateQueries({ queryKey: ["finance"] });
+      refresh(["finance"]);
     },
     onError: (e: unknown) => toast(errorMessage(e), "bad"),
   };
@@ -334,48 +336,32 @@ function AdjustDialog({ r, onClose }: { r: FinanceRequest; onClose: () => void }
 
 function EditDialog({ r, onClose }: { r: FinanceRequest; onClose: () => void }) {
   const { t } = useI18n();
-  const qc = useQueryClient();
+  const refresh = useRefreshAreas();
   const toast = useToast();
   const cats = useQuery({ queryKey: ["finance", "categories"], queryFn: () => get<Category[]>("finance/categories") });
   const initial = (x: FinanceRequest) => ({
     title: x.title, description: x.description, category: x.category_id, amount: toInput(x.estimated_amount_minor, x.currency), expected: x.expected_on,
   });
   const [f, setF] = useState(() => initial(r));
-  // The version the form was filled from; the server refuses a stale one.
-  const [version, setVersion] = useState(r.version);
-  const [conflict, setConflict] = useState(false);
+  const guard = useVersionGuard(r, {
+    path: `finance/requests/${r.id}`, queryKey: ["finance", "request", r.id], message: t("finance.conflictNotice"), refill: (latest) => setF(initial(latest)),
+  });
   const amount = parseAmount(f.amount, r.currency);
   const save = useMutation({
     mutationFn: () => patch<FinanceRequest>(`finance/requests/${r.id}`, {
       title: f.title.trim(), description: f.description, category_id: f.category, estimated_amount_minor: amount, expected_on: f.expected,
-    }, { headers: { "If-Match": `"${version}"` } }),
+    }, guard.ifMatch),
     onSuccess: (u) => {
-      qc.setQueryData(["finance", "request", r.id], u);
-      void qc.invalidateQueries({ queryKey: ["finance", "requests"] });
+      refresh(["finance"], { key: ["finance", "request", r.id], data: u });
       toast(t("finance.draftSaved"));
       onClose();
     },
-    onError: (e) => {
-      if (e instanceof ApiError && e.status === 412) setConflict(true);
-      else toast(errorMessage(e), "bad");
-    },
+    onError: (e) => { if (!guard.caught(e)) toast(errorMessage(e), "bad"); },
   });
-  const reload = async () => {
-    const u = await get<FinanceRequest>(`finance/requests/${r.id}`);
-    qc.setQueryData(["finance", "request", r.id], u);
-    setF(initial(u));
-    setVersion(u.version);
-    setConflict(false);
-  };
   return (
     <Dialog open title={t("finance.editDraft")} onClose={onClose}
-      footer={<Footer onClose={onClose} ok={!!f.title.trim() && !!f.category && amount !== null && !!f.expected && !conflict} busy={save.isPending} label={t("common.save")} onSave={() => save.mutate()} />}>
-      {conflict ? (
-        <div className="notice warn" role="alert">
-          <p>{t("finance.conflictNotice")}</p>
-          <Button onClick={() => void reload().catch((e) => toast(errorMessage(e), "bad"))}>{t("common.reloadLatest")}</Button>
-        </div>
-      ) : null}
+      footer={<Footer onClose={onClose} ok={!!f.title.trim() && !!f.category && amount !== null && !!f.expected && !guard.conflict} busy={save.isPending} label={t("common.save")} onSave={() => save.mutate()} />}>
+      {guard.notice}
       <TextInput label={t("finance.colTitle")} required value={f.title} maxLength={200} onChange={(e) => setF({ ...f, title: e.target.value })} />
       <TextArea label={t("finance.description")} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
       <SelectInput label={t("finance.category")} value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
