@@ -1,31 +1,42 @@
-import type { ReactNode } from "react";
-import { Link, Navigate, Route, Routes } from "react-router";
+import { useEffect, type ReactNode } from "react";
+import { Link, Navigate, Route, Routes, useLocation } from "react-router";
+import { routes, type AppRoute } from "./app/routes";
 import { SessionProvider, useAuthState, useSession } from "./app/session";
-import { useI18n } from "./i18n";
+import { useI18n, type MessageKey } from "./i18n";
 import { AppShell } from "./layout/AppShell";
-import { Account } from "./pages/account/Account";
-import { Activity } from "./pages/activity/Activity";
-import { Admin } from "./pages/admin/Admin";
-import { Assistant } from "./pages/ai/Assistant";
-import { AcceptInvitation, Login, OrgSetup, Signup } from "./pages/auth/AuthPages";
-import { Dashboard } from "./pages/Dashboard";
-import { EventBuilder } from "./pages/events/EventBuilder";
-import { EventDetail } from "./pages/events/EventDetail";
-import { EventsList } from "./pages/events/EventsList";
-import { Finance, FinanceRequestPage } from "./pages/finance/Finance";
-import { FoodList, FoodSessionPage } from "./pages/food/Food";
-import { Integrations } from "./pages/integrations/Integrations";
-import { Resources } from "./pages/resources/Resources";
+import { Login, OrgSetup, Signup } from "./pages/auth/AuthPages";
+import { ForgotPassword, ResetPassword } from "./pages/auth/PasswordPages";
+import { DynamicModulePage } from "./pages/DynamicModulePage";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { Loading } from "./ui/ui";
+import { manifestLabel } from "./app/manifestLabel";
+
+function Titled({ title, children }: { title: MessageKey; children: ReactNode }) {
+  const { t } = useI18n();
+  return <DocumentTitle text={t(title)}>{children}</DocumentTitle>;
+}
+
+function DocumentTitle({ text: page, children }: { text: string; children: ReactNode }) {
+  const { t } = useI18n();
+  const text = `${page} · ${t("app.name")}`;
+  useEffect(() => {
+    document.title = text;
+  }, [text]);
+  return <>{children}</>;
+}
 
 export function App() {
   const auth = useAuthState();
+  const { pathname } = useLocation();
+  // Reachable with or without a session: the link may open in a signed-in browser.
+  if (pathname === "/forgot-password") return <Titled title="auth.forgotTitle"><ForgotPassword /></Titled>;
+  if (pathname === "/reset-password") return <Titled title="auth.resetTitle"><ResetPassword /></Titled>;
   if (auth.status === "loading") return <div className="auth"><Loading /></div>;
   if (auth.status === "anonymous") {
     return (
       <Routes>
-        <Route path="/signup" element={<Signup />} />
-        <Route path="*" element={<Login expired={auth.expired} />} />
+        <Route path="/signup" element={<Titled title="auth.signup"><Signup /></Titled>} />
+        <Route path="*" element={<Titled title="auth.signin"><Login expired={auth.expired} /></Titled>} />
       </Routes>
     );
   }
@@ -33,7 +44,7 @@ export function App() {
   if (!session.orgId) {
     return (
       <SessionProvider session={session}>
-        <OrgSetup />
+        <Titled title="org.setupTitle"><OrgSetup /></Titled>
       </SessionProvider>
     );
   }
@@ -56,30 +67,56 @@ function ModuleRoute({ module, children }: { module: string; children: ReactNode
   return <>{children}</>;
 }
 
+function AuthRedirect() {
+  const { search } = useLocation();
+  const token = new URLSearchParams(search).get("token");
+  return <Navigate to={token ? `/invite?token=${encodeURIComponent(token)}` : "/"} replace />;
+}
+
+const page = (r: AppRoute) => {
+  const content = <Titled title={r.title}>{r.element}</Titled>;
+  return r.module ? <ModuleRoute module={r.module}>{content}</ModuleRoute> : content;
+};
+
 export function AppRoutes() {
+  const { pathname } = useLocation();
+  const s = useSession();
+  const { locale } = useI18n();
+  const pluginRoutes = (s.manifest?.modules ?? [])
+    .filter((m) => !m.builtin)
+    .flatMap((m) =>
+      (m.frontend_routes ?? []).map((r) => ({
+        moduleId: m.id,
+        route: r,
+        path: r.path.startsWith("/") ? r.path : `/${r.path}`,
+      })),
+    );
   return (
-    <Routes>
-      <Route path="/" element={<Dashboard />} />
-      <Route path="/events" element={<ModuleRoute module="events"><EventsList /></ModuleRoute>} />
-      <Route path="/events/new" element={<ModuleRoute module="events"><EventBuilder /></ModuleRoute>} />
-      <Route path="/events/:id" element={<ModuleRoute module="events"><EventDetail /></ModuleRoute>} />
-      <Route path="/resources" element={<ModuleRoute module="booking"><Resources /></ModuleRoute>} />
-      <Route path="/food" element={<ModuleRoute module="food"><FoodList /></ModuleRoute>} />
-      <Route path="/food/:id" element={<ModuleRoute module="food"><FoodSessionPage /></ModuleRoute>} />
-      <Route path="/finance" element={<ModuleRoute module="finance"><Finance /></ModuleRoute>} />
-      <Route path="/finance/:id" element={<ModuleRoute module="finance"><FinanceRequestPage /></ModuleRoute>} />
-      <Route path="/assistant" element={<Assistant />} />
-      <Route path="/activity" element={<Activity />} />
-      <Route path="/admin" element={<Admin />} />
-      <Route path="/integrations" element={<Integrations />} />
-      <Route path="/account" element={<Account />} />
-      <Route path="/invite" element={<AcceptInvitation />} />
-      <Route path="/login" element={<Navigate to="/" replace />} />
-      <Route path="*" element={<NotFound />} />
-    </Routes>
+    <ErrorBoundary key={pathname}>
+      <Routes>
+        {routes.map((r) => <Route key={r.path} path={r.path} element={page(r)} />)}
+        {pluginRoutes.map((p) => (
+          <Route
+            key={`${p.moduleId}:${p.path}`}
+            path={p.path}
+            element={
+              <ModuleRoute module={p.moduleId}>
+                <DocumentTitle text={manifestLabel(p.route, locale)}>
+                  <DynamicModulePage moduleId={p.moduleId} route={p.route} />
+                </DocumentTitle>
+              </ModuleRoute>
+            }
+          />
+        ))}
+        <Route path="/login" element={<AuthRedirect />} />
+        <Route path="/signup" element={<AuthRedirect />} />
+        <Route path="*" element={s.manifestReady ? <Titled title="state.notFound"><NotFound /></Titled> : <Loading />} />
+      </Routes>
+    </ErrorBoundary>
   );
 }
 
 function NotFound() {
-  return <div className="state"><p><strong>Page not found.</strong></p><Link to="/">Dashboard</Link></div>;
+  const { t } = useI18n();
+  return <div className="state"><p><strong>{t("state.notFound")}</strong></p><Link to="/">{t("nav.dashboard")}</Link></div>;
 }

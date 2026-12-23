@@ -1,50 +1,44 @@
 # OfficeFlow
 
-Multi-tenant workplace automation platform for companies of 10–100 people.
+Self-hosted, developer-extensible modular workplace automation platform for organizations of ~10–100 employees.
 
-Built (slices 1 to 16): the platform backend (tenancy, identity, scoped RBAC, module system,
-Events, Booking, Finance and Approvals, Food orders, transactional outbox with a worker,
-background jobs, signed webhooks, API tokens, calendar sync with a mock provider and a Google
-adapter, Telegram bot backend, e-mail, in-app notifications), n8n workflows, the AI service
-(permission-filtered RAG on pgvector and a LangGraph agent that executes only after the user
-confirms), the web app with a Telegram Mini App view, Docker Compose, a Helm chart,
-observability, CI workflows, synthetic demo companies and Playwright end-to-end scenarios A to K.
+## OfficeFlow 1.0 candidate
 
-Not production-ready: no real LLM has been run (tests and demos use a labelled deterministic test
-model; Ollama is wired but unverified), the Helm chart has not been installed on a cluster, and
-Google Calendar, Telegram and SMTP were exercised against mocks only. See
-[docs/release-readiness.md](docs/release-readiness.md) for the assessment and
-[docs/implementation-status.md](docs/implementation-status.md) for the exact, verified state.
+OfficeFlow coordinates events, resource bookings, food orders and expenses. The FastAPI
+platform owns permissions, approvals and transactions. A PostgreSQL outbox drives
+asynchronous delivery. Each organization can enable individual modules. Inventory and
+Visitor Log illustrate the [module SDK](docs/module-development.md).
 
-Documentation: [product](docs/product.md), [architecture](docs/architecture.md),
-[database](docs/database.md), [security](docs/security.md), [operations](docs/operations.md),
-[testing](docs/testing.md), [ten-minute demo](docs/demo.md), [ADRs](docs/adr/).
+The React portal and Telegram Mini App use the same API. Optional services add
+automation with n8n and an assistant with LangGraph, Ollama and permission-filtered
+pgvector retrieval. AI proposals require user confirmation and platform authorization.
+
+[Release status](docs/release-readiness.md) · [Verification evidence](audit/final-release/) ·
+[Licensing decision](docs/licensing-decision.md)
 
 ## Layout
 
 ```
 services/platform-api/     FastAPI modular monolith (business core)
-  app/core/                identity, tenancy, permissions, module registry, audit, idempotency
-  app/modules/events/      templates, lifecycle state machine, invitations, RSVP
-  app/modules/booking/     resources, collision-safe bookings, availability
-  app/modules/finance/     expense requests, approval policies, budgets, reports
-  app/modules/food/        vendors, menus, group orders, shared items, fulfillment groups
-  app/core/outbox.py       transactional outbox + dispatcher (app/worker.py runs it)
-  app/core/scheduler.py    periodic jobs, run by the same worker
-  app/core/webhooks.py     outbound webhooks (fan-out consumer + sender in the worker)
-  migrations/              Alembic revisions 0001–0012
-  tests/                   221 tests (API-level + allocation property test) against real PostgreSQL
-services/ai-agent/         AI service: RAG, LangGraph agent, evals (own DB, pgvector)
-apps/web/                  React web app + Telegram Mini App (one origin via proxy)
+  app/core/                identity, tenancy, RLS context, RBAC, module SDK, audit, idempotency
+  app/modules/events/      templates, lifecycle, series, QR check-in, ICS, reports, archive
+  app/modules/booking/     resources, floor maps, approvals, quotas, GiST exclusion, calendar sync
+  app/modules/finance/     cost centers, projects, budgets, approvals, invoices, FX, tax snapshots
+  app/modules/food/        vendors, canteens, menus, CSV import, group orders, snapshots, refunds
+  examples/                independent custom plugins (inventory_module, visitor_log_module)
+  migrations/              Alembic revisions 0001–0020
+  tests/                   API, concurrency, RLS, migration, and module independence suites
+services/ai-agent/         AI service: exact hybrid RAG, LangGraph agent, dynamic tools, 200-scenario evals (migrations 0001–0005)
+apps/web/                  React web portal + Telegram Mini App + DynamicModulePage (EN & UK)
 packages/api-contracts/    openapi.json (platform) and ai-openapi.json (AI service)
-infrastructure/compose/    PostgreSQL (pgvector image) + migrate jobs + API + worker + AI service + web (+ n8n, observability profiles)
+infrastructure/compose/    Docker Compose stack (+ mail, observability, automation profiles)
 infrastructure/kubernetes/ Helm chart with local/staging/production values (ADR-0020)
-infrastructure/monitoring/ Prometheus config + alerts, Grafana dashboards (ADR-0019)
-data/                      synthetic demo companies and the API seed script (make seed)
-tests/e2e/                 Playwright browser scenarios A to K against the running stack (make e2e)
-scripts/                   OpenAPI export, latency probe (make perf), local smoke helpers
-.github/workflows/         CI per component (lint, types, tests, audits, contracts, Helm)
-docs/                      product, architecture, database, security, operations, testing, demo, ADRs, status
+infrastructure/monitoring/ Prometheus, Alertmanager, and Grafana dashboards (ADR-0019)
+automation/n8n/            6 hardened n8n workflows + workflow test suite
+data/                      synthetic demo companies and API seed script (make seed)
+tests/e2e/                 Playwright browser E2E + WCAG 2.2 AA accessibility suite
+scripts/                   OpenAPI export, perf probe, backup/restore DR drill, secret rotation
+audit/final-release/       canonical release-candidate verification evidence & 200-criterion matrix
 ```
 
 ## Run locally
@@ -63,16 +57,51 @@ cd services/platform-api && uv run python -m app.worker
 Web app (Node 22): `cd apps/web && npm ci && npm run dev` → http://localhost:5173
 (see [apps/web/README.md](apps/web/README.md); start the AI service too for the assistant).
 
-With Docker:
+### Docker Compose
+
+Use Docker Compose v2 or later. From the repository root, prepare the environment file,
+replace sample passwords and configure the encryption key as described in the file.
+Keep local ports bound to loopback. The minimal deployment needs no model server.
 
 ```bash
-cp .env.example infrastructure/compose/.env   # set POSTGRES_PASSWORD, AI_DB_PASSWORD (and OFFICEFLOW_SECRETS_KEYS)
-make up             # web: http://localhost:5173, API docs: http://localhost:8000/api/v1/docs
+test -f infrastructure/compose/.env || cp .env.example infrastructure/compose/.env
+# Configure passwords and OFFICEFLOW_SECRETS_KEYS before starting.
+# Set PLATFORM_API_PORT=8001 if 8000 is occupied. Leave the Telegram Mini App URL empty unless HTTPS.
+export COMPOSE_FILE=infrastructure/compose/docker-compose.yml
+docker compose --env-file infrastructure/compose/.env up -d --build --wait
+docker compose ps
+curl -fsS http://127.0.0.1:8000/readyz
 ```
 
-Demo data: `make seed` (platform and AI service running) loads two synthetic companies;
-logins in [data/README.md](data/README.md). Monitoring: `make obs-up`
-([infrastructure/monitoring](infrastructure/monitoring/README.md)).
+Open [the portal](http://localhost:5173), register and create an organization.
+Change WEB_PORT and PLATFORM_API_PORT in the Compose environment file if needed.
+Run these commands in the same shell to add optional services.
+
+| Deployment | Command |
+|---|---|
+| Assistant | `docker compose --profile ai up -d --build --wait` |
+| Automation | `docker compose --profile automation up -d --build --wait` |
+| Full stack with monitoring and Mailpit | `docker compose --profile "*" up -d --build --wait` |
+| Development with test mail | `docker compose --profile mail up -d --build --wait` |
+
+Configure AI_DB_PASSWORD, N8N_DB_PASSWORD and N8N_ENCRYPTION_KEY **before the
+first database startup** if those profiles will be used. Initialization scripts run
+only on empty volumes. See [operations](docs/operations.md) for existing installations.
+The example uses labelled fake providers for local tests. For real inference,
+set both LLM_PROVIDER and EMBEDDING_PROVIDER to ollama and install
+`qwen3:4b-instruct` and `mxbai-embed-large` in the configured Ollama runtime.
+Production rejects fake providers. OFFICEFLOW_AI_DISABLED=true explicitly disables
+proxy access and shows a disabled message. An unreachable service is reported separately.
+
+With the AI profile running, `make seed` creates two synthetic companies. See the
+[demo accounts](data/README.md) and [demonstration](docs/demo.md).
+For a full shutdown without deleting data, use `docker compose --profile "*" down`.
+
+## Development references
+
+[Architecture](docs/architecture.md) · [Product](docs/product.md) ·
+[Database](docs/database.md) · [ADRs](docs/adr/) · [Contributing](CONTRIBUTING.md) ·
+[Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 ## Tests
 

@@ -1,0 +1,60 @@
+/* Finance domain presentation. Keep totals scoped to returned data and tables scrollable. */
+.finance-workspace { min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
+.finance-workspace .page-head { margin-bottom: 0; }
+.finance-workspace .card, .finance-workspace .stack, .finance-workspace [role="tabpanel"] { min-width: 0; }
+.finance-workspace .table-wrap { max-width: 100%; }
+.finance-workspace table { font-size: .875rem; }
+.finance-workspace td, .finance-workspace th { padding: .65rem .75rem; }
+.finance-workspace td time, .finance-workspace td .num { white-space: nowrap; }
+.finance-workspace td .row { gap: .35rem; }
+.finance-workspace td .btn { white-space: nowrap; padding-inline: .6rem; }
+.finance-workspace td .field { min-width: 12rem; }
+.finance-record-title { display: grid; gap: .18rem; min-width: 12rem; }
+.finance-record-title a { color: var(--text); font-weight: 650; text-decoration: none; }
+.finance-record-title a:hover { color: var(--brand); text-decoration: underline; }
+.finance-list-tools { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: .65rem; }
+.finance-list-tools .field { width: min(100%, 15rem); }
+.finance-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .7rem; }
+.finance-metrics .stat { display: flex; flex-direction: column-reverse; align-items: flex-start; min-width: 0; gap: .4rem; padding: .9rem 1.05rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.finance-metrics .stat-value { font-size: clamp(1.35rem, 3vw, 1.8rem); font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.25; letter-spacing: -.035em; display: flex; flex-wrap: wrap; gap: .25rem .7rem; max-width: 100%; }
+.finance-metrics .stat-label { color: var(--muted); font-size: .78rem; font-weight: 600; }
+.finance-budget-card td:first-child { min-width: 11rem; font-weight: 550; }
+.finance-period { display: grid; grid-template-columns: max-content; gap: .05rem; line-height: 1.4; white-space: nowrap; min-width: 7.2rem; }
+.finance-period > span { color: var(--muted); line-height: .8; }
+.finance-utilization { display: grid; grid-template-columns: minmax(4.2rem, 1fr) max-content; align-items: center; gap: .45rem; min-width: 7.5rem; }
+.finance-utilization .bar { margin: 0; }
+.finance-detail-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.finance-detail-grid > * { min-width: 0; }
+.finance-detail .domain-back { width: fit-content; font-size: .85rem; font-weight: 550; text-decoration: none; color: var(--muted); }
+.finance-detail .domain-back:hover { color: var(--brand); }
+.finance-timeline { list-style: none; margin: 0 0 1rem; padding: 0; }
+.finance-timeline > li { position: relative; margin-left: .5rem; padding: .25rem 0 1rem 1.2rem; border-left: 1px solid var(--line); }
+.finance-timeline > li::before { content: ''; width: .65rem; height: .65rem; border-radius: 50%; background: var(--surface-2); border: 2px solid var(--muted); position: absolute; left: -.4rem; top: .55rem; }
+.finance-timeline > li[data-step-status="APPROVED"]::before { background: var(--ok); border-color: var(--ok); }
+.finance-timeline > li[data-step-status="REJECTED"]::before { background: var(--bad); border-color: var(--bad); }
+.finance-timeline > li[data-step-status="PENDING"]::before { background: var(--warn); border-color: var(--warn); }
+.finance-timeline > li:last-child { border-left-color: transparent; }
+.finance-timeline > li .row { align-items: flex-start; }
+.finance-inline-form { border-top: 1px solid var(--line); padding-top: 1rem; margin-top: .5rem; }
+.finance-tax-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 1rem; align-items: start; }
+.finance-tax-result { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; }
+.finance-tax-result dt:last-of-type, .finance-tax-result dd:last-of-type { font-weight: 700; font-size: 1.05rem; }
+@media (max-width: 1000px) { .finance-detail-grid { grid-template-columns: 1fr; } }
+@media (max-width: 720px) { .finance-tax-grid { grid-template-columns: 1fr; } .finance-metrics { grid-template-columns: 1fr; } .finance-workspace td, .finance-workspace th { padding: .55rem .65rem; } }
+
+.finance-period > span { line-height: 1.4; white-space: nowrap; }
+.finance-budget-breakdown { display: grid; grid-template-columns: minmax(7.5rem,1fr) max-content; gap: .2rem .65rem; margin: 0; font-size: .78rem; line-height: 1.4; }
+.finance-budget-breakdown dt { color: var(--muted); white-space: normal; }
+.finance-budget-breakdown dd { margin: 0; text-align: right; }
+.finance-tax-grid:not(:has(.finance-tax-result)) { grid-template-columns: minmax(0, 32rem); }
+.finance-report-summary { display: grid; gap: .8rem; }
+.finance-status-distribution { height: .55rem; background: var(--surface-2); display: flex; overflow: hidden; border-radius: 1rem; }
+.finance-status-distribution span { flex-basis: 0; min-width: 0; }
+.finance-status-distribution [data-tone="pending"] { background: var(--warn); }
+.finance-status-distribution [data-tone="approved"] { background: var(--ok); }
+.finance-status-distribution [data-tone="rejected"] { background: var(--bad); }
+.finance-status-distribution [data-tone="cancelled"] { background: var(--muted); }
+.finance-report-stats .stat:nth-child(1) { border-top: 2px solid var(--warn); }
+.finance-report-stats .stat:nth-child(2) { border-top: 2px solid var(--ok); }
+.finance-report-stats .stat:nth-child(3) { border-top: 2px solid var(--bad); }
+.finance-report-stats .stat:nth-child(4) { border-top: 2px solid var(--muted); }

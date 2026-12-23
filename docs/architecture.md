@@ -1,6 +1,6 @@
 # Architecture
 
-Decisions and their reasons are in `docs/adr/` (ADR-0001 to ADR-0020); this document is the map.
+Decisions and their reasons are in `docs/adr/` (ADR-0001 to ADR-0026); this document is the map.
 Every diagram shows what is implemented. Planned parts are labelled as such.
 
 ## System context
@@ -135,7 +135,8 @@ sequenceDiagram
 Submit resolves the policy for (category, amount) into ordered steps; each step names a role
 (optionally the requester's department manager). Approve checks: caller is not the requester,
 holds the step's role (or a delegation), and the step is current; the budget is checked under a
-row lock at the final step. Reject requires a comment and ends the request; only the requester
+row lock at the final step. With reserve_pending enabled, submission also locks all matching
+budgets in ID order. Approval replaces the estimate with the approved amount. Reject requires a comment and ends the request; only the requester
 can revise it, which starts a new round.
 
 ## Deployment architecture
@@ -149,6 +150,10 @@ can revise it, which starts a new round.
   service or a separate chart; secrets come from existing Secrets. Values files for local,
   staging and production; production refuses the fake LLM, non-Secure cookies and Ingress
   without TLS.
+
+The default Compose graph starts PostgreSQL, migrations, the API, worker and web.
+The web proxy resolves the AI host on demand through Compose DNS. Helm supplies its own
+routing configuration. Optional services do not own business transactions.
 
 ## AI agent architecture
 

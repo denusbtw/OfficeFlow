@@ -10,8 +10,11 @@ import json
 import re
 import uuid
 from datetime import datetime
+from typing import Any
 
 import httpx
+
+from app.tools.catalog import MODULE_IDS
 
 ALL_EMPLOYEE = ["ai.use_tools", "bookings.create", "events.create", "finance.create_request"]
 
@@ -48,11 +51,22 @@ class FakePlatform:
         self.idem: dict[tuple, dict] = {}
         self.writes: list[tuple[str, str]] = []
         self.fail_once: dict[str, Exception | int] = {}
+        self.ai_tools: list[dict] = []
+        self.custom_routes: dict[tuple[str, str], Any] = {}
 
     # ------------------------------------------------------------------ setup
-    def user(self, perms, *, roles=None, department_id=None, org_id=None) -> tuple[str, str, str]:
+    def user(
+        self,
+        perms,
+        *,
+        roles=None,
+        department_id=None,
+        department_permissions=None,
+        enabled_modules=MODULE_IDS,  # like the real platform, always reported
+        org_id=None,
+    ) -> tuple[str, str, str]:
         token, csrf, uid = uuid.uuid4().hex, uuid.uuid4().hex, str(uuid.uuid4())
-        self.sessions[token] = {
+        prof = {
             "user_id": uid,
             "organization_id": org_id or self.org_id,
             "timezone": "Europe/Kyiv",
@@ -61,9 +75,12 @@ class FakePlatform:
             "department_id": department_id,
             "roles": roles or [{"role": "employee", "department_id": None}],
             "organization_permissions": sorted(perms),
-            "department_permissions": [],
+            "department_permissions": department_permissions or [],
             "is_token": False,
         }
+        if enabled_modules is not None:
+            prof["enabled_modules"] = sorted(enabled_modules)
+        self.sessions[token] = prof
         self.csrf[token] = csrf
         return token, csrf, uid
 
@@ -168,6 +185,20 @@ class FakePlatform:
             and method == "POST"
         ):
             return httpx.Response(200, json=prof)
+        if method == "GET" and path == "/organizations/current/ai-tools":
+            enabled = set(prof.get("enabled_modules") or [])
+            visible = []
+            for t in self.ai_tools:
+                if prof.get("enabled_modules") is not None and t.get("module_id") not in enabled:
+                    continue
+                req_perm = t.get("required_permission")
+                if req_perm and not self._perm(prof, req_perm):
+                    continue
+                visible.append(t)
+            return httpx.Response(200, json=visible)
+        if (method, path) in self.custom_routes:
+            handler = self.custom_routes[(method, path)]
+            return handler(q, body, prof)
         if method == "GET" and path == "/event-templates":
             return httpx.Response(200, json=self.templates)
         if method == "GET" and path == "/resources/availability":
@@ -220,6 +251,14 @@ class FakePlatform:
             self.bookings.append(b)
             self.writes.append(("booking", b["id"]))
             return httpx.Response(201, json=b)
+        if method == "GET" and (m := re.fullmatch(r"/bookings/([0-9a-f-]+)", path)):
+            found = [b for b in self.bookings if b.get("id") == m[1]]
+            return httpx.Response(200, json=found[0]) if found else self._err(404, "not_found")
+        if method == "GET" and (m := re.fullmatch(r"/food/sessions/([0-9a-f-]+)", path)):
+            found_session = self.food_sessions.get(m[1])
+            if found_session is None:
+                return self._err(404, "not_found")
+            return httpx.Response(200, json=found_session)
         if method == "POST" and path == "/food/sessions":
             if not self._perm(prof, "food.create_session"):
                 return self._err(403, "permission_denied")

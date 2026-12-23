@@ -9,13 +9,17 @@ from app.core.context import DbSession, TenantContext
 from app.core.errors import PreconditionFailed, PreconditionRequired
 from app.core.idempotency import run_idempotent
 from app.core.modules import require_enabled
-from app.core.schemas import Page, PageParams, page_params
+from app.core.paging import Paging
+from app.core.schemas import Page
 from app.modules.events import extras, series, service
 from app.modules.events.models import EVENT_STATUSES, RSVP_STATUSES
 from app.modules.events.schemas import (
     EventCreate,
     EventOut,
+    EventReschedule,
     EventUpdate,
+    GuestCreate,
+    GuestOut,
     InviteIn,
     InviteOut,
     ParticipantOut,
@@ -28,7 +32,6 @@ from app.modules.events.schemas import (
 )
 
 Ctx = Annotated[TenantContext, Depends(require_enabled(service.MODULE_ID))]
-Paging = Annotated[PageParams, Depends(page_params)]
 
 
 def build_router() -> APIRouter:
@@ -67,6 +70,7 @@ def build_router() -> APIRouter:
         starts_to: Annotated[AwareDatetime | None, Query(alias="to")] = None,
         department_id: uuid.UUID | None = None,
         mine: bool = False,
+        archived: bool = False,
     ):
         items, total = service.list_events(
             db,
@@ -76,6 +80,7 @@ def build_router() -> APIRouter:
             starts_to=starts_to,
             department_id=department_id,
             mine=mine,
+            archived=archived,
             limit=paging.limit,
             offset=paging.offset,
         )
@@ -109,6 +114,26 @@ def build_router() -> APIRouter:
     @r.get("/events/{event_id}", response_model=EventOut)
     def get_event(event_id: uuid.UUID, ctx: Ctx, db: DbSession, response: Response):
         ev = service.get_visible(db, ctx, event_id)
+        _etag(response, ev.version)
+        return ev
+
+    @r.post("/events/{event_id}/reschedule", response_model=EventOut)
+    def reschedule_event(
+        event_id: uuid.UUID,
+        body: EventReschedule,
+        ctx: Ctx,
+        db: DbSession,
+        response: Response,
+        if_match: Annotated[str | None, Header()] = None,
+    ):
+        if not if_match:
+            raise PreconditionRequired("If-Match header with the event ETag is required")
+        try:
+            version = int(if_match.strip().removeprefix("W/").strip('"'))
+        except ValueError:
+            raise PreconditionFailed("Malformed If-Match header") from None
+        ev = service.reschedule(db, ctx, event_id, body, version)
+        db.commit()
         _etag(response, ev.version)
         return ev
 
@@ -166,6 +191,20 @@ def build_router() -> APIRouter:
             summary=f"{action.capitalize()} event",
         )
 
+    @r.post("/events/{event_id}/archive", response_model=EventOut)
+    def archive_event(event_id: uuid.UUID, ctx: Ctx, db: DbSession, response: Response):
+        ev = service.set_archived(db, ctx, event_id, True)
+        db.commit()
+        _etag(response, ev.version)
+        return ev
+
+    @r.post("/events/{event_id}/unarchive", response_model=EventOut)
+    def unarchive_event(event_id: uuid.UUID, ctx: Ctx, db: DbSession, response: Response):
+        ev = service.set_archived(db, ctx, event_id, False)
+        db.commit()
+        _etag(response, ev.version)
+        return ev
+
     # ---------------------------------------------------------- participation
 
     @r.post("/events/{event_id}/invitations", response_model=InviteOut)
@@ -176,7 +215,7 @@ def build_router() -> APIRouter:
 
     @r.post("/events/{event_id}/rsvp", response_model=ParticipantOut)
     def rsvp(event_id: uuid.UUID, body: RsvpIn, ctx: Ctx, db: DbSession):
-        p = service.rsvp(db, ctx, event_id, body.status)
+        p = service.rsvp(db, ctx, event_id, body.status, waitlist=body.waitlist)
         db.commit()
         return ParticipantOut(
             user_id=p.user_id,
@@ -185,6 +224,40 @@ def build_router() -> APIRouter:
             source=p.source,
             responded_at=p.responded_at,
         )
+
+    @r.post("/events/{event_id}/waitlist", response_model=ParticipantOut)
+    def join_waitlist(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        p = service.join_waitlist(db, ctx, event_id)
+        db.commit()
+        return ParticipantOut(
+            user_id=p.user_id,
+            full_name=ctx.user.full_name,
+            rsvp_status=p.rsvp_status,
+            source=p.source,
+            responded_at=p.responded_at,
+        )
+
+    @r.delete("/events/{event_id}/participants/{user_id}", status_code=204)
+    def remove_participant(event_id: uuid.UUID, user_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        service.remove_participant(db, ctx, event_id, user_id)
+        db.commit()
+        return Response(status_code=204)
+
+    @r.get("/events/{event_id}/guests", response_model=list[GuestOut])
+    def list_guests(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return service.list_guests(db, ctx, event_id)
+
+    @r.post("/events/{event_id}/guests", status_code=201, response_model=GuestOut)
+    def add_guest(event_id: uuid.UUID, body: GuestCreate, ctx: Ctx, db: DbSession):
+        g = service.add_guest(db, ctx, event_id, body)
+        db.commit()
+        return g
+
+    @r.post("/events/{event_id}/guests/{guest_id}/check-in", response_model=GuestOut)
+    def check_in_guest(event_id: uuid.UUID, guest_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        g = service.check_in_guest(db, ctx, event_id, guest_id)
+        db.commit()
+        return g
 
     @r.get("/events/{event_id}/participants", response_model=ParticipantsPage)
     def participants(
@@ -254,6 +327,12 @@ def build_router() -> APIRouter:
         _etag(response, s.version)
         return series.out(db, s)
 
+    @r.post("/event-series/{series_id}/submit", response_model=series.SeriesOut)
+    def submit_series(series_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        s = series.submit_series(db, ctx, series_id)
+        db.commit()
+        return series.out(db, s)
+
     @r.post("/event-series/{series_id}/publish", response_model=series.SeriesOut)
     def publish_series(series_id: uuid.UUID, ctx: Ctx, db: DbSession):
         s = series.publish_series(db, ctx, series_id)
@@ -262,9 +341,9 @@ def build_router() -> APIRouter:
 
     @r.post("/event-series/{series_id}/invitations", response_model=InviteOut)
     def invite_series(series_id: uuid.UUID, body: InviteIn, ctx: Ctx, db: DbSession):
-        n = series.invite_series(db, ctx, series_id, body)
+        invited, already = series.invite_series(db, ctx, series_id, body)
         db.commit()
-        return InviteOut(invited=n, already_participating=0)
+        return InviteOut(invited=invited, already_participating=already)
 
     @r.post("/event-series/{series_id}/end", response_model=series.SeriesOut)
     def end_series(series_id: uuid.UUID, ctx: Ctx, db: DbSession):
@@ -280,6 +359,37 @@ def build_router() -> APIRouter:
         db.commit()
         return {"status": status}
 
+    @r.post(
+        "/events/{event_id}/check-in-code", status_code=201, response_model=extras.QrCheckInCodeOut
+    )
+    def issue_qr_code(
+        event_id: uuid.UUID,
+        ctx: Ctx,
+        db: DbSession,
+        body: extras.QrCheckInCodeIn | None = None,
+    ):
+        out = extras.issue_qr_code(db, ctx, event_id, body)
+        db.commit()
+        return out
+
+    @r.post("/events/{event_id}/check-in/qr", response_model=extras.QrCheckInOut)
+    def qr_check_in(event_id: uuid.UUID, body: extras.QrCheckInIn, ctx: Ctx, db: DbSession):
+        out = extras.qr_check_in(db, ctx, event_id, body)
+        db.commit()
+        return out
+
+    @r.get(
+        "/events/{event_id}/export.ics",
+        response_class=Response,
+        responses={200: {"content": {"text/calendar": {}}}},
+    )
+    def export_event_ics(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return Response(
+            extras.event_ics(db, ctx, event_id),
+            media_type="text/calendar; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="event-{event_id}.ics"'},
+        )
+
     @r.put("/events/{event_id}/attendance", response_model=extras.AttendanceReport)
     def record_attendance(event_id: uuid.UUID, body: extras.AttendanceIn, ctx: Ctx, db: DbSession):
         extras.record_attendance(db, ctx, event_id, body)
@@ -289,6 +399,22 @@ def build_router() -> APIRouter:
     @r.get("/events/{event_id}/attendance", response_model=extras.AttendanceReport)
     def attendance(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
         return extras.report(db, ctx, event_id)
+
+    @r.get("/events/{event_id}/report", response_model=extras.EventReport)
+    def event_report(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return extras.event_report(db, ctx, event_id)
+
+    @r.get(
+        "/events/{event_id}/report.csv",
+        response_class=Response,
+        responses={200: {"content": {"text/csv": {}}}},
+    )
+    def event_report_csv(event_id: uuid.UUID, ctx: Ctx, db: DbSession):
+        return Response(
+            extras.event_report_csv(db, ctx, event_id),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="event-{event_id}.csv"'},
+        )
 
     # ---------------------------------------------------------- agenda
 

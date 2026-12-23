@@ -1,10 +1,12 @@
 """Uniform error schema: {"error": {"code", "message", "details", "correlation_id"}}."""
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.observability import record_error_code
@@ -39,6 +41,9 @@ class NotFound(AppError):
 class Unauthenticated(AppError):
     status_code = 401
     code = "unauthenticated"
+    # RFC 9110 11.6.1: a 401 names a scheme the caller can use. Bearer (API tokens) does
+    # not make browsers show their own password prompt.
+    headers = {"WWW-Authenticate": 'Bearer realm="officeflow"'}
 
 
 class Forbidden(AppError):
@@ -91,6 +96,9 @@ def _body(request: Request, code: str, message: str, details: Any = None) -> dic
     }
 
 
+_HTTP_CODES = {404: "not_found", 405: "method_not_allowed", 413: "payload_too_large"}
+
+
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(request: Request, exc: AppError):
@@ -111,14 +119,24 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(StarletteHTTPException)
     async def _http(request: Request, exc: StarletteHTTPException):
-        code = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "http_error")
-        return JSONResponse(_body(request, code, str(exc.detail)), exc.status_code)
+        code = _HTTP_CODES.get(exc.status_code, "http_error")
+        # exc.headers carries Allow for a 405 (RFC 9110 15.5.6 requires it).
+        return JSONResponse(
+            _body(request, code, str(exc.detail)), exc.status_code, headers=exc.headers
+        )
+
+    @app.exception_handler(DataError)
+    async def _data_error(request: Request, exc: DataError):
+        # SQLSTATE class 22: PostgreSQL cannot represent a value the caller sent, e.g. a
+        # NUL character in text or a number outside the column's range.
+        logging.getLogger("officeflow").warning("Value rejected by the database: %s", exc.orig)
+        record_error_code("validation_error", 422)
+        message = "A value cannot be stored: unsupported character or number out of range"
+        return JSONResponse(_body(request, "validation_error", message), 422)
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception):
         # Never leak internals; the correlation id links the response to server logs.
-        import logging
-
         logging.getLogger("officeflow").exception("Unhandled error", exc_info=exc)
         record_error_code("internal_error", 500)
         return JSONResponse(_body(request, "internal_error", "Internal server error"), 500)

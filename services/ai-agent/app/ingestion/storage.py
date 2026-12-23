@@ -11,6 +11,8 @@ class ContentStore(Protocol):
 
     def get(self, version: DocumentVersion) -> bytes | None: ...
 
+    def delete(self, version: DocumentVersion) -> None: ...
+
 
 class PostgresContentStore:
     def put(self, version: DocumentVersion, data: bytes) -> None:
@@ -18,6 +20,9 @@ class PostgresContentStore:
 
     def get(self, version: DocumentVersion) -> bytes | None:
         return version.content
+
+    def delete(self, version: DocumentVersion) -> None:
+        version.content = None
 
 
 STORE: ContentStore = PostgresContentStore()

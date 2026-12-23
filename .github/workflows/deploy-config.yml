@@ -58,7 +58,7 @@ jobs:
         env:
           POSTGRES_PASSWORD: ci-only
           AI_DB_PASSWORD: ci-only
-        run: docker compose -f infrastructure/compose/docker-compose.yml --profile observability --profile automation config -q
+        run: docker compose -f infrastructure/compose/docker-compose.yml --profile ai --profile mail --profile observability --profile automation config -q
       - name: Prometheus config and alert rules
         run: |
           docker run --rm -v "$PWD/infrastructure/monitoring/prometheus:/etc/prometheus:ro" \

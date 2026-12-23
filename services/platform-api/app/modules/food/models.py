@@ -34,7 +34,9 @@ GROUP_STATUSES = (
     "SUBMITTED",
     "CONFIRMED",
     "DELIVERED",
+    "PARTIALLY_DELIVERED",
     "FAILED",
+    "REFUNDED",
 )
 
 
@@ -54,7 +56,17 @@ class Vendor(Base):
         UniqueConstraint("organization_id", "id", name="uq_vendors_org_id"),
         UniqueConstraint("organization_id", "name", name="uq_vendors_org_name"),
         CheckConstraint(
-            _in("kind", ("RESTAURANT", "CAFETERIA", "INTERNAL_KITCHEN", "CATERING", "OTHER")),
+            _in(
+                "kind",
+                (
+                    "RESTAURANT",
+                    "CAFETERIA",
+                    "INTERNAL_KITCHEN",
+                    "CORPORATE_CANTEEN",
+                    "CATERING",
+                    "OTHER",
+                ),
+            ),
             name="kind",
         ),
         CheckConstraint("integration IN ('MANUAL','SIMULATED')", name="integration"),
@@ -99,6 +111,9 @@ class MenuItem(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     price_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     dietary_labels: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    allergens: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     available: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = created_at_col()
 
@@ -123,6 +138,9 @@ class FoodSession(Base):
         CheckConstraint(
             "audience <> 'DEPARTMENT' OR department_id IS NOT NULL", name="department_audience"
         ),
+        CheckConstraint(
+            "delivery_at IS NULL OR delivery_at >= deadline_at", name="delivery_after_deadline"
+        ),
         {"schema": "food"},
     )
 
@@ -140,6 +158,7 @@ class FoodSession(Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     delivery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    timezone: Mapped[str | None] = mapped_column(String(64))
     vendor_policy: Mapped[str] = mapped_column(String(20), nullable=False)
     funding: Mapped[str] = mapped_column(String(20), nullable=False)
     company_allowance_minor: Mapped[int | None] = mapped_column(BigInteger)
@@ -174,6 +193,10 @@ class OrderLine(Base):
         _fk("session_id", "food.sessions", "fk_order_lines_session"),
         _fk("menu_item_id", "food.menu_items", "fk_order_lines_item"),
         CheckConstraint("quantity BETWEEN 1 AND 50", name="quantity"),
+        CheckConstraint("unit_price_minor > 0", name="unit_price"),
+        CheckConstraint(
+            "status IN ('ACTIVE','DROPPED','SUBSTITUTED','REFUNDED','REMOVED')", name="status"
+        ),
         {"schema": "food"},
     )
 
@@ -186,6 +209,9 @@ class OrderLine(Base):
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     unit_price_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     note: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    dietary_note: Mapped[str] = mapped_column(
+        String(300), nullable=False, default="", server_default=""
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="ACTIVE")
     created_at: Mapped[datetime] = created_at_col()
 
@@ -197,6 +223,10 @@ class SharedItem(Base):
         _fk("session_id", "food.sessions", "fk_shared_items_session"),
         _fk("menu_item_id", "food.menu_items", "fk_shared_items_item"),
         CheckConstraint("quantity BETWEEN 1 AND 50", name="quantity"),
+        CheckConstraint("unit_price_minor > 0", name="unit_price"),
+        CheckConstraint(
+            "status IN ('ACTIVE','DROPPED','SUBSTITUTED','REFUNDED','REMOVED')", name="status"
+        ),
         {"schema": "food"},
     )
 
@@ -242,6 +272,12 @@ class FulfillmentGroup(Base):
         _fk("session_id", "food.sessions", "fk_groups_session"),
         _fk("vendor_id", "food.vendors", "fk_groups_vendor"),
         CheckConstraint(_in("status", GROUP_STATUSES), name="status"),
+        CheckConstraint("subtotal_minor >= 0 AND delivery_fee_minor >= 0", name="amounts"),
+        CheckConstraint("refund_minor >= 0", name="refund"),
+        CheckConstraint(
+            "delivered_amount_minor IS NULL OR delivered_amount_minor >= 0",
+            name="delivered_amount",
+        ),
         {"schema": "food"},
     )
 
@@ -254,6 +290,13 @@ class FulfillmentGroup(Base):
     participants: Mapped[int] = mapped_column(Integer, nullable=False)
     subtotal_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     delivery_fee_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    delivered_amount_minor: Mapped[int | None] = mapped_column(BigInteger)
+    refund_minor: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    adjustments: Mapped[list[dict]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     external_ref: Mapped[str | None] = mapped_column(String(120))
     status_note: Mapped[str | None] = mapped_column(String(500))
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

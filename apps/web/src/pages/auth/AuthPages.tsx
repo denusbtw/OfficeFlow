@@ -1,14 +1,22 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { errorMessage, post, setOrganization } from "../../api/client";
 import type { Organization } from "../../api/types";
+import { useSession } from "../../app/session";
 import { useI18n } from "../../i18n";
 import { Button, Card, TextInput } from "../../ui/ui";
+
+function tokenSearch(search: string): string {
+  const token = new URLSearchParams(search).get("token");
+  return token ? `?token=${encodeURIComponent(token)}` : "";
+}
 
 export function Login({ expired }: { expired?: boolean }) {
   const { t } = useI18n();
   const qc = useQueryClient();
+  const location = useLocation();
+  const preserved = tokenSearch(location.search);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -38,7 +46,8 @@ export function Login({ expired }: { expired?: boolean }) {
           {error ? <p className="error-text" role="alert">{error}</p> : null}
           <Button type="submit" variant="primary" busy={busy} disabled={!email || !password}>{t("auth.signin")}</Button>
         </form>
-        <p className="small">{t("auth.noAccount")} <Link to="/signup">{t("auth.signup")}</Link></p>
+        <p className="small"><Link to="/forgot-password">{t("auth.forgotLink")}</Link></p>
+        <p className="small">{t("auth.noAccount")} <Link to={`/signup${preserved}`}>{t("auth.signup")}</Link></p>
       </Card>
     </div>
   );
@@ -48,6 +57,8 @@ export function Signup() {
   const { t } = useI18n();
   const qc = useQueryClient();
   const nav = useNavigate();
+  const location = useLocation();
+  const preserved = tokenSearch(location.search);
   const [form, setForm] = useState({ full_name: "", email: "", password: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -61,7 +72,7 @@ export function Signup() {
       await post("auth/signup", form, { org: false });
       await post("auth/login", { email: form.email, password: form.password }, { org: false });
       await qc.invalidateQueries({ queryKey: ["me"] });
-      nav("/");
+      nav(preserved ? `/invite${preserved}` : "/");
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -83,30 +94,44 @@ export function Signup() {
           <Button type="submit" variant="primary" busy={busy}
             disabled={!form.full_name || !form.email || form.password.length < 12}>{t("auth.signup")}</Button>
         </form>
-        <p className="small">{t("auth.haveAccount")} <Link to="/">{t("auth.signin")}</Link></p>
+        <p className="small">{t("auth.haveAccount")} <Link to={`/login${preserved}`}>{t("auth.signin")}</Link></p>
       </Card>
     </div>
   );
 }
 
-const TIMEZONES = ["Europe/Kyiv", "Europe/Warsaw", "Europe/Berlin", "Europe/London", "UTC", "America/New_York"];
+const zoneList = (): string[] => {
+  const all = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+  return all.includes("Europe/Kyiv") ? all : ["Europe/Kyiv", "UTC", ...all];
+};
 
 export function OrgSetup() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const qc = useQueryClient();
   const [params] = useSearchParams();
   const [form, setForm] = useState({ name: "", slug: "", timezone: "Europe/Kyiv", currency: "UAH" });
+  const [slugEdited, setSlugEdited] = useState(false);
   const [token, setToken] = useState(params.get("token") ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const slugOk = /^[a-z0-9][a-z0-9-]{1,62}$/.test(form.slug); // same rule as the API
+
+  // A signed-in person without an organization has no shell, so this is their only way out.
+  async function signOut() {
+    try {
+      await post("auth/logout", undefined, { org: false });
+    } finally {
+      qc.setQueryData(["me"], null);
+      qc.clear();
+    }
+  }
 
   async function create(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      const org = await post<Organization>("organizations", form, { org: false });
+      const org = await post<Organization>("organizations", { ...form, locale }, { org: false });
       setOrganization(org.id);
       await qc.invalidateQueries();
     } catch (err) {
@@ -138,15 +163,15 @@ export function OrgSetup() {
             <TextInput label={t("org.name")} required value={form.name}
               onChange={(e) => setForm({
                 ...form, name: e.target.value,
-                slug: form.slug || e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+                slug: slugEdited ? form.slug : e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 63).replace(/-$/, ""),
               })} />
             <TextInput label={t("org.slug")} required value={form.slug}
-              error={form.slug && !slugOk ? "Lowercase letters, digits and dashes" : null}
-              onChange={(e) => setForm({ ...form, slug: e.target.value })} />
+              error={form.slug && !slugOk ? t("org.slugRule") : null}
+              onChange={(e) => { setSlugEdited(true); setForm({ ...form, slug: e.target.value }); }} />
             <div className="row">
               <label className="field">{t("org.timezone")}
                 <select value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })}>
-                  {TIMEZONES.map((z) => <option key={z}>{z}</option>)}
+                  {zoneList().map((z) => <option key={z}>{z}</option>)}
                 </select>
               </label>
               <label className="field">{t("org.currency")}
@@ -165,6 +190,7 @@ export function OrgSetup() {
           </form>
         </Card>
         {error ? <p className="error-text" role="alert">{error}</p> : null}
+        <Button variant="ghost" onClick={() => void signOut()}>{t("auth.signOut")}</Button>
       </div>
     </div>
   );
@@ -174,6 +200,7 @@ export function OrgSetup() {
 export function AcceptInvitation() {
   const { t } = useI18n();
   const qc = useQueryClient();
+  const s = useSession();
   const nav = useNavigate();
   const [params] = useSearchParams();
   const [token, setToken] = useState(params.get("token") ?? "");
@@ -182,10 +209,11 @@ export function AcceptInvitation() {
   async function accept(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
+    setError(null);
     try {
       const r = await post<Organization>("invitations/accept", { token: token.trim() }, { org: false });
-      setOrganization(r.id);
-      await qc.invalidateQueries();
+      await qc.invalidateQueries({ queryKey: ["me"] }); // the new membership first: only a member can switch
+      s.switchOrg(r.id);
       nav("/");
     } catch (err) {
       setError(errorMessage(err));

@@ -6,8 +6,7 @@ Status: accepted (slice 15)
 
 Compose (ADR-0001) covers a laptop. A company deployment needs rolling updates, migrations that
 run once before new code, health-based traffic, secrets kept out of the chart, and a repeatable
-quality gate on every change. There is no remote repository or registry yet; nothing may be
-pushed from this work.
+quality gate on every change. CI builds images without publishing them.
 
 ## Decision
 
@@ -52,11 +51,10 @@ cancellation, and job timeouts:
   `npm audit --audit-level=high`, image build.
 - `deploy-config`: helm lint/template + kubeconform for all three profiles, negative tests for the
   production guard rails, compose config for all profiles, promtool, actionlint.
+- `e2e` exercises Compose, controlled automation, upgrades and recovery.
 
-**mypy is a ratchet:** it was introduced with 85 (platform) and 71 (AI) existing errors, mostly
-`Optional` narrowing and SQLAlchemy typing. Modules that had errors are listed under
-`[[tool.mypy.overrides]] ignore_errors`; every other module, and every new one, is checked. The
-list may only shrink.
+Both services check `app` with mypy. The original module exclusions have been removed.
+Missing third-party imports remain allowed.
 
 **Images are built, not pushed.** Publishing to GHCR (`ghcr.io/<owner>/officeflow-*`) needs a
 repository, `packages: write`, and a decision on signing (cosign) and SBOM attestation; it belongs
@@ -68,6 +66,4 @@ in a release workflow triggered by tags, deploying by digest.
   1.31 schemas), and the images were run under the same restrictions with plain Docker
   (read-only root, uid 10001/101, no capabilities). A real cluster install was **not** done: kind
   could not start inside the sandbox container (kubeadm init failed).
-- Workflows were checked with actionlint only; they have never run on GitHub.
-- Action versions are pinned to major tags. Pinning to commit SHAs (with Dependabot) is the
-  stricter supply-chain option once the repository exists.
+- [CI evidence](../../audit/final-release/TEST_EXECUTION_RESULTS.json) records workflow runs by revision.

@@ -8,6 +8,7 @@
     "build": "npm run typecheck && vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "gen:api": "openapi-typescript ../../packages/api-contracts/openapi.json -o src/api/platform.d.ts && openapi-typescript ../../packages/api-contracts/ai-openapi.json -o src/api/ai.d.ts",
     "lint": "eslint ."
   },
@@ -27,6 +28,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.15.0",

@@ -10,7 +10,7 @@ from sqlalchemy import Integer, and_, cast, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.core import audit, outbox
+from app.core import audit, modules, outbox
 from app.core.config import get_settings
 from app.core.models import ModuleConfiguration
 from app.core.scheduler import Job, JobContext, register_job
@@ -18,6 +18,8 @@ from app.modules.events.models import Event, EventReminder
 from app.modules.events.state import S
 
 OUTBOX_REMINDER = "events.event_reminder"
+OUTBOX_STARTED = "events.event_started"
+OUTBOX_COMPLETED = "events.event_completed"
 REMINDER_KIND = "before_start"
 
 
@@ -75,6 +77,13 @@ def lifecycle(db: Session, ctx: JobContext) -> dict:
             correlation_id=ctx.correlation_id,
             data={"from": before, "to": ev.status},
         )
+        outbox.emit(
+            db,
+            organization_id=ev.organization_id,
+            event_type=OUTBOX_COMPLETED if ev.status == S.COMPLETED else OUTBOX_STARTED,
+            payload={"event_id": str(ev.id), "from": before, "to": ev.status},
+            correlation_id=ctx.correlation_id,
+        )
     db.flush()
     return {"started": started, "completed": completed}
 
@@ -129,22 +138,32 @@ def series_horizon(db: Session, ctx: JobContext) -> dict:
     threshold = ctx.now + series_mod.HORIZON - timedelta(days=7)
     rows = db.scalars(
         select(EventSeries)
+        .outerjoin(
+            ModuleConfiguration,
+            and_(
+                ModuleConfiguration.organization_id == EventSeries.organization_id,
+                ModuleConfiguration.module_id == "events",
+            ),
+        )
         .where(
+            _enabled(),
             EventSeries.status == "ACTIVE",
             or_(EventSeries.generated_until.is_(None), EventSeries.generated_until < threshold),
         )
+        .order_by(EventSeries.generated_until.nulls_first(), EventSeries.id)
         .limit(get_settings().job_batch_size)
-        .with_for_update(skip_locked=True)
+        .with_for_update(of=EventSeries, skip_locked=True)
     ).all()
+    active_rows = [s for s in rows if modules.is_enabled(db, s.organization_id, "events")]
     created = sum(
         len(
             series_mod.materialize(
                 db, s, now=ctx.now, actor_user_id=None, correlation_id=ctx.correlation_id
             )
         )
-        for s in rows
+        for s in active_rows
     )
-    return {"series": len(rows), "occurrences_created": created}
+    return {"series": len(active_rows), "occurrences_created": created}
 
 
 def register() -> None:

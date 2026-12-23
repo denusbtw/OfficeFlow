@@ -7,6 +7,8 @@ def test_signup_login_me(app):
     assert r.status_code == 200
     assert r.json()["user"]["email"] == "dana@example.com"
     assert r.json()["memberships"] == []
+    assert r.json()["is_platform_operator"] is False
+    assert api.get("platform/jobs", org=None).status_code == 403
 
 
 def test_session_cookie_flags(app):

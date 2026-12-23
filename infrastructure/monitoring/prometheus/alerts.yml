@@ -1,43 +1,123 @@
 groups:
   - name: officeflow
     rules:
+      - alert: OfficeFlowServiceDown
+        expr: up{job=~"platform-api|outbox-worker|ai-agent"} == 0
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "OfficeFlow service {{ $labels.job }} ({{ $labels.instance }}) is down"
+          owner: operator
+          runbook: "Check `docker compose ps` and the logs of the named job; restart it. If it exits again, look for a failed migration or configuration error."
       - alert: OfficeFlowApiErrorRateHigh
         expr: sum(rate(officeflow_http_requests_total{status="5xx"}[5m])) / clamp_min(sum(rate(officeflow_http_requests_total[5m])), 1e-9) > 0.05
         for: 10m
         labels: { severity: page }
-        annotations: { summary: "More than 5% of platform API requests fail with 5xx" }
+        annotations:
+          summary: "More than 5% of platform API requests fail with 5xx"
+          owner: operator
+          runbook: "Find the failing route in the Platform API dashboard, take a request_id from the logs, check PostgreSQL health and the last deployment."
       - alert: OfficeFlowApiSlow
         expr: histogram_quantile(0.95, sum by (le) (rate(officeflow_http_request_duration_seconds_bucket[5m]))) > 1
         for: 15m
         labels: { severity: ticket }
-        annotations: { summary: "Platform API p95 latency above 1 s" }
+        annotations:
+          summary: "Platform API p95 latency above 1 s"
+          owner: operator
+          runbook: "Find the slow route in the Platform API dashboard; check database CPU, connections and lock waits."
+      - alert: AiHighErrorRate
+        expr: sum(rate(officeflow_ai_http_requests_total{status="5xx"}[5m])) / clamp_min(sum(rate(officeflow_ai_http_requests_total[5m])), 1e-9) > 0.05
+        for: 10m
+        labels: { severity: page }
+        annotations:
+          summary: "More than 5% of AI service requests fail with 5xx"
+          owner: operator
+          runbook: "Check ai-agent logs and the AI database; the platform keeps working without the assistant."
+      - alert: AiHighLatency
+        expr: histogram_quantile(0.95, sum by (le) (rate(officeflow_ai_run_duration_seconds_bucket[5m]))) > 10
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: "AI service p95 run latency above 10 s"
+          owner: operator
+          runbook: "Check the model server load and LLM_MAX_CONCURRENT_REQUESTS; a CPU-only model exceeds this threshold by design."
       - alert: OfficeFlowOutboxBacklog
         expr: max(officeflow_outbox_pending) > 500
         for: 15m
         labels: { severity: ticket }
-        annotations: { summary: "Outbox backlog keeps growing; is the worker running?" }
+        annotations:
+          summary: "Outbox backlog keeps growing; is the worker running?"
+          owner: operator
+          runbook: "Check outbox-worker is healthy and read its logs; deliveries resume on their own after a restart."
+      - alert: OutboxWorkerStalled
+        expr: max(officeflow_outbox_pending) > 0 and (sum(rate(officeflow_outbox_deliveries_total[10m])) == 0 or absent(officeflow_outbox_deliveries_total))
+        for: 10m
+        labels: { severity: page }
+        annotations:
+          summary: "Outbox has pending deliveries with zero delivery progress for 10m; worker may be stalled"
+          owner: operator
+          runbook: "Restart outbox-worker; if nothing moves, look for a lock on the outbox table and for a failing receiver."
+      - alert: WebhookHighFailureRate
+        expr: sum(rate(officeflow_webhook_deliveries_total{result=~"retried|dead"}[10m])) / clamp_min(sum(rate(officeflow_webhook_deliveries_total[10m])), 1e-9) > 0.25 and sum(rate(officeflow_webhook_deliveries_total[10m])) > 0
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "More than 25% of outbound webhook deliveries are failing or retrying"
+          owner: integrations
+          runbook: "Open Integration status, read the last error per subscription, fix the receiver or disable the subscription."
       - alert: OfficeFlowDeadDeliveries
         expr: max(officeflow_outbox_dead) > 0 or max(officeflow_webhook_dead) > 0
         for: 5m
         labels: { severity: ticket }
-        annotations: { summary: "Deliveries gave up; replay them from Integration status" }
+        annotations:
+          summary: "Deliveries gave up; replay them from Integration status"
+          owner: integrations
+          runbook: "Open Integration status, fix the cause, then replay the dead deliveries."
       - alert: OfficeFlowJobsFailing
         expr: max(officeflow_jobs_failing) > 0
         for: 30m
         labels: { severity: ticket }
-        annotations: { summary: "A scheduled job keeps failing" }
+        annotations:
+          summary: "A scheduled job keeps failing"
+          owner: operator
+          runbook: "Read outbox-worker logs for the failing job name; jobs are safe to rerun."
       - alert: OfficeFlowCalendarSyncIssues
         expr: max(officeflow_calendar_sync_issues_open) > 0
         for: 30m
         labels: { severity: ticket }
-        annotations: { summary: "Open calendar synchronization issues" }
+        annotations:
+          summary: "Open calendar synchronization issues"
+          owner: integrations
+          runbook: "Open the calendar sync issues in Resources and resolve or retry them."
       - alert: OfficeFlowLoginFailuresSpike
         expr: sum(rate(officeflow_login_failures_total[5m])) * 60 > 30
         for: 5m
         labels: { severity: ticket }
-        annotations: { summary: "More than 30 failed sign-ins per minute (possible credential stuffing)" }
+        annotations:
+          summary: "More than 30 failed sign-ins per minute (possible credential stuffing)"
+          owner: security
+          runbook: "Check source addresses in the API logs; block them at the proxy and reset affected accounts."
       - alert: OfficeFlowLlmDown
         expr: max(officeflow_ai_llm_up) == 0
         for: 10m
         labels: { severity: ticket }
-        annotations: { summary: "The language model endpoint is unreachable; the assistant degrades, the platform is unaffected" }
+        annotations:
+          summary: "The language model endpoint is unreachable; the assistant degrades, the platform is unaffected"
+          owner: operator
+          runbook: "Check the model server and LLM_BASE_URL; confirm the model is pulled."
+      - alert: OfficeFlowAgedBookingSyncError
+        expr: max(officeflow_calendar_sync_issues_open) > 0
+        for: 4h
+        labels: { severity: page }
+        annotations:
+          summary: "Calendar SYNC_ERROR bookings remain unresolved for over 4 hours (holding resource locks)"
+          owner: integrations
+          runbook: "Inspect open calendar sync issues in Resources -> Calendars; resolve or cancel stuck SYNC_ERROR bookings so exclusive room locks are released safely."
+      - alert: OfficeFlowAiTimeoutsOrBusy
+        expr: sum(rate(officeflow_ai_llm_calls_total{result=~"timeout|busy|error"}[5m])) > 0.05
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Elevated local LLM timeouts, busy rejections, or inference errors (possible 4 GB VRAM saturation or OOM)"
+          owner: operator
+          runbook: "Check Ollama container/host VRAM usage (nvidia-smi), LLM_MAX_CONCURRENT_REQUESTS=1, and model quantization; platform workflows remain unaffected."

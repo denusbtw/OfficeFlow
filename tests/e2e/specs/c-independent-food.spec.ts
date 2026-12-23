@@ -54,6 +54,7 @@ test("C: independent group lunch with shared item, deadline and per-vendor summa
   // Deadline: once ordering is closed, changes are refused by the API, not only hidden in the UI.
   await page.reload();
   await page.getByRole("button", { name: "Close ordering" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Close ordering" }).click();
   await expect(page.locator(".page-head .badge").first()).toHaveText(/locked/i);
   const late = await emp2.call("PUT", `food/sessions/${sessionId}/my-order`, { lines: [{ menu_item_id: margherita.id, quantity: 1 }] });
   expect(late.status).toBe(409);
@@ -68,7 +69,7 @@ test("C: independent group lunch with shared item, deadline and per-vendor summa
   expect(sm.company_total_minor + sm.employee_total_minor).toBe(sm.total_minor);
   expect(sm.company_total_minor).toBeLessThanOrEqual(2 * 25_000); // allowance caps the company share
   expect(sm.participants_total).toBe(2);
-  await expect(page.getByText("Summary (organizer)")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Organizer summary", exact: true })).toBeVisible();
   await expect(page.locator(".subcard", { hasText: "Pizza Napoli" })).toBeVisible();
   await expect(page.locator(".subcard", { hasText: "Sushi Bar" })).toBeVisible();
 

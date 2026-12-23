@@ -1,0 +1,37 @@
+# Alertmanager configuration for OfficeFlow observability profile (ADR-0019, D-067).
+# Routes alerts by owner and severity; operators configure real SMTP / webhook
+# receivers via environment substitution or an override mount.
+global:
+  resolve_timeout: 5m
+
+route:
+  group_by: ["alertname", "owner", "severity"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: default-log
+  routes:
+    - matchers:
+        - severity = "page"
+      receiver: ops-page
+      group_wait: 15s
+      repeat_interval: 1h
+    - matchers:
+        - owner = "security"
+      receiver: security-team
+    - matchers:
+        - owner = "integrations"
+      receiver: integrations-team
+
+receivers:
+  - name: default-log
+  - name: ops-page
+  - name: security-team
+  - name: integrations-team
+
+inhibit_rules:
+  - source_matchers:
+      - alertname = "OfficeFlowServiceDown"
+    target_matchers:
+      - severity = "ticket"
+    equal: ["job"]

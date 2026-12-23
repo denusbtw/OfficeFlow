@@ -125,6 +125,27 @@ def test_multi_stage_policy_with_department_scope(org):
     assert [s["status"] for s in r3.json()["steps"]] == ["APPROVED", "APPROVED"]
 
 
+def test_step_nobody_could_ever_approve_is_refused(org):
+    """A department manager holds the role for one department, never for the organization."""
+    policy = {
+        "name": "Managers",
+        "priority": 11,
+        "currency": "UAH",
+        "steps": [{"role": "department_manager", "scope": "ORGANIZATION"}],
+    }
+    r = org["admin"].post("finance/policies", policy)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "role_needs_department"
+    emp = add_member(org["admin"], department_id=org["eng"])
+    add_member(org["admin"], roles=[{"role": "finance_approver"}])
+    req = _req(emp, org["cat"], 1_000_00)
+    _submit(emp, req["id"])
+    r = org["admin"].post(
+        f"finance/requests/{req['id']}/reassign",
+        {"role": "department_manager", "scope": "ORGANIZATION", "reason": "on leave"},
+    )
+    assert r.status_code == 422 and r.json()["error"]["code"] == "role_needs_department"
+
+
 def test_small_amount_uses_fallback_not_large_policy(org):
     a = org["admin"]
     add_member(a, roles=[{"role": "finance_approver"}])
@@ -337,6 +358,8 @@ def test_budget_limit_enforced_on_final_approval(org):
     rep = a.get("finance/reports/budgets").json()[0]
     assert rep["used_minor"] == 30_000_00 and rep["remaining_minor"] == 20_000_00
     assert rep["utilization_percent"] == 60.0
+    assert rep["pending_minor"] == 30_000_00
+    assert rep["reserved_pending_minor"] == 0
     # A budget in another currency is not affected.
     eur = _req(emp, org["cat"], 40_000_00, currency="EUR")["id"]
     _submit(emp, eur)
@@ -567,3 +590,61 @@ def test_cross_tenant(org, app):
         },
     )
     assert r.status_code == 422
+
+
+def test_pending_reservations_serialize_and_convert_once(org):
+    admin = org["admin"]
+    assert admin.patch("modules/finance", {"settings": {"reserve_pending": True}}).is_success
+    for name, scope in [("All", {}), ("Category", {"category_id": org["cat"]})]:
+        assert (
+            admin.post(
+                "finance/budgets",
+                {
+                    "name": name,
+                    "currency": "UAH",
+                    "period_start": DAY,
+                    "period_end": (date.fromisoformat(DAY) + timedelta(days=30)).isoformat(),
+                    "limit_minor": 50000,
+                    **scope,
+                },
+            ).status_code
+            == 201
+        )
+    employee = add_member(admin)
+    ids = [_req(employee, org["cat"], 30000)["id"] for _ in range(2)]
+    barrier = threading.Barrier(2)
+    results = {}
+
+    def submit(rid):
+        client = employee.clone()
+        barrier.wait(timeout=10)
+        results[rid] = client.post(f"finance/requests/{rid}/submit").status_code
+
+    threads = [threading.Thread(target=submit, args=(rid,)) for rid in ids]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(results.values()) == [200, 409]
+    winner, other = sorted(ids, key=results.__getitem__)
+
+    def check(pending, used):
+        reports = admin.get("finance/reports/budgets").json()
+        assert len(reports) == 2
+        for b in reports:
+            assert b["reserved_pending_minor"] == pending
+            assert b["outstanding_minor"] == used - pending
+            assert (b["pending_minor"], b["used_minor"], b["remaining_minor"]) == (
+                pending,
+                used,
+                50000 - used,
+            )
+
+    check(30000, 30000)
+    assert employee.post(f"finance/requests/{winner}/cancel").is_success
+    check(0, 0)
+    _submit(employee, other)
+    assert admin.post(
+        f"finance/requests/{other}/approve", {"approved_amount_minor": 20000}
+    ).is_success
+    check(0, 20000)

@@ -35,7 +35,14 @@ _SessionLocal: sessionmaker[Session] | None = None
 def get_engine():
     global _engine, _SessionLocal
     if _engine is None:
-        _engine = create_engine(get_settings().database_url, pool_pre_ping=True)
+        settings = get_settings()
+        _engine = create_engine(
+            settings.database_url,
+            pool_pre_ping=True,
+            hide_parameters=True,  # errors are logged and stored; values may be personal data
+            pool_size=settings.db_pool_size,
+            max_overflow=settings.db_max_overflow,
+        )
         _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
     return _engine
 

@@ -85,7 +85,7 @@ def test_invitation_email_is_encrypted_at_rest_and_wiped_after_send(admin, smtp)
     assert msg["To"] == "new.hire@example.com"
     assert msg["Subject"].startswith("Invitation to ")
     assert msg["Auto-Submitted"] == "auto-generated"
-    assert f"https://app.example.com/invitations/accept?token={token}" in msg.get_content()
+    assert f"https://app.example.com/invite?token={token}" in msg.get_content()
     ((body, status),) = _rows("select body, status from integration.email_messages")
     assert status == "SENT" and body == mailer.REDACTED
 
@@ -94,7 +94,10 @@ def test_notification_emails_follow_recipients_and_opt_out(admin, smtp):
     u = add_member(admin)
     quiet = add_member(admin)
     quiet.patch("auth/me/preferences", {"email_notifications": False}, org=None)
-    assert quiet.get("auth/me/preferences", org=None).json() == {"email_notifications": False}
+    assert quiet.get("auth/me/preferences", org=None).json() == {
+        "email_notifications": False,
+        "locale": None,
+    }
     mailer.send_due(_sf())  # invitations
     smtp.sent.clear()
     ev = admin.post(

@@ -1,13 +1,15 @@
 """Calendar connections, resource mappings, sync issues, mock controls, ICS (ADR-0014)."""
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.core import audit, crypto
 from app.core.errors import Conflict, InvalidState, NotFound, UnprocessableEntity
+from app.core.paging import fetch_page
 from app.core.permissions import Perm
 from app.modules.booking import providers, sync
 from app.modules.booking.models import (
@@ -19,24 +21,11 @@ from app.modules.booking.models import (
     Resource,
 )
 from app.modules.booking.schemas import (
+    BookingOut,
     CalendarConnectionCreate,
     MockEventIn,
     ResourceCalendarIn,
 )
-
-
-def _audit(db, ctx, action, entity_type, entity_id, data=None):
-    audit.record(
-        db,
-        action=action,
-        entity_type=entity_type,
-        entity_id=entity_id,
-        organization_id=ctx.org_id,
-        actor_user_id=ctx.user_id,
-        correlation_id=ctx.correlation_id,
-        data=data,
-    )
-
 
 # ------------------------------------------------------------------ connections
 
@@ -97,7 +86,7 @@ def create_connection(db, ctx, body: CalendarConnectionCreate) -> CalendarConnec
     if creds is not None:
         c.credentials = crypto.encrypt(json.dumps(creds), providers.credentials_aad(c.id))
         db.flush()
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "calendar_connection.created",
@@ -120,7 +109,9 @@ def test_connection(db, ctx, connection_id, calendar_id: str | None) -> Calendar
         c.status, c.last_error = "ACTIVE", None
     c.last_checked_at = datetime.now(UTC)
     db.flush()
-    _audit(db, ctx, "calendar_connection.tested", "calendar_connection", c.id, {"status": c.status})
+    audit.record_by(
+        db, ctx, "calendar_connection.tested", "calendar_connection", c.id, {"status": c.status}
+    )
     return c
 
 
@@ -131,7 +122,7 @@ def revoke_connection(db, ctx, connection_id) -> CalendarConnection:
     if c.status != "REVOKED":
         c.status, c.credentials, c.revoked_at = "REVOKED", None, datetime.now(UTC)
         db.flush()
-        _audit(db, ctx, "calendar_connection.revoked", "calendar_connection", c.id)
+        audit.record_by(db, ctx, "calendar_connection.revoked", "calendar_connection", c.id)
     return c
 
 
@@ -140,7 +131,7 @@ def revoke_connection(db, ctx, connection_id) -> CalendarConnection:
 
 def set_resource_calendar(db, ctx, resource_id, body: ResourceCalendarIn) -> Resource:
     ctx.require(Perm.CALENDARS_MANAGE)
-    from app.modules.booking.service import get_resource
+    from app.modules.booking.service import get_resource, promote_waitlist
 
     r = get_resource(db, ctx, resource_id, lock=True)
     now = datetime.now(UTC)
@@ -184,7 +175,10 @@ def set_resource_calendar(db, ctx, resource_id, body: ResourceCalendarIn) -> Res
                 .select_from(Booking)
                 .where(
                     Booking.resource_id == r.id,
-                    Booking.status.in_(("PENDING_EXTERNAL", "SYNC_ERROR")),
+                    or_(
+                        Booking.status.in_(("PENDING_EXTERNAL", "SYNC_ERROR")),
+                        Booking.external_sync == "PENDING",  # a deletion is on its way
+                    ),
                 )
             )
             if pending:
@@ -210,10 +204,21 @@ def set_resource_calendar(db, ctx, resource_id, body: ResourceCalendarIn) -> Res
                 )
                 .execution_options(synchronize_session=False)
             )
+            # B3: clear external_sync on local bookings so cancel/edit skips unlinked calendar.
+            db.execute(
+                update(Booking)
+                .where(
+                    Booking.resource_id == r.id,
+                    Booking.kind != "EXTERNAL",
+                    Booking.external_sync.is_not(None),
+                )
+                .values(external_sync=None)
+                .execution_options(synchronize_session=False)
+            )
         r.calendar_mode, r.calendar_connection_id = "INTERNAL", None
         r.external_calendar_id, r.sync_token, r.last_pulled_at = None, None, None
     db.flush()
-    _audit(
+    audit.record_by(
         db,
         ctx,
         "resource.calendar_mapped",
@@ -225,6 +230,7 @@ def set_resource_calendar(db, ctx, resource_id, body: ResourceCalendarIn) -> Res
             "external_calendar_id": r.external_calendar_id,
         },
     )
+    promote_waitlist(db, r.id, None, None, ctx.correlation_id)
     return r
 
 
@@ -255,13 +261,9 @@ def list_issues(db, ctx, status: str | None, limit: int, offset: int):
     stmt = select(CalendarSyncIssue).where(CalendarSyncIssue.organization_id == ctx.org_id)
     if status:
         stmt = stmt.where(CalendarSyncIssue.status == status)
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    items = db.scalars(
-        stmt.order_by(CalendarSyncIssue.created_at.desc(), CalendarSyncIssue.id)
-        .limit(limit)
-        .offset(offset)
-    ).all()
-    return items, total
+    ordered = stmt.order_by(CalendarSyncIssue.created_at.desc(), CalendarSyncIssue.id)
+    rows, total = fetch_page(db, ordered, limit, offset)
+    return rows.scalars().all(), total
 
 
 def resolve_issue(db, ctx, issue_id) -> CalendarSyncIssue:
@@ -276,18 +278,47 @@ def resolve_issue(db, ctx, issue_id) -> CalendarSyncIssue:
     if i.status != "RESOLVED":
         i.status, i.resolved_at, i.resolved_by_user_id = "RESOLVED", datetime.now(UTC), ctx.user_id
         db.flush()
-        _audit(db, ctx, "calendar_sync_issue.resolved", "calendar_sync_issue", i.id)
+        audit.record_by(db, ctx, "calendar_sync_issue.resolved", "calendar_sync_issue", i.id)
     return i
 
 
 # ------------------------------------------------------------------ mock controls
 
 
-def _mock(db, ctx, connection_id) -> providers.MockCalendarProvider:
-    c = get_connection(db, ctx, connection_id)
+def _mock(db, ctx, connection_id, *, lock=False) -> providers.MockCalendarProvider:
+    from app.core.config import get_settings
+
+    if get_settings().environment not in ("development", "test"):
+        raise NotFound("Mock calendar controls are disabled in this environment")
+    c = get_connection(db, ctx, connection_id, lock=lock)
     if c.provider != "MOCK":
         raise InvalidState("Only mock connections can be driven directly", code="not_mock")
     return providers.MockCalendarProvider(db, c)
+
+
+def reencrypt_connections(db, batch_size: int) -> int:
+    """Re-encrypt stored calendar connection credentials under the active keyring kid."""
+    kid = crypto.active_kid()
+    if kid is None:
+        return 0
+    current = f"{crypto.PREFIX}{kid}:%"
+    rows = db.scalars(
+        select(CalendarConnection)
+        .where(
+            CalendarConnection.credentials.is_not(None),
+            ~CalendarConnection.credentials.like(current),
+        )
+        .limit(batch_size)
+        .with_for_update(skip_locked=True)
+    ).all()
+    changed = 0
+    for c in rows:
+        aad = providers.credentials_aad(c.id)
+        if crypto.needs_reencrypt(c.credentials):
+            plain = crypto.decrypt(c.credentials, aad)
+            c.credentials = crypto.encrypt(plain, aad)
+            changed += 1
+    return changed
 
 
 def mock_list(db, ctx, connection_id, calendar_id: str):
@@ -342,7 +373,8 @@ def _ics_text(v: str) -> str:
 
 def _fold(line: str) -> str:
     """RFC 5545 3.1: lines over 75 octets continue with CRLF + space."""
-    out, cur = [], b""
+    out: list[str] = []
+    cur = b""
     for ch in line:
         enc = ch.encode()
         if len(cur) + len(enc) > (75 if not out else 74):
@@ -357,7 +389,9 @@ def _utc(dt: datetime) -> str:
     return dt.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
-def ics(resource: Resource, bookings: list[Booking], host: str = "officeflow") -> str:
+def ics(
+    resource: Resource, bookings: Sequence[Booking | BookingOut], host: str = "officeflow"
+) -> str:
     now = _utc(datetime.now(UTC))
     lines = [
         "BEGIN:VCALENDAR",

@@ -35,7 +35,9 @@ Never fabricated: a revoked or failing connection cannot confirm anything, and
 new bookings on such a resource fail with 409 `calendar_unavailable`.
 
 **Provider decides conflicts.** The provider declining an overlapping event →
-`REJECTED` (slot released, issue, notification). The mock declines overlaps the
+`REJECTED` (slot released, issue, notification). A declined move also deletes the event at the old
+time. While another change of the same resource is still on its way to the provider, a refusal is
+retried instead: the slot may be free in fact. The mock declines overlaps the
 way room resource calendars do. The Google Calendar API has no atomic
 "insert if free": the adapter checks `events.list` in the window first; the
 remaining race is closed only if the room calendar auto-declines conflicts
@@ -61,7 +63,7 @@ Push channels need a public HTTPS endpoint; deferred.
 **Mapping changes are conservative.** Switching a resource to external, or to
 another calendar, is refused while it has upcoming active bookings
 (`resource_has_upcoming_bookings`); switching back to internal is refused while
-bookings wait for the calendar, and cancels imported busy blocks.
+bookings or deletions wait for the calendar, and cancels imported busy blocks.
 
 **Credentials.** Google uses a service-account key (JWT bearer grant, RS256 via
 `cryptography`), optionally with domain-wide delegation (`subject`). No user
@@ -92,4 +94,4 @@ calendar edits, token expiry and outages; they work only on MOCK connections.
 - Live run against Google Calendar: needs a Workspace, a service account and a
   shared room calendar. The adapter is tested only against `httpx.MockTransport`.
 - Microsoft 365 / Outlook adapter.
-- Operating hours and recurring bookings.
+- Operating hours.

@@ -14,7 +14,11 @@ const globals = {
   $input: { first: () => items[0], all: () => items },
   $env: spec.env || {},
   $getWorkflowStaticData: () => store,
-  $: (name) => ({ first: () => ({ json: (spec.nodes || {})[name] }) }),
+  $: (name) => {
+    const val = (spec.nodes || {})[name];
+    const list = Array.isArray(val) ? val.map((json) => ({ json })) : [{ json: val }];
+    return { first: () => list[0], all: () => list };
+  },
   require,
 };
 const fn = new Function(...Object.keys(globals),

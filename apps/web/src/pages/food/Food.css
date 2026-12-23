@@ -1,0 +1,77 @@
+/* Food ordering uses actual order records and vendor information, never illustrative dishes. */
+.food-workspace { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+.food-workspace .page-head { margin-bottom: 0; }
+.food-workspace .card, .food-workspace .stack, .food-workspace .table-wrap { min-width: 0; max-width: 100%; }
+.food-workspace .table-wrap td .num { white-space: nowrap; }
+.food-workspace .domain-back { width: fit-content; font-size: .85rem; color: var(--muted); font-weight: 550; text-decoration: none; }
+.food-workspace .domain-back:hover { color: var(--brand); }
+.food-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem),1fr)); gap: .65rem; }
+.food-metrics .stat { display: flex; flex-direction: column-reverse; align-items: flex-start; gap: .35rem; padding: .9rem 1rem; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.food-metrics .stat-value { font-size: clamp(1.15rem, 2.8vw,1.65rem); font-weight: 650; letter-spacing: -.025em; font-variant-numeric: tabular-nums; max-width: 100%; overflow-wrap: anywhere; }
+.food-metrics .stat-label { color: var(--muted); font-size: .79rem; font-weight: 600; }
+.food-list-tools { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: .65rem; }
+.food-list-tools .field { width: min(100%, 15rem); }
+.food-session-grid, .food-vendor-grid, .food-menu-grid { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit,minmax(min(100%, 16rem),1fr)); }
+.food-session-card, .food-vendor-card, .food-menu-item { border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; min-width: 0; display: flex; flex-direction: column; gap: .55rem; background: var(--surface); transition: border-color .16s, box-shadow .16s; }
+.food-session-card:hover, .food-vendor-card:hover { border-color: var(--control-line); }
+.food-vendor-card[data-selected="true"], .food-menu-item[data-selected="true"] { border-color: var(--brand); background: var(--brand-soft); }
+.food-card-heading { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.food-card-mark { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; flex: 0 0 auto; background: var(--brand-soft); color: var(--brand); border-radius: var(--radius-sm); font-size: 1rem; font-weight: 750; }
+.food-card-title { font-size: 1.02rem; font-weight: 650; color: var(--text); line-height: 1.4; text-decoration: none; overflow-wrap: anywhere; }
+.food-card-title:hover { text-decoration: underline; color: var(--brand); }
+.food-vendor-card h3, .food-vendor-card p { margin: 0; }
+.food-vendor-card h3 { font-size: 1.02rem; font-weight: 650; }
+.food-meta { display: grid; grid-template-columns: minmax(5rem,1fr) minmax(0,1.3fr); gap: .45rem .75rem; font-size: .82rem; line-height: 1.45; margin: .2rem 0 0; border-top: 1px solid var(--line); padding-top: .65rem; }
+.food-meta dt { color: var(--muted); }
+.food-meta dd { margin: 0; text-align: right; font-weight: 500; overflow-wrap: anywhere; }
+.food-meta .num { white-space: nowrap; }
+.food-vendor-actions { margin-top: auto; border-top: 1px solid var(--line); padding-top: .55rem; gap: .35rem; }
+.food-vendor-actions .btn { padding-inline: .6rem; font-size: .82rem; }
+.food-deadline-warning { color: var(--warn); margin: 0; }
+.food-session-subhead { display: flex; align-items: center; gap: .5rem .9rem; flex-wrap: wrap; font-size: .85rem; }
+.food-order-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(17rem, 1fr); gap: 1rem; align-items: start; }
+.food-order-grid > * { min-width: 0; }
+.food-menu-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%, 17rem),1fr)); }
+.food-menu-top { display: flex; align-items: flex-start; justify-content: space-between; gap: .6rem; }
+.food-menu-top > div { min-width: 0; overflow-wrap: anywhere; }
+.food-menu-price { font-weight: 650; white-space: nowrap; color: var(--text); }
+.food-menu-item p { margin: 0; }
+.food-dietary-tags { display: flex; flex-wrap: wrap; gap: .3rem; }
+.food-allergens { margin-top: auto; line-height: 1.45; color: var(--muted); }
+.food-menu-controls { display: flex; align-items: center; gap: .65rem; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: .55rem; }
+.food-menu-controls .qty { width: 4.5rem; text-align: center; }
+.food-menu-tools { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-bottom: .85rem; }
+.food-menu-tools .field { min-width: 10rem; flex: 1; max-width: 100%; }
+.food-cart { min-width: 0; }
+.food-cart .btn-primary { width: 100%; }
+.food-cart-empty { border: 1px dashed var(--line); border-radius: var(--radius); text-align: center; color: var(--muted); font-size: .86rem; padding: 1.25rem .75rem; }
+.food-cart-total { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: .9rem; font-size: 1.05rem; }
+.food-cart-total .num { font-size: 1.3rem; }
+.food-summary-card { display: grid; gap: .8rem; }
+.food-group-card { display: grid; gap: .8rem; min-width: 0; margin: 0; }
+.food-group-heading { border-bottom: 1px solid var(--line); padding-bottom: .6rem; }
+.food-group-heading > strong { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+@media (min-width: 1100px) { .food-cart-anchor { position: sticky; top: 1rem; } }
+@media (max-width: 900px) { .food-order-grid { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .food-menu-tools .field { min-width: min(100%,10rem); } .food-metrics { grid-template-columns: 1fr; } .food-meta { grid-template-columns: minmax(5rem,1fr) minmax(0,1.15fr); } }
+
+/* The vendor collection remains a semantic, named data table while each row is visually a card. */
+.food-vendor-table { display: block; width: 100%; border: none; }
+.food-vendor-table > tbody { display: grid; width: 100%; }
+.food-vendor-table > tbody > tr, .food-vendor-table > tbody > tr > td { display: block; height: 100%; padding: 0; border: none; background: transparent; min-width: 0; }
+.food-vendor-table .food-vendor-card { height: 100%; }
+.food-cost-split { display: flex; height: .55rem; border-radius: 1rem; overflow: hidden; background: var(--surface-2); }
+.food-cost-split > span { flex-basis: 0; min-width: 0; }
+.food-cost-company { background: var(--brand); }
+.food-cost-employees { background: var(--ok); }
+.food-summary-card .food-metrics .stat:nth-child(3) { border-top: 2px solid var(--brand); }
+.food-summary-card .food-metrics .stat:nth-child(4) { border-top: 2px solid var(--ok); }
+
+/* Touch and keyboard shortcut when the cart is below the menu. */
+.food-menu-shortcuts { display: none; }
+.food-jump-target { min-width: 0; scroll-margin-top: 5rem; }
+.food-jump-target:focus { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: var(--radius); }
+@media (max-width: 900px) {
+  .food-menu-shortcuts { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 .85rem; }
+  .food-menu-shortcuts .btn { flex: 1 1 auto; min-height: 44px; justify-content: center; }
+}

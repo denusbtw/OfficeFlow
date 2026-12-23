@@ -18,10 +18,11 @@ the public API, so specs are independent, can run in parallel and never touch th
 | `i-provider-failure` | I, Demo 5 | Calendar outage: booking stays `PENDING_EXTERNAL`, conflicts still enforced, other work continues; after the outage the worker syncs it to `CONFIRMED` |
 | `j-llm-offline` | J, Demo 5 | LLM down: `/llmz` 503 but `/readyz` 200; a chat turn is recorded as a FAILED run with `llm_error` and no invented answer; the UI says the model is unreachable; knowledge listing, events and bookings keep working |
 | `k-mobile-employee` | spec 35 "responsive" | At 390 x 844 with touch: menu navigation, RSVP and a lunch order work, and no page scrolls horizontally |
+| `l-account-and-files` | spec 35 self-service | The language picked in the browser is used for notifications; a changed password ends the other session; a menu CSV is checked, refused by line, then imported; a finished event is archived and found again |
 
 ## Running
 
-Start the stack (local processes, see the root README; or `make up`), then:
+Start the stack (local processes, see the root README; or `COMPOSE_PROFILES=ai make up`), then:
 
 ```bash
 cd tests/e2e
@@ -51,8 +52,8 @@ AI_DATABASE_URL=... LLM_PROVIDER=ollama LLM_BASE_URL=http://127.0.0.1:9 LLM_TIME
 
 It shares the database with the main AI instance; only the model endpoint is unreachable.
 
-## Why not in CI
+## In CI
 
-The suite needs PostgreSQL with pgvector, the platform API and worker, two AI instances and the
-web app running together. The GitHub workflows run every layer's own tests and builds; wiring
-the whole stack into a workflow is listed as follow-up work in `docs/release-readiness.md`.
+`.github/workflows/e2e.yml` builds the Compose stack, starts the offline-model instance for
+scenario J and runs the suite weekly, manually, on `reengineering/*` pull requests and on any
+pull request labelled `run-e2e`.

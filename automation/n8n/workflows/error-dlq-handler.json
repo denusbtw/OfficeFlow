@@ -1,0 +1,189 @@
+{
+  "name": "OfficeFlow - error DLQ handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "c1a9f102-3d91-4d3e-b8d0-001122334401",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Sanitize failed execution metadata for ops DLQ alerting; never leak secrets or raw payloads.\n// Tracks in-flight and seen alert ids so concurrent error triggers do not duplicate alerts.\nconst IN_FLIGHT_TTL_MS = 60000;\nconst payload = ($input.first() || {}).json || {};\nconst wfName = (payload.workflow && payload.workflow.name) || 'unknown';\nconst execId = (payload.execution && payload.execution.id) || 'unknown';\nconst webhookId = (payload.execution && payload.execution.webhook_id) || execId;\nconst failedNode = (payload.execution && payload.execution.lastNodeExecuted) || 'unknown';\nconst rawErr = (payload.execution && payload.execution.error && payload.execution.error.message) || 'Unknown error';\nconst safeErr = String(rawErr)\n  .replace(/Bearer\\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')\n  .replace(/oft_[A-Za-z0-9_-]+/g, '[REDACTED_TOKEN]')\n  .replace(/whsec_[A-Za-z0-9+/=]+/g, '[REDACTED_SECRET]')\n  .slice(0, 400);\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nconst inFlight = store.inFlight || {};\nconst nowMs = Date.now();\nfor (const [k, startedAt] of Object.entries(inFlight)) {\n  if (typeof startedAt !== 'number' || nowMs - startedAt > IN_FLIGHT_TTL_MS) {\n    delete inFlight[k];\n  }\n}\nconst duplicate = webhookId !== 'unknown' && (seen.includes(webhookId) || Object.prototype.hasOwnProperty.call(inFlight, webhookId));\nif (!duplicate && webhookId !== 'unknown') {\n  inFlight[webhookId] = nowMs;\n}\nstore.inFlight = inFlight;\nconst text = [\n  `Workflow failed: ${wfName}`,\n  `Execution ID: ${execId}`,\n  `Failed node: ${failedNode}`,\n  `Error: ${safeErr}`,\n  '',\n  'Inspect execution details in n8n and replay dead deliveries in OfficeFlow if needed.',\n].join('\\n');\nreturn [{ json: { workflow: wfName, execution_id: execId, webhook_id: webhookId, duplicate, node: failedNode, error: safeErr, text } }];\n"
+      },
+      "id": "c1a9f102-3d91-4d3e-b8d0-001122334402",
+      "name": "Sanitize error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c1a9f102-3d91-4d3e-b8d0-001122334410",
+              "leftValue": "={{ !$json.duplicate }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c1a9f102-3d91-4d3e-b8d0-001122334411",
+      "name": "Not duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.OFFICEFLOW_AUTOMATION_FROM_EMAIL }}",
+        "toEmail": "={{ $env.OFFICEFLOW_OPS_EMAIL }}",
+        "subject": "=OfficeFlow n8n DLQ alert: {{ $json.workflow }} failed",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "c1a9f102-3d91-4d3e-b8d0-001122334403",
+      "name": "E-mail DLQ alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        660,
+        240
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "officeflow-smtp",
+          "name": "OfficeFlow SMTP"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Move DLQ alert id from inFlight to seenWebhookIds on email success.\nconst store = $getWorkflowStaticData('global');\nconst seen = store.seenWebhookIds || [];\nconst inFlight = store.inFlight || {};\nconst id = $('Sanitize error').first().json.webhook_id;\nif (id && id !== 'unknown') {\n  delete inFlight[id];\n  if (!seen.includes(id)) seen.push(id);\n}\nstore.inFlight = inFlight;\nstore.seenWebhookIds = seen.slice(-1000);\nreturn [{ json: { remembered: id } }];\n"
+      },
+      "id": "c1a9f102-3d91-4d3e-b8d0-001122334412",
+      "name": "Remember delivery",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Release inFlight entry on SMTP failure so a subsequent alert is not suppressed.\nconst store = $getWorkflowStaticData('global');\nconst inFlight = store.inFlight || {};\nconst id = $('Sanitize error').first().json.webhook_id;\nif (id) delete inFlight[id];\nstore.inFlight = inFlight;\nreturn [{ json: { cleared: id } }];\n"
+      },
+      "id": "c1a9f102-3d91-4d3e-b8d0-001122334413",
+      "name": "Clear in-flight",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        360
+      ]
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Sanitize error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sanitize error": {
+      "main": [
+        [
+          {
+            "node": "Not duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Not duplicate?": {
+      "main": [
+        [
+          {
+            "node": "E-mail DLQ alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "E-mail DLQ alert": {
+      "main": [
+        [
+          {
+            "node": "Remember delivery",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Clear in-flight",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "officeflow": {
+      "description": "Central n8n error trigger / DLQ alerter -> strips secrets and e-mails ops on workflow failure.",
+      "contract": "ADR-0016",
+      "version": "1.1.0"
+    }
+  },
+  "tags": [],
+  "id": "7a8b9c0d1e2f3a4b"
+}

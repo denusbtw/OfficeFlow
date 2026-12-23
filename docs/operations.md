@@ -10,7 +10,7 @@ The root `README.md` has the commands; in short:
 | Platform API on :8000, worker | `make run`; `cd services/platform-api && uv run python -m app.worker` |
 | AI service on :8100 | `cd services/ai-agent && uv run uvicorn app.main:app --port 8100` |
 | Web app on :5173 | `make run-web` |
-| Everything in containers | `cp .env.example infrastructure/compose/.env`, edit it, `make up` |
+| Core services in containers | `cp .env.example infrastructure/compose/.env`, edit it, `make up` |
 | Demo data | `make seed` (logins in `data/README.md`) |
 | Metrics and dashboards | `make obs-up` |
 | All checks | `make lint test test-ai test-web contracts-check`; stack running: `make e2e perf` |
@@ -66,30 +66,48 @@ model before relying on it; the stored eval results so far are for the test mode
 
 ## Backup and restore
 
-Both databases are ordinary PostgreSQL databases; back them up together so AI proposals and
-platform objects stay consistent.
+`scripts/backup.sh [folder]` dumps the platform, AI and (if present) n8n databases together, so
+AI proposals and platform objects stay consistent, and writes a manifest with SHA-256 checksums.
+`scripts/restore.sh` verifies the manifest and changes nothing if a file does not match. It also
+creates the roles the dumps need, among them `officeflow_tenant`: without that role row-level
+security, and so every request of an organization, fails. Do not restore with plain `pg_restore`.
+`backup.ps1` and `restore.ps1` do the same on Windows, without encryption.
+
+The dumps hold personal data and password hashes. Set `BACKUP_KEY_FILE` to a file with a long random
+passphrase and they are encrypted with gpg (AES-256) before they reach the disk; `restore.sh` reads
+the same variable. Without it the script warns and writes plain dumps. Store a copy of the
+passphrase away from the server and the backups: nobody can restore an encrypted backup without it.
 
 ```bash
-pg_dump -Fc -f platform-$(date +%F).dump "$PLATFORM_DB"     # -h/-U as needed
-pg_dump -Fc -f ai-$(date +%F).dump "$AI_DB"
+install -d -m 700 /etc/officeflow && (umask 077; openssl rand -base64 48 > /etc/officeflow/backup.key)
 ```
 
-Restore into empty databases (the AI one needs the `vector` extension available on the server):
+A dump is a copy of one moment: what was written after it is lost. For a recovery point of 15
+minutes run it from cron, and copy the folder to another machine or bucket:
 
-```bash
-createdb officeflow && pg_restore --no-owner -d officeflow platform-YYYY-MM-DD.dump
-createdb officeflow_ai && pg_restore --no-owner -d officeflow_ai ai-YYYY-MM-DD.dump
+```cron
+*/15 * * * * cd /opt/officeflow && BACKUP_KEY_FILE=/etc/officeflow/backup.key ./scripts/backup.sh /var/backups/officeflow && find /var/backups/officeflow -maxdepth 1 -name 'officeflow-backup-*' -mmin +2880 -exec rm -rf {} +
 ```
 
-Then start the services; the migrations are already at the dumped revision, and running
-`make migrate` is a no-op or brings an older dump forward. Keep the encryption keyring
-(`OFFICEFLOW_SECRETS_KEYS`) backed up separately: without it, encrypted integration secrets in
-the dump cannot be read (everything else can).
+A larger installation should use its provider's point-in-time recovery instead. Keep the
+encryption keyring (`OFFICEFLOW_SECRETS_KEYS`) backed up separately: without it, encrypted
+integration secrets in the dump cannot be read (everything else can).
 
-Verified on 2026-12-12: both demo databases dumped and restored with identical row counts and
-Alembic revision; the API started on the restored database and served the demo login
-(`docs/testing.md`). For production, use the database provider's point-in-time recovery in
-addition; dumps alone lose up to a day.
+CI repeats the whole drill (`scripts/dr_verify.py`) on every change to a release branch: backup,
+a tampered file that must be refused, restore into a second, empty PostgreSQL server, then sign-in,
+reading and writing through the API. The measured times are on the run page under "Recovery drill".
+They are for a small synthetic database and do not include noticing the failure or preparing a
+machine.
+
+## Erasing a person
+
+After the person was offboarded in every organization, run in the platform container
+`python -m app.core.erasure person@example.com`, then in the AI service the command it prints.
+The first removes the name, address, sign-in, sessions, Telegram link, notifications, e-mails and
+notes on food orders; the second removes the conversations with the assistant. Bookings, orders,
+approvals and money records stay with an account that has no name. Not covered: the append-only audit
+log (it keeps the address in records of the invitation), text other people typed, documents, and
+backups made before; they disappear when the backups expire.
 
 ## Failure recovery
 
@@ -121,3 +139,14 @@ addition; dumps alone lose up to a day.
 
 Logs are JSON with `correlation_id`; the same id is returned in `X-Request-ID` and in every
 error body, so a user-reported error can be traced across the API, worker and AI service.
+
+## Adding an optional service to an existing database
+
+Back up the stack and verify the backup first. Setting a password in the Compose
+environment does not create a role on an existing volume. For an installation
+that has never enabled the service, configure its credentials and recreate the
+PostgreSQL container with the existing volume during a maintenance window.
+Review the relevant script in infrastructure/compose/postgres-init and run it
+once inside that container as the database administrator. Use 20-ai-database.sh
+for AI and 10-n8n-database.sh for automation. Check role ownership and connectivity
+before starting the corresponding profile. Do not reset a populated volume.

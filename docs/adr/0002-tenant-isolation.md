@@ -1,6 +1,6 @@
 # ADR-0002: Tenant isolation
 
-Status: accepted, 2026-12-08
+Status: accepted, 2026-12-08; row-level security added 2026-12-22 (migration 0017)
 
 ## Decision
 
@@ -17,10 +17,19 @@ Status: accepted, 2026-12-08
 - Isolation tests in `tests/test_isolation.py` cover reads, writes, references,
   header spoofing and templates.
 
+- PostgreSQL row-level security as the last layer (`app/core/tenancy.py`). Migrations and workers use
+  the login role, which owns the tables. An API request that has resolved its organization switches
+  to `officeflow_tenant` with `SET LOCAL` in every transaction. That role owns nothing, so the
+  policies apply to it, and they fail closed: no organization set, no rows. Migration 0016 had
+  enabled policies earlier, but they never took effect: the application connected as the owner,
+  whom PostgreSQL exempts, and an unset organization let everything through.
+- Row-level security turns a missing filter into an empty result instead of an error, so service code
+  keeps its explicit `organization_id` filters. `tests/test_row_level_security.py` fails when a new
+  table with `organization_id` has no policy.
+- Not covered: background workers, which serve all organizations by design, and identity tables
+  without an organization.
+
 ## Rejected for now
 
-- PostgreSQL Row-Level Security. It is a valid next layer, but needs a non-owner
-  application role and `SET LOCAL app.org_id` per transaction, and it hides
-  mistakes as empty results. Revisit before managed SaaS launch.
 - Header vs. session-bound tenant: a session-bound active organization breaks
   multi-tab use; the header is stateless and validated each time.

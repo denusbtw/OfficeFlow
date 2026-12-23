@@ -15,7 +15,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, func, select, update
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, select, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -23,7 +23,9 @@ from app.core import outbox
 from app.core.context import DbSession, Tenant
 from app.core.db import Base, created_at_col, uuid_pk
 from app.core.errors import NotFound
-from app.core.models import Membership
+from app.core.l10n import T, render, resolve
+from app.core.models import Membership, Organization, User
+from app.core.paging import paginate
 from app.core.schemas import Page, PageParams, page_params
 
 CONSUMER = "notifications.in_app"
@@ -56,20 +58,52 @@ class Notification(Base):
 @dataclass
 class Message:
     user_id: uuid.UUID
+    title: str | T
+    body: str | T = ""
+    data: dict[str, Any] | None = None
+    locale: str = ""  # filled in by `build`
+
+
+@dataclass
+class RenderedMessage(Message):
     title: str
     body: str = ""
-    data: dict[str, Any] | None = None
 
 
 Builder = Callable[[Session, outbox.OutboxEvent], list[Message]]
 _builders: dict[str, Builder] = {}
 
 
-def _consume(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDelivery) -> None:
+def build(db: Session, event: outbox.OutboxEvent) -> list[RenderedMessage]:
+    """What every channel (in-app, e-mail, Telegram) delivers for an event, each
+    message rendered in its recipient's language."""
     builder = _builders.get(event.event_type)
-    if builder is None:
-        return
-    messages = builder(db, event)
+    messages = builder(db, event) if builder is not None else []
+    if not messages:
+        return []
+    org = db.scalar(select(Organization.locale).where(Organization.id == event.organization_id))
+    own = dict(
+        db.execute(
+            select(User.id, User.locale).where(User.id.in_({m.user_id for m in messages}))
+        ).all()
+    )
+    out: list[RenderedMessage] = []
+    for m in messages:
+        locale = resolve(own.get(m.user_id), org)
+        out.append(
+            RenderedMessage(
+                user_id=m.user_id,
+                title=render(m.title, locale),
+                body=render(m.body, locale),
+                data=m.data,
+                locale=locale,
+            )
+        )
+    return out
+
+
+def _consume(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDelivery) -> None:
+    messages = build(db, event)
     if not messages:
         return
     allowed = set(
@@ -146,13 +180,7 @@ def list_notifications(
     )
     if unread_only:
         stmt = stmt.where(Notification.read_at.is_(None))
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    items = db.scalars(
-        stmt.order_by(Notification.created_at.desc(), Notification.id)
-        .limit(paging.limit)
-        .offset(paging.offset)
-    ).all()
-    return Page(items=items, total=total, limit=paging.limit, offset=paging.offset)
+    return paginate(db, stmt.order_by(Notification.created_at.desc(), Notification.id), paging)
 
 
 @router.post("/notifications/{notification_id}/read", response_model=NotificationOut)

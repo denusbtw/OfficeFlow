@@ -8,6 +8,8 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY app ./app
+# Example plugin, loadable with OFFICEFLOW_EXTRA_MODULES=examples.inventory_module.plugin
+COPY examples ./examples
 RUN useradd --system --uid 10001 officeflow
 USER officeflow
 ENV PATH="/srv/.venv/bin:$PATH"

@@ -1,0 +1,68 @@
+{
+  "path": "/modules/visitor_log",
+  "label": "Visitor Log",
+  "label_uk": "Журнал відвідувачів",
+  "icon": "users",
+  "required_permission": "visitor_log.view",
+  "api_list_path": "visitor-log/entries",
+  "columns": [
+    "visitor_name",
+    "company",
+    "purpose",
+    "status"
+  ],
+  "api_create_path": "visitor-log/entries",
+  "create_permission": "visitor_log.manage",
+  "create_fields": [
+    {
+      "name": "visitor_name",
+      "label": "Visitor name",
+      "label_uk": null,
+      "type": "text",
+      "required": true,
+      "max_length": null
+    },
+    {
+      "name": "company",
+      "label": "Company",
+      "label_uk": null,
+      "type": "text",
+      "required": false,
+      "max_length": null
+    },
+    {
+      "name": "purpose",
+      "label": "Purpose",
+      "label_uk": null,
+      "type": "text",
+      "required": false,
+      "max_length": null
+    },
+    {
+      "name": "badge_code",
+      "label": "Badge code",
+      "label_uk": null,
+      "type": "text",
+      "required": false,
+      "max_length": null
+    }
+  ],
+  "row_actions": [
+    {
+      "label": "Check in",
+      "label_uk": null,
+      "method": "POST",
+      "path_template": "visitor-log/entries/{id}/check-in",
+      "when_status": "EXPECTED",
+      "required_permission": "visitor_log.checkin"
+    },
+    {
+      "label": "Check out",
+      "label_uk": null,
+      "method": "POST",
+      "path_template": "visitor-log/entries/{id}/check-out",
+      "when_status": "CHECKED_IN",
+      "required_permission": "visitor_log.checkin"
+    }
+  ]
+}

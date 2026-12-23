@@ -1,15 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useParams } from "react-router";
-import { errorMessage, get, patch, post } from "../../api/client";
-import type { Booking, Department, EventT, FinanceRequest, FoodSession, Member, Page, ParticipantsPage } from "../../api/types";
+import { Link, useParams, useSearchParams } from "react-router";
+import { downloadFile, errorMessage, get, patch, post } from "../../api/client";
+import type { Booking, EventT, FinanceRequest, FoodSession, Page, ParticipantsPage } from "../../api/types";
 import { useOrgFormat, useSession, type Session } from "../../app/session";
-import { isoToZoned, zonedToIso } from "../../app/time";
-import { useI18n } from "../../i18n";
+import { addMinutes, isoToZoned, zonedToIso } from "../../app/time";
+import { enumLabel, useI18n, type MessageKey } from "../../i18n";
 import { DateTime, Money, TimeRange } from "../../ui/format";
 import {
-  Badge, Button, Card, Dialog, ErrorState, Loading, PageHeader, Query, TextArea, TextInput, useToast,
+  Badge, Button, Card, Dialog, Loading, PageHeader, Query, SelectInput, TabPanel, Tabs, TextArea, TextInput, useToast,
 } from "../../ui/ui";
+import { Agenda } from "./Agenda";
+import { approvalForAll, isWebLink } from "./labels";
+import { Attendance } from "./Attendance";
+import { Guests } from "./Guests";
+import { Participants } from "./Participants";
+import { Report } from "./Report";
+import "./events.css";
 
 export type Transition = "submit" | "approve" | "reject" | "revise" | "publish" | "start" | "complete" | "cancel";
 
@@ -21,11 +28,12 @@ const FROM: Record<Transition, string[]> = {
   publish: ["DRAFT", "APPROVED"],
   start: ["SCHEDULED"],
   complete: ["ACTIVE"],
-  cancel: ["DRAFT", "PENDING_APPROVAL", "APPROVED", "SCHEDULED", "ACTIVE"],
+  cancel: ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "SCHEDULED", "ACTIVE"],
 };
 export const EDITABLE = ["DRAFT", "REJECTED"];
+/** Published and approved events move as a whole, with their bookings and food orders. */
+export const RESCHEDULABLE = ["APPROVED", "SCHEDULED"];
 export const INVITABLE = ["DRAFT", "PENDING_APPROVAL", "APPROVED", "SCHEDULED"];
-const RSVP_OPEN = ["SCHEDULED", "ACTIVE"];
 
 /**
  * The transitions this user may see for this event. Mirrors the server's state machine and
@@ -53,9 +61,9 @@ export function availableTransitions(ev: Pick<EventT, "status" | "organizer_user
   });
 }
 
-const LABEL: Record<Transition, string> = {
-  submit: "Submit for approval", approve: "Approve", reject: "Reject", revise: "Return to draft",
-  publish: "Publish", start: "Start", complete: "Complete", cancel: "Cancel event",
+const LABEL: Record<Transition, MessageKey> = {
+  submit: "events.actSubmit", approve: "events.actApprove", reject: "events.actReject", revise: "events.actRevise",
+  publish: "events.actPublish", start: "events.actStart", complete: "events.actComplete", cancel: "events.actCancel",
 };
 
 export function EventDetail() {
@@ -64,19 +72,26 @@ export function EventDetail() {
   const q = useQuery({ queryKey: ["event", id], queryFn: () => get<EventT>(`events/${id}`) });
   return (
     <Query q={q}>
-      {(ev) => <EventView ev={ev} s={s} />}
+      {(ev) => <EventView key={ev.id} ev={ev} s={s} />}
     </Query>
   );
 }
 
+type Tab = "overview" | "participants" | "agenda" | "guests" | "attendance";
+
 function EventView({ ev, s }: { ev: EventT; s: Session }) {
+  const { t, locale } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
   const [reasonFor, setReasonFor] = useState<null | "reject" | "cancel">(null);
   const [reason, setReason] = useState("");
   const [editing, setEditing] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [tab, setTab] = useState<Tab>("overview");
   const organizer = ev.organizer_user_id === s.me.user.id;
-  const actions = availableTransitions(ev, s.me.user.id, s.can);
+  const manage = organizer || s.can("events.update");
+  const needsApproval = ev.requires_approval || approvalForAll(s.modules);
+  const actions = availableTransitions({ ...ev, requires_approval: needsApproval }, s.me.user.id, s.can);
 
   const transition = useMutation({
     mutationFn: ({ action, reason }: { action: Transition; reason?: string }) =>
@@ -84,62 +99,112 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
     onSuccess: (updated, v) => {
       qc.setQueryData(["event", ev.id], updated);
       void qc.invalidateQueries({ queryKey: ["events"] });
-      toast(`${LABEL[v.action]}: ${updated.status.replaceAll("_", " ").toLowerCase()}`);
+      toast(t("events.transitionDone", { action: t(LABEL[v.action]), status: enumLabel(updated.status, locale) }));
       setReasonFor(null);
       setReason("");
     },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
 
+  const archive = useMutation({
+    mutationFn: () => post<EventT>(`events/${ev.id}/${ev.archived_at ? "unarchive" : "archive"}`),
+    onSuccess: (updated) => {
+      qc.setQueryData(["event", ev.id], updated);
+      void qc.invalidateQueries({ queryKey: ["events"] });
+      toast(t(updated.archived_at ? "events.archivedDone" : "events.unarchivedDone"));
+    },
+    onError: (e) => toast(errorMessage(e), "bad"),
+  });
+
+  const tabs: { id: Tab; label: string }[] = [
+    { id: "overview", label: t("events.tabOverview") },
+    { id: "participants", label: t("events.tabParticipants") },
+    { id: "agenda", label: t("events.tabAgenda") },
+    { id: "guests", label: t("events.tabGuests") },
+    ...(manage ? [{ id: "attendance" as const, label: t("events.tabAttendance") }] : []),
+  ];
+
   return (
     <>
+      <div className="event-breadcrumb"><Link to="/events">{t("events.title")}</Link><span aria-hidden="true">/</span><span>{ev.title}</span></div>
       <PageHeader title={ev.title} actions={
         <>
-          {EDITABLE.includes(ev.status) && (organizer || s.can("events.update"))
-            ? <Button onClick={() => setEditing(true)}>Edit</Button> : null}
+          {EDITABLE.includes(ev.status) && manage
+            ? <Button onClick={() => setEditing(true)}>{t("common.edit")}</Button> : null}
+          {RESCHEDULABLE.includes(ev.status) && manage
+            ? <Button onClick={() => setMoving(true)}>{t("events.reschedule")}</Button> : null}
+          <Button variant="ghost" onClick={() => void downloadFile(`events/${ev.id}/export.ics`, `event-${ev.id.slice(0, 8)}.ics`).catch((e) => toast(errorMessage(e), "bad"))}>
+            {t("common.downloadIcs")}
+          </Button>
           {actions.filter((a) => a !== "cancel" && a !== "reject").map((a) => (
             <Button key={a} variant={a === "approve" || a === "publish" ? "primary" : "secondary"}
               busy={transition.isPending && transition.variables?.action === a}
-              onClick={() => transition.mutate({ action: a })}>{LABEL[a]}</Button>
+              onClick={() => transition.mutate({ action: a })}>{t(LABEL[a])}</Button>
           ))}
-          {actions.includes("reject") ? <Button variant="danger" onClick={() => setReasonFor("reject")}>Reject</Button> : null}
-          {actions.includes("cancel") ? <Button variant="danger" onClick={() => setReasonFor("cancel")}>Cancel event</Button> : null}
+          {manage && ["COMPLETED", "CANCELLED"].includes(ev.status)
+            ? <Button busy={archive.isPending} onClick={() => archive.mutate()}>{t(ev.archived_at ? "events.unarchive" : "events.archive")}</Button> : null}
+          {actions.includes("reject") ? <Button variant="danger" onClick={() => setReasonFor("reject")}>{t("events.actReject")}</Button> : null}
+          {actions.includes("cancel") ? <Button variant="danger" onClick={() => setReasonFor("cancel")}>{t("events.actCancel")}</Button> : null}
         </>
       }>
-        <div className="row"><Badge value={ev.status} /><span className="muted">{ev.category}</span></div>
+        <div className="row"><Badge value={ev.status} /><span className="event-category">{enumLabel(ev.category, locale)}</span>{ev.archived_at ? <span className="muted">· {t("events.archived")}</span> : null}</div>
       </PageHeader>
-      {ev.status_reason ? <div className="notice warn">Reason: {ev.status_reason}</div> : null}
-      <div className="grid-2">
-        <Card title="Details">
-          <dl className="dl">
-            <dt>When</dt><dd><TimeRange start={ev.starts_at} end={ev.ends_at} /> <span className="muted small">({ev.timezone})</span></dd>
-            <dt>Where</dt><dd>{ev.location_mode.toLowerCase()} {ev.location_text ?? ""} {ev.online_url ? <a href={ev.online_url} rel="noreferrer noopener" target="_blank">online link</a> : null}</dd>
-            <dt>Visibility</dt><dd>{ev.visibility.replaceAll("_", " ").toLowerCase()}</dd>
-            <dt>Capacity</dt><dd>{ev.capacity ?? "—"}</dd>
-            {ev.registration_deadline ? <><dt>Registration closes</dt><dd><DateTime iso={ev.registration_deadline} /></dd></> : null}
-            <dt>Approval</dt><dd>{ev.requires_approval ? "Required" : "Not required"}</dd>
-          </dl>
-          {ev.description ? <p className="pre">{ev.description}</p> : null}
-        </Card>
-        <div className="stack">
-          {ev.capabilities.includes("rsvp") ? <Rsvp ev={ev} /> : null}
-          <Linked ev={ev} s={s} />
+      {moving ? <Reschedule ev={ev} onClose={() => setMoving(false)} /> : null}
+      {ev.status_reason ? <div className="notice warn">{t("events.statusReason", { reason: ev.status_reason })}</div> : null}
+      {ev.series_id ? (
+        <div className="notice">
+          {manage ? <Link to={`/events/series/${ev.series_id}`}>{t("events.partOfSeries")}</Link> : t("events.partOfSeries")}
+          {ev.is_exception ? <> · {t("events.exception")}</> : null}
         </div>
-      </div>
-      <Participants ev={ev} canInvite={organizer && INVITABLE.includes(ev.status)} />
+      ) : null}
+      <Tabs idPrefix="event" label={t("events.sections")} tabs={tabs} value={tab} onChange={setTab} />
 
-      <Dialog open={reasonFor !== null} title={reasonFor === "reject" ? "Reject event" : "Cancel event"}
+      <TabPanel idPrefix="event" id="overview" active={tab === "overview"}>
+        <div className="event-detail-grid">
+          <Card title={t("events.details")} className="event-detail-card">
+            <dl className="dl">
+              <dt>{t("events.when")}</dt><dd><TimeRange start={ev.starts_at} end={ev.ends_at} /> <span className="muted small">({ev.timezone})</span></dd>
+              <dt>{t("events.where")}</dt><dd>{enumLabel(ev.location_mode, locale)} {ev.location_text ?? ""} {ev.online_url ? <a href={ev.online_url} rel="noreferrer noopener" target="_blank">{t("events.onlineLink")}</a> : null}</dd>
+              <dt>{t("events.visibility")}</dt><dd>{enumLabel(ev.visibility, locale)}</dd>
+              <dt>{t("events.capacity")}</dt><dd>{ev.capacity ?? "—"}</dd>
+              {ev.registration_deadline ? <><dt>{t("events.deadline")}</dt><dd><DateTime iso={ev.registration_deadline} /></dd></> : null}
+              <dt>{t("events.approval")}</dt><dd>{needsApproval ? t("events.approvalRequired") : t("events.approvalNotRequired")}</dd>
+            </dl>
+            {ev.description ? <p className="pre">{ev.description}</p> : null}
+          </Card>
+          <div className="stack">
+            {ev.capabilities.includes("rsvp") ? <Rsvp ev={ev} /> : null}
+            <SelfCheckIn ev={ev} />
+            <Linked ev={ev} s={s} />
+          </div>
+        </div>
+      </TabPanel>
+      <TabPanel idPrefix="event" id="participants" active={tab === "participants"}>
+        <Participants ev={ev} canInvite={manage && INVITABLE.includes(ev.status)} canRemove={manage} />
+      </TabPanel>
+      <TabPanel idPrefix="event" id="agenda" active={tab === "agenda"}>
+        <Agenda ev={ev} canEdit={manage && !["COMPLETED", "CANCELLED"].includes(ev.status)} />
+      </TabPanel>
+      <TabPanel idPrefix="event" id="guests" active={tab === "guests"}>
+        <Guests ev={ev} canAdd={manage && INVITABLE.includes(ev.status)} canCheckIn={manage && ["SCHEDULED", "ACTIVE"].includes(ev.status)} />
+      </TabPanel>
+      <TabPanel idPrefix="event" id="attendance" active={tab === "attendance"}>
+        <Report ev={ev} />
+        <Attendance ev={ev} />
+      </TabPanel>
+
+      <Dialog open={reasonFor !== null} title={reasonFor === "reject" ? t("events.rejectTitle") : t("events.cancelTitle")}
         onClose={() => setReasonFor(null)} footer={
           <>
-            <Button onClick={() => setReasonFor(null)}>Close</Button>
+            <Button onClick={() => setReasonFor(null)}>{t("common.back")}</Button>
             <Button variant="danger" busy={transition.isPending}
               disabled={reasonFor === "reject" && !reason.trim()}
               onClick={() => reasonFor && transition.mutate({ action: reasonFor, reason: reason.trim() || undefined })}>
-              {reasonFor === "reject" ? "Reject" : "Cancel event"}
+              {reasonFor === "reject" ? t("events.actReject") : t("events.actCancel")}
             </Button>
           </>
         }>
-        <TextArea label={reasonFor === "reject" ? "Reason (shown to the organizer)" : "Reason (optional, shown to participants)"}
+        <TextArea label={reasonFor === "reject" ? t("events.rejectReason") : t("events.cancelReason")}
           value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
       </Dialog>
       {editing ? <EditEvent ev={ev} onClose={() => setEditing(false)} /> : null}
@@ -147,28 +212,71 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
   );
 }
 
+function Reschedule({ ev, onClose }: { ev: EventT; onClose: () => void }) {
+  const { t } = useI18n();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [starts, setStarts] = useState(() => isoToZoned(ev.starts_at, ev.timezone));
+  const [ends, setEnds] = useState(() => isoToZoned(ev.ends_at, ev.timezone));
+  const [reason, setReason] = useState("");
+  const from = starts ? zonedToIso(starts, ev.timezone) : "";
+  const to = ends ? zonedToIso(ends, ev.timezone) : "";
+  const move = useMutation({
+    mutationFn: () => post<EventT>(`events/${ev.id}/reschedule`,
+      { starts_at: from, ends_at: to, reason: reason.trim() || null },
+      { headers: { "If-Match": `"${ev.version}"` } }),
+    onSuccess: (u) => {
+      qc.setQueryData(["event", ev.id], u);
+      void qc.invalidateQueries();
+      toast(t("events.rescheduled"));
+      onClose();
+    },
+    onError: (e) => toast(errorMessage(e), "bad"),
+  });
+  return (
+    <Dialog open title={t("events.reschedule")} onClose={onClose} footer={
+      <>
+        <Button onClick={onClose}>{t("common.cancel")}</Button>
+        <Button variant="primary" busy={move.isPending} disabled={!from || !to || to <= from} onClick={() => move.mutate()}>{t("events.reschedule")}</Button>
+      </>
+    }>
+      <p className="muted">{t("events.rescheduleHint")}</p>
+      <TextInput label={t("events.newStart")} type="datetime-local" value={starts} onChange={(e) => setStarts(e.target.value)} />
+      <TextInput label={t("events.newEnd")} type="datetime-local" value={ends} onChange={(e) => setEnds(e.target.value)} />
+      <TextArea label={t("events.rescheduleReason")} value={reason} onChange={(e) => setReason(e.target.value)} />
+    </Dialog>
+  );
+}
+
 function EditEvent({ ev, onClose }: { ev: EventT; onClose: () => void }) {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
   const { tz } = useOrgFormat();
   const [f, setF] = useState({
     title: ev.title, description: ev.description, start: isoToZoned(ev.starts_at, tz), end: isoToZoned(ev.ends_at, tz),
-    capacity: ev.capacity?.toString() ?? "", location: ev.location_text ?? "",
+    capacity: ev.capacity?.toString() ?? "", location: ev.location_text ?? "", mode: ev.location_mode,
+    url: ev.online_url ?? "", visibility: ev.visibility,
+    deadline: ev.registration_deadline ? isoToZoned(ev.registration_deadline, tz) : "",
   });
   const [err, setErr] = useState<string | null>(null);
+  const starts = zonedToIso(f.start, tz);
+  const ends = zonedToIso(f.end, tz);
+  const periodOk = !!starts && !!ends && ends > starts;
+  const linkOk = f.mode === "ONSITE" || isWebLink(f.url);
   const save = useMutation({
-    mutationFn: () => {
-      const starts = zonedToIso(f.start, tz);
-      const ends = zonedToIso(f.end, tz);
-      if (ends <= starts) throw new Error("The end must be after the start.");
-      return patch<EventT>(`events/${ev.id}`, {
-        title: f.title.trim(), description: f.description, starts_at: starts, ends_at: ends,
-        capacity: f.capacity ? Number(f.capacity) : null, location_text: f.location || null,
-      }, { headers: { "If-Match": `"${ev.version}"` } });
-    },
+    mutationFn: () => patch<EventT>(`events/${ev.id}`, {
+      title: f.title.trim(), description: f.description, starts_at: starts, ends_at: ends,
+      capacity: f.capacity ? Number(f.capacity) : null,
+      location_mode: f.mode, location_text: f.mode === "ONLINE" ? null : f.location || null,
+      online_url: f.mode === "ONSITE" ? null : f.url || null,
+      visibility: f.visibility,
+      registration_deadline: f.deadline ? zonedToIso(f.deadline, tz) : null,
+    }, { headers: { "If-Match": `"${ev.version}"` } }),
     onSuccess: (u) => {
       qc.setQueryData(["event", ev.id], u);
-      toast("Saved");
+      void qc.invalidateQueries({ queryKey: ["events"] });
+      toast(t("events.saved"));
       onClose();
     },
     onError: (e) => {
@@ -178,61 +286,160 @@ function EditEvent({ ev, onClose }: { ev: EventT; onClose: () => void }) {
     },
   });
   return (
-    <Dialog open title="Edit event" onClose={onClose} footer={
+    <Dialog open title={t("events.editTitle")} onClose={onClose} footer={
       <>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" busy={save.isPending} disabled={!f.title.trim()} onClick={() => save.mutate()}>Save</Button>
+        <Button onClick={onClose}>{t("common.cancel")}</Button>
+        <Button variant="primary" busy={save.isPending} disabled={!f.title.trim() || !periodOk || !linkOk} onClick={() => save.mutate()}>{t("common.save")}</Button>
       </>
     }>
       <div className="stack">
         {err ? <div className="notice bad" role="alert">{err}</div> : null}
-        <TextInput label="Title" required value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
-        <TextArea label="Description" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
-        <TextInput label={`Starts (${tz})`} type="datetime-local" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} />
-        <TextInput label={`Ends (${tz})`} type="datetime-local" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} />
-        <TextInput label="Capacity" type="number" min={1} value={f.capacity} onChange={(e) => setF({ ...f, capacity: e.target.value })} />
-        <TextInput label="Location" value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} />
+        <TextInput label={t("events.fieldTitle")} required value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+        <TextArea label={t("events.fieldDescription")} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+        <TextInput label={t("events.fieldStarts", { tz })} type="datetime-local" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} />
+        <TextInput label={t("events.fieldEnds", { tz })} type="datetime-local" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })}
+          error={periodOk ? null : t("events.endAfterStart")} />
+        <TextInput label={t("events.fieldCapacity")} type="number" min={1} value={f.capacity} onChange={(e) => setF({ ...f, capacity: e.target.value })} />
+        <SelectInput label={t("events.fieldVisibility")} value={f.visibility} onChange={(e) => setF({ ...f, visibility: e.target.value })}>
+          <option value="ORGANIZATION">{t("events.visOrganization")}</option>
+          {ev.department_id ? <option value="DEPARTMENT">{t("events.visDepartment")}</option> : null}
+          <option value="INVITE_ONLY">{t("events.visInvite")}</option>
+        </SelectInput>
+        <SelectInput label={t("events.fieldLocationMode")} value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value })}>
+          <option value="ONSITE">{t("events.locOnsite")}</option>
+          <option value="ONLINE">{t("events.locOnline")}</option>
+          <option value="HYBRID">{t("events.locHybrid")}</option>
+        </SelectInput>
+        {f.mode !== "ONLINE" ? <TextInput label={t("events.fieldPlace")} value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} /> : null}
+        {f.mode !== "ONSITE" ? <TextInput label={t("events.fieldLink")} type="url" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })}
+          error={linkOk ? null : t("events.errLink")} /> : null}
+        {ev.capabilities.includes("rsvp") ? <TextInput label={t("events.fieldDeadline", { tz })} type="datetime-local" value={f.deadline} onChange={(e) => setF({ ...f, deadline: e.target.value })} /> : null}
       </div>
     </Dialog>
   );
 }
 
-function Rsvp({ ev }: { ev: EventT }) {
+/** The list cannot be filtered by person, so read it page by page until the person is found. */
+async function findParticipant(eventId: string, userId: string) {
+  const limit = 200;
+  for (let offset = 0; ; offset += limit) {
+    const p = await get<ParticipantsPage>(`events/${eventId}/participants`, { limit, offset });
+    const me = p.items.find((x) => x.user_id === userId) ?? null;
+    if (me || !p.items.length || offset + limit >= p.total) return { me, summary: p.summary };
+  }
+}
+
+function useMyParticipation(ev: EventT) {
   const s = useSession();
+  const userId = s.me.user.id;
+  const q = useQuery({
+    queryKey: ["event", ev.id, "participants", "me"], queryFn: () => findParticipant(ev.id, userId),
+  });
+  return { q, me: q.data?.me };
+}
+
+/** Why this person cannot respond, although responses are open. */
+function rsvpRefusal(ev: EventT, status: string | undefined): MessageKey | null {
+  if (status === "CANCELLED") return "events.participationCancelled";
+  return !status && ev.visibility === "INVITE_ONLY" ? "events.invitedOnly" : null;
+}
+
+type Choice = "ACCEPTED" | "DECLINED" | "TENTATIVE";
+
+function Rsvp({ ev }: { ev: EventT }) {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
-  const mine = useQuery({
-    queryKey: ["event", ev.id, "participants", "me"],
-    queryFn: () => get<ParticipantsPage>(`events/${ev.id}/participants`, { limit: 200 }),
-  });
-  const me = mine.data?.items.find((p) => p.user_id === s.me.user.id);
+  const { q, me } = useMyParticipation(ev);
   const rsvp = useMutation({
-    mutationFn: (status: "ACCEPTED" | "DECLINED" | "TENTATIVE") => post(`events/${ev.id}/rsvp`, { status }),
+    mutationFn: ({ status, waitlist }: { status: Choice; waitlist?: boolean }) =>
+      post(`events/${ev.id}/rsvp`, waitlist ? { status, waitlist: true } : { status }),
     onSuccess: () => {
-      toast("Response saved");
+      toast(t("events.responseSaved"));
       void qc.invalidateQueries({ queryKey: ["event", ev.id] });
     },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
-  if (!RSVP_OPEN.includes(ev.status)) {
-    return <Card title="Your response"><p className="muted">Responses open once the event is published.</p></Card>;
+  const title = t("events.response");
+  if (ev.status !== "SCHEDULED") {
+    return <Card title={title}>{me ? <p>{t("events.current")} <Badge value={me.rsvp_status} /></p> : null}<p className="muted">{t("events.responsesClosedStatus")}</p></Card>;
   }
+  if (new Date(ev.registration_deadline ?? ev.starts_at) <= new Date()) {
+    return <Card title={title}>{me ? <p>{t("events.current")} <Badge value={me.rsvp_status} /></p> : null}<p className="muted">{t("events.responsesClosedDeadline")}</p></Card>;
+  }
+  if (q.isPending) return <Card title={title}><Loading /></Card>;
+  const refusal = rsvpRefusal(ev, me?.rsvp_status);
+  if (refusal && !q.error) return <Card title={title}><p className="muted">{t(refusal)}</p></Card>;
+  const full = ev.capacity != null && (q.data?.summary.ACCEPTED ?? 0) >= ev.capacity && me?.rsvp_status !== "ACCEPTED";
   return (
-    <Card title="Your response">
-      {me ? <p>Current: <Badge value={me.rsvp_status} /></p> : <p className="muted">You have not responded yet.</p>}
-      <div className="row" role="group" aria-label="RSVP">
-        {(["ACCEPTED", "TENTATIVE", "DECLINED"] as const).map((x) => (
+    <Card title={title}>
+      {me ? <p>{t("events.current")} <Badge value={me.rsvp_status} /></p> : <p className="muted">{t("events.notResponded")}</p>}
+      {full ? <p className="notice warn">{me?.rsvp_status === "WAITLISTED" ? t("events.onWaitlist") : t("events.full")}</p> : null}
+      <div className="row" role="group" aria-label={t("events.rsvpGroup")}>
+        {(["ACCEPTED", "TENTATIVE", "DECLINED"] as const).filter((x) => !(full && x === "ACCEPTED")).map((x) => (
           <Button key={x} variant={me?.rsvp_status === x ? "primary" : "secondary"} aria-pressed={me?.rsvp_status === x}
-            busy={rsvp.isPending && rsvp.variables === x} onClick={() => rsvp.mutate(x)}>
-            {x === "ACCEPTED" ? "Going" : x === "TENTATIVE" ? "Maybe" : "Not going"}
+            busy={rsvp.isPending && rsvp.variables?.status === x} onClick={() => rsvp.mutate({ status: x })}>
+            {t(x === "ACCEPTED" ? "events.going" : x === "TENTATIVE" ? "events.maybe" : "events.notGoing")}
           </Button>
         ))}
+        {full && me?.rsvp_status !== "WAITLISTED" ? (
+          <Button variant="primary" busy={rsvp.isPending && rsvp.variables?.waitlist}
+            onClick={() => rsvp.mutate({ status: "ACCEPTED", waitlist: true })}>{t("events.joinWaitlist")}</Button>
+        ) : null}
       </div>
     </Card>
   );
 }
 
+function SelfCheckIn({ ev }: { ev: EventT }) {
+  const { t, locale } = useI18n();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [params] = useSearchParams();
+  const [qrToken, setQrToken] = useState(() => params.get("checkin") ?? "");
+  const { me } = useMyParticipation(ev);
+  const checkIn = useMutation({
+    mutationFn: () => post<{ status: string }>(`events/${ev.id}/check-in`),
+    onSuccess: (r) => {
+      toast(t("events.checkedIn", { status: enumLabel(r.status, locale) }));
+      void qc.invalidateQueries({ queryKey: ["event", ev.id] });
+    },
+    onError: (e) => toast(errorMessage(e), "bad"),
+  });
+  const qrCheckIn = useMutation({
+    mutationFn: () => post<{ status: string; already_checked_in?: boolean }>(`events/${ev.id}/check-in/qr`, { token: qrToken.trim() }),
+    onSuccess: (r) => {
+      toast(r.already_checked_in ? t("events.qrAlready") : t("events.checkedIn", { status: enumLabel(r.status, locale) }));
+      void qc.invalidateQueries({ queryKey: ["event", ev.id] });
+    },
+    onError: (e) => toast(errorMessage(e), "bad"),
+  });
+  const now = new Date().toISOString();
+  const open = ["SCHEDULED", "ACTIVE"].includes(ev.status) && now >= addMinutes(ev.starts_at, -30) && now < addMinutes(ev.ends_at, 0);
+  const excluded = me && ["DECLINED", "CANCELLED", "WAITLISTED"].includes(me.rsvp_status);
+  if (!open || excluded || (!me && ev.visibility === "INVITE_ONLY")) return null;
+  const doneStatus = checkIn.data?.status ?? qrCheckIn.data?.status;
+  return (
+    <Card title={t("events.attendance")}>
+      {doneStatus ? <p><Badge value={doneStatus} /></p> : (
+        <div className="stack">
+          <div>
+            <Button variant="primary" busy={checkIn.isPending} onClick={() => checkIn.mutate()}>{t("events.checkIn")}</Button>
+          </div>
+          <div className="form-row">
+            <TextInput label={t("events.qrCheckInLabel")} value={qrToken} onChange={(e) => setQrToken(e.target.value)} />
+            <Button disabled={qrToken.trim().length < 16} busy={qrCheckIn.isPending} onClick={() => qrCheckIn.mutate()}>
+              {t("events.qrCheckInBtn")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function Linked({ ev, s }: { ev: EventT; s: Session }) {
+  const { t } = useI18n();
   const bookings = useQuery({
     queryKey: ["bookings", "event", ev.id],
     queryFn: () => get<Page<Booking>>("bookings", { event_id: ev.id, limit: 20 }),
@@ -250,97 +457,18 @@ function Linked({ ev, s }: { ev: EventT; s: Session }) {
   const sessions = (food.data ?? []).filter((f) => f.event_id === ev.id);
   if (!bookings.data?.items.length && !sessions.length && !finance.data?.items.length) return null;
   return (
-    <Card title="Linked">
+    <Card title={t("events.linked")}>
       <ul className="list">
         {bookings.data?.items.map((b) => (
-          <li key={b.id}>Room booking <Badge value={b.status} /> <TimeRange start={b.starts_at} end={b.ends_at} /></li>
+          <li key={b.id}>{t("events.roomBooking")} <Badge value={b.status} /> <TimeRange start={b.starts_at} end={b.ends_at} /></li>
         ))}
         {sessions.map((f) => (
-          <li key={f.id}><Link to={`/food/${f.id}`}>Food order: {f.title}</Link> <Badge value={f.status} /></li>
+          <li key={f.id}><Link to={`/food/${f.id}`}>{t("events.foodOrder", { title: f.title })}</Link> <Badge value={f.status} /></li>
         ))}
         {finance.data?.items.map((r) => (
-          <li key={r.id}><Link to={`/finance/${r.id}`}>Expense: {r.title}</Link> <Money minor={r.estimated_amount_minor} currency={r.currency} /> <Badge value={r.status} /></li>
+          <li key={r.id}><Link to={`/finance/${r.id}`}>{t("events.expense", { title: r.title })}</Link> <Money minor={r.estimated_amount_minor} currency={r.currency} /> <Badge value={r.status} /></li>
         ))}
       </ul>
     </Card>
   );
 }
-
-function Participants({ ev, canInvite }: { ev: EventT; canInvite: boolean }) {
-  const { t } = useI18n();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [inviting, setInviting] = useState(false);
-  const [users, setUsers] = useState<string[]>([]);
-  const [depts, setDepts] = useState<string[]>([]);
-  const q = useQuery({
-    queryKey: ["event", ev.id, "participants"],
-    queryFn: () => get<ParticipantsPage>(`events/${ev.id}/participants`, { limit: 200 }),
-  });
-  const members = useQuery({
-    queryKey: ["members", "all"], queryFn: () => get<Page<Member>>("organizations/current/members", { limit: 200 }),
-    enabled: inviting,
-  });
-  const departments = useQuery({ queryKey: ["departments"], queryFn: () => get<Department[]>("departments"), enabled: inviting });
-  const invite = useMutation({
-    mutationFn: () => post<{ invited: number; already_participating: number }>(`events/${ev.id}/invitations`,
-      { user_ids: users, department_ids: depts }),
-    onSuccess: (r) => {
-      toast(`Invited ${r.invited}; ${r.already_participating} already participating`);
-      setInviting(false);
-      setUsers([]);
-      setDepts([]);
-      void qc.invalidateQueries({ queryKey: ["event", ev.id] });
-    },
-    onError: (e) => toast(errorMessage(e), "bad"),
-  });
-  const toggle = (xs: string[], x: string) => (xs.includes(x) ? xs.filter((y) => y !== x) : [...xs, x]);
-  return (
-    <Card title="Participants" actions={canInvite ? <Button onClick={() => setInviting(true)}>Invite</Button> : null}>
-      {q.error ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : null}
-      {q.isPending ? <Loading /> : null}
-      {q.data ? (
-        <>
-          <div className="row small">
-            {Object.entries(q.data.summary).map(([k, v]) => <span key={k}><Badge value={k} /> {String(v)}</span>)}
-          </div>
-          {q.data.items.length === 0 ? <p className="muted">{t("state.empty")}</p> : (
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>Name</th><th>Response</th><th>Source</th><th>Responded</th></tr></thead>
-                <tbody>
-                  {q.data.items.map((p) => (
-                    <tr key={p.user_id}><td>{p.full_name}</td><td><Badge value={p.rsvp_status} /></td><td>{p.source.toLowerCase()}</td><td><DateTime iso={p.responded_at} /></td></tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
-      ) : null}
-      <Dialog open={inviting} title="Invite participants" onClose={() => setInviting(false)} footer={
-        <>
-          <Button onClick={() => setInviting(false)}>Cancel</Button>
-          <Button variant="primary" busy={invite.isPending} disabled={!users.length && !depts.length} onClick={() => invite.mutate()}>Invite</Button>
-        </>
-      }>
-        <fieldset>
-          <legend>Departments</legend>
-          {(departments.data ?? []).map((d) => (
-            <label key={d.id} className="check"><input type="checkbox" checked={depts.includes(d.id)} onChange={() => setDepts(toggle(depts, d.id))} /> {d.name}</label>
-          ))}
-        </fieldset>
-        <fieldset>
-          <legend>People</legend>
-          {members.isPending ? <Loading /> : null}
-          <div className="scroll">
-            {(members.data?.items ?? []).filter((m) => m.status === "ACTIVE").map((m) => (
-              <label key={m.user_id} className="check"><input type="checkbox" checked={users.includes(m.user_id)} onChange={() => setUsers(toggle(users, m.user_id))} /> {m.full_name} <span className="muted small">{m.email}</span></label>
-            ))}
-          </div>
-        </fieldset>
-      </Dialog>
-    </Card>
-  );
-}
-

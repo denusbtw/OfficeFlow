@@ -39,24 +39,32 @@ data:
         listen {{ .Values.web.port }};
         server_name _;
         root /usr/share/nginx/html;
-        location = /healthz { access_log off; add_header Content-Type text/plain; return 200 "ok"; }
+        location = /healthz { access_log off; default_type text/plain; return 200 "ok"; }
         set $csp "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
         add_header X-Content-Type-Options nosniff always;
         add_header Referrer-Policy same-origin always;
         add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        # Note: in nginx any add_header inside a location block drops server-level add_header
+        # directives, so baseline security headers are explicitly repeated in each location.
         location = /mini.html {
-            add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org; base-uri 'none'" always;
+            add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org https://webk.telegram.org https://webz.telegram.org; base-uri 'none'" always;
             add_header X-Content-Type-Options nosniff always;
+            add_header Referrer-Policy same-origin always;
+            add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
             add_header Cache-Control "no-cache" always;
         }
         location /assets/ {
             add_header Cache-Control "public, max-age=31536000, immutable" always;
             add_header X-Content-Type-Options nosniff always;
+            add_header Referrer-Policy same-origin always;
+            add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
         }
         location / {
             add_header Content-Security-Policy $csp always;
             add_header X-Frame-Options DENY always;
             add_header X-Content-Type-Options nosniff always;
+            add_header Referrer-Policy same-origin always;
+            add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
             add_header Cache-Control "no-cache" always;
             try_files $uri /index.html;
         }
@@ -75,4 +83,5 @@ data:
   {{- end }}
   N8N_LISTEN_ADDRESS: "0.0.0.0"
   N8N_PORT: {{ .Values.n8n.port | quote }}
+  OFFICEFLOW_API_URL: {{ printf "http://%s:%v/api/v1" (include "of.name" (dict "root" . "component" "platform-api")) .Values.platformApi.port | quote }}
 {{- end }}

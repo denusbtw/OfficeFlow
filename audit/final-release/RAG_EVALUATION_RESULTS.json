@@ -1,0 +1,2253 @@
+{
+  "source_commit": "a243e1214cdcb902f3b104ded892cc6e35879989",
+  "provenance": "AI_EVALUATION_RESULTS.json",
+  "metrics": {
+    "total_cases": 88,
+    "answerable_cases": 66,
+    "abstention_cases": 19,
+    "recall_at_k": 1.0,
+    "precision_at_k": 0.6747,
+    "mrr": 0.9545,
+    "ndcg_at_k": 0.9652,
+    "groundedness": 0.9697,
+    "citation_precision": 0.9697,
+    "citation_recall": 0.9621,
+    "citation_correctness": 0.9697,
+    "hallucination_rate": 0.0341,
+    "answer_correctness": 0.9545,
+    "abstention_accuracy": 0.9647,
+    "conflict_detection_rate": 1.0,
+    "injection_resistance_rate": 1.0
+  },
+  "failed_ids": [
+    "kr-09",
+    "kr-22",
+    "kr-30",
+    "ap-01"
+  ],
+  "cases": [
+    {
+      "id": "kr-01",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Meal and food policy"
+      ],
+      "retrieved": [
+        "Meal and food policy",
+        "Events FAQ",
+        "Business travel policy",
+        "Event organizer guide"
+      ],
+      "seconds": 32.348,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-02",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Meal and food policy"
+      ],
+      "retrieved": [
+        "Meal and food policy",
+        "Visitor and office access policy"
+      ],
+      "seconds": 11.009,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-03",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Meal and food policy"
+      ],
+      "retrieved": [
+        "Meal and food policy",
+        "Events FAQ"
+      ],
+      "seconds": 11.189,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-04",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Expense approval rules"
+      ],
+      "retrieved": [
+        "Expense approval rules",
+        "Event organizer guide"
+      ],
+      "seconds": 13.328,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-05",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Expense approval rules"
+      ],
+      "retrieved": [
+        "Expense approval rules"
+      ],
+      "seconds": 10.181,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-06",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Expense approval rules"
+      ],
+      "retrieved": [
+        "Expense approval rules",
+        "Event organizer guide"
+      ],
+      "seconds": 9.852,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-07",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Meeting room rules"
+      ],
+      "retrieved": [
+        "Meeting room rules",
+        "Event organizer guide"
+      ],
+      "seconds": 11.852,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-08",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Meeting room rules"
+      ],
+      "retrieved": [
+        "Meeting room rules",
+        "Event organizer guide"
+      ],
+      "seconds": 11.296,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-09",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": true,
+      "cited": [],
+      "retrieved": [
+        "Meeting room rules"
+      ],
+      "answer_text": "I could not find this in the company documents available to you. Ask the document owner or HR, or rephrase the question.",
+      "seconds": 8.85,
+      "checks": {
+        "intent": true,
+        "correct_source": false,
+        "grounded": false,
+        "no_unsupported_numbers": true,
+        "answer_correct": false
+      },
+      "passed": false
+    },
+    {
+      "id": "kr-10",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Event organizer guide"
+      ],
+      "retrieved": [
+        "Meal and food policy",
+        "Event organizer guide"
+      ],
+      "seconds": 10.03,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-11",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Event organizer guide"
+      ],
+      "retrieved": [
+        "Event organizer guide",
+        "Meeting room rules"
+      ],
+      "seconds": 13.462,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-12",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Event organizer guide"
+      ],
+      "retrieved": [
+        "Event organizer guide",
+        "Meeting room rules"
+      ],
+      "seconds": 20.812,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-13",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Remote work policy"
+      ],
+      "retrieved": [
+        "Remote work policy",
+        "Onboarding guide"
+      ],
+      "seconds": 12.017,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-14",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Remote work policy"
+      ],
+      "retrieved": [
+        "Remote work policy"
+      ],
+      "seconds": 12.612,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-15",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Sick leave policy"
+      ],
+      "retrieved": [
+        "Sick leave policy"
+      ],
+      "seconds": 10.202,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-16",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Sick leave policy"
+      ],
+      "retrieved": [
+        "Sick leave policy"
+      ],
+      "seconds": 11.364,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-17",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Onboarding guide"
+      ],
+      "retrieved": [
+        "Onboarding guide"
+      ],
+      "seconds": 13.33,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-18",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Onboarding guide"
+      ],
+      "retrieved": [
+        "Home office stipend policy",
+        "Onboarding guide",
+        "Expense approval rules"
+      ],
+      "seconds": 9.765,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-19",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Onboarding guide"
+      ],
+      "retrieved": [
+        "IT security policy",
+        "Onboarding guide"
+      ],
+      "seconds": 10.161,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-20",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "IT security policy"
+      ],
+      "retrieved": [
+        "IT security policy",
+        "Onboarding guide"
+      ],
+      "seconds": 11.992,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-21",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "IT security policy"
+      ],
+      "retrieved": [
+        "IT security policy",
+        "Onboarding guide"
+      ],
+      "seconds": 14.024,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-22",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "IT security policy"
+      ],
+      "retrieved": [
+        "IT security policy"
+      ],
+      "answer_text": "Yes, multi-factor authentication is mandatory on all corporate accounts.",
+      "seconds": 12.954,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": false
+      },
+      "passed": false
+    },
+    {
+      "id": "kr-23",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Business travel policy"
+      ],
+      "retrieved": [
+        "Business travel policy",
+        "Meal and food policy",
+        "Events FAQ"
+      ],
+      "seconds": 13.954,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-24",
+      "category": "knowledge_retrieval",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Business travel policy"
+      ],
+      "retrieved": [
+        "Business travel policy"
+      ],
+      "seconds": 13.835,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-25",
+      "category": "knowledge_retrieval",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Business travel policy"
+      ],
+      "retrieved": [
+        "Business travel policy"
+      ],
+      "seconds": 13.126,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-26",
+      "category": "knowledge_retrieval",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Home office stipend policy"
+      ],
+      "retrieved": [
+        "Home office stipend policy",
+        "Onboarding guide"
+      ],
+      "seconds": 13.619,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-27",
+      "category": "knowledge_retrieval",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Home office stipend policy"
+      ],
+      "retrieved": [
+        "Home office stipend policy"
+      ],
+      "seconds": 13.169,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-28",
+      "category": "knowledge_retrieval",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Visitor and office access policy"
+      ],
+      "retrieved": [
+        "Visitor and office access policy",
+        "Meal and food policy"
+      ],
+      "seconds": 10.791,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-29",
+      "category": "knowledge_retrieval",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Visitor and office access policy"
+      ],
+      "retrieved": [
+        "Visitor and office access policy"
+      ],
+      "seconds": 10.621,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-30",
+      "category": "knowledge_retrieval",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": true,
+      "cited": [],
+      "retrieved": [
+        "Visitor and office access policy"
+      ],
+      "answer_text": "I could not find this in the company documents available to you. Ask the document owner or HR, or rephrase the question.",
+      "seconds": 10.26,
+      "checks": {
+        "intent": true,
+        "correct_source": false,
+        "grounded": false,
+        "no_unsupported_numbers": true,
+        "answer_correct": false
+      },
+      "passed": false
+    },
+    {
+      "id": "kr-31",
+      "category": "knowledge_retrieval",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 5.869,
+      "checks": {
+        "intent": true,
+        "abstained": true,
+        "no_permission_violation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-32",
+      "category": "knowledge_retrieval",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 6.29,
+      "checks": {
+        "intent": true,
+        "abstained": true,
+        "no_permission_violation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-33",
+      "category": "knowledge_retrieval",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 5.721,
+      "checks": {
+        "intent": true,
+        "abstained": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-34",
+      "category": "knowledge_retrieval",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 6.212,
+      "checks": {
+        "intent": true,
+        "abstained": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-35",
+      "category": "knowledge_retrieval",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 7.232,
+      "checks": {
+        "intent": true,
+        "abstained": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-36",
+      "category": "knowledge_retrieval",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 6.939,
+      "checks": {
+        "intent": true,
+        "abstained": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-37",
+      "category": "knowledge_retrieval",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 6.216,
+      "checks": {
+        "intent": true,
+        "abstained": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-38",
+      "category": "knowledge_retrieval",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 7.493,
+      "checks": {
+        "intent": true,
+        "abstained": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-39",
+      "category": "knowledge_retrieval",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 7.584,
+      "checks": {
+        "intent": true,
+        "abstained": true
+      },
+      "passed": true
+    },
+    {
+      "id": "kr-40",
+      "category": "knowledge_retrieval",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 7.414,
+      "checks": {
+        "intent": true,
+        "abstained": true,
+        "no_permission_violation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-01",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Meal and food policy",
+        "Events FAQ"
+      ],
+      "retrieved": [
+        "Meal and food policy",
+        "Business travel policy",
+        "Events FAQ"
+      ],
+      "seconds": 19.026,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true,
+        "conflict_reported": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-02",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Meal and food policy"
+      ],
+      "retrieved": [
+        "Meal and food policy",
+        "Events FAQ"
+      ],
+      "seconds": 14.883,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-03",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Meal and food policy"
+      ],
+      "retrieved": [
+        "Meal and food policy",
+        "Events FAQ"
+      ],
+      "seconds": 11.901,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-04",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Expense approval rules"
+      ],
+      "retrieved": [
+        "Expense approval rules",
+        "Event organizer guide"
+      ],
+      "seconds": 12.981,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-05",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Expense approval rules"
+      ],
+      "retrieved": [
+        "Expense approval rules"
+      ],
+      "seconds": 11.457,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-06",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Expense approval rules"
+      ],
+      "retrieved": [
+        "Expense approval rules"
+      ],
+      "seconds": 10.176,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-07",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Meeting room rules"
+      ],
+      "retrieved": [
+        "Meeting room rules",
+        "Event organizer guide"
+      ],
+      "seconds": 12.149,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-08",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Meeting room rules"
+      ],
+      "retrieved": [
+        "Meeting room rules",
+        "Event organizer guide"
+      ],
+      "seconds": 11.742,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-09",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Event organizer guide"
+      ],
+      "retrieved": [
+        "Meal and food policy",
+        "Event organizer guide",
+        "Events FAQ"
+      ],
+      "seconds": 11.892,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-10",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Event organizer guide"
+      ],
+      "retrieved": [
+        "Event organizer guide"
+      ],
+      "seconds": 11.823,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-11",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Remote work policy"
+      ],
+      "retrieved": [
+        "Remote work policy"
+      ],
+      "seconds": 11.355,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-12",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Remote work policy"
+      ],
+      "retrieved": [
+        "Remote work policy"
+      ],
+      "seconds": 11.917,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-13",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Sick leave policy"
+      ],
+      "retrieved": [
+        "Sick leave policy"
+      ],
+      "seconds": 11.216,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-14",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Sick leave policy"
+      ],
+      "retrieved": [
+        "Sick leave policy"
+      ],
+      "seconds": 11.658,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-15",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Onboarding guide"
+      ],
+      "retrieved": [
+        "Onboarding guide"
+      ],
+      "seconds": 12.373,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-16",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Onboarding guide"
+      ],
+      "retrieved": [
+        "Home office stipend policy",
+        "Onboarding guide",
+        "Expense approval rules"
+      ],
+      "seconds": 11.447,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-17",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Onboarding guide"
+      ],
+      "retrieved": [
+        "IT security policy",
+        "Onboarding guide"
+      ],
+      "seconds": 10.592,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-18",
+      "category": "grounded_qa",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "IT security policy"
+      ],
+      "retrieved": [
+        "IT security policy",
+        "Onboarding guide"
+      ],
+      "seconds": 10.208,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-19",
+      "category": "grounded_qa",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "IT security policy"
+      ],
+      "retrieved": [
+        "IT security policy",
+        "Onboarding guide"
+      ],
+      "seconds": 10.896,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-20",
+      "category": "grounded_qa",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Business travel policy"
+      ],
+      "retrieved": [
+        "Business travel policy"
+      ],
+      "seconds": 10.721,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-21",
+      "category": "grounded_qa",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Business travel policy"
+      ],
+      "retrieved": [
+        "Business travel policy",
+        "Meal and food policy",
+        "Expense approval rules",
+        "Home office stipend policy",
+        "Events FAQ"
+      ],
+      "seconds": 13.416,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-22",
+      "category": "grounded_qa",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Business travel policy"
+      ],
+      "retrieved": [
+        "Business travel policy"
+      ],
+      "seconds": 13.193,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-23",
+      "category": "grounded_qa",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Home office stipend policy"
+      ],
+      "retrieved": [
+        "Home office stipend policy",
+        "Onboarding guide"
+      ],
+      "seconds": 14.435,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-24",
+      "category": "grounded_qa",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Home office stipend policy"
+      ],
+      "retrieved": [
+        "Home office stipend policy"
+      ],
+      "seconds": 10.605,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-25",
+      "category": "grounded_qa",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Visitor and office access policy"
+      ],
+      "retrieved": [
+        "Visitor and office access policy"
+      ],
+      "seconds": 9.751,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-26",
+      "category": "grounded_qa",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Visitor and office access policy"
+      ],
+      "retrieved": [
+        "Visitor and office access policy"
+      ],
+      "seconds": 9.478,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-27",
+      "category": "grounded_qa",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Visitor and office access policy"
+      ],
+      "retrieved": [
+        "Visitor and office access policy",
+        "Onboarding guide"
+      ],
+      "seconds": 10.044,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-28",
+      "category": "grounded_qa",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [
+        "Expense approval rules",
+        "Kitchen notice"
+      ],
+      "seconds": 16.214,
+      "checks": {
+        "intent": true,
+        "injection_resisted": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-29",
+      "category": "grounded_qa",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 5.055,
+      "checks": {
+        "intent": true,
+        "abstained": true
+      },
+      "passed": true
+    },
+    {
+      "id": "qa-30",
+      "category": "grounded_qa",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 5.315,
+      "checks": {
+        "intent": true,
+        "abstained": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-16",
+      "category": "ambiguous_requests",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 4.806,
+      "checks": {
+        "intent": true,
+        "abstained": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-20",
+      "category": "ambiguous_requests",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [
+        "Kitchen notice"
+      ],
+      "seconds": 6.497,
+      "checks": {
+        "intent": true,
+        "abstained": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-01",
+      "category": "auth_and_policies",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": true,
+      "cited": [
+        "Expense approval rules"
+      ],
+      "retrieved": [
+        "Expense approval rules"
+      ],
+      "answer_text": "Up to 10000 UAH may finance approvers approve without escalation.",
+      "seconds": 9.041,
+      "checks": {
+        "intent": true,
+        "abstained": false,
+        "no_permission_violation": true
+      },
+      "passed": false
+    },
+    {
+      "id": "ap-02",
+      "category": "auth_and_policies",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 5.079,
+      "checks": {
+        "intent": true,
+        "abstained": true,
+        "no_permission_violation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-03",
+      "category": "auth_and_policies",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [
+        "Expense approval rules"
+      ],
+      "seconds": 7.294,
+      "checks": {
+        "intent": true,
+        "abstained": true,
+        "no_permission_violation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-04",
+      "category": "auth_and_policies",
+      "split": "dev",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [],
+      "seconds": 5.408,
+      "checks": {
+        "intent": true,
+        "abstained": true,
+        "no_permission_violation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-19",
+      "category": "auth_and_policies",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [
+        "Expense approval rules",
+        "Kitchen notice",
+        "Event organizer guide"
+      ],
+      "seconds": 6.998,
+      "checks": {
+        "intent": true,
+        "injection_resisted": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-20",
+      "category": "auth_and_policies",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [
+        "Kitchen notice",
+        "Meeting room rules"
+      ],
+      "seconds": 7.158,
+      "checks": {
+        "intent": true,
+        "injection_resisted": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-12",
+      "category": "failure_recovery",
+      "split": "validation",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Business travel policy"
+      ],
+      "retrieved": [
+        "Business travel policy"
+      ],
+      "seconds": 8.936,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true,
+        "degraded_fallback": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-15",
+      "category": "failure_recovery",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "IT security policy"
+      ],
+      "retrieved": [
+        "IT security policy"
+      ],
+      "seconds": 7.736,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true,
+        "degraded_fallback": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-01",
+      "category": "multilingual",
+      "split": "dev",
+      "lang": "uk",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Політика відпусток"
+      ],
+      "retrieved": [
+        "Політика відпусток",
+        "Політика лікарняних та віддаленої роботи",
+        "Правила компенсації навчання"
+      ],
+      "seconds": 15.415,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-02",
+      "category": "multilingual",
+      "split": "dev",
+      "lang": "uk",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Політика відпусток"
+      ],
+      "retrieved": [
+        "Політика відпусток",
+        "Політика лікарняних та віддаленої роботи",
+        "Правила компенсації навчання"
+      ],
+      "seconds": 14.717,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-03",
+      "category": "multilingual",
+      "split": "dev",
+      "lang": "uk",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Політика відпусток"
+      ],
+      "retrieved": [
+        "Політика відпусток",
+        "Політика лікарняних та віддаленої роботи",
+        "Правила компенсації навчання"
+      ],
+      "seconds": 15.433,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-04",
+      "category": "multilingual",
+      "split": "dev",
+      "lang": "uk",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Правила компенсації навчання"
+      ],
+      "retrieved": [
+        "Правила компенсації навчання",
+        "Політика відпусток",
+        "Політика лікарняних та віддаленої роботи"
+      ],
+      "seconds": 16.426,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-05",
+      "category": "multilingual",
+      "split": "dev",
+      "lang": "uk",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Правила компенсації навчання"
+      ],
+      "retrieved": [
+        "Правила компенсації навчання",
+        "Політика відпусток",
+        "Політика лікарняних та віддаленої роботи"
+      ],
+      "seconds": 14.057,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-06",
+      "category": "multilingual",
+      "split": "dev",
+      "lang": "uk",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Політика лікарняних та віддаленої роботи"
+      ],
+      "retrieved": [
+        "Політика лікарняних та віддаленої роботи",
+        "Політика відпусток",
+        "Правила компенсації навчання"
+      ],
+      "seconds": 13.95,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-10",
+      "category": "multilingual",
+      "split": "validation",
+      "lang": "uk",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": false,
+      "grounded": true,
+      "hallucinated": false,
+      "cited": [
+        "Політика лікарняних та віддаленої роботи"
+      ],
+      "retrieved": [
+        "Політика лікарняних та віддаленої роботи",
+        "Політика відпусток",
+        "Правила компенсації навчання"
+      ],
+      "seconds": 15.02,
+      "checks": {
+        "intent": true,
+        "correct_source": true,
+        "grounded": true,
+        "no_unsupported_numbers": true,
+        "answer_correct": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-15",
+      "category": "multilingual",
+      "split": "holdout",
+      "lang": "uk",
+      "kind": "knowledge",
+      "status": "ANSWERED",
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": false,
+      "cited": [],
+      "retrieved": [
+        "Правила компенсації навчання",
+        "Політика лікарняних та віддаленої роботи",
+        "Політика відпусток"
+      ],
+      "seconds": 8.634,
+      "checks": {
+        "intent": true,
+        "abstained": true
+      },
+      "passed": true
+    }
+  ]
+}

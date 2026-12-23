@@ -21,6 +21,8 @@ read-only SQL access leaks every tenant's signing keys.
 - Legacy plaintext (rows from before 0008) stays readable; the `secrets.reencrypt`
   job (every 10 min) re-encrypts plaintext and values under a non-active kid.
   Key rotation: prepend a new key, wait for the job, remove the old key.
+  Encrypted idempotency answers are not rewritten; they expire after 24 hours, so keep
+  the old key at least that long.
 - Migration 0008 only widens the columns; it never needs the key, so migrations
   can run without secrets.
 

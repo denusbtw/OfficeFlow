@@ -21,7 +21,7 @@ from prometheus_client import (
 )
 from prometheus_client.core import GaugeMetricFamily
 from prometheus_client.registry import Collector
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 
 correlation_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "correlation_id", default=None
@@ -46,6 +46,12 @@ BUSINESS_ERRORS = Counter(
     "officeflow_business_errors_total",
     "Requests refused with a business error code (4xx/5xx)",
     ["code"],
+    registry=REGISTRY,
+)
+IDEMPOTENCY_HITS = Counter(
+    "officeflow_idempotency_hits_total",
+    "Requests whose Idempotency-Key was seen before",
+    ["outcome"],
     registry=REGISTRY,
 )
 LOGIN_FAILURES = Counter(
@@ -90,11 +96,14 @@ def record_error_code(code: str, status: int) -> None:
         BOOKING_CONFLICTS.inc()
 
 
+_metrics_log = logging.getLogger("officeflow.metrics")
+
+
 class BacklogCollector(Collector):
     """Gauges read from the database at scrape time (cluster-wide, not per replica:
     aggregate with max() in queries). A failed read yields no samples, never an error."""
 
-    QUERIES = {
+    CORE_QUERIES: dict[str, tuple[str, str]] = {
         "officeflow_outbox_pending": (
             "Outbox deliveries waiting",
             "SELECT count(*) FROM integration.outbox_deliveries WHERE status = 'PENDING'",
@@ -106,10 +115,6 @@ class BacklogCollector(Collector):
         "officeflow_webhook_dead": (
             "Webhook deliveries given up",
             "SELECT count(*) FROM integration.webhook_deliveries WHERE status = 'DEAD'",
-        ),
-        "officeflow_calendar_sync_issues_open": (
-            "Open calendar synchronization issues",
-            "SELECT count(*) FROM booking.calendar_sync_issues WHERE status = 'OPEN'",
         ),
         "officeflow_jobs_failing": (
             "Scheduled jobs whose last run failed",
@@ -124,22 +129,43 @@ class BacklogCollector(Collector):
         return []
 
     def collect(self):
+        queries = {**self.CORE_QUERIES, **_MODULE_BACKLOG_QUERIES}
         try:
             with self._engine_factory().connect() as conn:
                 conn.execute(text("SET LOCAL statement_timeout = 2000"))
-                rows = {
-                    name: conn.execute(text(sql)).scalar_one()
-                    for name, (_, sql) in self.QUERIES.items()
-                }
+                rows = {name: self._read(conn, name, sql) for name, (_, sql) in queries.items()}
         except Exception:  # noqa: BLE001 - metrics must not fail the scrape
-            logging.getLogger("officeflow.metrics").warning(
-                "backlog metrics unavailable", exc_info=True
-            )
+            _metrics_log.warning("backlog metrics unavailable", exc_info=True)
             return
-        for name, (doc, _) in self.QUERIES.items():
+        for name, (doc, _) in queries.items():
+            value = rows[name]
+            if value is None:
+                continue
             g = GaugeMetricFamily(name, doc)
-            g.add_metric([], float(rows[name]))
+            g.add_metric([], value)
             yield g
+
+    @staticmethod
+    def _read(conn: Connection, name: str, sql: str) -> float | None:
+        """One gauge. A broken module query must not hide the platform's own backlog."""
+        try:
+            with conn.begin_nested():
+                return float(conn.execute(text(sql)).scalar_one())
+        except Exception:  # noqa: BLE001
+            _metrics_log.warning("backlog metric %s unavailable", name, exc_info=True)
+            return None
+
+
+_MODULE_BACKLOG_QUERIES: dict[str, tuple[str, str]] = {}
+
+
+def register_backlog_query(name: str, sql: str, doc: str | None = None) -> None:
+    """Allow modules to register database backlog gauges without editing Core."""
+    _MODULE_BACKLOG_QUERIES[name] = (doc or name, sql)
+
+
+def unregister_backlog_query(name: str) -> None:
+    _MODULE_BACKLOG_QUERIES.pop(name, None)
 
 
 _backlog_installed = False

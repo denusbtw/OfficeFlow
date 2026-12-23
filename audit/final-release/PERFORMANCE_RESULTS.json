@@ -1,0 +1,10 @@
+{
+  "source_commit": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+  "scope": "Single-host synthetic API bursts. Results and memory samples in CONCURRENCY_RESULTS.json.",
+  "status": "FAIL",
+  "operational_limit": "Plan the demonstration around 10 simultaneous clients. The 25-worker mixed burst met its target. Do not promise 100-client latency.",
+  "failed_gates": [
+    "peak-resources",
+    "peak-bookings"
+  ]
+}

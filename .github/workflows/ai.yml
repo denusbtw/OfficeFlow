@@ -58,9 +58,10 @@ jobs:
           enable-cache: true
       - run: uv sync --frozen
       # LLM_PROVIDER=fake: the labelled deterministic test implementation (ADR-0017).
-      - run: uv run pytest
+      - run: uv run pytest --cov=app --cov-branch --cov-report=json --junitxml=../../ci-evidence/ai-pytest.xml
         env:
           AI_TEST_ADMIN_URL: postgresql://postgres@localhost:5432/postgres
+      - run: python3 ../../scripts/coverage_notice.py coverage.json
       - name: Evaluation suite (deterministic model)
         env:
           AI_DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/ci_eval
@@ -69,7 +70,18 @@ jobs:
         run: |
           psql -h localhost -U postgres -c "CREATE DATABASE ci_eval"
           uv run python -m app.manage migrate
-          uv run python -m app.evaluations.run
+          uv run python -m app.evaluations.run --out ../../ci-evidence/ai-fake-evaluation.json --rag-out ../../ci-evidence/rag-fake-evaluation.json
+      - name: Retain synthetic AI reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: officeflow-ai-tests
+          path: |
+            ci-evidence/ai-pytest.xml
+            ci-evidence/ai-fake-evaluation.json
+            ci-evidence/rag-fake-evaluation.json
+          if-no-files-found: warn
+          retention-days: 30
 
   audit:
     runs-on: ubuntu-24.04
@@ -77,8 +89,54 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
       - run: uv export --frozen --no-emit-project --format requirements-txt -o /tmp/requirements.txt
       - run: uvx pip-audit==2.10.1 -r /tmp/requirements.txt --disable-pip --progress-spinner off
+      - name: Dependency license check (OSI allowlist + n8n SUL notice)
+        run: |
+          uv run python - <<'PY'
+          import importlib.metadata as m, re, sys
+
+          ALLOW = {
+              "MIT", "MIT-0", "MIT LICENSE", "APACHE-2.0", "APACHE 2.0",
+              "APACHE LICENSE, VERSION 2.0", "BSD-2-CLAUSE", "BSD-3-CLAUSE",
+              "BSD LICENSE", "ISC", "PSF-2.0", "PYTHON-2.0", "MPL-2.0",
+              "LGPL-3.0-ONLY", "LGPL-3.0-OR-LATER", "LGPL-2.1-ONLY",
+              "LGPL-2.1-OR-LATER", "UNLICENSE", "0BSD", "CC0-1.0",
+              "CNRI-PYTHON", "ZLIB", "HPND",
+          }
+          DENY = ("AGPL", "SSPL", "BSL", "SUL", "PROPRIETARY")
+
+          bad = []
+          for dist in sorted(m.distributions(), key=lambda d: d.metadata["Name"].lower()):
+              name = dist.metadata["Name"]
+              if name == "officeflow-ai-agent":
+                  continue
+              raw = (dist.metadata.get("License-Expression") or dist.metadata.get("License") or "").strip()
+              classifiers = [c for c in (dist.metadata.get_all("Classifier") or []) if c.startswith("License ::")]
+              osi_cls = [c for c in classifiers if "OSI Approved" in c and not any(x in c.upper() for x in ("AGPL", "GPLV3", "GENERAL PUBLIC LICENSE (GPL)"))]
+              first_line = raw.splitlines()[0].strip() if raw else ""
+              upper = first_line.upper()
+              if any(x in upper for x in DENY):
+                  bad.append((name, first_line))
+                  continue
+              if first_line:
+                  tokens = [t.strip(" ()") for t in re.split(r"\b(?:AND|OR)\b", upper) if t.strip(" ()")]
+                  if all(t in ALLOW for t in tokens):
+                      continue
+              if osi_cls:
+                  continue
+              bad.append((name, first_line or "; ".join(classifiers) or "UNKNOWN"))
+
+          print("NOTICE: Optional automation runtime n8nio/n8n uses Sustainable Use License (SUL, non-OSI).")
+          if bad:
+              for name, lic in bad:
+                  print(f"DISALLOWED/UNKNOWN LICENSE: {name} -> {lic}", file=sys.stderr)
+              sys.exit(1)
+          print("OK: All ai-agent Python dependencies satisfy OSI-approved license policy.")
+          PY
 
   image:
     runs-on: ubuntu-24.04
@@ -92,5 +150,5 @@ jobs:
           context: services/ai-agent
           push: false
           tags: officeflow-ai-agent:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=officeflow-ai
+          cache-to: type=gha,scope=officeflow-ai,mode=max,ignore-error=true

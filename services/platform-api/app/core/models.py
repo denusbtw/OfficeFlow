@@ -50,7 +50,23 @@ class User(Base):
     email_notifications: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
+    # Language of notifications and e-mails; null follows the organization.
+    locale: Mapped[str | None] = mapped_column(String(16))
     created_at: Mapped[datetime] = created_at_col()
+
+
+class PasswordResetToken(Base):
+    """Single-use, short-lived. Only the digest is stored; a user has at most one."""
+
+    __tablename__ = "password_reset_tokens"
+    __table_args__ = {"schema": "identity"}
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("identity.users.id", ondelete="CASCADE"), primary_key=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class UserSession(Base):
@@ -163,6 +179,11 @@ class RoleAssignment(Base):
             ["core.departments.organization_id", "core.departments.id"],
             name="fk_role_assignments_department",
         ),
+        CheckConstraint(
+            "(role = 'department_manager' AND department_id IS NOT NULL) "
+            "OR (role <> 'department_manager' AND department_id IS NULL)",
+            name="role_scope",
+        ),
         # NULLS NOT DISTINCT: one org-wide assignment of a role per membership.
         Index(
             "uq_role_assignments_scope",
@@ -193,7 +214,7 @@ class Invitation(Base):
             ["core.departments.organization_id", "core.departments.id"],
             name="fk_invitations_department",
         ),
-        CheckConstraint("status IN ('PENDING','ACCEPTED','REVOKED')", name="status"),
+        CheckConstraint("status IN ('PENDING','ACCEPTED','REVOKED','EXPIRED')", name="status"),
         Index(
             "uq_invitations_pending_email",
             "organization_id",
@@ -222,17 +243,87 @@ class Invitation(Base):
 
 class ModuleConfiguration(Base):
     __tablename__ = "module_configurations"
-    __table_args__ = {"schema": "core"}
+    __table_args__ = (
+        CheckConstraint(
+            "lifecycle_state IN ('INSTALLED','ENABLED','DISABLED','ARCHIVED','UNINSTALLED')",
+            name="lifecycle_state",
+        ),
+        CheckConstraint(
+            "(enabled AND lifecycle_state = 'ENABLED') "
+            "OR (NOT enabled AND lifecycle_state <> 'ENABLED')",
+            name="enabled_sync",
+        ),
+        {"schema": "core"},
+    )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("core.organizations.id"), primary_key=True
     )
     module_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    lifecycle_state: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="ENABLED", server_default="ENABLED"
+    )
+    schema_version: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="1.0.0", server_default="1.0.0"
+    )
     settings: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+
+class OrgUnit(Base):
+    """Flexible organizational structure: branches, offices, floors, and teams
+    alongside departments without forcing one rigid tree (CO-05)."""
+
+    __tablename__ = "org_units"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "id", name="uq_org_units_org_id"),
+        UniqueConstraint("organization_id", "unit_type", "name", name="uq_org_units_type_name"),
+        ForeignKeyConstraint(
+            ["organization_id", "parent_id"],
+            ["core.org_units.organization_id", "core.org_units.id"],
+            name="fk_org_units_parent",
+        ),
+        CheckConstraint("unit_type IN ('BRANCH','OFFICE','FLOOR','TEAM')", name="unit_type"),
+        {"schema": "core"},
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("core.organizations.id"), nullable=False
+    )
+    unit_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    code: Mapped[str | None] = mapped_column(String(64))
+    parent_id: Mapped[uuid.UUID | None] = mapped_column()
+    location: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = created_at_col()
+
+
+class OrgUnitMember(Base):
+    """Many-to-many membership in organizational units (e.g. an employee belongs to
+    an Office AND multiple cross-functional Teams)."""
+
+    __tablename__ = "org_unit_members"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "org_unit_id"],
+            ["core.org_units.organization_id", "core.org_units.id"],
+            ondelete="CASCADE",
+            name="fk_org_unit_members_unit",
+        ),
+        {"schema": "core"},
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    org_unit_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id"), primary_key=True)
+    role_in_unit: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="MEMBER", server_default="MEMBER"
+    )
+    created_at: Mapped[datetime] = created_at_col()
 
 
 # ---------------------------------------------------------------- reliability / audit

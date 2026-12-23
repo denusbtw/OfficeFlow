@@ -314,3 +314,162 @@ def test_budget_requested_without_amount_is_asked_for():
     )
     assert missing(it) == ["budget"]
     assert missing(it.model_copy(update={"budget": 12000.0})) == []
+
+
+def test_crash_recovery_after_booking_does_not_fail_room_unavailable(organizer, platform):
+    setup_org(platform)
+    _, run = propose(organizer, platform)
+    act = run["action"]
+    # Crash AFTER POST /bookings succeeded, when creating the food session.
+    platform.fail_once[r"POST /food/sessions"] = RuntimeError("worker killed after booking")
+    r = organizer.post(f"ai/actions/{act['id']}/confirm", {"proposal_hash": act["proposal_hash"]})
+    assert r.status_code == 500
+    assert [k for k, _ in platform.writes] == ["event", "booking"]
+    assert organizer.get(f"ai/runs/{run['id']}").json()["status"] == "EXECUTING"
+
+    with get_sessionmaker()() as db:
+        db.execute(update(Run).values(updated_at=datetime.now(UTC) - timedelta(minutes=5)))
+        db.commit()
+
+    r = organizer.post(f"ai/actions/{act['id']}/confirm", {"proposal_hash": act["proposal_hash"]})
+    assert r.status_code == 200, r.text
+    done = r.json()
+    assert done["status"] == "DONE", done
+    assert done["result"]["verification"]["verified"] is True
+    kinds = [k for k, _ in platform.writes]
+    assert kinds == ["event", "booking", "food", "expense", "event_submit", "expense_submit"]
+
+
+def test_revoked_permissions_before_confirm_produce_zero_writes(organizer, platform):
+    setup_org(platform)
+    # Case 1: revoke finance.create_request between plan and confirm.
+    _, run = propose(organizer, platform)
+    act = run["action"]
+    prof = platform.sessions[organizer.token]
+    original_perms = list(prof["organization_permissions"])
+    prof["organization_permissions"] = [p for p in original_perms if p != "finance.create_request"]
+    r = organizer.post(f"ai/actions/{act['id']}/confirm", {"proposal_hash": act["proposal_hash"]})
+    assert r.status_code == 200
+    assert r.json()["status"] == "FAILED" and r.json()["error_code"] == "permission_denied"
+    assert platform.writes == [], "revoked permission must block BEFORE any write"
+
+    # Case 2: revoke ai.use_tools between plan and confirm.
+    prof["organization_permissions"] = original_perms
+    _, run2 = propose(organizer, platform)
+    act2 = run2["action"]
+    prof["organization_permissions"] = [p for p in original_perms if p != "ai.use_tools"]
+    r2 = organizer.post(
+        f"ai/actions/{act2['id']}/confirm", {"proposal_hash": act2["proposal_hash"]}
+    )
+    assert r2.status_code == 200
+    assert r2.json()["status"] == "FAILED" and r2.json()["error_code"] == "permission_denied"
+    assert platform.writes == []
+
+
+def test_modify_proposal_in_awaiting_confirmation_and_clear_slots(organizer, platform):
+    setup_org(platform)
+    conv, run = propose(organizer, platform)
+    assert run["status"] == "AWAITING_CONFIRMATION"
+    assert run["action"]["proposal"]["food"] is not None
+    # Modify while AWAITING_CONFIRMATION: clear food without losing date/time/attendees.
+    out = organizer.ask(conv, "Actually without food")
+    run2 = out["run"]
+    assert run2["status"] == "AWAITING_CONFIRMATION", run2
+    p2 = run2["action"]["proposal"]
+    assert p2["food"] is None
+    assert p2["attendees"] == 20
+    assert p2["expense"] is not None  # budget 6000 still kept
+    # Now clear budget too.
+    out3 = organizer.ask(conv, "No budget needed")
+    run3 = out3["run"]
+    assert run3["status"] == "AWAITING_CONFIRMATION", run3
+    assert run3["action"]["proposal"]["expense"] is None
+    assert run3["action"]["proposal"]["attendees"] == 20
+
+
+def test_intent_single_digit_time_and_null_booleans():
+    from app.agents.intent import Intent
+
+    it = Intent.model_validate(
+        {
+            "intent": "plan_event",
+            "date": DAY,
+            "start_time": "9:00",
+            "attendees": 10,
+            "food": None,
+            "wants_budget": None,
+        }
+    )
+    assert it.start_time == "09:00"
+    assert it.food is False
+    assert it.wants_budget is False
+
+
+def test_named_room_capacity_and_inactive_checks(organizer, platform):
+    small, _ = setup_org(platform)
+    # Focus holds 6 people, requesting it for 20 must fail with room_too_small!
+    _, run = propose(organizer, platform, plan_msg("in Focus"))
+    assert run["status"] == "NEEDS_INPUT" and run["error_code"] == "room_too_small"
+
+    # Inactive room must fail with room_inactive!
+    inactive = platform.room("Vault", 50)
+    inactive["status"] = "INACTIVE"
+    _, run2 = propose(organizer, platform, plan_msg("in Vault"))
+    assert run2["status"] == "NEEDS_INPUT" and run2["error_code"] == "room_inactive"
+
+
+def test_expense_description_truthful_without_food(organizer, platform):
+    setup_org(platform)
+    _, run = propose(
+        organizer,
+        platform,
+        f"Organize a team building on {DAY} at 15:00 for 20 people, budget 6000 UAH",
+    )
+    assert run["status"] == "AWAITING_CONFIRMATION"
+    assert run["action"]["proposal"]["food"] is None
+    act = run["action"]
+    r = organizer.post(f"ai/actions/{act['id']}/confirm", {"proposal_hash": act["proposal_hash"]})
+    assert r.status_code == 200 and r.json()["status"] == "DONE"
+    req = next(iter(platform.requests.values()))
+    assert "menu prices" not in req["description"].lower()
+
+
+def test_partial_failure_message_is_truthful_about_active_resources(organizer, platform):
+    setup_org(platform)
+    conv, run = propose(organizer, platform)
+    act = run["action"]
+    platform.fail_once[r"POST /finance/requests"] = 422
+    body = organizer.post(
+        f"ai/actions/{act['id']}/confirm", {"proposal_hash": act["proposal_hash"]}
+    ).json()
+    assert body["status"] == "FAILED" and body["error_code"] == "partial_failure"
+    last = organizer.get(f"ai/conversations/{conv}").json()["messages"][-1]["content"]
+    assert "stay as drafts" not in last
+    assert "CONFIRMED" in last and "OPEN" in last
+
+
+def test_reject_expired_action_returns_proposal_expired(organizer, platform):
+    from app.models import Action
+
+    setup_org(platform)
+    _, run = propose(organizer, platform)
+    act = run["action"]
+    with get_sessionmaker()() as db:
+        db.execute(update(Action).values(expires_at=datetime.now(UTC) - timedelta(seconds=1)))
+        db.commit()
+    r = organizer.post(f"ai/actions/{act['id']}/reject")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "proposal_expired"
+
+
+def test_sse_streaming_endpoint(organizer, platform):
+    setup_org(platform)
+    conv = organizer.conversation()
+    r = organizer.post(
+        f"ai/conversations/{conv}/messages/stream",
+        {"content": f"Find a free meeting room on {DAY} at 10:00 for 10 people"},
+    )
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+    assert "event: status" in r.text
+    assert "event: delta" in r.text
+    assert "event: done" in r.text

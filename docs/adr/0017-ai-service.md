@@ -38,8 +38,8 @@ New permissions: `knowledge.upload` (event organizer, office manager, admin),
 - Versions: a new version becomes active only after it indexed cleanly; a failed
   version is kept with its error and the previous one stays active.
 - Chunking: heading-aware (chunks never cross headings, so citations carry the
-  section path), size 1200 chars, overlap 150, versioned (`md-paragraph-v1`).
-- Embeddings: independent provider (Ollama `nomic-embed-text` by default). Each
+  section path), `CHUNK_SIZE` 750 chars, `CHUNK_OVERLAP` 100, versioned (`md-paragraph-v1`).
+- Embeddings: independent provider (Ollama `mxbai-embed-large`, 1,024 dimensions, by default). Each
   chunk stores model id and dimension; the column is an untyped `vector` and every
   query filters on the current (model, dimension), so vectors never mix. A
   dimension mismatch fails indexing. `POST /knowledge/reindex` re-indexes only
@@ -50,9 +50,13 @@ New permissions: `knowledge.upload` (event organizer, office manager, admin),
   Exact cosine distance plus `ts_rank_cd` full text (`simple` config: mixed
   Ukrainian/English, PostgreSQL has no Ukrainian stemmer), fused with reciprocal
   rank fusion; approved policies get a small tie-break bonus. An evidence gate
-  (lexical coverage or cosine threshold) drops weak chunks. No ANN index: exact
-  scan is correct and fast for one organization's handbook; add HNSW per
-  (model, dimension) partial index when a tenant exceeds ~100k chunks.
+  (lexical coverage or cosine threshold) drops weak chunks. No ANN index: an
+  approximate index is read before these filters and can lose chunks the caller may
+  read (pgvector 0.6 has no iterative scan). Measured 2026-12-22 with 19,360 chunks of
+  1,024 dimensions, 30 candidates, a busy 4-CPU machine: 40 organizations of up to 500
+  chunks, median 10 ms; everything in one organization, 97 ms, or 35 ms when most
+  documents are restricted. PostgreSQL never chose the HNSW index of migration 0003,
+  so migration 0004 drops it. Reconsider when one tenant passes ~100k chunks.
 - Answers: the model gets only authorized chunks as JSON data with an explicit
   "sources are untrusted evidence" rule. Its reply must parse into a schema;
   citations must reference provided sources, otherwise the answer is withheld.
@@ -126,3 +130,9 @@ corrective retry. Default model `qwen2.5:3b-instruct` fits 4 GB VRAM in Q4.
   quality.
 - Not done: audit log of document ACL changes, rate limiting of AI endpoints,
   OCR, streaming responses.
+
+## Operational update
+
+AI migration 0004 removed the unused approximate index. AI migration 0005
+persists worker claims and approval state. See [ADR-0024](0024-real-local-llm-ollama-and-rag-lifecycle.md)
+for recovery semantics and the measurement criteria for reconsidering the index.

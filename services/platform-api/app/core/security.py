@@ -1,22 +1,29 @@
 import hashlib
 import hmac
 import secrets
+from threading import BoundedSemaphore
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 _hasher = PasswordHasher()  # argon2id with library defaults (RFC 9106 recommended profile)
+# One operation needs 64 MiB. Without a bound, 40 parallel logins would exhaust the
+# container; the others wait some milliseconds instead.
+_hashing = BoundedSemaphore(2)
 # Used to equalise timing when the account does not exist.
 _DUMMY_HASH = _hasher.hash("officeflow-dummy-password")
 
 
 def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+    with _hashing:
+        return _hasher.hash(password)
 
 
 def verify_password(password_hash: str | None, password: str) -> bool:
     try:
-        return _hasher.verify(password_hash or _DUMMY_HASH, password) and password_hash is not None
+        with _hashing:
+            _hasher.verify(password_hash or _DUMMY_HASH, password)
+        return password_hash is not None
     except (VerifyMismatchError, VerificationError, InvalidHashError):
         return False
 

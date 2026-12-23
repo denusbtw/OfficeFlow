@@ -1,0 +1,32 @@
+{
+  "source_commit": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+  "scope": "Organization activation, declared contract and example plugins. Physical code removal is outside the lifecycle contract.",
+  "tests": [
+    "tests.test_custom_module.test_topological_sort_and_cycle_detection",
+    "tests.test_custom_module.test_transitive_enabled_modules",
+    "tests.test_custom_module.test_third_party_inventory_module_via_extra_modules_zero_core_edits",
+    "tests.test_fix_core_sdk.test_unsafe_specs_are_rejected",
+    "tests.test_fix_core_sdk.test_every_dependency_states_a_valid_version_range",
+    "tests.test_fix_core_sdk.test_plugin_reusing_a_builtin_id_stops_discovery",
+    "tests.test_fix_core_sdk.test_lifecycle_transitions_are_guarded",
+    "tests.test_fix_core_sdk.test_plugin_tables_are_created_at_startup",
+    "tests.test_fix_core_sdk.test_image_ships_the_example_plugin",
+    "tests.test_module_boundaries.test_no_module_imports_another",
+    "tests.test_module_boundaries.test_only_declared_foreign_keys_name_another_modules_tables",
+    "tests.test_module_boundaries.test_contracts_are_provided_with_the_declared_signatures",
+    "tests.test_module_boundaries.test_a_missing_provider_is_a_clear_error",
+    "tests.test_module_boundaries.test_core_does_not_hardcode_module_default_group_events",
+    "tests.test_module_guide.test_the_guide_builds_a_working_module",
+    "tests.test_module_guide.test_a_module_from_the_future_stops_startup_with_a_clear_message",
+    "tests.test_module_independence.test_module_independence_matrix_all_standard_combinations",
+    "tests.test_module_independence.test_two_independent_custom_plugins_and_version_compat",
+    "tests.test_modules.test_list_modules",
+    "tests.test_modules.test_disabled_module_is_enforced_at_api_and_data_retained",
+    "tests.test_modules.test_module_settings_validated",
+    "tests.test_modules.test_only_admin_configures_modules",
+    "tests.test_modules.test_extension_contract",
+    "tests.test_modules.test_module_archive_and_uninstall_preserve_historical_resources"
+  ],
+  "browser": "minimal-playwright.txt and full suite G",
+  "workflow": "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
+}

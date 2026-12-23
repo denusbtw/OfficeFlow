@@ -2,16 +2,10 @@
 
 ## Strategy
 
-| Layer | Where | Runs against | Count (slice 16) |
-|---|---|---|---|
-| Platform unit and integration | `services/platform-api/tests` | real PostgreSQL; schema built by the Alembic migrations on every run | 221 |
-| AI service unit and integration | `services/ai-agent/tests` | real PostgreSQL with pgvector, deterministic test model | 40 |
-| AI evaluation (retrieval and agent) | `services/ai-agent/evals`, `make eval-ai` | scratch database, test model | 2 suites, pass rate 1.0 |
-| n8n workflow checks | `automation/n8n/tests` | workflow JSON and a signed-webhook receiver | 23 |
-| Web unit and component | `apps/web/src/test` (vitest, Testing Library) | mocked HTTP | 35 |
-| Browser end-to-end | `tests/e2e` (Playwright) | the whole running stack | 11 (scenarios A to J, plus K at phone size) |
-| Contracts | `make contracts-check` | generated OpenAPI vs `packages/api-contracts` | 2 |
-| Static | `make lint` | ruff, mypy ratchet, ESLint, tsc, actionlint | |
+The [release evidence](../audit/final-release/) records counts by source revision.
+Platform and AI tests use isolated PostgreSQL databases. The AI suite also requires
+pgvector. Browser checks run against Compose before and after AI starts. Unit tests
+for the web portal mock HTTP. n8n runtime tests use a controlled API and Mailpit.
 
 Principles, applied throughout:
 
@@ -21,7 +15,7 @@ Principles, applied throughout:
   client sees them. The demo seed and every E2E setup also use only the public API.
 - **Negative paths are first-class.** Every scenario checks what must *not* happen: no second
   booking, no approval out of turn, no cross-tenant row, no model-invented answer.
-- **The AI is tested without a model.** `LLM_PROVIDER=fake` is a labelled deterministic
+- **Deterministic CI evaluation.** `LLM_PROVIDER=fake` is a labelled deterministic
   implementation (the UI shows "Test mode"); it is not evidence about a real model's quality.
 
 ## Running
@@ -34,74 +28,51 @@ make e2e                                   # stack must be running, see tests/e2
 make perf                                  # stack must be running and seeded
 ```
 
-## Performance (spec 30)
+## Reproducible checks
 
-`scripts/perf_probe.py` measures the main non-AI endpoints. Reads run against the seeded demo
-company (30 people, 18 visible events, 6 resources); writes run in a scratch organization.
+Use a disposable Compose project with a fresh database. Start the core first and
+run browser scenarios A–E before enabling the AI profile. The full browser suite
+also needs a model-unavailable instance. The [CI workflow](../.github/workflows/e2e.yml)
+defines the exact service order, environment and artifact paths.
 
-Recorded 2026-12-12: one uvicorn process (no `--workers`), PostgreSQL 16 on the same host,
-4 vCPU Intel Xeon, 15 GB RAM, cloud sandbox. Client on the same host.
+For a populated upgrade, create a separate checkout of the prior candidate
+and run the drill from the repository root.
 
-| Endpoint | p50 / p95 sequential | p50 / p95 at 10 concurrent | Throughput |
-|---|---|---|---|
-| `GET /events` | 5.9 / 8.8 ms | 70.5 / 82.5 ms | 141 req/s |
-| `GET /resources` | 4.3 / 4.8 ms | 61.2 / 76.3 ms | 160 req/s |
-| `GET /resources/availability` | 5.6 / 6.1 ms | 73.3 / 83.8 ms | 137 req/s |
-| `GET /finance/requests` | 7.2 / 8.2 ms | 103.9 / 121.0 ms | 95 req/s |
-| `GET /notifications` | 4.9 / 6.4 ms | 59.7 / 72.0 ms | 166 req/s |
-| `POST /bookings` | 6.0 / 6.9 ms | 81.4 / 103.2 ms | 121 req/s |
-| `POST /events` | 5.5 / 6.0 ms | 74.4 / 92.1 ms | 132 req/s |
+```bash
+git worktree add --detach ../officeflow-previous f19bf106351a053fc841d8e9423f307ffd6e284f
+uv run --project services/platform-api python scripts/dr_verify.py --previous-root ../officeflow-previous
+```
 
-Same-slot race: 50 concurrent attempts, 1 created, 49 rejected with 409. Zero errors elsewhere.
+Use a dedicated empty pgvector database for the model evaluation. Set AI_DATABASE_URL
+to this database and configure a reachable Ollama endpoint. Run from services/ai-agent.
 
-Reading the numbers: throughput is the same sequentially and at 10 concurrent requests, so one
-process is CPU-bound at about 130 to 170 requests per second and the extra latency under
-concurrency is queueing. A 100-person company produces far less load than that. More API
-replicas (the Helm chart's `replicaCount`, or uvicorn `--workers`) scale it linearly until the
-database becomes the limit; that was not measured.
+```bash
+export LLM_PROVIDER=ollama EMBEDDING_PROVIDER=ollama
+export LLM_BASE_URL=http://127.0.0.1:11434 EMBEDDING_BASE_URL=http://127.0.0.1:11434
+export LLM_MODEL=qwen3:4b-instruct EMBEDDING_MODEL=mxbai-embed-large
+export EMBEDDING_DIMENSION=1024
+uv run python -m app.manage migrate
+uv run python -m app.evaluations.run --progress cases.jsonl --out evaluation.json --rag-out rag.json --quiet
+```
 
-Objectives derived from these measurements, for a single API replica on comparable hardware:
+Use a fresh output path on each run. The progress file appends completed cases.
+For diagnosis, `--only` accepts comma-separated case IDs. Never pool results across
+incompatible revisions, datasets or model configurations.
 
-- p95 below 50 ms for single requests to the endpoints above;
-- p95 below 200 ms with 10 concurrent clients;
-- zero 5xx; conflicting writes always end with exactly one winner.
+## Performance
 
-In production the Prometheus rules (ADR-0019) alert at a 5xx ratio above 5 % and at an overall p95
-above 1 s. The alert threshold is deliberately looser than the objective: it pages on an outage,
-while the objective is what a dashboard review should hold the service to.
-
-**AI latency is measured separately.** With the test model, a chat turn (retrieval, graph,
-persistence, platform calls) took p50 28.8 ms, p95 33.2 ms over 20 sequential turns. That is
-the service's own overhead only. A real model on a 4 GB VRAM GPU will dominate this by orders of
-magnitude; it has not been measured here because no GPU or model was available. The AI service
-serialises model calls (`LLM_MAX_CONCURRENT_REQUESTS`, default 1) and times them out (`LLM_TIMEOUT`) for that reason.
-
-## Evidence of verification (slice 16)
-
-- E2E A to J: all 10 passed in three consecutive full runs (2 and 4 workers), 42 to 48 s per run,
-  against local processes: platform API and worker, AI service with the test model, a second AI
-  service with an unreachable LLM, Vite dev server, PostgreSQL 16 with pgvector.
-- Platform tests unchanged since slice 15 (221 passed); AI 40 passed; web 35 passed; typecheck,
-  ESLint, ruff, OpenAPI contract checks clean.
-- The same 11 scenarios, three consecutive runs, against the complete `docker compose up` stack
-  (all profiles) through the nginx web container; perf probe inside containers: p95 77 to 134 ms
-  at 10 concurrent clients, 95 to 160 requests per second, same-slot race 1 of 50.
-- Backup and restore: `pg_dump -Fc` of both databases restored into fresh databases with
-  matching row counts (events, bookings, expense requests, knowledge chunks, AI runs) and the
-  same Alembic revision; the API started on the restored database and served the demo login.
-
-Defects the E2E suite found and that were fixed in slice 16:
-
-1. The test model did not recognise "colleagues" as a head count (Demo 4 sentence).
-2. "Prepare an estimated budget" without an amount was silently ignored; the agent now asks for
-   the budget before proposing a plan.
-3. A failed model call (`llm_error`) was shown with the raw server text; the UI now says the
-   model is unreachable and that nothing was changed.
+Use `scripts/perf_probe.py` with a seeded local organization for endpoint timings.
+Use `scripts/verify_concurrency_and_perf.py` only with a disposable local API on
+port 18081. It creates synthetic records. The normal workload has a 1,000 ms p95
+target. The other phases have a 4,000 ms p95 target. A successful exclusive race
+creates one booking and returns 49 conflicts. See [measured results](../audit/final-release/CONCURRENCY_RESULTS.json).
+Short bursts cannot establish sustained production capacity.
 
 ## Known limitations of the test evidence
 
-- No real LLM or embedding model was run; RAG quality with real embeddings is unmeasured.
-- The browser E2E suite is not part of the GitHub workflows (the four workflows pass on GitHub).
+- Real-model results and deterministic CI evaluations have separate provenance.
+- The browser E2E workflow runs weekly, manually and on `release/*` and `reengineering/*` pull requests, not on
+  every pull request (label `run-e2e` adds one).
 - No Kubernetes cluster install; Helm is validated by lint, template and kubeconform only.
 - Google Calendar, Telegram and SMTP are verified against mocks and local receivers only.
 - E2E runs in Chrome only (Chromium engine); no Firefox or Safari. Phone size is covered by one

@@ -8,9 +8,13 @@ the same 404 as a non-existent organization, so organization ids cannot be probe
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
-from fastapi import Depends, Header, Request
+if TYPE_CHECKING:
+    from app.core.api_tokens import ApiToken
+
+from fastapi import Depends, Header, Request, Security
+from fastapi.security import APIKeyCookie, HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -18,10 +22,23 @@ from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import Forbidden, NotFound, Unauthenticated
 from app.core.models import Membership, Organization, RoleAssignment, User, UserSession
-from app.core.permissions import ROLE_PERMISSIONS, Perm, Role
+from app.core.permissions import Perm, Role, perm_name, role_permissions
 from app.core.security import digest_equals, token_digest
+from app.core.tenancy import enter_tenant
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+# Documentation only (OpenAPI security schemes and the Authorize button): get_principal and
+# get_caller read and verify the credentials themselves.
+_session_cookie = APIKeyCookie(
+    name="of_session",
+    scheme_name="session",
+    description="Session cookie; unsafe methods also need X-CSRF-Token",
+    auto_error=False,
+)
+_api_token = HTTPBearer(
+    scheme_name="api_token", description="Organization API token", auto_error=False
+)
 
 DbSession = Annotated[Session, Depends(get_db)]
 
@@ -31,7 +48,7 @@ class Principal:
     user: User
     session: UserSession | None
     # Set for API-token callers (ADR-0011); then session is None.
-    token: object | None = None
+    token: "ApiToken | None" = None
 
 
 @dataclass
@@ -44,7 +61,7 @@ class TenantContext:
     correlation_id: str | None = None
     # API-token callers: permissions are exactly these scopes, organization-wide;
     # role assignments are ignored. None for people.
-    token_scopes: frozenset[Perm] | None = None
+    token_scopes: frozenset[str] | None = None
 
     @property
     def org_id(self) -> uuid.UUID:
@@ -54,37 +71,42 @@ class TenantContext:
     def user_id(self) -> uuid.UUID:
         return self.user.id
 
-    def has(self, perm: Perm, department_id: uuid.UUID | None = None) -> bool:
+    def has(self, perm: Perm | str, department_id: uuid.UUID | None = None) -> bool:
         """True if an org-wide assignment grants `perm`, or a department-scoped one
         grants it for exactly `department_id`."""
+        p = perm_name(perm)
         if self.token_scopes is not None:
-            return perm in self.token_scopes
+            return p in self.token_scopes
         for role, scope in self.assignments:
-            if perm in ROLE_PERMISSIONS[role] and (scope is None or scope == department_id):
+            if p in role_permissions(role) and (scope is None or scope == department_id):
                 return True
         return False
 
-    def has_org_wide(self, perm: Perm) -> bool:
+    def has_org_wide(self, perm: Perm | str) -> bool:
+        p = perm_name(perm)
         if self.token_scopes is not None:
-            return perm in self.token_scopes
-        return any(perm in ROLE_PERMISSIONS[r] and s is None for r, s in self.assignments)
+            return p in self.token_scopes
+        return any(p in role_permissions(r) and s is None for r, s in self.assignments)
 
-    def scoped_departments(self, perm: Perm) -> set[uuid.UUID]:
+    def scoped_departments(self, perm: Perm | str) -> set[uuid.UUID]:
+        p = perm_name(perm)
         if self.token_scopes is not None:
             return set()
-        return {s for r, s in self.assignments if s is not None and perm in ROLE_PERMISSIONS[r]}
+        return {s for r, s in self.assignments if s is not None and p in role_permissions(r)}
 
-    def has_any_scope(self, perm: Perm) -> bool:
+    def has_any_scope(self, perm: Perm | str) -> bool:
+        p = perm_name(perm)
         if self.token_scopes is not None:
-            return perm in self.token_scopes
-        return any(perm in ROLE_PERMISSIONS[r] for r, _ in self.assignments)
+            return p in self.token_scopes
+        return any(p in role_permissions(r) for r, _ in self.assignments)
 
-    def require(self, perm: Perm, department_id: uuid.UUID | None = None) -> None:
+    def require(self, perm: Perm | str, department_id: uuid.UUID | None = None) -> None:
         if not self.has(perm, department_id):
+            p = perm_name(perm)
             raise Forbidden(
-                f"Missing permission: {perm.value}",
+                f"Missing permission: {p}",
                 code="permission_denied",
-                details={"permission": perm.value},
+                details={"permission": p},
             )
 
 
@@ -92,20 +114,30 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def get_principal(request: Request, db: DbSession) -> Principal:
+def get_principal(
+    request: Request,
+    db: DbSession,
+    _cookie: Annotated[str | None, Security(_session_cookie)] = None,
+) -> Principal:
     settings = get_settings()
     token = request.cookies.get(settings.session_cookie_name)
     if not token:
         raise Unauthenticated("Authentication required")
-    sess = db.scalar(select(UserSession).where(UserSession.token_hash == token_digest(token)))
+    row = db.execute(
+        select(UserSession, User)
+        .join(User, User.id == UserSession.user_id)
+        .where(UserSession.token_hash == token_digest(token))
+    ).first()
     now = _now()
-    if sess is None or sess.revoked_at is not None or sess.expires_at <= now:
+    if row is None:
+        raise Unauthenticated("Session expired or revoked")
+    sess, user = row
+    if sess.revoked_at is not None or sess.expires_at <= now:
         raise Unauthenticated("Session expired or revoked")
     idle = timedelta(minutes=settings.session_idle_timeout_minutes)
     if sess.last_seen_at + idle <= now:
         raise Unauthenticated("Session expired or revoked")
-    user = db.get(User, sess.user_id)
-    if user is None or user.status != "ACTIVE":
+    if user.status != "ACTIVE":
         raise Unauthenticated("Account is not active")
 
     if request.method not in SAFE_METHODS:
@@ -117,6 +149,10 @@ def get_principal(request: Request, db: DbSession) -> Principal:
     if now - sess.last_seen_at > timedelta(minutes=1):
         sess.last_seen_at = now
         db.commit()
+    from app.core import telegram_profile_grants as profiles
+
+    if profiles.enabled():
+        profiles.check_session(db, user, sess)
     return Principal(user=user, session=sess)
 
 
@@ -125,7 +161,12 @@ def get_principal(request: Request, db: DbSession) -> Principal:
 CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
 
 
-def get_caller(request: Request, db: DbSession) -> Principal:
+def get_caller(
+    request: Request,
+    db: DbSession,
+    _cookie: Annotated[str | None, Security(_session_cookie)] = None,
+    _bearer: Annotated[HTTPAuthorizationCredentials | None, Security(_api_token)] = None,
+) -> Principal:
     """Tenant endpoints: a person's session, or an organization API token."""
     auth = request.headers.get("authorization")
     if not auth:
@@ -170,12 +211,38 @@ def get_tenant(
             org_id = uuid.UUID(x_organization_id)
         except ValueError:
             raise NotFound("Organization not found") from None
+    from app.core import telegram_profile_grants as profiles
+
+    if profiles.enabled() and principal.session:
+        scope = profiles.check_session(db, principal.user, principal.session)
+        if scope is not None and scope.org_id is not None and scope.org_id != org_id:
+            raise NotFound("Organization not found")
+    return resolve_tenant_context(
+        db,
+        principal.user,
+        org_id,
+        correlation_id=getattr(request.state, "correlation_id", None),
+        token_scopes=frozenset(str(s) for s in token.scopes) if token is not None else None,
+    )
+
+
+def resolve_tenant_context(
+    db: Session,
+    user: User,
+    org_id: uuid.UUID,
+    *,
+    correlation_id: str | None = None,
+    token_scopes: frozenset[str] | None = None,
+) -> TenantContext:
+    """Resolve a tenant for an already authenticated principal; never authenticates a caller."""
+    if user.status != "ACTIVE":
+        raise Unauthenticated("Account is not active")
     row = db.execute(
         select(Membership, Organization)
         .join(Organization, Organization.id == Membership.organization_id)
         .where(
             Membership.organization_id == org_id,
-            Membership.user_id == principal.user.id,
+            Membership.user_id == user.id,
             Membership.status == "ACTIVE",
         )
     ).first()
@@ -184,14 +251,16 @@ def get_tenant(
     membership, org = row
     if org.status != "ACTIVE":
         raise Forbidden("Organization is not active", code="organization_inactive")
-    if token is not None:
+    # From here on PostgreSQL itself refuses other organizations' rows (DB-06).
+    enter_tenant(db, org.id)
+    if token_scopes is not None:
         return TenantContext(
-            user=principal.user,
+            user=user,
             organization=org,
             membership=membership,
             assignments=[],
-            correlation_id=getattr(request.state, "correlation_id", None),
-            token_scopes=frozenset(Perm(s) for s in token.scopes),
+            correlation_id=correlation_id,
+            token_scopes=token_scopes,
         )
     assignments = [
         (Role(r), d)
@@ -203,11 +272,11 @@ def get_tenant(
         )
     ]
     return TenantContext(
-        user=principal.user,
+        user=user,
         organization=org,
         membership=membership,
         assignments=assignments,
-        correlation_id=getattr(request.state, "correlation_id", None),
+        correlation_id=correlation_id,
     )
 
 

@@ -16,9 +16,11 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core import crypto
 from app.core.context import TenantContext
 from app.core.errors import UnprocessableEntity
 from app.core.models import IdempotencyRecord
+from app.core.observability import IDEMPOTENCY_HITS
 
 
 def run_idempotent(
@@ -29,8 +31,11 @@ def run_idempotent(
     payload: Any,
     action: Callable[[], Any],
     status_code: int = 201,
+    *,
+    secret: bool = False,
 ) -> tuple[int, Any, bool]:
-    """Returns (status_code, body, replayed). Commits the transaction."""
+    """Returns (status_code, body, replayed). Commits the transaction.
+    `secret`: the response shows a credential once, so the stored copy is encrypted."""
     if key is None:
         body = jsonable_encoder(action())
         db.commit()
@@ -45,13 +50,18 @@ def run_idempotent(
     db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(lock_key, 0))))
     existing = db.get(IdempotencyRecord, (ctx.org_id, ctx.user_id, scope, key))
     if existing is not None:
+        outcome = "replay" if existing.request_hash == request_hash else "conflict"
+        IDEMPOTENCY_HITS.labels(outcome=outcome).inc()
         if existing.request_hash != request_hash:
             raise UnprocessableEntity(
                 "Idempotency-Key was already used with a different payload",
                 code="idempotency_key_reused",
             )
         db.rollback()
-        return existing.status_code, existing.response_body, True
+        body = existing.response_body
+        if secret:
+            body = json.loads(crypto.decrypt(body["encrypted"], lock_key))
+        return existing.status_code, body, True
 
     body = jsonable_encoder(action())
     db.add(
@@ -62,7 +72,9 @@ def run_idempotent(
             key=key,
             request_hash=request_hash,
             status_code=status_code,
-            response_body=body,
+            response_body={"encrypted": crypto.encrypt(json.dumps(body), lock_key)}
+            if secret
+            else body,
         )
     )
     db.commit()

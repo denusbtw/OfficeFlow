@@ -16,8 +16,9 @@ test("G: disabling Food Orders closes UI and API", async ({ browser }) => {
   const admin = await browserAs(browser, org.owner);
   await admin.page.goto("/admin");
   await admin.page.getByRole("tab", { name: "Modules" }).click();
-  const foodRow = admin.page.locator("li", { has: admin.page.getByText("food", { exact: true }) });
+  const foodRow = admin.page.locator("li", { has: admin.page.getByText("Food", { exact: true }) });
   await foodRow.getByRole("switch").click(); // controlled switch: state follows the server response
+  await admin.page.getByRole("dialog").getByRole("button", { name: "Turn off" }).click();
   await expect(foodRow.getByRole("switch")).not.toBeChecked();
 
   // Employee: no menu entry, a direct link explains the module is off.

@@ -1,12 +1,14 @@
-# Local development stack: PostgreSQL, migration job, platform API, outbox worker.
+# Local & single-node deployment stack: PostgreSQL, migrations, platform API, outbox worker, AI agent, web.
+# Sized for up to ~100 employees on a single host.
 # Usage (from repo root):
-#   cp .env.example infrastructure/compose/.env   # then set a password
+#   cp .env.example infrastructure/compose/.env   # replace placeholder passwords outside dev
 #   docker compose -f infrastructure/compose/docker-compose.yml up --build
 name: officeflow
 
 services:
   postgres:
     # postgres:16 plus the pgvector extension (AI service, ADR-0017); same data format.
+    # Pin to an immutable digest in production, e.g. pgvector/pgvector:0.8.0-pg16@sha256:...
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-officeflow}
@@ -18,12 +20,15 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d officeflow"]
       interval: 5s
       timeout: 3s
       retries: 20
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: "1.0"
 
   migrate:
     build: ../../services/platform-api
@@ -34,6 +39,8 @@ services:
       postgres:
         condition: service_healthy
     restart: "no"
+    mem_limit: 256m
+    cpus: "0.5"
 
   platform-api:
     build: ../../services/platform-api
@@ -41,7 +48,19 @@ services:
       OFFICEFLOW_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-officeflow}:${POSTGRES_PASSWORD}@postgres:5432/officeflow
       # Plain HTTP on localhost only. Keep true behind TLS.
       OFFICEFLOW_COOKIE_SECURE: ${OFFICEFLOW_COOKIE_SECURE:-false}
-      OFFICEFLOW_ENVIRONMENT: development
+      # Set to production (behind TLS) to enforce the fail-fast checks; see .env.example.
+      OFFICEFLOW_ENVIRONMENT: ${OFFICEFLOW_ENVIRONMENT:-development}
+      OFFICEFLOW_TRUSTED_PROXY_HOPS: ${OFFICEFLOW_TRUSTED_PROXY_HOPS:-1}
+      # Sign-in, signup and invitation attempts per client IP per minute; 0 disables.
+      OFFICEFLOW_AUTH_RATE_LIMIT_PER_MINUTE: ${OFFICEFLOW_AUTH_RATE_LIMIT_PER_MINUTE:-60}
+      OFFICEFLOW_DB_POOL_SIZE: ${OFFICEFLOW_DB_POOL_SIZE:-10}
+      OFFICEFLOW_DB_MAX_OVERFLOW: ${OFFICEFLOW_DB_MAX_OVERFLOW:-30}
+      OFFICEFLOW_LOG_FORMAT: ${OFFICEFLOW_LOG_FORMAT:-json}
+      OFFICEFLOW_METRICS_TOKEN: ${OFFICEFLOW_METRICS_TOKEN:-}
+      OFFICEFLOW_SCHEDULER_ENABLED: ${OFFICEFLOW_SCHEDULER_ENABLED:-true}
+      OFFICEFLOW_OUTBOX_RETENTION_DAYS: ${OFFICEFLOW_OUTBOX_RETENTION_DAYS:-30}
+      OFFICEFLOW_CALENDAR_PULL_INTERVAL_SECONDS: ${OFFICEFLOW_CALENDAR_PULL_INTERVAL_SECONDS:-50}
+      OFFICEFLOW_EXTRA_MODULES: ${OFFICEFLOW_EXTRA_MODULES:-}
       # Keyring for stored secrets (ADR-0012); see .env.example.
       OFFICEFLOW_SECRETS_KEYS: ${OFFICEFLOW_SECRETS_KEYS:-}
       OFFICEFLOW_TELEGRAM_MODE: ${OFFICEFLOW_TELEGRAM_MODE:-off}
@@ -57,24 +76,39 @@ services:
       OFFICEFLOW_SMTP_PASSWORD: ${OFFICEFLOW_SMTP_PASSWORD:-}
       OFFICEFLOW_SMTP_SECURITY: ${OFFICEFLOW_SMTP_SECURITY:-starttls}
       OFFICEFLOW_PUBLIC_WEB_URL: ${OFFICEFLOW_PUBLIC_WEB_URL:-http://localhost:5173}
+      OFFICEFLOW_WEBHOOK_ALLOW_HTTP: ${OFFICEFLOW_WEBHOOK_ALLOW_HTTP:-false}
+      OFFICEFLOW_WEBHOOK_ALLOW_PRIVATE_NETWORKS: ${OFFICEFLOW_WEBHOOK_ALLOW_PRIVATE_NETWORKS:-false}
       OFFICEFLOW_WEBHOOK_INTERNAL_TARGETS: ${OFFICEFLOW_WEBHOOK_INTERNAL_TARGETS:-}
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${PLATFORM_API_PORT:-8000}:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
       interval: 10s
-      timeout: 3s
+      timeout: 5s
       retries: 10
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: "2.0"
 
   outbox-worker:
     build: ../../services/platform-api
     command: ["python", "-m", "app.worker"]
     environment:
       OFFICEFLOW_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-officeflow}:${POSTGRES_PASSWORD}@postgres:5432/officeflow
-      OFFICEFLOW_ENVIRONMENT: development
+      # Set to production (behind TLS) to enforce the fail-fast checks; see .env.example.
+      OFFICEFLOW_ENVIRONMENT: ${OFFICEFLOW_ENVIRONMENT:-development}
+      OFFICEFLOW_TRUSTED_PROXY_HOPS: ${OFFICEFLOW_TRUSTED_PROXY_HOPS:-1}
+      OFFICEFLOW_DB_POOL_SIZE: ${OFFICEFLOW_DB_POOL_SIZE:-10}
+      OFFICEFLOW_DB_MAX_OVERFLOW: ${OFFICEFLOW_DB_MAX_OVERFLOW:-30}
+      OFFICEFLOW_LOG_FORMAT: ${OFFICEFLOW_LOG_FORMAT:-json}
+      OFFICEFLOW_METRICS_TOKEN: ${OFFICEFLOW_METRICS_TOKEN:-}
+      OFFICEFLOW_SCHEDULER_ENABLED: ${OFFICEFLOW_SCHEDULER_ENABLED:-true}
+      OFFICEFLOW_OUTBOX_RETENTION_DAYS: ${OFFICEFLOW_OUTBOX_RETENTION_DAYS:-30}
+      OFFICEFLOW_CALENDAR_PULL_INTERVAL_SECONDS: ${OFFICEFLOW_CALENDAR_PULL_INTERVAL_SECONDS:-50}
+      OFFICEFLOW_EXTRA_MODULES: ${OFFICEFLOW_EXTRA_MODULES:-}
       OFFICEFLOW_SECRETS_KEYS: ${OFFICEFLOW_SECRETS_KEYS:-}
       OFFICEFLOW_TELEGRAM_MODE: ${OFFICEFLOW_TELEGRAM_MODE:-off}
       OFFICEFLOW_TELEGRAM_BOT_TOKEN: ${OFFICEFLOW_TELEGRAM_BOT_TOKEN:-}
@@ -89,71 +123,131 @@ services:
       OFFICEFLOW_SMTP_PASSWORD: ${OFFICEFLOW_SMTP_PASSWORD:-}
       OFFICEFLOW_SMTP_SECURITY: ${OFFICEFLOW_SMTP_SECURITY:-starttls}
       OFFICEFLOW_PUBLIC_WEB_URL: ${OFFICEFLOW_PUBLIC_WEB_URL:-http://localhost:5173}
+      OFFICEFLOW_WEBHOOK_ALLOW_HTTP: ${OFFICEFLOW_WEBHOOK_ALLOW_HTTP:-false}
+      OFFICEFLOW_WEBHOOK_ALLOW_PRIVATE_NETWORKS: ${OFFICEFLOW_WEBHOOK_ALLOW_PRIVATE_NETWORKS:-false}
       OFFICEFLOW_WEBHOOK_INTERNAL_TARGETS: ${OFFICEFLOW_WEBHOOK_INTERNAL_TARGETS:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/metrics', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
     restart: unless-stopped
+    mem_limit: 512m
+    cpus: "0.5"
 
   # AI service (ADR-0017): knowledge assistant + event-planning agent. Acts only with
   # the signed-in person's session; the reverse proxy routes /api/v1/ai and
   # /api/v1/knowledge here. LLM_PROVIDER=fake is a labelled deterministic test
   # implementation; set ollama + LLM_BASE_URL for a real model.
   ai-migrate:
+    profiles: ["ai"]
     build: ../../services/ai-agent
     command: ["python", "-m", "app.manage", "migrate"]
     environment:
-      AI_DATABASE_URL: postgresql+psycopg://officeflow_ai:${AI_DB_PASSWORD:?set AI_DB_PASSWORD in .env}@postgres:5432/officeflow_ai
+      AI_DATABASE_URL: postgresql+psycopg://officeflow_ai:${AI_DB_PASSWORD:-}@postgres:5432/officeflow_ai
     depends_on:
       postgres:
         condition: service_healthy
     restart: "no"
+    mem_limit: 256m
+    cpus: "0.5"
 
   ai-agent:
+    profiles: ["ai"]
     build: ../../services/ai-agent
     environment:
-      AI_DATABASE_URL: postgresql+psycopg://officeflow_ai:${AI_DB_PASSWORD:?set AI_DB_PASSWORD in .env}@postgres:5432/officeflow_ai
+      AI_DATABASE_URL: postgresql+psycopg://officeflow_ai:${AI_DB_PASSWORD:-}@postgres:5432/officeflow_ai
       PLATFORM_API_URL: http://platform-api:8000/api/v1
-      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+      ENVIRONMENT: ${OFFICEFLOW_ENVIRONMENT:-development}
+      AI_LOG_FORMAT: ${AI_LOG_FORMAT:-json}
+      AI_METRICS_TOKEN: ${AI_METRICS_TOKEN:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
       LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434}
-      LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b-instruct}
+      LLM_MODEL: ${LLM_MODEL:-qwen3:4b-instruct}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-60}
       LLM_MAX_CONCURRENT_REQUESTS: ${LLM_MAX_CONCURRENT_REQUESTS:-1}
-      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-fake}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-ollama}
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-http://host.docker.internal:11434}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
-      EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-768}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-mxbai-embed-large}
+      EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-1024}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
-      - "127.0.0.1:8100:8100"
+      - "127.0.0.1:${AI_PORT:-8100}:8100"
     depends_on:
       ai-migrate:
         condition: service_completed_successfully
       platform-api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8100/healthz')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=3)"]
       interval: 10s
-      timeout: 3s
+      timeout: 5s
       retries: 10
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: "1.0"
 
   # Web app + Telegram Mini App (ADR-0018): static bundle behind nginx, which also proxies
   # /api/v1 to the platform and /api/v1/ai, /api/v1/knowledge to the AI service (one origin,
   # so the HttpOnly session cookie and CSRF work unchanged). Open http://localhost:5173.
   web:
     build: ../../apps/web
+    environment:
+      OFFICEFLOW_AI_DISABLED: ${OFFICEFLOW_AI_DISABLED:-false}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        if [ "$$OFFICEFLOW_AI_DISABLED" = true ]; then touch /tmp/ai-disabled; fi
+        exec nginx -g 'daemon off;'
     ports:
-      - "127.0.0.1:5173:8080"
+      - "127.0.0.1:${WEB_PORT:-5173}:8080"
     depends_on:
       platform-api:
         condition: service_healthy
-      ai-agent:
-        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: "0.5"
+
+  # Local SMTP catcher for development. Optional: docker compose --profile mail up -d
+  # Catches every e-mail the platform sends; read them at http://localhost:8025.
+  # In .env: OFFICEFLOW_EMAIL_MODE=smtp, OFFICEFLOW_SMTP_HOST=mailpit,
+  # OFFICEFLOW_SMTP_PORT=1025, OFFICEFLOW_SMTP_SECURITY=none (no username/password).
+  mailpit:
+    image: axllent/mailpit:v1.35.0
+    profiles: ["mail"]
+    environment:
+      MP_MAX_MESSAGES: 500
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
 
   # Observability (ADR-0019). Optional: docker compose --profile observability up
   # Prometheus http://localhost:9090, Grafana http://localhost:3000 (dashboards in folder OfficeFlow).
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    profiles: ["observability"]
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager"]
+    volumes:
+      - ../monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9093/-/healthy >/dev/null || exit 1"]
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: "0.25"
+
   prometheus:
     image: prom/prometheus:v3.17.0
     profiles: ["observability"]
@@ -163,7 +257,15 @@ services:
       - ../monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - promdata:/prometheus
     ports:
-      - "127.0.0.1:9090:9090"
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/healthy >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: "0.5"
 
   grafana:
     image: grafana/grafana:13.4.0
@@ -177,12 +279,27 @@ services:
       - ../monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafanadata:/var/lib/grafana
     ports:
-      - "127.0.0.1:3000:3000"
-    depends_on: [prometheus]
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: "0.5"
 
   # Integration runtime (ADR-0016). Optional: docker compose --profile automation up
   # Own database and role, no access to the OfficeFlow database; UI bound to
   # localhost only. Workflows: automation/n8n (import + publish, see its README).
+  #
+  # Secrets: the database password and encryption key are mounted as files
+  # (*_FILE), never set as environment variables. That is why env access from
+  # workflows can stay enabled: the bundled workflows read their webhook secrets
+  # and addresses through $env, and there is nothing else worth reading there.
   n8n:
     image: n8nio/n8n:3.5.6
     profiles: ["automation"]
@@ -191,17 +308,19 @@ services:
       DB_POSTGRESDB_HOST: postgres
       DB_POSTGRESDB_DATABASE: officeflow_n8n
       DB_POSTGRESDB_USER: n8n
-      # Not ":?": a required variable would break `compose up` without the profile.
-      DB_POSTGRESDB_PASSWORD: ${N8N_DB_PASSWORD:-}
-      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-}
+      DB_POSTGRESDB_PASSWORD_FILE: /run/secrets/n8n_db_password
+      N8N_ENCRYPTION_KEY_FILE: /run/secrets/n8n_encryption_key
       N8N_LISTEN_ADDRESS: 0.0.0.0
       N8N_DIAGNOSTICS_ENABLED: "false"
       N8N_PERSONALIZATION_ENABLED: "false"
       NODE_FUNCTION_ALLOW_BUILTIN: crypto
-      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: ${N8N_BLOCK_ENV_ACCESS_IN_NODE:-false}
+      N8N_RESTRICT_FILE_ACCESS_TO: /workflows
       GENERIC_TIMEZONE: ${OFFICEFLOW_TIMEZONE:-UTC}
       OFFICEFLOW_API_URL: http://platform-api:8000/api/v1
       OFFICEFLOW_WEBHOOK_SECRET: ${OFFICEFLOW_N8N_WEBHOOK_SECRET:-}
+      OFFICEFLOW_EVENTS_WEBHOOK_SECRET: ${OFFICEFLOW_EVENTS_WEBHOOK_SECRET:-}
+      OFFICEFLOW_FOOD_WEBHOOK_SECRET: ${OFFICEFLOW_FOOD_WEBHOOK_SECRET:-}
       OFFICEFLOW_CHAT_WEBHOOK_URL: ${OFFICEFLOW_CHAT_WEBHOOK_URL:-}
       OFFICEFLOW_TIMEZONE: ${OFFICEFLOW_TIMEZONE:-UTC}
       OFFICEFLOW_AUTOMATION_FROM_EMAIL: ${OFFICEFLOW_AUTOMATION_FROM_EMAIL:-}
@@ -210,12 +329,31 @@ services:
     volumes:
       - ../../automation/n8n/workflows:/workflows:ro
       - n8ndata:/home/node/.n8n
+    secrets:
+      - n8n_db_password
+      - n8n_encryption_key
     ports:
-      - "127.0.0.1:5678:5678"
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5678/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     restart: unless-stopped
+    # n8n idles near 500 MiB and could not import its workflows with 512m / 0.5 CPU.
+    mem_limit: 1536m
+    cpus: "1.5"
+
+# Sourced from the environment (.env); only needed with --profile automation.
+secrets:
+  n8n_db_password:
+    environment: N8N_DB_PASSWORD
+  n8n_encryption_key:
+    environment: N8N_ENCRYPTION_KEY
 
 volumes:
   pgdata:

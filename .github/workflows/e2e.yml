@@ -1,0 +1,154 @@
+name: e2e
+
+# Full-stack Docker Compose E2E gate: runs manually, weekly, on release/* or reengineering/* PRs,
+# or on PRs carrying the `run-e2e` label.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1"
+  pull_request:
+    types: [opened, labeled, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose-e2e:
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'run-e2e') ||
+      startsWith(github.head_ref, 'release/') ||
+      startsWith(github.head_ref, 'reengineering/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROFILES: ai
+      COMPOSE_FILE: infrastructure/compose/docker-compose.yml
+      POSTGRES_USER: officeflow
+      POSTGRES_PASSWORD: ci-e2e-postgres-password
+      AI_DB_PASSWORD: ci-e2e-ai-password
+      OFFICEFLOW_COOKIE_SECURE: "false"
+      # The scenarios sign up dozens of people from one address within a minute.
+      OFFICEFLOW_AUTH_RATE_LIMIT_PER_MINUTE: "0"
+      LLM_PROVIDER: fake
+      EMBEDDING_PROVIDER: fake
+      EMBEDDING_DIMENSION: "256"
+      BASE_URL: http://127.0.0.1:5173
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22.23"
+          cache: npm
+          cache-dependency-path: tests/e2e/package-lock.json
+
+      - uses: astral-sh/setup-uv@v7
+        id: setup_uv
+        with:
+          enable-cache: true
+
+      - name: Verify core business workflows before starting AI
+        shell: bash
+        run: |
+          docker compose -f "$COMPOSE_FILE" up --build -d --wait web outbox-worker
+          mkdir -p ci-evidence
+          cd tests/e2e
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test 'specs/[a-e]-' | tee ../../ci-evidence/minimal-playwright.txt
+
+      - name: Start Compose stack
+        run: |
+          docker compose -f "$COMPOSE_FILE" up -d --build postgres migrate platform-api outbox-worker ai-migrate ai-agent web
+
+      # Scenario J skips itself without this second AI instance, whose model is unreachable.
+      - name: Start the AI instance with an offline model
+        run: |
+          docker compose -f "$COMPOSE_FILE" run -d --no-deps --name ai-offline \
+            -p 127.0.0.1:8101:8100 -e LLM_PROVIDER=ollama -e LLM_BASE_URL=http://127.0.0.1:9 \
+            -e LLM_TIMEOUT=3 ai-agent
+
+      - name: Wait for services to become healthy
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/readyz >/dev/null && \
+               curl -fsS http://127.0.0.1:8100/readyz >/dev/null && \
+               curl -fsS http://127.0.0.1:8101/readyz >/dev/null && \
+               curl -fsS http://127.0.0.1:5173/ >/dev/null; then
+              echo "All services ready after $((i * 2))s"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose -f "$COMPOSE_FILE" ps
+          docker compose -f "$COMPOSE_FILE" logs --tail=100
+          exit 1
+
+      - name: Run full browser suite with AI enabled
+        working-directory: tests/e2e
+        shell: bash
+        run: |
+          npx playwright test | tee ../../ci-evidence/playwright-list.txt
+
+      # Both run in their own throwaway containers, not against the stack above.
+      - uses: actions/checkout@v7
+        with:
+          ref: f19bf106351a053fc841d8e9423f307ffd6e284f
+          path: previous-release
+          persist-credentials: false
+      - name: Backup/restore drill with the shipped scripts
+        if: ${{ !cancelled() && steps.setup_uv.outcome == 'success' }}
+        shell: bash
+        run: |
+          (cd services/platform-api && uv sync --frozen)
+          (cd services/ai-agent && uv sync --frozen)
+          mkdir -p ci-evidence
+          uv run --project services/platform-api python scripts/dr_verify.py --previous-root previous-release | tee ci-evidence/recovery.json
+
+      - name: Show the measured recovery times on the run page
+        if: ${{ !cancelled() && steps.setup_uv.outcome == 'success' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          text = open("ci-evidence/recovery.json", encoding="utf-8").read()
+          report = json.loads(text[text.index("{"):])
+          shown = {k: v for k, v in report.items() if k.endswith("_seconds") or k in ("status", "platform_migration", "ai_migration")}
+          print("::notice title=Recovery drill::" + json.dumps(shown))
+          PY
+
+      - name: n8n workflows with the shipped Compose settings
+        if: ${{ !cancelled() && steps.setup_uv.outcome == 'success' }}
+        working-directory: services/platform-api
+        shell: bash
+        run: |
+          uv sync --frozen
+          mkdir -p ../../ci-evidence
+          uv run python ../../automation/n8n/tests/e2e.py --extended | tee ../../ci-evidence/n8n-runtime.txt
+
+      - name: Collect Compose logs on failure
+        if: failure()
+        run: docker compose -f "$COMPOSE_FILE" logs --tail=200
+
+      - name: Tear down Compose stack
+        if: always()
+        run: docker compose -f "$COMPOSE_FILE" down -v --remove-orphans
+
+      - name: Retain synthetic E2E evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: officeflow-e2e-evidence
+          path: |
+            ci-evidence/playwright-list.txt
+            ci-evidence/minimal-playwright.txt
+            ci-evidence/recovery.json
+            ci-evidence/n8n-runtime.txt
+            audit/final-release/ACCESSIBILITY_RESULTS.json
+            audit/final-release/screenshots/
+          if-no-files-found: warn
+          retention-days: 30

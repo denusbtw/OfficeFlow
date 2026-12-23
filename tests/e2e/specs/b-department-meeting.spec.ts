@@ -22,7 +22,7 @@ test("B: department meeting without food or finance", async ({ browser }) => {
   await page.getByLabel(/^Title/).fill("Sprint planning");
   await page.getByLabel("Visibility").selectOption("DEPARTMENT");
   await page.getByLabel("Department").selectOption({ label: "Engineering" });
-  await page.getByLabel("Location").selectOption("ONLINE");
+  await page.getByLabel("Location type").selectOption("ONLINE");
   await page.getByLabel("Meeting link").fill("https://meet.example.com/sprint-planning");
   await page.getByRole("button", { name: "Next" }).click();
   const local = new Date(daysFromNow(3, 8).getTime() + 2 * 3600_000).toISOString().slice(0, 16);
@@ -32,8 +32,10 @@ test("B: department meeting without food or finance", async ({ browser }) => {
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("checkbox", { name: "Engineering" }).check();
   await page.getByRole("button", { name: "Next" }).click();
-  await expect(page.locator("dl.review")).toContainText("Food");
-  await expect(page.locator("dl.review")).toContainText("none");
+  // A template without food or budget shows neither in the review.
+  await expect(page.locator("dl.review")).not.toContainText("Food");
+  await expect(page.locator("dl.review")).not.toContainText("Budget");
+  await expect(page.locator("dl.review")).toContainText("None");
   // No approval for this template: the organizer publishes directly.
   await expect(page.getByRole("button", { name: "Save and submit for approval" })).toHaveCount(0);
   await page.getByRole("button", { name: "Save and publish" }).click();

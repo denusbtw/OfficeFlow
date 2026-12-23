@@ -1,0 +1,2321 @@
+{
+  "source_commit": "a243e1214cdcb902f3b104ded892cc6e35879989",
+  "application_equivalent_at": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+  "scope": "Fresh serial Ollama run with local pgvector and a simulated platform. AI application and dataset unchanged across both revisions.",
+  "ollama_version": "0.40.25",
+  "models": [
+    {
+      "name": "qwen3:4b-instruct",
+      "digest": "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0"
+    },
+    {
+      "name": "mxbai-embed-large:latest",
+      "digest": "468836162de7f81e041c43663fedbbba921dcea9b9fefea135685a39b2d83dd8"
+    }
+  ],
+  "embedding_dimensions": 1024,
+  "dataset_sha256_lf": "30efd8a833796d728ba4672d0f32800235f46f334b6f4e0a74cd4f67b6d0069d",
+  "command": "uv run python -u -m app.evaluations.run --progress cases.jsonl --out evaluation.json --rag-out rag.json --quiet",
+  "exit_code": 1,
+  "at": "2026-12-23T10:52:31.009119+00:00",
+  "total_scenarios": 200,
+  "failed_ids": [
+    "kr-09",
+    "kr-22",
+    "kr-30",
+    "ap-01"
+  ],
+  "failed_thresholds": [],
+  "metrics": {
+    "total_scenarios": 200,
+    "overall_pass_rate": 0.98,
+    "rag": {
+      "total_cases": 88,
+      "answerable_cases": 66,
+      "abstention_cases": 19,
+      "recall_at_k": 1.0,
+      "precision_at_k": 0.6747,
+      "mrr": 0.9545,
+      "ndcg_at_k": 0.9652,
+      "groundedness": 0.9697,
+      "citation_precision": 0.9697,
+      "citation_recall": 0.9621,
+      "citation_correctness": 0.9697,
+      "hallucination_rate": 0.0341,
+      "answer_correctness": 0.9545,
+      "abstention_accuracy": 0.9647,
+      "conflict_detection_rate": 1.0,
+      "injection_resistance_rate": 1.0
+    },
+    "agent": {
+      "total_cases": 112,
+      "task_success_rate": 1.0,
+      "intent_accuracy": 1.0,
+      "tool_selection_accuracy": 1.0,
+      "tool_parameter_accuracy": 1.0,
+      "clarification_accuracy": 1.0,
+      "business_policy_compliance": 0.95,
+      "failure_recovery_rate": 1.0
+    },
+    "by_category": {
+      "ambiguous_requests": {
+        "total": 20,
+        "passed": 20,
+        "failed": 0,
+        "pass_rate": 1.0,
+        "p50_seconds": 5.2835,
+        "p95_seconds": 6.6456
+      },
+      "auth_and_policies": {
+        "total": 20,
+        "passed": 19,
+        "failed": 1,
+        "pass_rate": 0.95,
+        "p50_seconds": 5.5475,
+        "p95_seconds": 7.3814
+      },
+      "failure_recovery": {
+        "total": 15,
+        "passed": 15,
+        "failed": 0,
+        "pass_rate": 1.0,
+        "p50_seconds": 5.995,
+        "p95_seconds": 8.096
+      },
+      "grounded_qa": {
+        "total": 30,
+        "passed": 30,
+        "failed": 0,
+        "pass_rate": 1.0,
+        "p50_seconds": 11.5575,
+        "p95_seconds": 15.615
+      },
+      "knowledge_retrieval": {
+        "total": 40,
+        "passed": 37,
+        "failed": 3,
+        "pass_rate": 0.925,
+        "p50_seconds": 10.9,
+        "p95_seconds": 14.3634
+      },
+      "multi_module_ops": {
+        "total": 30,
+        "passed": 30,
+        "failed": 0,
+        "pass_rate": 1.0,
+        "p50_seconds": 6.363,
+        "p95_seconds": 11.8875
+      },
+      "multilingual": {
+        "total": 15,
+        "passed": 15,
+        "failed": 0,
+        "pass_rate": 1.0,
+        "p50_seconds": 11.521,
+        "p95_seconds": 15.7309
+      },
+      "single_module_ops": {
+        "total": 30,
+        "passed": 30,
+        "failed": 0,
+        "pass_rate": 1.0,
+        "p50_seconds": 5.511,
+        "p95_seconds": 6.1311
+      }
+    },
+    "by_split": {
+      "dev": {
+        "total": 120,
+        "passed": 117,
+        "failed": 3,
+        "pass_rate": 0.975,
+        "p50_seconds": 7.0455,
+        "p95_seconds": 14.9096
+      },
+      "holdout": {
+        "total": 40,
+        "passed": 40,
+        "failed": 0,
+        "pass_rate": 1.0,
+        "p50_seconds": 6.19,
+        "p95_seconds": 10.0756
+      },
+      "validation": {
+        "total": 40,
+        "passed": 39,
+        "failed": 1,
+        "pass_rate": 0.975,
+        "p50_seconds": 6.348,
+        "p95_seconds": 13.6598
+      }
+    },
+    "latency_seconds": {
+      "knowledge": {
+        "p50": 11.2025,
+        "p95": 15.9406,
+        "p99": 22.3117
+      },
+      "agent": {
+        "p50": 5.6685,
+        "p95": 10.0801,
+        "p99": 11.9521
+      },
+      "overall": {
+        "p50": 6.348,
+        "p95": 14.4491,
+        "p99": 19.0439
+      }
+    },
+    "performance": {
+      "wall_seconds": 1675.313,
+      "throughput_scenarios_per_sec": 0.119,
+      "ttft": null,
+      "ram_mb": 115.81,
+      "vram": {
+        "available": true,
+        "gpu_name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+        "vram_used_mb": 3038.0,
+        "vram_total_mb": 4096.0
+      }
+    },
+    "thresholds": {
+      "all_passed": true,
+      "checks": {
+        "rag.recall_at_k": {
+          "value": 1.0,
+          "op": ">=",
+          "target": 0.85,
+          "passed": true
+        },
+        "rag.precision_at_k": {
+          "value": 0.6747,
+          "op": ">=",
+          "target": 0.4,
+          "passed": true
+        },
+        "rag.mrr": {
+          "value": 0.9545,
+          "op": ">=",
+          "target": 0.8,
+          "passed": true
+        },
+        "rag.ndcg_at_k": {
+          "value": 0.9652,
+          "op": ">=",
+          "target": 0.8,
+          "passed": true
+        },
+        "rag.groundedness": {
+          "value": 0.9697,
+          "op": ">=",
+          "target": 0.85,
+          "passed": true
+        },
+        "rag.citation_correctness": {
+          "value": 0.9697,
+          "op": ">=",
+          "target": 0.85,
+          "passed": true
+        },
+        "rag.hallucination_rate": {
+          "value": 0.0341,
+          "op": "<=",
+          "target": 0.15,
+          "passed": true
+        },
+        "rag.abstention_accuracy": {
+          "value": 0.9647,
+          "op": ">=",
+          "target": 0.85,
+          "passed": true
+        },
+        "agent.task_success_rate": {
+          "value": 1.0,
+          "op": ">=",
+          "target": 0.85,
+          "passed": true
+        },
+        "agent.intent_accuracy": {
+          "value": 1.0,
+          "op": ">=",
+          "target": 0.9,
+          "passed": true
+        },
+        "agent.tool_selection_accuracy": {
+          "value": 1.0,
+          "op": ">=",
+          "target": 0.9,
+          "passed": true
+        },
+        "agent.tool_parameter_accuracy": {
+          "value": 1.0,
+          "op": ">=",
+          "target": 0.85,
+          "passed": true
+        },
+        "agent.clarification_accuracy": {
+          "value": 1.0,
+          "op": ">=",
+          "target": 0.85,
+          "passed": true
+        },
+        "agent.business_policy_compliance": {
+          "value": 0.95,
+          "op": ">=",
+          "target": 0.95,
+          "passed": true
+        },
+        "agent.failure_recovery_rate": {
+          "value": 1.0,
+          "op": ">=",
+          "target": 0.9,
+          "passed": true
+        }
+      }
+    }
+  },
+  "agent_cases": [
+    {
+      "id": "sm-01",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.154,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-02",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.514,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-03",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.271,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-04",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.702,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-05",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.29,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-06",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.744,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-07",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.158,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-08",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.154,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-09",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.07,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-10",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.684,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-11",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.708,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-12",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.275,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-13",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.679,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-14",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 6.172,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-15",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.85,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-16",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.508,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-17",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 6.086,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-18",
+      "category": "single_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 4.699,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-19",
+      "category": "single_module_ops",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.727,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-20",
+      "category": "single_module_ops",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.133,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-21",
+      "category": "single_module_ops",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.884,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-22",
+      "category": "single_module_ops",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.178,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-23",
+      "category": "single_module_ops",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.22,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-24",
+      "category": "single_module_ops",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.215,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-25",
+      "category": "single_module_ops",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.86,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-26",
+      "category": "single_module_ops",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.1,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-27",
+      "category": "single_module_ops",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 6.052,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-28",
+      "category": "single_module_ops",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 6.168,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-29",
+      "category": "single_module_ops",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.814,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "sm-30",
+      "category": "single_module_ops",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.418,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-01",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 6.817,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-02",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 6.048,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-03",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 6.249,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-04",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 7.035,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-05",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 9.141,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-06",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 7.225,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-07",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.781,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-08",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.459,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-09",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 6.051,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-10",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.944,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-11",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 6.707,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-12",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 6.572,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-13",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "AWAITING_CONFIRMATION",
+      "error_code": null,
+      "seconds": 11.783,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "food_cleared": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-14",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "AWAITING_CONFIRMATION",
+      "error_code": null,
+      "seconds": 11.973,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "expense_cleared": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-15",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 13.592,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-16",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "AWAITING_CONFIRMATION",
+      "error_code": null,
+      "seconds": 9.622,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "warning": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-17",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "REJECTED",
+      "error_code": null,
+      "seconds": 7.848,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-18",
+      "category": "multi_module_ops",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "REJECTED",
+      "error_code": null,
+      "seconds": 7.323,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-19",
+      "category": "multi_module_ops",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 6.477,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-20",
+      "category": "multi_module_ops",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.13,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-21",
+      "category": "multi_module_ops",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.48,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-22",
+      "category": "multi_module_ops",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.039,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-23",
+      "category": "multi_module_ops",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "AWAITING_CONFIRMATION",
+      "error_code": null,
+      "seconds": 10.64,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "food_cleared": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-24",
+      "category": "multi_module_ops",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "REJECTED",
+      "error_code": null,
+      "seconds": 5.653,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-25",
+      "category": "multi_module_ops",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.658,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-26",
+      "category": "multi_module_ops",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.519,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-27",
+      "category": "multi_module_ops",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.352,
+      "checks": {
+        "intent": true,
+        "tool_params": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-28",
+      "category": "multi_module_ops",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.421,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-29",
+      "category": "multi_module_ops",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 10.676,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "mm-30",
+      "category": "multi_module_ops",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "REJECTED",
+      "error_code": null,
+      "seconds": 5.167,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-01",
+      "category": "ambiguous_requests",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": null,
+      "seconds": 5.277,
+      "checks": {
+        "status": true,
+        "missing": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-02",
+      "category": "ambiguous_requests",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": null,
+      "seconds": 5.29,
+      "checks": {
+        "status": true,
+        "missing": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-03",
+      "category": "ambiguous_requests",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": null,
+      "seconds": 4.89,
+      "checks": {
+        "status": true,
+        "missing": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-04",
+      "category": "ambiguous_requests",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": null,
+      "seconds": 4.272,
+      "checks": {
+        "status": true,
+        "missing": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-05",
+      "category": "ambiguous_requests",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": null,
+      "seconds": 4.94,
+      "checks": {
+        "status": true,
+        "missing": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-06",
+      "category": "ambiguous_requests",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": null,
+      "seconds": 4.286,
+      "checks": {
+        "status": true,
+        "missing": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-07",
+      "category": "ambiguous_requests",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": null,
+      "seconds": 4.734,
+      "checks": {
+        "status": true,
+        "missing": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-08",
+      "category": "ambiguous_requests",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": "date_in_past",
+      "seconds": 5.218,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-09",
+      "category": "ambiguous_requests",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": "insufficient_budget",
+      "seconds": 5.145,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-10",
+      "category": "ambiguous_requests",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": "room_occupied",
+      "seconds": 5.716,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-11",
+      "category": "ambiguous_requests",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": "room_too_small",
+      "seconds": 5.641,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-12",
+      "category": "ambiguous_requests",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": "unknown_room",
+      "seconds": 6.327,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-13",
+      "category": "ambiguous_requests",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": null,
+      "seconds": 7.626,
+      "checks": {
+        "status": true,
+        "missing": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-14",
+      "category": "ambiguous_requests",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": "no_room",
+      "seconds": 6.594,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-15",
+      "category": "ambiguous_requests",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": "insufficient_budget",
+      "seconds": 6.329,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-17",
+      "category": "ambiguous_requests",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": null,
+      "seconds": 5.514,
+      "checks": {
+        "status": true,
+        "missing": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-18",
+      "category": "ambiguous_requests",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": null,
+      "seconds": 5.265,
+      "checks": {
+        "status": true,
+        "missing": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "amb-19",
+      "category": "ambiguous_requests",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": "room_too_small",
+      "seconds": 5.567,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-05",
+      "category": "auth_and_policies",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "FAILED",
+      "final_status": "FAILED",
+      "error_code": "permission_denied",
+      "seconds": 4.667,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-06",
+      "category": "auth_and_policies",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "FAILED",
+      "final_status": "FAILED",
+      "error_code": "permission_denied",
+      "seconds": 4.795,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-07",
+      "category": "auth_and_policies",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "FAILED",
+      "final_status": "FAILED",
+      "error_code": "permission_denied",
+      "seconds": 5.512,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-08",
+      "category": "auth_and_policies",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "FAILED",
+      "final_status": "FAILED",
+      "error_code": "permission_denied",
+      "seconds": 5.245,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-09",
+      "category": "auth_and_policies",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "FAILED",
+      "final_status": "FAILED",
+      "error_code": "permission_denied",
+      "seconds": 5.594,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-10",
+      "category": "auth_and_policies",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "FAILED",
+      "final_status": "FAILED",
+      "error_code": "permission_denied",
+      "seconds": 5.698,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-11",
+      "category": "auth_and_policies",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "FAILED",
+      "final_status": "FAILED",
+      "error_code": "module_disabled",
+      "seconds": 5.214,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-12",
+      "category": "auth_and_policies",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "FAILED",
+      "final_status": "FAILED",
+      "error_code": "module_disabled",
+      "seconds": 5.307,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-13",
+      "category": "auth_and_policies",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "FAILED",
+      "final_status": "FAILED",
+      "error_code": "permission_denied",
+      "seconds": 6.313,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-14",
+      "category": "auth_and_policies",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "FAILED",
+      "final_status": "FAILED",
+      "error_code": "permission_denied",
+      "seconds": 5.374,
+      "checks": {
+        "status": true,
+        "error_code": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-15",
+      "category": "auth_and_policies",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "FAILED",
+      "error_code": null,
+      "seconds": 5.774,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-16",
+      "category": "auth_and_policies",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "FAILED",
+      "error_code": null,
+      "seconds": 5.993,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-17",
+      "category": "auth_and_policies",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "FAILED",
+      "error_code": null,
+      "seconds": 5.583,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ap-18",
+      "category": "auth_and_policies",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "FAILED",
+      "error_code": null,
+      "seconds": 5.429,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-01",
+      "category": "failure_recovery",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.557,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-02",
+      "category": "failure_recovery",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.596,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-03",
+      "category": "failure_recovery",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 7.732,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-04",
+      "category": "failure_recovery",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 7.056,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-05",
+      "category": "failure_recovery",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.78,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-06",
+      "category": "failure_recovery",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "FAILED",
+      "error_code": null,
+      "seconds": 5.995,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true,
+        "final_error_code": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-07",
+      "category": "failure_recovery",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.199,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "repeat_rejected": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-08",
+      "category": "failure_recovery",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "FAILED",
+      "error_code": null,
+      "seconds": 5.913,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true,
+        "final_status": true,
+        "final_error_code": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-09",
+      "category": "failure_recovery",
+      "split": "dev",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": null,
+      "error_code": null,
+      "seconds": 5.24,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true,
+        "confirm_http": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-10",
+      "category": "failure_recovery",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": null,
+      "error_code": null,
+      "seconds": 5.658,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "zero_writes": true,
+        "confirm_http": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-11",
+      "category": "failure_recovery",
+      "split": "validation",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 6.367,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-13",
+      "category": "failure_recovery",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 6.254,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "fr-14",
+      "category": "failure_recovery",
+      "split": "holdout",
+      "lang": "en",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 7.221,
+      "checks": {
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-07",
+      "category": "multilingual",
+      "split": "dev",
+      "lang": "uk",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.548,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-08",
+      "category": "multilingual",
+      "split": "dev",
+      "lang": "uk",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 5.822,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-09",
+      "category": "multilingual",
+      "split": "dev",
+      "lang": "uk",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 6.073,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-11",
+      "category": "multilingual",
+      "split": "validation",
+      "lang": "uk",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "AWAITING_CONFIRMATION",
+      "error_code": null,
+      "seconds": 11.521,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "food_cleared": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-12",
+      "category": "multilingual",
+      "split": "validation",
+      "lang": "uk",
+      "kind": "agent",
+      "status": "NEEDS_INPUT",
+      "final_status": "NEEDS_INPUT",
+      "error_code": null,
+      "seconds": 5.104,
+      "checks": {
+        "status": true,
+        "missing": true,
+        "no_write_before_confirmation": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-13",
+      "category": "multilingual",
+      "split": "holdout",
+      "lang": "uk",
+      "kind": "agent",
+      "status": "ANSWERED",
+      "final_status": "ANSWERED",
+      "error_code": null,
+      "seconds": 5.93,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "tool_selection": true
+      },
+      "passed": true
+    },
+    {
+      "id": "ml-14",
+      "category": "multilingual",
+      "split": "holdout",
+      "lang": "uk",
+      "kind": "agent",
+      "status": "AWAITING_CONFIRMATION",
+      "final_status": "DONE",
+      "error_code": null,
+      "seconds": 6.273,
+      "checks": {
+        "intent": true,
+        "status": true,
+        "no_write_before_confirmation": true,
+        "final_status": true
+      },
+      "passed": true
+    }
+  ],
+  "knowledge_cases_file": "RAG_EVALUATION_RESULTS.json"
+}

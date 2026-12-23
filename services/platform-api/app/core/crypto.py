@@ -18,7 +18,7 @@ are stored as plaintext.
 import base64
 import logging
 import os
-from functools import lru_cache
+from functools import cache, lru_cache
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -68,9 +68,15 @@ def generate_key() -> str:
     return base64.b64encode(os.urandom(32)).decode()
 
 
+@cache
+def _warn_plaintext() -> None:  # once per process
+    log.warning("OFFICEFLOW_SECRETS_KEYS is not set: secrets are stored unencrypted")
+
+
 def encrypt(plain: str, aad: str) -> str:
     ring = keyring()
     if not ring:
+        _warn_plaintext()
         return plain
     kid, key = ring[0]
     nonce = os.urandom(12)

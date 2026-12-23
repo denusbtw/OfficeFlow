@@ -8,7 +8,7 @@ so they also work on an empty database.
 ## Preparation (before the audience arrives)
 
 ```bash
-make up            # or the local processes from the README; the AI service with LLM_PROVIDER=fake
+docker compose -f infrastructure/compose/docker-compose.yml --profile ai up -d --build --wait
 make seed          # Atlas Digital (DEMO) and Borealis Logistics (DEMO)
 ```
 

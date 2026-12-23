@@ -8,23 +8,30 @@ that also checks owner, expiry and the exact proposal hash.
 
 import time
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from langgraph.types import Command
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
+from app import rag
+from app.agents import intent as intents
+from app.agents import module_tools
 from app.config import get_settings
 from app.db import get_sessionmaker
-from app.errors import Conflict, NotFound, Unprocessable
+from app.errors import Conflict, NotFound, ServiceUnavailable, Unprocessable
 from app.graphs import planner
 from app.models import Action, Conversation, Message, Run, ToolCall
 from app.observability import RUN_DURATION, RUNS
-from app.providers.llm import model_info
+from app.providers.embeddings import EmbeddingError
+from app.providers.llm import LLMBusy, LLMError, model_info, supports_streaming
 from app.security.access import Caller
 from app.tools.catalog import ToolContext
 
 STALE_EXECUTION = timedelta(minutes=2)
+ABANDONED_EXECUTION = timedelta(hours=24)
 
 
 def _now() -> datetime:
@@ -36,15 +43,15 @@ def _config(run: Run) -> dict:
 
 
 def _ctx(db: Session, caller: Caller, run: Run) -> planner.Ctx:
-    return planner.Ctx(
-        tools=ToolContext(
-            access=caller.access,
-            platform=caller.platform,
-            run_id=run.id,
-            sessions=get_sessionmaker(),
-            db=db,
-        )
+    tools = ToolContext(
+        access=caller.access,
+        platform=caller.platform,
+        run_id=run.id,
+        sessions=get_sessionmaker(),
+        db=db,
     )
+    tools.dynamic_tools = module_tools.discover(tools)
+    return planner.Ctx(tools=tools)
 
 
 def own_conversation(db: Session, caller: Caller, conversation_id: uuid.UUID) -> Conversation:
@@ -83,8 +90,42 @@ def expire_due(db: Session) -> int:
             .where(Run.id.in_(ids), Run.status == "AWAITING_CONFIRMATION")
             .values(status="EXPIRED", updated_at=now, finished_at=now)
         )
+    _abandon(db, now)
     db.commit()
     return len(ids)
+
+
+def _abandon(db: Session, now: datetime) -> None:
+    """Close executions nobody resumed, saying what had already been done."""
+    rows = db.execute(
+        select(Run, Action)
+        .join(Action, Action.run_id == Run.id)
+        .where(Run.status == "EXECUTING", Run.updated_at < now - ABANDONED_EXECUTION)
+        .with_for_update(skip_locked=True)
+    ).all()
+    for run, act in rows:
+        done = [
+            s
+            for s in (act.results or {}).get("steps", [])
+            if s.get("status") == "done" and s.get("step") != "recheck_availability"
+        ]
+        reply = "Execution was interrupted and never resumed. "
+        reply += (
+            f"Completed on the platform: {planner.describe_steps(done)}. " if done else ""
+        ) + "Check OfficeFlow before asking again."
+        run.status, run.finished_at, run.updated_at = "FAILED", now, now
+        run.error_code, run.error = "execution_abandoned", reply[:500]
+        act.status = "FAILED"
+        db.add(
+            Message(
+                conversation_id=run.conversation_id,
+                organization_id=run.organization_id,
+                role="assistant",
+                content=reply,
+                data={"run_id": str(run.id), "status": run.status},
+                run_id=run.id,
+            )
+        )
 
 
 def _apply(db: Session, run: Run, values: dict) -> Message:
@@ -96,7 +137,9 @@ def _apply(db: Session, run: Run, values: dict) -> Message:
         if values["intent"]["intent"] == "question":
             run.kind = "ASSISTANT"
     run.error_code, run.error = values.get("error_code"), values.get("error")
-    run.result = {k: values[k] for k in ("data", "proposal", "results") if k in values}
+    run.result = {
+        k: values[k] for k in ("data", "proposal", "results", "verification") if k in values
+    }
     run.updated_at = now
     if run.status not in ("AWAITING_CONFIRMATION", "EXECUTING"):
         run.finished_at = now
@@ -115,7 +158,9 @@ def _apply(db: Session, run: Run, values: dict) -> Message:
     return msg
 
 
-def post_message(db: Session, caller: Caller, conv: Conversation, content: str) -> Run:
+def _start_run(
+    db: Session, caller: Caller, conv: Conversation, content: str
+) -> tuple[Run, dict[str, Any] | None, str]:
     s = get_settings()
     content = content.strip()
     if not content:
@@ -124,7 +169,11 @@ def post_message(db: Session, caller: Caller, conv: Conversation, content: str) 
     prior = db.scalars(
         select(Run).where(Run.conversation_id == conv.id).order_by(Run.created_at.desc()).limit(1)
     ).first()
-    prior_intent = prior.intent if prior is not None and prior.status == "NEEDS_INPUT" else None
+    prior_intent = (
+        prior.intent
+        if prior is not None and prior.status in ("NEEDS_INPUT", "AWAITING_CONFIRMATION")
+        else None
+    )
     if prior is not None and prior.status in ("NEEDS_INPUT", "AWAITING_CONFIRMATION"):
         # A new message supersedes an open question or an unconfirmed proposal.
         prior.status, prior.finished_at, prior.updated_at = "CANCELLED", _now(), _now()
@@ -134,6 +183,7 @@ def post_message(db: Session, caller: Caller, conv: Conversation, content: str) 
             .values(status="CANCELLED", decided_at=_now())
         )
     info = model_info()
+    trimmed = content[: s.max_message_chars]
     run = Run(
         organization_id=a.organization_id,
         user_id=a.user_id,
@@ -141,68 +191,244 @@ def post_message(db: Session, caller: Caller, conv: Conversation, content: str) 
         request_id=caller.request_id,
         kind="AGENT",
         status="RUNNING",
-        llm_provider=info["provider"],
-        llm_model=info["model"],
+        llm_provider=str(info["provider"]),
+        llm_model=str(info["model"]),
     )
     db.add(
         Message(
             conversation_id=conv.id,
             organization_id=a.organization_id,
             role="user",
-            content=content[: s.max_message_chars],
+            content=trimmed,
             data={},
             run_id=run.id,
         )
     )
     if not conv.title:
-        conv.title = content[:80]
+        conv.title = trimmed[:80]
     conv.updated_at = _now()
     db.add(run)
     db.commit()
+    return run, prior_intent, trimmed
 
-    graph = planner.compiled()
-    started = time.monotonic()
-    try:
-        graph.invoke(
-            {
-                "message": content[: s.max_message_chars],
-                "now": planner.now_iso(),
-                "prior_intent": prior_intent,
-            },
-            _config(run),
-            context=_ctx(db, caller, run),
-        )
-        values = graph.get_state(_config(run)).values
-    except Exception as exc:  # never leave a run RUNNING forever
-        db.rollback()
-        values = {
-            "status": "FAILED",
-            "error_code": "internal_error",
-            "error": type(exc).__name__,
-            "reply": "Something went wrong while handling this request.",
-        }
-    _apply(db, run, values)
+
+def _finalize_run(
+    db: Session, caller: Caller, run: Run, values: dict[str, Any], started: float
+) -> Message:
+    s = get_settings()
+    msg = _apply(db, run, values)
     RUNS.labels(kind=run.kind.lower(), status=run.status.lower()).inc()
     RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
     if run.status == "AWAITING_CONFIRMATION":
         db.add(
             Action(
                 run_id=run.id,
-                organization_id=a.organization_id,
-                user_id=a.user_id,
+                organization_id=caller.access.organization_id,
+                user_id=caller.access.user_id,
                 proposal=values["proposal"],
                 proposal_hash=values["proposal_hash"],
                 expires_at=_now() + timedelta(minutes=s.proposal_ttl_minutes),
             )
         )
     db.commit()
+    return msg
+
+
+def _failure(exc: Exception, intent: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The state of a run that the model or the embeddings could not finish."""
+    values = {
+        "status": "FAILED",
+        "error_code": getattr(exc, "code", "embedding_error"),
+        "error": str(exc)[:500],
+        "reply": str(exc),
+    }
+    return values if intent is None else {**values, "intent": intent}
+
+
+def _internal_failure(exc: Exception, intent: dict[str, Any] | None = None) -> dict[str, Any]:
+    values = {
+        "status": "FAILED",
+        "error_code": "internal_error",
+        "error": type(exc).__name__,
+        "reply": "Something went wrong while handling this request.",
+    }
+    return values if intent is None else {**values, "intent": intent}
+
+
+def _run_graph(
+    db: Session, caller: Caller, run: Run, state: planner.State, ctx: planner.Ctx, started: float
+) -> dict[str, Any]:
+    """Run the planner to its end or to the confirmation. Never leaves a run RUNNING:
+    a busy model closes the run and raises, everything else becomes a failed state."""
+    graph = planner.compiled()
+    form = state.get("intent")
+    try:
+        graph.invoke(state, _config(run), context=ctx)
+        return graph.get_state(_config(run)).values
+    except LLMBusy as exc:
+        db.rollback()
+        _finalize_run(db, caller, run, _failure(exc, form), started)
+        raise
+    except Exception as exc:
+        db.rollback()
+        return _internal_failure(exc, form)
+
+
+def post_message(db: Session, caller: Caller, conv: Conversation, content: str) -> Run:
+    run, prior_intent, trimmed = _start_run(db, caller, conv, content)
+    started = time.monotonic()
+    state: planner.State = {
+        "message": trimmed,
+        "now": planner.now_iso(),
+        "prior_intent": prior_intent,
+    }
+    try:
+        values = _run_graph(db, caller, run, state, _ctx(db, caller, run), started)
+    except LLMBusy as exc:
+        raise ServiceUnavailable(str(exc), code=exc.code) from None
+    _finalize_run(db, caller, run, values, started)
     return run
+
+
+Event = tuple[str, dict[str, Any]]
+DELTA_CHARS = 120
+
+
+def _busy(exc: LLMBusy) -> Event:
+    return "error", {"code": exc.code, "status": 503, "message": str(exc)}
+
+
+def _done(db: Session, run: Run, msg: Message, mode: str = "buffered") -> Event:
+    view = run_view(db, run, with_trace=False)
+    return "done", {"streaming_mode": mode, "message": msg, "run": view}
+
+
+def _deltas(msg: Message) -> Iterator[Event]:
+    """A finished text, sent in parts."""
+    text = msg.content or ""
+    for i in range(0, len(text), DELTA_CHARS):
+        yield "delta", {"text": text[i : i + DELTA_CHARS]}
+
+
+def stream_message(
+    db: Session, caller: Caller, conv: Conversation, content: str
+) -> Iterator[Event]:
+    """Stream honest stage events and (when supported) live RAG tokens for one message."""
+    run, prior_intent, trimmed = _start_run(db, caller, conv, content)
+    started = time.monotonic()
+    now_iso = planner.now_iso()
+    ctx = _ctx(db, caller, run)
+
+    yield "status", {"status": "CLASSIFYING"}
+    try:
+        form = planner.classify(ctx.tools, trimmed, now_iso, prior_intent)
+    except LLMBusy as exc:
+        db.rollback()
+        _finalize_run(db, caller, run, _failure(exc), started)
+        yield _busy(exc)
+        return
+    except LLMError as exc:
+        yield _done(db, run, _finalize_run(db, caller, run, _failure(exc), started))
+        return
+
+    if form["intent"] == "question":
+        it = intents.Intent.model_validate(form)
+        it.question = it.question or trimmed
+        yield from _stream_answer(db, caller, run, it, started)
+        return
+
+    # Tool-using intents (a room, an event, a module's tool): structured planner (buffered).
+    yield "status", {"status": "PLANNING", "streaming_mode": "buffered"}
+    state: planner.State = {
+        "message": trimmed,
+        "now": now_iso,
+        "prior_intent": prior_intent,
+        "intent": form,
+    }
+    try:
+        values = _run_graph(db, caller, run, state, ctx, started)
+    except LLMBusy as exc:
+        yield _busy(exc)
+        return
+    msg = _finalize_run(db, caller, run, values, started)
+    yield from _deltas(msg)
+    yield _done(db, run, msg)
+
+
+def _stream_answer(
+    db: Session, caller: Caller, run: Run, it: intents.Intent, started: float
+) -> Iterator[Event]:
+    """An answer from the documents. The streamed text is provisional; "done" carries the
+    checked answer that replaces it."""
+    ttft_ms: float | None = None
+    answer: dict[str, Any] | None = None
+    try:
+        for event, payload in rag.stream_answer(db, caller.access, it.question or ""):
+            if ttft_ms is None and payload.get("ttft_ms") is not None:
+                ttft_ms = float(payload["ttft_ms"])
+            if event == "result":
+                answer = payload
+            else:
+                yield event, payload
+    except LLMBusy as exc:
+        db.rollback()
+        _finalize_run(db, caller, run, _failure(exc, it.model_dump()), started)
+        yield _busy(exc)
+        return
+    except (LLMError, EmbeddingError) as exc:
+        msg = _finalize_run(db, caller, run, _failure(exc, it.model_dump()), started)
+        yield _done(db, run, msg)
+        return
+
+    if answer is None:
+        raise RuntimeError("RAG stream ended without a final answer payload")
+    values = {
+        "status": "ANSWERED",
+        "intent": it.model_dump(),
+        "reply": answer["answer"],
+        "data": answer,
+    }
+    msg = _finalize_run(db, caller, run, values, started)
+    mode = str(
+        answer.get("streaming_mode") or ("token_stream" if supports_streaming() else "buffered")
+    )
+    if mode == "buffered":
+        yield from _deltas(msg)
+    event, done = _done(db, run, msg, mode)
+    yield event, done if ttft_ms is None else {**done, "ttft_ms": ttft_ms}
+
+
+def claim_pending_decision(
+    db: Session,
+    act: Action,
+    user_id: uuid.UUID,
+    proposal_hash: str,
+    now: datetime,
+    *,
+    confirm: bool,
+) -> uuid.UUID | None:
+    """Atomic owner-, organization-, expiry- and exact argument-bound decision gate."""
+    return db.scalar(
+        update(Action)
+        .where(
+            Action.id == act.id,
+            Action.status == "PENDING",
+            Action.organization_id == act.organization_id,
+            Action.user_id == user_id,
+            Action.expires_at > now,
+            Action.proposal_hash == proposal_hash,
+        )
+        .values(status="CONFIRMED" if confirm else "REJECTED", decided_at=now)
+        .returning(Action.id)
+    )
 
 
 def _action(db: Session, caller: Caller, action_id: uuid.UUID) -> Action:
     act = db.get(Action, action_id)
     if (
         act is None
+        or act.proposal.get("kind")
+        in {"telegram_private_rsvp_v1", "telegram_own_booking_cancel_v1"}
         or act.organization_id != caller.access.organization_id
         or act.user_id != caller.access.user_id
     ):
@@ -215,32 +441,21 @@ def confirm(db: Session, caller: Caller, action_id: uuid.UUID, proposal_hash: st
     expire_due(db)
     act = _action(db, caller, action_id)
     run = db.get(Run, act.run_id)
-    graph = planner.compiled()
+    if run is None:
+        raise NotFound("Run not found")
     if (
         act.status == "CONFIRMED"
         and run.status == "EXECUTING"
-        and run.updated_at < _now() - STALE_EXECUTION
         and act.proposal_hash == proposal_hash
     ):
-        return _resume_after_crash(db, caller, act, run)
+        return _resume(db, caller, act, run)
     if act.proposal_hash != proposal_hash:
         raise Conflict(
             "The proposal changed; review the current proposal and confirm it",
             code="proposal_mismatch",
         )
     now = _now()
-    won = db.scalar(
-        update(Action)
-        .where(
-            Action.id == act.id,
-            Action.status == "PENDING",
-            Action.expires_at > now,
-            Action.user_id == caller.access.user_id,
-            Action.proposal_hash == proposal_hash,
-        )
-        .values(status="CONFIRMED", decided_at=now)
-        .returning(Action.id)
-    )
+    won = claim_pending_decision(db, act, caller.access.user_id, proposal_hash, now, confirm=True)
     if won is None:
         db.rollback()
         db.refresh(act)
@@ -251,44 +466,118 @@ def confirm(db: Session, caller: Caller, action_id: uuid.UUID, proposal_hash: st
         raise Conflict(f"The proposal is already {act.status.lower()}", code="action_not_pending")
     run.status, run.updated_at = "EXECUTING", now
     db.commit()
-    graph.invoke(
-        Command(
-            resume={"approved": True, "proposal_hash": proposal_hash, "action_id": str(act.id)}
-        ),
-        _config(run),
-        context=_ctx(db, caller, run),
+    resume = {"approved": True, "proposal_hash": proposal_hash, "action_id": str(act.id)}
+    return _execute(db, caller, act, run, Command(resume=resume))
+
+
+def resume(db: Session, caller: Caller, action_id: uuid.UUID) -> Run:
+    """Continue a confirmed execution that was interrupted."""
+    expire_due(db)
+    act = _action(db, caller, action_id)
+    run = db.get(Run, act.run_id)
+    if run is None or act.status != "CONFIRMED" or run.status != "EXECUTING":
+        raise Conflict("There is no interrupted execution to resume", code="invalid_state")
+    return _resume(db, caller, act, run)
+
+
+def is_resumable(run: Run) -> bool:
+    return run.status == "EXECUTING" and (
+        run.error_code is not None or run.updated_at < _now() - STALE_EXECUTION
     )
-    return _finish(db, act, run)
 
 
-def _resume_after_crash(db: Session, caller: Caller, act: Action, run: Run) -> Run:
-    graph = planner.compiled()
-    snap = graph.get_state(_config(run))
-    run.updated_at = _now()
-    db.commit()
-    if "confirm" in snap.next:
-        graph.invoke(
-            Command(
-                resume={
-                    "approved": True,
-                    "proposal_hash": act.proposal_hash,
-                    "action_id": str(act.id),
-                }
-            ),
-            _config(run),
-            context=_ctx(db, caller, run),
+def _resume(db: Session, caller: Caller, act: Action, run: Run) -> Run:
+    now = _now()
+    # Atomic claim: only an execution that reported a failure or went quiet.
+    claimed = db.scalar(
+        update(Run)
+        .where(
+            Run.id == run.id,
+            Run.status == "EXECUTING",
+            or_(Run.error_code.is_not(None), Run.updated_at < now - STALE_EXECUTION),
         )
-    elif "execute" in snap.next:
-        graph.invoke(None, _config(run), context=_ctx(db, caller, run))
-    return _finish(db, act, run)
+        .values(updated_at=now, error_code=None, error=None)
+        .returning(Run.id)
+    )
+    if claimed is None:
+        db.rollback()
+        raise Conflict("Execution is already in progress", code="execution_in_progress")
+    db.commit()
+    db.refresh(run)
+    snap = planner.compiled().get_state(_config(run))
+    graph_input: Any = None
+    if "confirm" in snap.next:
+        graph_input = Command(
+            resume={"approved": True, "proposal_hash": act.proposal_hash, "action_id": str(act.id)}
+        )
+    return _execute(db, caller, act, run, graph_input)
 
 
-def _finish(db: Session, act: Action, run: Run) -> Run:
+def _execute(db: Session, caller: Caller, act: Action, run: Run, graph_input) -> Run:
+    started = time.monotonic()
+
+    def failed():
+        db.rollback()
+        RUNS.labels(kind=run.kind.lower(), status="error").inc()
+        RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
+
+    try:
+        planner.compiled().invoke(graph_input, _config(run), context=_ctx(db, caller, run))
+    except planner.OutcomeUnknown as exc:
+        failed()
+        reply = (
+            f"The platform did not answer during {exc.step}, so it is not known whether "
+            "that happened. "
+        )
+        if exc.done:
+            reply += f"Already completed: {planner.describe_steps(exc.done)}. "
+        reply += "Retry to check and continue; retrying does not create duplicates."
+        _suspend(db, act, run, "outcome_unknown", reply)
+        return run
+    except Exception:
+        failed()
+        _suspend(
+            db,
+            act,
+            run,
+            "execution_interrupted",
+            "Execution was interrupted; some steps may have been done. "
+            "Retry to continue without creating duplicates.",
+        )
+        raise
+    return _finish(db, act, run, started=started)
+
+
+def _suspend(db: Session, act: Action, run: Run, code: str, reply: str) -> None:
+    """Leave the run EXECUTING and resumable, and say what is known."""
+    db.refresh(act)
+    run.error_code, run.error, run.updated_at = code, reply[:500], _now()
+    run.result = {**(run.result or {}), "results": (act.results or {}).get("steps", [])}
+    db.add(
+        Message(
+            conversation_id=run.conversation_id,
+            organization_id=run.organization_id,
+            role="assistant",
+            content=reply,
+            data={"run_id": str(run.id), "status": run.status},
+            run_id=run.id,
+        )
+    )
+    db.commit()
+
+
+def _finish(db: Session, act: Action, run: Run, *, started: float) -> Run:
     values = planner.compiled().get_state(_config(run)).values
     _apply(db, run, values)
+    db.refresh(act)
     act.status = "EXECUTED" if run.status == "DONE" else "FAILED"
-    act.results = {"steps": values.get("results", [])}
+    act.results = {
+        "steps": values.get("results", []),
+        **({"verification": values["verification"]} if "verification" in values else {}),
+    }
     db.commit()
+    RUNS.labels(kind=run.kind.lower(), status=run.status.lower()).inc()
+    RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
     return run
 
 
@@ -296,23 +585,39 @@ def reject(db: Session, caller: Caller, action_id: uuid.UUID) -> Run:
     expire_due(db)
     act = _action(db, caller, action_id)
     now = _now()
-    won = db.scalar(
-        update(Action)
-        .where(Action.id == act.id, Action.status == "PENDING")
-        .values(status="REJECTED", decided_at=now)
-        .returning(Action.id)
+    won = claim_pending_decision(
+        db, act, caller.access.user_id, act.proposal_hash, now, confirm=False
     )
     if won is None:
         db.rollback()
+        db.refresh(act)
+        if act.status == "EXPIRED" or act.expires_at <= now:
+            raise Conflict(
+                "The proposal expired; ask again for a fresh plan", code="proposal_expired"
+            )
         raise Conflict(f"The proposal is already {act.status.lower()}", code="action_not_pending")
     run = db.get(Run, act.run_id)
+    if run is None:
+        raise NotFound("Run not found")
     db.commit()
-    planner.compiled().invoke(
-        Command(resume={"approved": False}), _config(run), context=_ctx(db, caller, run)
-    )
-    values = planner.compiled().get_state(_config(run)).values
+    started = time.monotonic()
+    try:
+        planner.compiled().invoke(
+            Command(resume={"approved": False}), _config(run), context=_ctx(db, caller, run)
+        )
+        values = planner.compiled().get_state(_config(run)).values
+    except Exception as exc:
+        db.rollback()
+        values = {
+            "status": "REJECTED",
+            "error_code": "internal_error",
+            "error": type(exc).__name__,
+            "reply": "Rejected. Nothing was created.",
+        }
     _apply(db, run, values)
     db.commit()
+    RUNS.labels(kind=run.kind.lower(), status=run.status.lower()).inc()
+    RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
     return run
 
 
@@ -360,6 +665,7 @@ def run_view(db: Session, run: Run, *, with_trace: bool = True) -> dict:
             "expires_at": act.expires_at,
             "decided_at": act.decided_at,
             "results": act.results,
+            "resumable": is_resumable(run),
         },
     }
     if with_trace:

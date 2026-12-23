@@ -1,0 +1,19 @@
+{
+  "source_commit": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+  "scope": "Quoted EN and UK catalog keys by domain. Placeholder comparison in apps/web/src/test/v1Final.test.tsx. Translation quality requires language review.",
+  "keys_per_locale": 1558,
+  "domains": {
+    "ai": 109,
+    "booking": 153,
+    "common": 114,
+    "core": 288,
+    "enums": 149,
+    "errors": 150,
+    "events": 279,
+    "finance": 189,
+    "food": 112,
+    "index": 0,
+    "mini": 15
+  },
+  "status": "PASS"
+}

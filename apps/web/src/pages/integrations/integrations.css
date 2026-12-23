@@ -1,0 +1,10 @@
+.integration-kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10.75rem),1fr)); gap:.85rem; }
+.integration-kpi { display:flex; flex-direction:column; gap:.4rem; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:1rem; min-width:0; }
+.integration-kpi > span { font-size:.82rem; font-weight:550; color:var(--muted); }
+.integration-kpi strong { font-size:1.6rem; line-height:1.1; font-variant-numeric:tabular-nums; font-weight:650; }
+.integration-kpi .kpi-ok { color:var(--ok); }
+.integration-kpi .kpi-warn { color:var(--warn); }
+.integration-connection { display:flex; justify-content:space-between; gap:.75rem; align-items:center; flex-wrap:wrap; }
+.integration-connection-info { flex:1 1 15rem; min-width:0; overflow-wrap:anywhere; }
+.integration-connection-info strong { font-weight:600; }
+.integration-connection-info .badge { margin-inline:.2rem; }

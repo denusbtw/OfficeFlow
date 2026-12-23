@@ -16,9 +16,10 @@ LLM_PROVIDER=fake EMBEDDING_PROVIDER=fake EMBEDDING_DIMENSION=256 \
 With a real model (Ollama on the GPU host):
 
 ```bash
-ollama pull qwen2.5:3b-instruct && ollama pull nomic-embed-text
-export LLM_PROVIDER=ollama LLM_BASE_URL=http://gpu-host:11434 \
-       EMBEDDING_PROVIDER=ollama EMBEDDING_BASE_URL=http://gpu-host:11434 EMBEDDING_DIMENSION=768
+ollama pull qwen3:4b-instruct && ollama pull mxbai-embed-large
+export LLM_PROVIDER=ollama LLM_MODEL=qwen3:4b-instruct LLM_BASE_URL=http://gpu-host:11434 \
+       EMBEDDING_PROVIDER=ollama EMBEDDING_MODEL=mxbai-embed-large \
+       EMBEDDING_BASE_URL=http://gpu-host:11434 EMBEDDING_DIMENSION=1024
 ```
 
 Do not expose Ollama publicly: bind it to a private network or put it behind an
