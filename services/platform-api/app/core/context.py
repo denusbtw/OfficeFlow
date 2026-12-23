@@ -49,6 +49,8 @@ class Principal:
     session: UserSession | None
     # Set for API-token callers (ADR-0011); then session is None.
     token: "ApiToken | None" = None
+    # A Mini App session may use only the organization selected in Telegram, if there is one.
+    selected_org_id: uuid.UUID | None = None
 
 
 @dataclass
@@ -151,9 +153,10 @@ def get_principal(
         db.commit()
     from app.core import telegram_profile_grants as profiles
 
-    if profiles.enabled():
-        profiles.check_session(db, user, sess)
-    return Principal(user=user, session=sess)
+    selected = profiles.check_session(db, user, sess)
+    return Principal(
+        user=user, session=sess, selected_org_id=selected.org_id if selected is not None else None
+    )
 
 
 # Session-only: identity endpoints (logout, me, create organization, accept
@@ -192,6 +195,19 @@ def get_caller(
     return Principal(user=user, session=None, token=t)
 
 
+def requested_org_id(principal: Principal, header: str | None) -> uuid.UUID:
+    """The organization the X-Organization-Id header selects, if this caller may select it."""
+    if not header:
+        raise AppHeaderMissing()
+    try:
+        org_id = uuid.UUID(header)
+    except ValueError:
+        raise NotFound("Organization not found") from None
+    if principal.selected_org_id not in (None, org_id):
+        raise NotFound("Organization not found")
+    return org_id
+
+
 def get_tenant(
     request: Request,
     db: DbSession,
@@ -205,18 +221,7 @@ def get_tenant(
         if x_organization_id and x_organization_id != str(org_id):
             raise NotFound("Organization not found")
     else:
-        if not x_organization_id:
-            raise AppHeaderMissing()
-        try:
-            org_id = uuid.UUID(x_organization_id)
-        except ValueError:
-            raise NotFound("Organization not found") from None
-    from app.core import telegram_profile_grants as profiles
-
-    if profiles.enabled() and principal.session:
-        scope = profiles.check_session(db, principal.user, principal.session)
-        if scope is not None and scope.org_id is not None and scope.org_id != org_id:
-            raise NotFound("Organization not found")
+        org_id = requested_org_id(principal, x_organization_id)
     return resolve_tenant_context(
         db,
         principal.user,
@@ -233,6 +238,7 @@ def resolve_tenant_context(
     *,
     correlation_id: str | None = None,
     token_scopes: frozenset[str] | None = None,
+    allow_suspended: bool = False,
 ) -> TenantContext:
     """Resolve a tenant for an already authenticated principal; never authenticates a caller."""
     if user.status != "ACTIVE":
@@ -249,7 +255,7 @@ def resolve_tenant_context(
     if row is None:
         raise NotFound("Organization not found")
     membership, org = row
-    if org.status != "ACTIVE":
+    if org.status != "ACTIVE" and not (allow_suspended and org.status == "SUSPENDED"):
         raise Forbidden("Organization is not active", code="organization_inactive")
     # From here on PostgreSQL itself refuses other organizations' rows (DB-06).
     enter_tenant(db, org.id)

@@ -522,6 +522,13 @@ def test_session_ends_when_idle_too_old_or_revoked(admin, aged):
     assert admin.get("events").status_code == 401
 
 
+def test_a_disabled_account_loses_its_open_sessions(admin):
+    with dbmod.get_engine().begin() as conn:
+        conn.execute(text("UPDATE identity.users SET status = 'DISABLED'"))
+    assert admin.get("auth/me", org=None).status_code == 401
+    assert admin.get("events").status_code == 401
+
+
 def test_sign_in_never_reuses_a_session_id_from_the_browser(app):
     api = signup_login(app)
     planted = "a" * 43
