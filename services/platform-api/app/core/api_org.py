@@ -793,6 +793,11 @@ def accept_invitation(
                 department_id=uuid.UUID(a["department_id"]) if a.get("department_id") else None,
             )
         )
+    try:
+        db.flush()
+    except IntegrityError:  # the department of an invited role was deleted meanwhile
+        db.rollback()
+        raise NotFound("Invitation not found or no longer valid") from None
     inv.status = "ACCEPTED"
     audit.record(
         db,
