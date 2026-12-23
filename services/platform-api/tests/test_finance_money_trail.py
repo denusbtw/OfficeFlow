@@ -138,6 +138,11 @@ def test_the_limits_are_exact_to_one_minor_unit(org):
     approved(admin, emp, cat, 1)
     refused(spend(emp, exact["id"], 100_00), "overspend")
     ok(spend(emp, exact["id"], 99_99))
+    path = f"finance/requests/{exact['id']}/adjustments"
+    refund = {"kind": "REFUND", "currency": "UAH", "reason": "Returned"}
+    r = admin.post(path, {**refund, "amount_minor": 100_00})
+    refused(r, "negative_actual_amount", 422)
+    ok(admin.post(path, {**refund, "amount_minor": 99_99}))
 
 
 def test_a_pending_request_holds_budget_but_not_against_itself(org):
