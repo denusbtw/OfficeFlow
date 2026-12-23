@@ -4011,6 +4011,18 @@ export interface components {
              * @default 0
              */
             pending_minor: number;
+            /**
+             * Reserved Pending Minor
+             * @description Pending estimates deducted from available funds.
+             * @default 0
+             */
+            reserved_pending_minor: number;
+            /**
+             * Outstanding Minor
+             * @description Open commitments net of spending already recorded.
+             * @default 0
+             */
+            outstanding_minor: number;
             /** Committed Minor */
             committed_minor: number;
             /** Actual Minor */

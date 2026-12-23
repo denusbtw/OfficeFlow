@@ -84,11 +84,17 @@ def budget_usage(db, b: Budget, *, reserve_pending: bool = False) -> dict[str, i
         )
     ).one()
     committed, completed_actual, actual_all, pending = (int(x) for x in row)
+    # Actual spend on open approvals is already part of committed. Only the
+    # unused portion of those commitments is added to actual spend.
+    outstanding = committed + completed_actual - actual_all
+    reserved = pending if reserve_pending else 0
     return {
         "pending_minor": pending,
+        "reserved_pending_minor": reserved,
+        "outstanding_minor": outstanding,
         "committed_minor": committed,
         "actual_minor": actual_all,
-        "used_minor": committed + completed_actual + (pending if reserve_pending else 0),
+        "used_minor": reserved + outstanding + actual_all,
     }
 
 

@@ -358,6 +358,8 @@ def test_budget_limit_enforced_on_final_approval(org):
     rep = a.get("finance/reports/budgets").json()[0]
     assert rep["used_minor"] == 30_000_00 and rep["remaining_minor"] == 20_000_00
     assert rep["utilization_percent"] == 60.0
+    assert rep["pending_minor"] == 30_000_00
+    assert rep["reserved_pending_minor"] == 0
     # A budget in another currency is not affected.
     eur = _req(emp, org["cat"], 40_000_00, currency="EUR")["id"]
     _submit(emp, eur)
@@ -630,6 +632,8 @@ def test_pending_reservations_serialize_and_convert_once(org):
         reports = admin.get("finance/reports/budgets").json()
         assert len(reports) == 2
         for b in reports:
+            assert b["reserved_pending_minor"] == pending
+            assert b["outstanding_minor"] == used - pending
             assert (b["pending_minor"], b["used_minor"], b["remaining_minor"]) == (
                 pending,
                 used,

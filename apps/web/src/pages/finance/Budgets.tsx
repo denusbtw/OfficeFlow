@@ -30,7 +30,8 @@ export function Budgets() {
             { header: t("finance.period"), cell: (b) => <><DateOnly iso={b.period_start} /> – <DateOnly iso={b.period_end} /></> },
             { header: t("finance.limit"), numeric: true, cell: (b) => <Money minor={b.limit_minor} currency={b.currency} /> },
             { header: t("finance.pendingPipeline"), numeric: true, cell: (b) => <Money minor={b.pending_minor ?? 0} currency={b.currency} /> },
-            { header: t("finance.committed"), numeric: true, cell: (b) => <Money minor={b.committed_minor} currency={b.currency} /> },
+            { header: t("finance.reservedPending"), numeric: true, cell: (b) => <Money minor={b.reserved_pending_minor} currency={b.currency} /> },
+            { header: t("finance.outstanding"), numeric: true, cell: (b) => <Money minor={b.outstanding_minor} currency={b.currency} /> },
             { header: t("finance.actual"), numeric: true, cell: (b) => <Money minor={b.actual_minor} currency={b.currency} /> },
             { header: t("finance.remaining"), numeric: true, cell: (b) => <Money minor={b.remaining_minor} currency={b.currency} /> },
             { header: t("finance.used"), cell: (b) => (

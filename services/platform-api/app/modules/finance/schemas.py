@@ -135,10 +135,16 @@ class BudgetOut(Out):
 
 
 class BudgetUtilizationOut(BudgetOut):
-    pending_minor: int = 0  # encumbered pipeline: PENDING_APPROVAL / PARTIALLY_APPROVED (D-044)
-    committed_minor: int  # approved, not yet completed
-    actual_minor: int  # recorded spending of completed and approved requests
-    used_minor: int  # committed (approved amount) for open requests + actual for completed
+    pending_minor: int = 0
+    reserved_pending_minor: int = Field(
+        default=0, description="Pending estimates deducted from available funds."
+    )
+    outstanding_minor: int = Field(
+        default=0, description="Open commitments net of spending already recorded."
+    )
+    committed_minor: int  # Gross open commitments include amounts already spent.
+    actual_minor: int
+    used_minor: int  # Reserved pending + outstanding + actual.
     remaining_minor: int
     utilization_percent: float
 

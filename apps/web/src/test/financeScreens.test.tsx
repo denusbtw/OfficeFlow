@@ -191,7 +191,7 @@ describe("requests", () => {
 describe("budgets, reports and tax rules", () => {
   const budget = {
     id: uuid(80), name: "Marketing", department_id: null, category_id: null, currency: "UAH", period_start: "2026-01-01", period_end: "2027-01-01",
-    limit_minor: 1000000, pending_minor: 0, committed_minor: 0, actual_minor: 0, used_minor: 0, remaining_minor: 1000000, utilization_percent: 0,
+    limit_minor: 1000000, pending_minor: 0, reserved_pending_minor: 0, outstanding_minor: 0, committed_minor: 0, actual_minor: 0, used_minor: 0, remaining_minor: 1000000, utilization_percent: 0,
   };
 
   it("creates a budget and says that the last day is not included", async () => {

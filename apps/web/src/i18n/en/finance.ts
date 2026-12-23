@@ -148,6 +148,8 @@ export const finance = {
   "finance.revokeConfirm": "Revoke this delegation?",
   "finance.importRequests": "Import requests",
   "finance.importNote": "Each row becomes your draft request. Amounts such as 1250.50 are in {currency} unless the row names a currency; dates look like 2027-01-31.",
+  "finance.reservedPending": "Reserved pending approval",
+  "finance.outstanding": "Unspent commitments",
   "finance.pendingPipeline": "Pending approval",
   "finance.opsTab": "Invoices & FX",
   "finance.costCenters": "Cost centers",

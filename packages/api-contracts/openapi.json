@@ -21859,6 +21859,18 @@
             "title": "Pending Minor",
             "default": 0
           },
+          "reserved_pending_minor": {
+            "type": "integer",
+            "title": "Reserved Pending Minor",
+            "description": "Pending estimates deducted from available funds.",
+            "default": 0
+          },
+          "outstanding_minor": {
+            "type": "integer",
+            "title": "Outstanding Minor",
+            "description": "Open commitments net of spending already recorded.",
+            "default": 0
+          },
           "committed_minor": {
             "type": "integer",
             "title": "Committed Minor"
