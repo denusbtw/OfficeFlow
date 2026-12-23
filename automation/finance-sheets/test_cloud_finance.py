@@ -168,7 +168,14 @@ def test_an_unexpected_answer_is_recorded_as_a_failed_attempt(tmp_path, pct, ans
 @pytest.mark.parametrize("pct", [SHEETS, EXCEL])
 @pytest.mark.parametrize(
     "column,value",
-    [(2, " APPROVED"), (4, "501234"), (4, 1.5), (4, True), (5, 20261232), (5, "20261225")],
+    [
+        (2, " APPROVED"),
+        (4, "501234"),
+        (4, 1.5),
+        (4, True),
+        (5, 20261232),
+        (5, "20261225"),
+    ],
 )
 def test_a_hand_edited_row_is_never_overwritten(tmp_path, pct, column, value):
     b, cloud = make(tmp_path, pct)
