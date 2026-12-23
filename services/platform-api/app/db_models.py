@@ -8,6 +8,7 @@ import importlib.util
 import pkgutil
 
 import app.modules
+from app.channels import telegram_rsvp_grant as telegram_rsvp_model  # noqa: F401
 from app.core import api_tokens as api_token_models  # noqa: F401
 from app.core import mailer as mailer_models  # noqa: F401
 from app.core import models as core_models  # noqa: F401
@@ -15,6 +16,7 @@ from app.core import notifications as notification_models  # noqa: F401
 from app.core import outbox as outbox_models  # noqa: F401
 from app.core import scheduler as scheduler_models  # noqa: F401
 from app.core import telegram as telegram_models  # noqa: F401
+from app.core import telegram_ai_jobs as telegram_ai_models  # noqa: F401
 from app.core import webhooks as webhook_models  # noqa: F401
 
 for _info in pkgutil.iter_modules(app.modules.__path__):

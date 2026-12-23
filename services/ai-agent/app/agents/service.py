@@ -398,10 +398,36 @@ def _stream_answer(
     yield event, done if ttft_ms is None else {**done, "ttft_ms": ttft_ms}
 
 
+def claim_pending_decision(
+    db: Session,
+    act: Action,
+    user_id: uuid.UUID,
+    proposal_hash: str,
+    now: datetime,
+    *,
+    confirm: bool,
+) -> uuid.UUID | None:
+    """Atomic owner-, organization-, expiry- and exact argument-bound decision gate."""
+    return db.scalar(
+        update(Action)
+        .where(
+            Action.id == act.id,
+            Action.status == "PENDING",
+            Action.organization_id == act.organization_id,
+            Action.user_id == user_id,
+            Action.expires_at > now,
+            Action.proposal_hash == proposal_hash,
+        )
+        .values(status="CONFIRMED" if confirm else "REJECTED", decided_at=now)
+        .returning(Action.id)
+    )
+
+
 def _action(db: Session, caller: Caller, action_id: uuid.UUID) -> Action:
     act = db.get(Action, action_id)
     if (
         act is None
+        or act.proposal.get("kind") == "telegram_private_rsvp_v1"
         or act.organization_id != caller.access.organization_id
         or act.user_id != caller.access.user_id
     ):
@@ -428,18 +454,7 @@ def confirm(db: Session, caller: Caller, action_id: uuid.UUID, proposal_hash: st
             code="proposal_mismatch",
         )
     now = _now()
-    won = db.scalar(
-        update(Action)
-        .where(
-            Action.id == act.id,
-            Action.status == "PENDING",
-            Action.expires_at > now,
-            Action.user_id == caller.access.user_id,
-            Action.proposal_hash == proposal_hash,
-        )
-        .values(status="CONFIRMED", decided_at=now)
-        .returning(Action.id)
-    )
+    won = claim_pending_decision(db, act, caller.access.user_id, proposal_hash, now, confirm=True)
     if won is None:
         db.rollback()
         db.refresh(act)
@@ -569,16 +584,8 @@ def reject(db: Session, caller: Caller, action_id: uuid.UUID) -> Run:
     expire_due(db)
     act = _action(db, caller, action_id)
     now = _now()
-    won = db.scalar(
-        update(Action)
-        .where(
-            Action.id == act.id,
-            Action.status == "PENDING",
-            Action.expires_at > now,
-            Action.user_id == caller.access.user_id,
-        )
-        .values(status="REJECTED", decided_at=now)
-        .returning(Action.id)
+    won = claim_pending_decision(
+        db, act, caller.access.user_id, act.proposal_hash, now, confirm=False
     )
     if won is None:
         db.rollback()

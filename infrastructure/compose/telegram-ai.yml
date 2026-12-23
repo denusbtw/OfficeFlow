@@ -1,0 +1,87 @@
+# Optional overlay, AFTER the deployment's normal files. Requires the read-only
+# Telegram AI candidate, Compose >= 2.24.4, and both ai + telegram-ai profiles.
+# Retains the existing loopback-only AI URL and the same-origin portal proxy.
+x-launcher: &launcher
+  type: bind
+  source: ./telegram_ai_entrypoint.py
+  target: /srv/telegram_ai_entrypoint.py
+  read_only: true
+x-enabled: &enabled ${OFFICEFLOW_TELEGRAM_AI_ENABLED:-false}
+x-rsvp-enabled: &rsvp_enabled ${OFFICEFLOW_TELEGRAM_RSVP_ENABLED:-false}
+
+services:
+  platform-api:
+    environment:
+      OFFICEFLOW_TELEGRAM_AI_ENABLED: *enabled
+      OFFICEFLOW_TELEGRAM_RSVP_ENABLED: *rsvp_enabled
+      OFFICEFLOW_TELEGRAM_AI_BASE_URL: http://ai-agent:8100
+    volumes: [*launcher]
+    secrets: [telegram_ai_channel_key, telegram_ai_rsvp_key]
+    command: ["python", "/srv/telegram_ai_entrypoint.py", "platform"]
+
+  ai-agent:
+    # Override inherited publishing so a permissive override cannot expose this AI listener.
+    ports: !override ["127.0.0.1:${AI_PORT:-8100}:8100"]
+    environment:
+      OFFICEFLOW_TELEGRAM_AI_ENABLED: *enabled
+      OFFICEFLOW_TELEGRAM_RSVP_ENABLED: *rsvp_enabled
+    volumes: [*launcher]
+    secrets: [telegram_ai_channel_key, telegram_ai_rsvp_key]
+    command: ["python", "/srv/telegram_ai_entrypoint.py", "ai"]
+
+  telegram-ai-worker:
+    profiles: [telegram-ai]
+    build: ../../services/platform-api
+    command: ["python", "/srv/telegram_ai_entrypoint.py", "worker"]
+    user: "10001"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [default] # project-private bridge; Telegram HTTPS needs outbound access
+    volumes: [*launcher]
+    secrets:
+      - telegram_ai_channel_key
+      - telegram_ai_rsvp_key
+      - telegram_ai_worker_db_url
+      - telegram_ai_worker_keyring
+      - telegram_ai_worker_bot_token
+      - telegram_ai_worker_webhook_secret
+    environment:
+      OFFICEFLOW_ENVIRONMENT: ${OFFICEFLOW_ENVIRONMENT:-development}
+      OFFICEFLOW_TELEGRAM_MODE: ${OFFICEFLOW_TELEGRAM_MODE:-off}
+      OFFICEFLOW_TELEGRAM_BOT_USERNAME: ${OFFICEFLOW_TELEGRAM_BOT_USERNAME:-}
+      OFFICEFLOW_TELEGRAM_AI_ENABLED: *enabled
+      OFFICEFLOW_TELEGRAM_RSVP_ENABLED: *rsvp_enabled
+      OFFICEFLOW_TELEGRAM_AI_BASE_URL: http://ai-agent:8100
+      OFFICEFLOW_EXTRA_MODULES: ${OFFICEFLOW_EXTRA_MODULES:-}
+      OFFICEFLOW_DB_POOL_SIZE: "2"
+      OFFICEFLOW_DB_MAX_OVERFLOW: "1"
+      OFFICEFLOW_WORKER_METRICS_PORT: "0"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      ai-agent:
+        condition: service_healthy
+    # No misleading process-only health probe. A real receipt is delivery evidence.
+    restart: "on-failure:3"
+    mem_limit: 384m
+    cpus: "0.5"
+
+# File-backed on purpose: standalone Compose cannot materialize environment
+# secrets into a read-only container. Only private host paths appear in config.
+# Keep these protected files OUTSIDE the checkout and accessible only to the
+# local operator / Docker daemon. Do not add secrets or broader bind mounts.
+secrets:
+  telegram_ai_channel_key:
+    file: ${OFFICEFLOW_TELEGRAM_AI_CHANNEL_KEY_FILE:?set private channel-key file}
+  telegram_ai_rsvp_key:
+    file: ${OFFICEFLOW_TELEGRAM_AI_RSVP_KEY_FILE:?set private RSVP key file}
+  telegram_ai_worker_db_url:
+    file: ${OFFICEFLOW_TELEGRAM_AI_DB_URL_FILE:?set private platform DB URL file}
+  telegram_ai_worker_keyring:
+    file: ${OFFICEFLOW_TELEGRAM_AI_KEYRING_FILE:?set private platform keyring file}
+  telegram_ai_worker_bot_token:
+    file: ${OFFICEFLOW_TELEGRAM_AI_BOT_TOKEN_FILE:?set private existing bot token file}
+  telegram_ai_worker_webhook_secret:
+    file: ${OFFICEFLOW_TELEGRAM_AI_WEBHOOK_SECRET_FILE:?set private existing webhook secret file}

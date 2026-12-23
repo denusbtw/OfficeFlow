@@ -418,7 +418,7 @@ def test_private_navigation_keeps_existing_auth_boundary(admin, tg):
     assert _outcome(admin, 31, "/organization") == "organization"
 
 
-def test_private_callback_menu_uses_own_fresh_button_once(admin, tg, monkeypatch):
+def test_private_callback_menu_persistent_and_legacy_refresh(admin, tg, monkeypatch):
     link(admin, 31)
     assert _outcome(admin, 31, "/help") == "help"
     markup = _sql(
@@ -426,7 +426,11 @@ def test_private_callback_menu_uses_own_fresh_button_once(admin, tg, monkeypatch
         "where chat_id = :c order by created_at desc limit 1",
         c=31,
     )[0][0]
-    data = markup["inline_keyboard"][0][0]["callback_data"]
+    data = next(
+        row[0]["callback_data"]
+        for row in markup["inline_keyboard"]
+        if row[0]["callback_data"].split(":")[1] == "events"
+    )
     assert len(data.encode()) <= 64
     acks = []
 
@@ -442,8 +446,9 @@ def test_private_callback_menu_uses_own_fresh_button_once(admin, tg, monkeypatch
         "message": {"chat": {"id": 31, "type": "private"}},
         "data": data,
     }
+    assert data.startswith("p:events:")
     assert _update(admin, callback_query=callback).json()["outcome"] == "callback_navigation"
-    assert _update(admin, callback_query=callback).json()["outcome"] == "callback_replayed"
+    assert _update(admin, callback_query=callback).json()["outcome"] == "callback_navigation"
     assert acks == ["test-callback-31", "test-callback-31"]
     # Other linked accounts and group chats receive no private navigation reply.
     employee = add_member(admin)
@@ -457,16 +462,34 @@ def test_private_callback_menu_uses_own_fresh_button_once(admin, tg, monkeypatch
     assert _update(admin, callback_query=group_callback).json()["outcome"] == "ignored"
     assert not _messages(-99)
     now = telegram._menu_now()
+    aid = _sql("select id from identity.telegram_accounts where telegram_user_id=:t", t=31)[0][0]
+    with _sf()() as db:
+        account = db.get(telegram.TelegramAccount, aid)
+        expires = now + telegram.MENU_TTL_SECONDS
+        nonce = "0123456789ab"
+        sig = telegram._menu_signature(account, "events", expires, nonce)
+        legacy = f"m:events:{expires}:{nonce}:{sig}"
     monkeypatch.setattr(telegram, "_menu_now", lambda: now + telegram.MENU_TTL_SECONDS + 1)
-    assert _update(admin, callback_query=callback).json()["outcome"] == "callback_expired"
-    assert acks[-3:] == ["foreign-menu", "group-menu", "test-callback-31"]
+    # Even a long-lived read-only button reauthorizes; legacy expiring buttons refresh.
+    assert _update(admin, callback_query=callback).json()["outcome"] == "callback_navigation"
+    assert (
+        _update(admin, callback_query=dict(callback, id="legacy-expired", data=legacy)).json()[
+            "outcome"
+        ]
+        == "callback_expired"
+    )
+    assert acks[-4:] == ["foreign-menu", "group-menu", "test-callback-31", "legacy-expired"]
     reply = _sql(
         "select reply_markup from integration.telegram_messages "
         "where chat_id = :c order by created_at desc limit 1",
         c=31,
     )[0][0]
-    fresh = reply["inline_keyboard"][0][0]["callback_data"]
-    assert fresh.startswith("m:events:") and fresh != data
+    fresh = next(
+        row[0]["callback_data"]
+        for row in reply["inline_keyboard"]
+        if row[0]["callback_data"].split(":")[1] == "events"
+    )
+    assert fresh.startswith("p:events:") and fresh != legacy
     assert any("expired" in message.lower() for message in _messages(31))
 
 
@@ -726,6 +749,7 @@ def test_all_private_menu_buttons_dispatch_and_offer_back_and_main(admin, tg):
     menu = _sql(query, c=2260)[0][0]
     buttons = [row[0]["callback_data"] for row in menu["inline_keyboard"]]
     assert {button.split(":")[1] for button in buttons} == {
+        "profile",
         "events",
         "bookings",
         "food",
@@ -754,5 +778,5 @@ def test_all_private_menu_buttons_dispatch_and_offer_back_and_main(admin, tg):
         assert [x["callback_data"].split(":")[1] for x in nav] == ["back", "main"]
     assert click(nav[0]["callback_data"], "nav-back") == "callback_navigation"
     menu = _sql(query, c=2260)[0][0]
-    assert len(menu["inline_keyboard"]) == 7
+    assert len(menu["inline_keyboard"]) == 8
     assert click(nav[1]["callback_data"], "nav-main") == "callback_navigation"

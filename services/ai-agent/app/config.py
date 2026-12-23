@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     platform_api_url: str = "http://localhost:8000/api/v1"
     platform_timeout: float = 15.0
     session_cookie_name: str = "of_session"
+    # Dedicated internal Telegram read-only channel; absent means disabled.
+    telegram_channel_secret: SecretStr | None = Field(
+        default=None, validation_alias="AI_TELEGRAM_CHANNEL_SECRET", repr=False
+    )
 
     # Generation model. "fake" is a deterministic TEST implementation, not an LLM.
     llm_provider: Literal["ollama", "openai_compatible", "fake"] = "ollama"
@@ -66,6 +70,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def require_production_providers(self) -> "Settings":
+        if (
+            self.telegram_channel_secret is not None
+            and len(self.telegram_channel_secret.get_secret_value().encode()) < 32
+        ):
+            raise ValueError("AI_TELEGRAM_CHANNEL_SECRET must be at least 32 bytes")
         if self.environment == "production" and "fake" in (
             self.llm_provider,
             self.embedding_provider,

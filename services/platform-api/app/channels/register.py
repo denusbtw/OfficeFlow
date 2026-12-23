@@ -5,6 +5,8 @@ from app.channels import (
     telegram_food_native,
     telegram_group_entry,
     telegram_native,
+    telegram_profiles_native,
+    telegram_rsvp_rpc,
 )
 from app.core import telegram
 
@@ -26,6 +28,8 @@ def _finance_overview(db, acc, owner, locale, command, arg):
 def register() -> None:
     telegram.register_native_command("events_chat", _events)
     telegram.register_native_command("group_entry", telegram_group_entry.open_entry)
+    for command in telegram_profiles_native.COMMANDS:
+        telegram.register_native_command(command, telegram_profiles_native.profile_command)
     for command in ("bookings_chat", "book_room"):
         telegram.register_native_command(command, _booking)
     for command in telegram_food_native.COMMANDS:
@@ -38,3 +42,4 @@ def register() -> None:
     telegram.register_native_callback("c", telegram_native.booking_callback)
     telegram.register_native_callback("f", telegram_food_native.food_callback)
     telegram.register_native_callback("tf", telegram_finance_native.finance_callback)
+    telegram.register_ai_rsvp(telegram_rsvp_rpc.handle_callback, telegram_rsvp_rpc.configured)

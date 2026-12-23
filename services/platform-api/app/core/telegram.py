@@ -496,6 +496,7 @@ def _reply(
 
 
 _PRIVATE_SECTIONS = {
+    "profile": T("Account / role", "Акаунт / роль"),
     "events": T("Events", "Події"),
     "bookings": T("Bookings", "Бронювання"),
     "food": T("Food", "Харчування"),
@@ -548,8 +549,8 @@ def _account_sections(db: Session, acc: TelegramAccount) -> set[str]:
         )
     ).all()
     if not org_ids:
-        return set()
-    sections = {"activity", "ai"}
+        return {"profile"}
+    sections = {"profile", "activity", "ai"}
     for section, module in {
         "events": "events",
         "bookings": "booking",
@@ -570,17 +571,20 @@ def _menu_signature(acc: TelegramAccount, section: str, expires: int, nonce: str
     return hmac.new(_bot_token().encode(), payload.encode(), hashlib.sha256).hexdigest()[:24]
 
 
+def _persistent_menu_signature(acc: TelegramAccount, section: str) -> str:
+    # Navigation is read-only and never a session or business authorization.
+    payload = f"officeflow:telegram-navigation:v2:{acc.id}:{acc.telegram_user_id}:{section}"
+    return hmac.new(_bot_token().encode(), payload.encode(), hashlib.sha256).hexdigest()[:24]
+
+
 def _callback_menu_markup(db: Session, acc: TelegramAccount, locale: str | None) -> dict | None:
-    expires = _menu_now() + MENU_TTL_SECONDS
-    nonce = secrets.token_hex(6)
     sections = _account_sections(db, acc)
     rows = []
     for section, label in _PRIVATE_SECTIONS.items():
         if section not in sections:
             continue
-        signature = _menu_signature(acc, section, expires, nonce)
-        data = f"m:{section}:{expires}:{nonce}:{signature}"
-        rows.append([{"text": label.render(locale), "callback_data": data}])
+        signature = _persistent_menu_signature(acc, section)
+        rows.append([{"text": label.render(locale), "callback_data": f"p:{section}:{signature}"}])
     return {"inline_keyboard": rows} if rows else mini_app_markup(locale)
 
 
@@ -596,13 +600,10 @@ def _refresh_menu(db: Session, acc: TelegramAccount, locale: str | None, text: T
 
 
 def _back_markup(acc: TelegramAccount, locale: str | None) -> dict:
-    expires, nonce = _menu_now() + MENU_TTL_SECONDS, secrets.token_hex(6)
     buttons = []
     for section, label in (("back", T("Back", "Назад")), ("main", T("Main menu", "Головне меню"))):
-        sig = _menu_signature(acc, section, expires, nonce)
-        buttons.append(
-            {"text": label.render(locale), "callback_data": f"m:{section}:{expires}:{nonce}:{sig}"}
-        )
+        sig = _persistent_menu_signature(acc, section)
+        buttons.append({"text": label.render(locale), "callback_data": f"p:{section}:{sig}"})
     return {"inline_keyboard": [buttons]}
 
 
@@ -621,38 +622,41 @@ def _menu_callback(db: Session, callback: Any) -> str:
     if not isinstance(data, str) or len(data.encode()) > 64:
         return "ignored"
     fields = data.split(":")
-    if len(fields) != 5:
+    legacy = len(fields) == 5 and fields[0] == "m"
+    persistent = len(fields) == 3 and fields[0] == "p"
+    if not legacy and not persistent:
         return "ignored"
-    prefix, section, expiry, nonce, signature = fields
-    if (
-        prefix != "m"
-        or section not in (*_PRIVATE_SECTIONS, "back", "main")
-        or not re.fullmatch(r"[0-9]{1,10}", expiry)
-        or not re.fullmatch(r"[0-9a-f]{12}", nonce)
+    section, signature = fields[1], fields[-1]
+    if section not in (*_PRIVATE_SECTIONS, "back", "main") or not re.fullmatch(
+        r"[0-9a-f]{24}", signature
     ):
         return "ignored"
-    expires = int(expiry)
-    now = _menu_now()
     acc = db.scalar(select(TelegramAccount).where(TelegramAccount.telegram_user_id == tg_id))
     owner = db.get(User, acc.user_id) if acc is not None else None
     if acc is None or acc.blocked_at is not None or owner is None or owner.status != "ACTIVE":
         return "ignored"
-    if not re.fullmatch(r"[0-9a-f]{24}", signature) or not hmac.compare_digest(
-        signature, _menu_signature(acc, section, expires, nonce)
-    ):
-        return "ignored"
     locale = resolve(owner.locale, sender.get("language_code"))
-    if not now <= expires <= now + MENU_TTL_SECONDS:
-        _refresh_menu(
-            db,
-            acc,
-            locale,
-            T(
-                "This button expired. Choose a fresh menu item.",
-                "Термін дії кнопки минув. Оберіть пункт оновленого меню.",
-            ),
-        )
-        return "callback_expired"
+    if legacy:
+        _, _, expiry, nonce, _ = fields
+        if not re.fullmatch(r"[0-9]{1,10}", expiry) or not re.fullmatch(r"[0-9a-f]{12}", nonce):
+            return "ignored"
+        expires = int(expiry)
+        if not hmac.compare_digest(signature, _menu_signature(acc, section, expires, nonce)):
+            return "ignored"
+        now = _menu_now()
+        if not now <= expires <= now + MENU_TTL_SECONDS:
+            _refresh_menu(
+                db,
+                acc,
+                locale,
+                T(
+                    "This button expired. Choose a fresh menu item.",
+                    "Термін дії кнопки минув. Оберіть пункт оновленого меню.",
+                ),
+            )
+            return "callback_expired"
+    elif not hmac.compare_digest(signature, _persistent_menu_signature(acc, section)):
+        return "ignored"
     if section not in ("back", "main") and section not in _account_sections(db, acc):
         _refresh_menu(
             db,
@@ -664,30 +668,34 @@ def _menu_callback(db: Session, callback: Any) -> str:
             ),
         )
         return "callback_unavailable"
-    # Keep the signed menu action single-use; repeated clicks receive a new menu.
-    claimed = db.execute(
-        insert(TelegramAuthReplay)
-        .values(
-            digest=_digest("telegram-menu:" + data), expires_at=datetime.fromtimestamp(expires, UTC)
-        )
-        .on_conflict_do_nothing()
-        .returning(TelegramAuthReplay.digest)
-    ).scalar()
-    if claimed is None:
-        _refresh_menu(
-            db,
-            acc,
-            locale,
-            T(
-                "Already opened. Choose a fresh menu item.",
-                "Це меню вже використано. Оберіть новий пункт.",
-            ),
-        )
-        return "callback_replayed"
+    # Legacy menu buttons retain their existing one-use rule. Persistent
+    # read-only navigation re-checks access on each new Telegram update.
+    if legacy:
+        claimed = db.execute(
+            insert(TelegramAuthReplay)
+            .values(
+                digest=_digest("telegram-menu:" + data),
+                expires_at=datetime.fromtimestamp(expires, UTC),
+            )
+            .on_conflict_do_nothing()
+            .returning(TelegramAuthReplay.digest)
+        ).scalar()
+        if claimed is None:
+            _refresh_menu(
+                db,
+                acc,
+                locale,
+                T(
+                    "Already opened. Choose a fresh menu item.",
+                    "Це меню вже використано. Оберіть новий пункт.",
+                ),
+            )
+            return "callback_replayed"
     if section in ("back", "main"):
         _refresh_menu(db, acc, locale, T("Main menu", "Головне меню"))
         return "callback_navigation"
     native = {
+        "profile": "profile",
         "events": "events_chat",
         "bookings": "bookings_chat",
         "food": "food_chat",
@@ -716,6 +724,15 @@ NativeCommand = Callable[[Session, TelegramAccount, User, str | None, str, str |
 NativeCallback = Callable[[Session, dict[str, Any]], str]
 _native_commands: dict[str, NativeCommand] = {}
 _native_callbacks: dict[str, NativeCallback] = {}
+NativeVerifiedCallback = Callable[[Session, dict[str, Any], int], str]
+_native_verified_callbacks: dict[str, NativeVerifiedCallback] = {}
+
+
+def _rsvp_disabled() -> bool:
+    return False
+
+
+_ai_rsvp_available: Callable[[], bool] = _rsvp_disabled
 
 
 def register_native_command(command: str, handler: NativeCommand) -> None:
@@ -724,6 +741,12 @@ def register_native_command(command: str, handler: NativeCommand) -> None:
 
 def register_native_callback(prefix: str, handler: NativeCallback) -> None:
     _native_callbacks[prefix] = handler
+
+
+def register_ai_rsvp(handler: NativeVerifiedCallback, configured: Callable[[], bool]) -> None:
+    global _ai_rsvp_available
+    _native_verified_callbacks["ar"] = handler
+    _ai_rsvp_available = configured
 
 
 def handle_update(db: Session, update: dict) -> str:
@@ -743,6 +766,9 @@ def handle_update(db: Session, update: dict) -> str:
         callback = update["callback_query"]
         if isinstance(callback, dict) and isinstance(callback.get("data"), str):
             prefix = callback["data"].partition(":")[0]
+            verified_handler = _native_verified_callbacks.get(prefix)
+            if verified_handler is not None:
+                return verified_handler(db, callback, uid)
             handler = _native_callbacks.get(prefix)
             if handler is not None:
                 result = handler(db, callback)
@@ -794,16 +820,69 @@ def handle_update(db: Session, update: dict) -> str:
     parser = _PRIVATE_COMMAND if chat.get("type") == "private" else _COMMAND
     m = parser.fullmatch(raw)
     if m is None:
+        if chat.get("type") == "private" and raw and not raw.startswith("/"):
+            from app.core import telegram_ai_jobs
+
+            if telegram_ai_jobs.enabled():
+                return _enqueue_ai_question(db, uid, chat, sender, raw)
         return "ignored"
     command, bot, arg = m.group(1).lower(), m.group(2), m.group(3)
     username = get_settings().telegram_bot_username or ""
     if bot and bot.lower() != username.lower():
         return "ignored"  # addressed to another bot in a group
     if chat.get("type") == "private":
+        if command == "ask" and arg:
+            return _enqueue_ai_question(db, uid, chat, sender, arg)
+        if command == "ai_rsvp" and arg:
+            if _ai_rsvp_available():
+                return _enqueue_ai_question(db, uid, chat, sender, "/ai_rsvp " + arg)
+            _reply(
+                db,
+                chat["id"],
+                T("AI RSVP is unavailable.", "AI RSVP недоступний."),
+                sender.get("language_code"),
+            )
+            return "private_ai_unavailable"
         return _private(db, chat["id"], sender, command, arg)
     if chat.get("type") in ("group", "supergroup") and command == "connect" and arg:
         return _connect_group(db, chat, sender, arg)
     return "ignored"  # nothing else is answered in groups: no data leaks there
+
+
+def _enqueue_ai_question(
+    db: Session, update_id: int, chat: dict, sender: dict, question: str
+) -> str:
+    from app.core import telegram_ai_jobs
+
+    result = telegram_ai_jobs.enqueue_private_question(
+        db, update_id=update_id, chat=chat, sender=sender, question=question
+    )
+    if result == "ignored" or chat.get("type") != "private" or chat.get("id") != sender.get("id"):
+        return result
+    locale = resolve(None, sender.get("language_code"))
+    feedback = {
+        "private_ai_queued": T(
+            "Working on your question. This can take a moment.",
+            "Опрацьовую запит. Це може зайняти трохи часу.",
+        ),
+        "private_ai_busy": T(
+            "Please wait for the previous answer.", "Зачекайте на попередню відповідь."
+        ),
+        "private_ai_link_required": T(
+            "Link your OfficeFlow account first.", "Спочатку прив'яжіть обліковий запис OfficeFlow."
+        ),
+        "private_ai_invalid": T("Enter a short question.", "Введіть коротке запитання."),
+        "private_ai_disabled": T(
+            "Native AI is unavailable. Use OfficeFlow.",
+            "AI у Telegram недоступний. Відкрийте OfficeFlow.",
+        ),
+        "private_ai_unavailable": T(
+            "AI access is unavailable for this account.", "AI недоступний для цього акаунта."
+        ),
+    }.get(result)
+    if feedback is not None:
+        _reply(db, chat["id"], feedback, locale)
+    return result
 
 
 def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | None) -> str:
@@ -952,6 +1031,21 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
             return handler(db, acc, owner, locale, command, arg)
     if command == "assistant":
         command = "ai"
+    if command == "ai" and arg is None and chat_id == tg_id:
+        from app.core import telegram_ai_jobs
+
+        if telegram_ai_jobs.enabled():
+            _reply(
+                db,
+                chat_id,
+                T(
+                    "Ask a question here. I can look up approved corporate knowledge.",
+                    "Запитуйте тут. Можу знайти затверджені корпоративні знання.",
+                ),
+                locale,
+                user_id=acc.user_id,
+            )
+            return "native_ai_ready"
     if command in _PRIVATE_SECTIONS and arg is None:
         markup = (
             _navigation_markup(locale, command) if command in _account_sections(db, acc) else None
@@ -1275,6 +1369,9 @@ def acknowledge_callback(callback: Any, outcome: str = "") -> None:
                 "callback_replayed": T(
                     "Already handled. Use a new menu.", "Вже оброблено. Оберіть нове меню."
                 ),
+                "executed": T("Attendance updated.", "Участь оновлено."),
+                "cancelled": T("Cancelled. Attendance unchanged.", "Скасовано. Участь не змінено."),
+                "stale": T("This proposal has expired or changed.", "Ця пропозиція застаріла."),
                 "callback_unavailable": T("Section unavailable.", "Розділ недоступний."),
                 "ignored": T("Action unavailable. Open /help.", "Дія недоступна. Відкрийте /help."),
                 "callback_navigation": T(

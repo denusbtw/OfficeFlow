@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.agents import service
@@ -145,7 +145,18 @@ def get_conversation(conversation_id: uuid.UUID, caller: Who, db: Db):
     c = service.own_conversation(db, caller, conversation_id)
     msgs = db.scalars(
         select(Message)
-        .where(Message.conversation_id == c.id)
+        .where(
+            Message.conversation_id == c.id,
+            Message.organization_id == c.organization_id,
+            # A native answer is not visible before its current ACLs have been
+            # rechecked at delivery. Ordinary browser history is unchanged.
+            or_(
+                Message.role != "assistant",
+                Message.data["channel"].astext.is_(None),
+                Message.data["channel"].astext != "telegram_private",
+                Message.data["delivery_state"].astext == "consumed",
+            ),
+        )
         .order_by(Message.created_at, Message.role.desc())
     ).all()
     return ConversationDetail(
