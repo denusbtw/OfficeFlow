@@ -23,6 +23,8 @@ from tests.conftest import (
     iso,
     template_id,
 )
+from tests.test_telegram import link
+from tests.test_telegram import tg as tg
 
 
 def _sf():
@@ -322,8 +324,9 @@ def test_secrets_reencrypt_rotates_calendar_connections_and_pending_emails(admin
 # ------------------------------------------------------------------ Employee Offboarding Cascade
 
 
-def test_full_employee_offboarding_cascade_and_approval_reassignment(admin, monkeypatch):
+def test_full_employee_offboarding_cascade_and_approval_reassignment(admin, monkeypatch, tg):
     monkeypatch.setenv("OFFICEFLOW_EMAIL_MODE", "console")
+    monkeypatch.setenv("OFFICEFLOW_TELEGRAM_MULTI_PROFILE_ENABLED", "true")
     get_settings.cache_clear()
     try:
         emp = add_member(admin, roles=[{"role": "finance_approver"}], name="Leaving Approver")
@@ -388,6 +391,8 @@ def test_full_employee_offboarding_cascade_and_approval_reassignment(admin, monk
         requester.post(f"finance/requests/{req}/submit")
 
         # 4. Pending email & Telegram DM queued for leaving employee
+        # The multi-profile transport accepts private DMs only for a legitimately linked actor.
+        link(emp, 123456)
         with _sf()() as db:
             mailer.queue(
                 db,
@@ -407,6 +412,16 @@ def test_full_employee_offboarding_cascade_and_approval_reassignment(admin, monk
                 user_id=uuid.UUID(emp.user_id),
             )
             db.commit()
+            assert (
+                db.execute(
+                    text(
+                        "SELECT status FROM integration.telegram_messages "
+                        "WHERE user_id=:u AND kind='DIRECT' AND text='Pending DM'"
+                    ),
+                    {"u": emp.user_id},
+                ).scalar()
+                == "PENDING"
+            )
 
         # Execute offboarding
         r = admin.patch(
@@ -431,7 +446,10 @@ def test_full_employee_offboarding_cascade_and_approval_reassignment(admin, monk
                 {"u": emp.user_id},
             ).scalar()
             tg_st = db.execute(
-                text("SELECT status FROM integration.telegram_messages WHERE user_id=:u"),
+                text(
+                    "SELECT status FROM integration.telegram_messages "
+                    "WHERE user_id=:u AND kind='DIRECT' AND text='Pending DM'"
+                ),
                 {"u": emp.user_id},
             ).scalar()
             assert em_st == "SUPPRESSED" and tg_st == "SUPPRESSED"

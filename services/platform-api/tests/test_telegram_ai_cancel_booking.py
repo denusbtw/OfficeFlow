@@ -141,10 +141,10 @@ def test_private_cancellation_real_workflow(admin, monkeypatch, case):
             g = db.scalar(select(op.CancelGrant))
             g.expires_at = datetime.now(UTC) - timedelta(seconds=1)
     if case == "epoch":
-        from app.core import telegram_profile_grants as profiles
-
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event
+
+        from app.core import telegram_profile_grants as profiles
 
         switched, at_lock, release = Event(), Event(), Event()
         first = multi._current()

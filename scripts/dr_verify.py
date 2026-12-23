@@ -501,6 +501,11 @@ def run_dr_verification(keep: bool = False, previous_root: Path | None = None) -
             _psql(name, user, "postgres", acl) == "f|f"
         )
         checks["separate_target_acl_preserved"] = _psql(target, user, "postgres", acl) == "f|f"
+        # The same-target restore returns the previous schema, just like the separate target.
+        # Preserve and compare the restored backup first, then migrate for the current API probe.
+        if previous_root:
+            migrate(REPO_ROOT, url, port)
+            checks["restored_upgrade_matches"] = _collect(name, user) == upgraded
         _run([*probe_cmd, "after"], cwd=PLATFORM_DIR, env=probe_env)
         checks["restored_account_login_and_resource_read_write"] = True
         report["checks"] = checks
