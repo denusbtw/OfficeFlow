@@ -193,6 +193,16 @@ def test_dns_change_to_private_blocks_send(admin, net):
     assert stats["retried"] == 1 and net["requests"] == []
 
 
+def test_dns_change_between_the_check_and_the_connection_blocks_send(admin, net, monkeypatch):
+    _create(admin)
+    _publish(admin)
+    drain()
+    answers = iter([PUBLIC_IP, "127.0.0.1"])
+    monkeypatch.setattr(webhooks, "_resolve", lambda host: [next(answers)])
+    assert webhooks.send_due(_sf())["retried"] == 1
+    assert net["requests"] == []
+
+
 def test_secret_rotation_signs_with_both_during_grace(admin, net):
     created = _create(admin).json()
     rotated = admin.post(f"webhooks/{created['id']}/rotate-secret").json()

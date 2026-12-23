@@ -337,3 +337,30 @@ def test_a_card_does_not_outlive_the_membership(admin):
     summary = admin.get(f"events/{event['id']}/participants").json()["summary"]
     assert summary.get("ACCEPTED", 0) == 0
     assert get_settings().telegram_mode == "mock"
+
+
+@pytest.mark.parametrize("header", [None, "", "wrong", "t" * 40])
+def test_the_webhook_refuses_a_caller_without_the_secret(admin, header):
+    headers = {} if header is None else {"X-Telegram-Bot-Api-Secret-Token": header}
+    body = {"update_id": 990001, "message": _private(7801, "/start")}
+    r = admin.client.post("/api/v1/telegram/webhook", json=body, headers=headers)
+    assert r.status_code == 401
+    assert _messages(7801) == []
+    assert _sql("select count(*) from integration.telegram_updates") == [(0,)]
+
+
+@pytest.mark.parametrize(
+    ("module", "command"),
+    [("events", "/events_chat"), ("booking", "/bookings_chat"), ("finance", "/finance_chat")],
+)
+def test_a_disabled_module_has_no_private_commands(admin, module, command):
+    user = add_member(admin)
+    link(user, 7802)
+    assert _say(user, 7802, command).startswith("native_")
+    for name in ("events", "food", "booking", "finance"):  # dependents first
+        if name == module or name in ("events", "food"):
+            r = admin.patch(f"modules/{name}", {"enabled": False})
+            assert r.status_code == 200, r.text
+    before = len(_messages(7802))
+    assert _say(user, 7802, command) == "native_org_required"
+    assert len(_messages(7802)) == before + 1
