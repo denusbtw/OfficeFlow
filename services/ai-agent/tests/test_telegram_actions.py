@@ -114,6 +114,9 @@ def test_an_action_is_staged_decided_once_and_settled(channel):
     action = channel.action()
     staged = channel.post("stage", action=action)
     assert staged.status_code == 200, staged.text
+    # The platform hashes the same canonical JSON and refuses a card on any difference.
+    canonical = json.dumps(action, sort_keys=True, separators=(",", ":"))
+    assert staged.json() == {"proposal_hash": hashlib.sha256(canonical.encode()).hexdigest()}
     assert channel.post("stage", action=action).json() == staged.json()
 
     decided = channel.post("decide", action=action, decision="confirm")
