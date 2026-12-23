@@ -91,5 +91,5 @@ jobs:
           context: apps/web
           push: false
           tags: officeflow-web:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=officeflow-web
+          cache-to: type=gha,scope=officeflow-web,mode=max,ignore-error=true

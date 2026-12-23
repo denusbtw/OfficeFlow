@@ -154,5 +154,5 @@ jobs:
           context: services/platform-api
           push: false
           tags: officeflow-platform-api:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=officeflow-platform
+          cache-to: type=gha,scope=officeflow-platform,mode=max,ignore-error=true

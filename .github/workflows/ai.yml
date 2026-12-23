@@ -150,5 +150,5 @@ jobs:
           context: services/ai-agent
           push: false
           tags: officeflow-ai-agent:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=officeflow-ai
+          cache-to: type=gha,scope=officeflow-ai,mode=max,ignore-error=true
