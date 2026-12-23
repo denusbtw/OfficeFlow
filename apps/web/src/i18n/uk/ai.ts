@@ -92,7 +92,6 @@ export const ai: Record<keyof typeof source, string> = {
   "kb.updated": "Оновлено",
   "kb.open": "Керувати",
   "kb.openNamed": "Керувати: {title}",
-  "kb.state": "Стан",
   "kb.versions": "Версії",
   "kb.version": "v{version}",
   "kb.chunks": "Фрагментів: {count}",
