@@ -362,7 +362,7 @@ def test_real_0022_upgrade_preserves_existing_account_group_and_legacy_session(s
             assert preserved.user_id == original.user_id and preserved.telegram_user_id == TG
     finally:
         reset_engine()
-        command.upgrade(cfg, "0023")
+        command.upgrade(cfg, "head")
         reset_engine()
     assert _current() == original
     assert a.get("telegram/destinations").json() == previous
@@ -432,3 +432,39 @@ def test_one_profile_two_orgs_keeps_roles_separate(stage):
         assert "Role: Employee" in text and "Organization administrator" not in text
     assert _tap(a, _options(a)["Member · First-Scope"]) == "profile_switched"
     assert str(_current().org_id) == a.org
+
+
+def selected_member(stage):
+    """One person in two organizations who chose the second one in Telegram."""
+    first = signup_login(stage, name="Member")
+    create_org(first, "home-org")
+    second = signup_login(stage, name="Host")
+    create_org(second, "host-org")
+    invitation = second.post("organizations/current/invitations", {"email": first.email}).json()
+    first.post("invitations/accept", {"token": invitation["token"]}, org=None)
+    link(first, TG)
+    assert _tap(first, _options(first)["Member · Host-Org"]) == "profile_switched"
+    return first, second
+
+
+def test_a_selected_profile_can_sign_in_and_use_account_endpoints(stage):
+    person, host = selected_member(stage)
+    mini = Api(stage, person.email)
+    # Telegram dates initData in whole seconds; it must be newer than the switch.
+    data = init_data(TG, age=-2)
+    signed_in = mini.post("auth/telegram/mini-app", {"init_data": data}, org=None)
+    assert signed_in.status_code == 200, signed_in.text
+    mini.csrf = signed_in.json()["csrf_token"]
+    memberships = mini.get("auth/me", org=None).json()["memberships"]
+    assert [m["organization_id"] for m in memberships] == [host.org]
+    assert mini.get("events", org=host.org).status_code == 200
+    assert mini.get("events", org=person.org).status_code == 404
+    status = {"status": "SUSPENDED", "reason": "not selected"}
+    refused = mini.post("organizations/current/status", status, org=person.org)
+    assert refused.status_code == 404, refused.text
+    changed = mini.post(
+        "auth/me/password",
+        {"current_password": PASSWORD, "new_password": PASSWORD + " again"},
+        org=None,
+    )
+    assert changed.status_code == 204, changed.text

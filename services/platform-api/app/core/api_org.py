@@ -11,13 +11,14 @@ from app.core import audit, domain_events, modules, outbox
 from app.core.api_auth import check_auth_rate_limit
 from app.core.config import get_settings
 from app.core.context import (
-    AppHeaderMissing,
     CurrentPrincipal,
     DbSession,
     Principal,
     Tenant,
     TenantContext,
     get_caller,
+    requested_org_id,
+    resolve_tenant_context,
 )
 from app.core.errors import Conflict, Forbidden, NotFound, UnprocessableEntity
 from app.core.models import (
@@ -33,7 +34,7 @@ from app.core.models import (
     UserSession,
 )
 from app.core.module_contracts import AiToolOut, ManifestOut
-from app.core.org_service import require_department
+from app.core.org_service import active_elsewhere, require_department
 from app.core.paging import Paging, fetch_page, paginate
 from app.core.permissions import (
     DEPARTMENT_SCOPED_ROLES,
@@ -105,44 +106,14 @@ def _get_tenant_allow_suspended(
     x_organization_id: Annotated[str | None, Header()] = None,
 ) -> TenantContext:
     """Variant of `get_tenant` used solely for suspending/reactivating an org."""
-    token = principal.token
-    if token is not None:
+    if principal.token is not None:
         raise Forbidden("API tokens cannot change organization status", code="person_required")
-    if not x_organization_id:
-        raise AppHeaderMissing()
-    try:
-        org_id = uuid.UUID(x_organization_id)
-    except ValueError:
-        raise NotFound("Organization not found") from None
-    row = db.execute(
-        select(Membership, Organization)
-        .join(Organization, Organization.id == Membership.organization_id)
-        .where(
-            Membership.organization_id == org_id,
-            Membership.user_id == principal.user.id,
-            Membership.status == "ACTIVE",
-        )
-    ).first()
-    if row is None:
-        raise NotFound("Organization not found")
-    membership, org = row
-    if org.status == "ARCHIVED":
-        raise Forbidden("Organization is archived", code="organization_inactive")
-    assignments = [
-        (Role(r), d)
-        for r, d in db.execute(
-            select(RoleAssignment.role, RoleAssignment.department_id).where(
-                RoleAssignment.organization_id == org.id,
-                RoleAssignment.membership_id == membership.id,
-            )
-        )
-    ]
-    return TenantContext(
-        user=principal.user,
-        organization=org,
-        membership=membership,
-        assignments=assignments,
+    return resolve_tenant_context(
+        db,
+        principal.user,
+        requested_org_id(principal, x_organization_id),
         correlation_id=getattr(request.state, "correlation_id", None),
+        allow_suspended=True,
     )
 
 
@@ -587,16 +558,11 @@ def _offboard(db, ctx: TenantContext, m: Membership) -> None:
     Runs inside the caller's transaction."""
     from app.core import mailer, telegram
 
-    # The account is global: sessions and Telegram go only with the last membership.
-    remaining_active = db.scalar(
-        select(func.count())
-        .select_from(Membership)
-        .where(Membership.user_id == m.user_id, Membership.status == "ACTIVE")
-    )
     sessions_revoked, telegram_unlinked = 0, False
     emails_suppressed = mailer.suppress_pending_for_user(db, ctx.org_id, m.user_id)
     telegram_suppressed = telegram.suppress_pending_for_user(db, ctx.org_id, m.user_id)
-    if remaining_active == 0:
+    # The account is global: sessions and Telegram go only with the last membership.
+    if not active_elsewhere(m.user_id, ctx.org_id):
         sessions_revoked = db.execute(
             update(UserSession)
             .where(UserSession.user_id == m.user_id, UserSession.revoked_at.is_(None))

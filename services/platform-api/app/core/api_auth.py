@@ -417,12 +417,15 @@ def set_preferences(body: PreferencesIn, principal: CurrentPrincipal, db: DbSess
 
 @router.get("/me", response_model=MeOut)
 def me(principal: CurrentPrincipal, db: DbSession):
-    rows = db.execute(
+    stmt = (
         select(Membership, Organization)
         .join(Organization, Organization.id == Membership.organization_id)
         .where(Membership.user_id == principal.user.id, Membership.status == "ACTIVE")
         .order_by(Organization.name)
-    ).all()
+    )
+    if principal.selected_org_id is not None:
+        stmt = stmt.where(Organization.id == principal.selected_org_id)
+    rows = db.execute(stmt).all()
     out = []
     for m, o in rows:
         roles = [

@@ -293,17 +293,37 @@ class Actor:
     epoch: int
 
 
+def member_orgs(db: Session, account: telegram.TelegramAccount) -> list[uuid.UUID]:
+    """Active organizations this person works in, narrowed to the one selected in Telegram.
+
+    A profile that was switched or unlinked has a positive epoch; if its selected
+    membership is gone, nothing is left to use.
+    """
+    stmt = (
+        select(Membership.organization_id)
+        .join(Organization, Organization.id == Membership.organization_id)
+        .where(
+            Membership.user_id == account.user_id,
+            Membership.status == "ACTIVE",
+            Membership.kind == "MEMBER",
+            Organization.status == "ACTIVE",
+        )
+    )
+    scope = db.get(Scope, account.id)
+    if scope is not None and (scope.epoch or scope.membership_id is not None):
+        stmt = stmt.where(Membership.id == scope.membership_id)
+    return list(db.scalars(stmt))
+
+
 def actor(db: Session, tg_id: int) -> Actor:
+    """The verified active profile. Does not confine the session to its organization:
+    account endpoints also write rows that belong to no organization."""
     acc = _account(db, tg_id)
     scope = _state(db, acc)
-    owner = db.get(User, acc.user_id, populate_existing=True)
-    if owner is None or owner.status != "ACTIVE":
+    selected = scope.organization_id
+    if (scope.epoch or selected is not None) and selected not in member_orgs(db, acc):
         _deny()
-    if scope.epoch and scope.organization_id is None:
-        _deny()
-    if scope.organization_id is not None:
-        eligible_context(db, owner, scope.organization_id)
-    return Actor(acc.id, acc.user_id, scope.organization_id, scope.epoch)
+    return Actor(acc.id, acc.user_id, selected, scope.epoch)
 
 
 def eligible_context(db, user, org_id):
@@ -401,11 +421,6 @@ def switch(
         data={"epoch": scope.epoch},
     )
     return Actor(acc.id, target.id, ctx.org_id, scope.epoch)
-
-
-def check_scope(db, tg_id, original: Actor):
-    if actor(db, tg_id) != original:
-        _deny()
 
 
 class DeliveryEpoch(Base):
