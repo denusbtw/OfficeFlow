@@ -114,15 +114,17 @@ def _pick_room(message: str, intent: Intent, rooms: list[dict], start: datetime)
         if r["available"] and r["status"] == "ACTIVE" and (r["capacity"] or 0) >= attendees
     ]
     wanted = intent.room or _name_in(message, [r["name"] for r in all_rooms])
-    if not wanted:
-        if not fitting:
-            raise _Problem(
-                "no_room",
-                f"No room for {attendees} people is free at "
-                f"{start:%Y-%m-%d %H:%M}. Try another time.",
-            )
-        return min(fitting, key=lambda r: (r["capacity"] or 0, r["name"]))
+    if wanted:
+        return _named_room(wanted, attendees, all_rooms, fitting)
+    if not fitting:
+        raise _Problem(
+            "no_room",
+            f"No room for {attendees} people is free at {start:%Y-%m-%d %H:%M}. Try another time.",
+        )
+    return min(fitting, key=lambda r: (r["capacity"] or 0, r["name"]))
 
+
+def _named_room(wanted: str, attendees: int, all_rooms: list[dict], fitting: list[dict]) -> dict:
     free = ", ".join(r["name"] for r in fitting) or "none"
     match = next((r for r in all_rooms if r["name"].lower() == wanted.lower()), None)
     if match is None:
@@ -265,6 +267,29 @@ def build(f: Facts) -> Outcome:
         return Outcome(questions=[problem.question], problem_code=problem.code)
 
 
+def _food_part(f: Facts, start: datetime, attendees: int) -> dict:
+    if not f.can_food:
+        raise _Problem(
+            "permission_denied",
+            "You may not create food-order sessions. Remove food "
+            "from the request or ask an office manager.",
+        )
+    active = [v for v in f.vendors if v["status"] == "ACTIVE" and v["currency"] == f.currency]
+    options = _vendor_options(f.message, f.intent, active)
+    return _plan_food(options, f.menus, attendees, start, f.now)
+
+
+def _expense_part(f: Facts, start: datetime, estimate: int) -> dict:
+    if not f.can_finance:
+        raise _Problem(
+            "permission_denied",
+            "You may not create expense requests, and this plan "
+            "needs one. Ask a finance approver, or plan without a "
+            "budget and food.",
+        )
+    return _plan_expense(estimate, f.categories, f.currency, start)
+
+
 def _build(f: Facts) -> dict:
     intent, template, currency = f.intent, f.template, f.currency
     if template is None:
@@ -282,33 +307,13 @@ def _build(f: Facts) -> dict:
     attendees = intent.attendees or 1
     room = _pick_room(f.message, intent, f.rooms, start)
 
-    food = None
-    if intent.food:
-        if not f.can_food:
-            raise _Problem(
-                "permission_denied",
-                "You may not create food-order sessions. Remove food "
-                "from the request or ask an office manager.",
-            )
-        active = [v for v in f.vendors if v["status"] == "ACTIVE" and v["currency"] == currency]
-        food = _plan_food(
-            _vendor_options(f.message, intent, active), f.menus, attendees, start, f.now
-        )
-
+    food = _food_part(f, start, attendees) if intent.food else None
     budget_minor = to_minor(intent.budget, currency) if intent.budget is not None else None
     if food and budget_minor is not None:
         _check_budget(food, budget_minor, attendees, currency)
 
-    expense = None
-    if estimate := food["estimated_total_minor"] if food else budget_minor:
-        if not f.can_finance:
-            raise _Problem(
-                "permission_denied",
-                "You may not create expense requests, and this plan "
-                "needs one. Ask a finance approver, or plan without a "
-                "budget and food.",
-            )
-        expense = _plan_expense(estimate, f.categories, currency, start)
+    estimate = food["estimated_total_minor"] if food else budget_minor
+    expense = _expense_part(f, start, estimate) if estimate else None
 
     warnings = _overlaps(f.my_events, start, end, f.tz)
     if budget_minor is not None and not food:

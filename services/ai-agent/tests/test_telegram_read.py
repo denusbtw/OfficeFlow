@@ -194,10 +194,11 @@ def test_other_tenant_link_and_user_do_not_read_history(
 def test_history_uses_only_previous_user_questions_for_same_link(
     internal, employee, platform, monkeypatch
 ):
-    questions = []
+    questions, searches = [], []
 
-    def safe_answer(_db, _access, question):
+    def safe_answer(_db, _access, question, queries=()):
         questions.append(question)
+        searches.append(queries)
         return {"answer": "No evidence", "grounded": False, "abstained": True, "citations": []}
 
     monkeypatch.setattr(telegram_read.rag, "answer", safe_answer)
@@ -208,6 +209,10 @@ def test_history_uses_only_previous_user_questions_for_same_link(
     second = req(internal, {**payload, "update_id": 2, "question": "What about travel?"})
     assert second.status_code == 200, second.text
     assert "What is our meal policy?" in questions[1] and "What about travel?" in questions[1]
+    assert searches[1] == (
+        "What about travel?",
+        "What about travel?\nWhat is our meal policy?",
+    )
     assert "No evidence" not in questions[1] and "no business operation" not in questions[1]
     third = req(
         internal,
@@ -215,3 +220,19 @@ def test_history_uses_only_previous_user_questions_for_same_link(
     )
     assert third.status_code == 200, third.text
     assert questions[2] == "New link"
+
+
+def test_a_second_question_searches_for_itself(internal, organizer, employee, platform):
+    """Earlier questions and the wording around them must not decide what is found."""
+    assert organizer.upload("Meal policy", POLICY, kind="POLICY").status_code == 201
+    payload = body(
+        employee,
+        platform,
+        question="Which laptop models, monitors, keyboards and headsets can new engineers "
+        "request from the warehouse during their first onboarding week in Lviv?",
+    )
+    first = req(internal, payload)
+    assert first.json()["status"] == "abstained"
+    second = req(internal, {**payload, "update_id": 2, "question": QUESTION})
+    assert second.status_code == 200, second.text
+    assert second.json()["status"] == "answered"

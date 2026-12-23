@@ -19,66 +19,61 @@ from app.models import Action, Conversation, Run
 from app.providers.llm import model_info
 from app.security.access import Access
 
-KIND: Literal["telegram_private_rsvp_v1"] = "telegram_private_rsvp_v1"
 
-
-class Contract(BaseModel):
+class _Action(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-    kind: Literal["telegram_private_rsvp_v1"] = KIND
     action_id: uuid.UUID
     account_id: uuid.UUID
     user_id: uuid.UUID
     organization_id: uuid.UUID
-    event_id: uuid.UUID
-    event_version: int = Field(ge=1)
-    participant_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    choice: Literal["ACCEPTED", "TENTATIVE", "DECLINED"]
     expires_at: datetime
 
     def wire(self) -> dict:
+        """What both services hash, so the timestamp has one spelling."""
         obj = self.model_dump(mode="json")
         obj["expires_at"] = self.expires_at.astimezone(UTC).isoformat()
         return obj
 
 
-class BookingCancelContract(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+class Contract(_Action):
+    kind: Literal["telegram_private_rsvp_v1"] = "telegram_private_rsvp_v1"
+    event_id: uuid.UUID
+    event_version: int = Field(ge=1)
+    participant_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    choice: Literal["ACCEPTED", "TENTATIVE", "DECLINED"]
+
+
+class BookingCancelContract(_Action):
     kind: Literal["telegram_own_booking_cancel_v1"] = "telegram_own_booking_cancel_v1"
-    action_id: uuid.UUID
-    account_id: uuid.UUID
-    user_id: uuid.UUID
-    organization_id: uuid.UUID
     profile_epoch: int = Field(ge=0)
     booking_id: uuid.UUID
     booking_version: int = Field(ge=1)
     resource_id: uuid.UUID
     display_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-    expires_at: datetime
-
-    def wire(self) -> dict:
-        obj = self.model_dump(mode="json")
-        obj["expires_at"] = self.expires_at.astimezone(UTC).isoformat()
-        return obj
 
 
 TypedAction = Contract | BookingCancelContract
 
+# The module and the permissions that each kind of action needs.
+_NEEDS: dict[type[TypedAction], tuple[str, tuple[str, ...]]] = {
+    Contract: ("events", ("ai.use_tools",)),
+    BookingCancelContract: ("booking", ("ai.use_tools", "bookings.create")),
+}
+
+
+def may_use(access: Access, contract: type[TypedAction]) -> bool:
+    module, permissions = _NEEDS[contract]
+    return module in (access.enabled_modules or ()) and all(
+        access.has(p, access.department_id) for p in permissions
+    )
+
 
 def _current(access: Access, account: uuid.UUID, c: TypedAction) -> bool:
-    return (
-        (access.organization_id, access.user_id, account)
-        == (c.organization_id, c.user_id, c.account_id)
-        and access.enabled_modules is not None
-        and (
-            (
-                "booking" in access.enabled_modules
-                and access.has("bookings.create", access.department_id)
-            )
-            if isinstance(c, BookingCancelContract)
-            else "events" in access.enabled_modules
-        )
-        and access.has("ai.use_tools", access.department_id)
-    )
+    return (access.organization_id, access.user_id, account) == (
+        c.organization_id,
+        c.user_id,
+        c.account_id,
+    ) and may_use(access, type(c))
 
 
 def persist(db: Session, access: Access, account: uuid.UUID, c: TypedAction) -> str:
@@ -175,9 +170,24 @@ def decide(
     }
 
 
+# outcome -> {the action's status: the statuses of the action and its run afterwards}. An
+# action that ended here without effect stays as it ended; the platform calls it STALE when
+# the receipt of a rejection was lost, and repeats the report until it is acknowledged.
+_FAILED = ("FAILED", "FAILED")
+_SETTLED: dict[str, dict[str, tuple[str, str]]] = {
+    "EXECUTED": dict.fromkeys(("CONFIRMED", "EXECUTED"), ("EXECUTED", "DONE")),
+    "CANCELLED": {"REJECTED": ("REJECTED", "REJECTED")},
+    "STALE": {
+        **dict.fromkeys(("PENDING", "CONFIRMED", "EXPIRED", "FAILED"), _FAILED),
+        "REJECTED": ("REJECTED", "REJECTED"),
+        "CANCELLED": ("CANCELLED", "CANCELLED"),
+    },
+}
+
+
 def settle(db: Session, access: Access, account: uuid.UUID, c: TypedAction, outcome: str) -> dict:
     """Record a durable platform result after its separate domain transaction has committed."""
-    if not _current(access, account, c) or outcome not in ("EXECUTED", "CANCELLED", "STALE"):
+    if not _current(access, account, c) or outcome not in _SETTLED:
         raise NotFound("Action unavailable")
     obj = c.wire()
     act = db.scalar(
@@ -191,18 +201,13 @@ def settle(db: Session, access: Access, account: uuid.UUID, c: TypedAction, outc
     )
     if not act or act.proposal != obj or act.proposal_hash != proposal_hash(obj):
         raise NotFound("Action unavailable")
-    required = {
-        "EXECUTED": {"CONFIRMED", "EXECUTED"},
-        "CANCELLED": {"REJECTED"},
-        "STALE": {"PENDING", "CONFIRMED", "EXPIRED", "FAILED"},
-    }
-    if act.status not in required[outcome]:
+    after = _SETTLED[outcome].get(act.status)
+    if after is None:
         raise Conflict("Outcome unavailable")
     run = db.get(Run, act.run_id)
     if not run:
         raise NotFound("Action unavailable")
-    act.status = {"EXECUTED": "EXECUTED", "CANCELLED": "REJECTED", "STALE": "FAILED"}[outcome]
-    run.status = {"EXECUTED": "DONE", "CANCELLED": "REJECTED", "STALE": "FAILED"}[outcome]
+    act.status, run.status = after
     run.result = {"channel": c.kind, "outcome": outcome}
     run.updated_at = run.finished_at = datetime.now(UTC)
     db.commit()

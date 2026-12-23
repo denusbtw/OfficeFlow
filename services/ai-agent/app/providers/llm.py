@@ -41,7 +41,6 @@ def gpu_semaphore() -> threading.BoundedSemaphore:
     return threading.BoundedSemaphore(get_settings().llm_max_concurrent_requests)
 
 
-_semaphore = gpu_semaphore
 _queue_lock = threading.Lock()
 _gpu_waiters = 0
 
