@@ -1,11 +1,10 @@
 {
-  "source_commit": "5bc145e75221f9cf08181dbf1295d4742831138e",
-  "checkout_commit": "b503b5a23d8490b7fe6860dec6fd294afbf387e3",
-  "definition_provenance": "Original OfficeFlow Codex continuation brief, section 9, 40 canonical scenarios. Source path and test-name references checked against release revision.",
-  "status": "PARTIAL",
-  "verification_scope": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement.",
-  "pass_count": 37,
-  "partial_count": 3,
+  "source_commit": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+  "definition_provenance": "Original 40 OfficeFlow acceptance scenarios. Execution methods identify service, browser and deployment checks.",
+  "status": "PASS",
+  "verification_scope": "Named service tests and browser specs plus controlled startup and recovery. Counts refer to the scoped requirements, not a live pilot.",
+  "pass_count": 40,
+  "partial_count": 0,
   "scenarios": [
     {
       "id": 1,
@@ -13,21 +12,25 @@
       "requirement": "Compose readiness; core services only",
       "preconditions": "Isolated synthetic CI organization and test fixtures; no production data or credentials.",
       "execution_method": [
-        "Core Compose boot"
+        "Isolated full-profile Compose boot and synthetic seed",
+        "Core-only browser subset"
       ],
       "expected_result": "Compose readiness; core services only succeeds in the stated scope.",
-      "actual_result": "Core stack started in CI.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [],
       "browser": [],
-      "artifacts": [],
+      "artifacts": [
+        "minimal-playwright.txt",
+        "DEPLOYMENT_RESULTS.json"
+      ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812"
         ]
       },
-      "status": "PARTIAL",
-      "limitations": "Core CI boot only. Local full stack has different source."
+      "status": "PASS",
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 2,
@@ -38,7 +41,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Organization creation and validation succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Organization creation and validation.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_tenancy.test_creator_becomes_admin",
         "tests.test_tenancy.test_org_validation"
@@ -48,13 +51,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 3,
@@ -65,7 +68,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Invite and accept membership succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Invite and accept membership.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_tenancy.test_invitation_flow"
       ],
@@ -74,13 +77,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 4,
@@ -91,7 +94,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Role catalog, department scope and access succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Role catalog, department scope and access.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_tenancy.test_roles_catalog",
         "tests.test_tenancy.test_department_manager_requires_scope",
@@ -102,13 +105,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 5,
@@ -120,7 +123,7 @@
         "Browser E2E"
       ],
       "expected_result": "Password update and reset succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Password update and reset.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_audit_gaps.test_change_password_keeps_this_session_and_ends_the_others",
         "tests.test_audit_gaps.test_password_reset_end_to_end"
@@ -133,14 +136,14 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 6,
@@ -151,25 +154,23 @@
         "Platform API integration suite"
       ],
       "expected_result": "Keep history and reassign approvals succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Keep history and reassign approvals.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_scenarios_e2e.test_scenario_07_employee_offboarding_preserves_history",
         "tests.test_production_readiness.test_full_employee_offboarding_cascade_and_approval_reassignment"
       ],
       "browser": [],
       "artifacts": [
-        "local-regression",
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
-        ],
-        "local_source": "58bafe5281325bc5674ab496f3cc3e73a71a4b16"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
+        ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 7,
@@ -181,7 +182,7 @@
         "Browser E2E"
       ],
       "expected_result": "Create, manage and complete corporate event succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Create, manage and complete corporate event.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_scenarios_e2e.test_scenario_01_corporate_event_full_lifecycle"
       ],
@@ -193,14 +194,14 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 8,
@@ -211,7 +212,7 @@
         "Browser E2E"
       ],
       "expected_result": "Department meeting succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Department meeting.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [],
       "browser": [
         "b-department-meeting.spec.ts"
@@ -220,13 +221,13 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 9,
@@ -237,7 +238,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Agenda sessions succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Agenda sessions.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_series.test_agenda_sessions"
       ],
@@ -246,13 +247,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 10,
@@ -263,7 +264,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Series publication and edits succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Series publication and edits.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_series.test_create_publish_and_invite",
         "tests.test_series.test_series_edit_skips_exceptions_and_running_occurrences"
@@ -273,13 +274,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 11,
@@ -291,7 +292,7 @@
         "Browser E2E"
       ],
       "expected_result": "Move or cancel dependent booking succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Move or cancel dependent booking.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_fix_business_booking_events.test_published_event_reschedule_moves_or_cancels_bookings"
       ],
@@ -303,14 +304,14 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 12,
@@ -321,7 +322,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Cancellation cascade; participant notification succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Cancellation cascade; participant notification.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_booking.test_event_link_and_cancellation_cascade",
         "tests.test_outbox.test_cancellation_notifies_participants"
@@ -331,13 +332,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 13,
@@ -348,7 +349,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Capacity and waitlist promotion succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Capacity and waitlist promotion.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_production_readiness.test_events_waitlist_promotion_guests_reschedule_and_rejected_cancel",
         "tests.test_events.test_capacity_under_concurrency"
@@ -358,13 +359,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 14,
@@ -376,7 +377,7 @@
         "Browser E2E"
       ],
       "expected_result": "QR/ICS, check-in and archive rules succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for QR/ICS, check-in and archive rules.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_v1_final_features.test_events_qr_checkin_and_ics_export",
         "tests.test_series.test_check_in_and_attendance_report",
@@ -390,14 +391,14 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 15,
@@ -409,7 +410,7 @@
         "Browser E2E"
       ],
       "expected_result": "Employee daily workflow and map succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Employee daily workflow and map.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_scenarios_e2e.test_scenario_02_employee_daily_workflow"
       ],
@@ -421,14 +422,14 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 16,
@@ -439,7 +440,7 @@
         "Browser E2E"
       ],
       "expected_result": "Map with keyboard succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Map with keyboard.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [],
       "browser": [
         "o-office-map.spec.ts"
@@ -448,13 +449,13 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 17,
@@ -466,7 +467,7 @@
         "Browser E2E"
       ],
       "expected_result": "One winner on competing exclusive bookings succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for One winner on competing exclusive bookings.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_booking.test_concurrent_bookings_only_one_wins"
       ],
@@ -478,14 +479,14 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 18,
@@ -496,7 +497,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Shared capacity at concurrent peak succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Shared capacity at concurrent peak.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_scenarios_e2e.test_scenario_05_high_concurrency_booking_exclusive_and_shared",
         "tests.test_fix_business_booking_events.test_shared_capacity_counts_peak_not_sum"
@@ -506,13 +507,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 19,
@@ -523,7 +524,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Blocked resource succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Blocked resource.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_booking.test_admin_block_conflicts_and_blocks"
       ],
@@ -532,13 +533,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 20,
@@ -549,7 +550,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Approval, priorities and quotas succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Approval, priorities and quotas.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_v1_final_features.test_booking_approvals_priorities_and_department_quotas"
       ],
@@ -558,13 +559,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 21,
@@ -575,7 +576,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Waitlist promotion and NO_SHOW succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Waitlist promotion and NO_SHOW.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_production_readiness.test_booking_universal_types_floor_plans_shared_capacity_concurrency_and_features"
       ],
@@ -584,13 +585,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 22,
@@ -602,7 +603,7 @@
         "Browser E2E"
       ],
       "expected_result": "Employee-funded ordering succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Employee-funded ordering.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_food.test_employee_funded_session_skips_finance"
       ],
@@ -614,14 +615,14 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 23,
@@ -633,7 +634,7 @@
         "Browser E2E"
       ],
       "expected_result": "Multi-vendor and sharing succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Multi-vendor and sharing.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_food.test_full_multi_vendor_flow_with_shared_pizza"
       ],
@@ -645,14 +646,14 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 24,
@@ -663,7 +664,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Subsidy limits succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Subsidy limits.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_production_readiness.test_food_delivery_fee_snapshot_price_preservation_allergens_subsidy_and_finance_sync",
         "tests.test_fix_business_food_finance.test_concurrent_orders_cannot_pass_the_monthly_subsidy_limit"
@@ -673,13 +674,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 25,
@@ -691,7 +692,7 @@
         "Browser E2E"
       ],
       "expected_result": "Import atomicity and round trip succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Import atomicity and round trip.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_audit_gaps.test_menu_import_is_all_or_nothing_and_round_trips"
       ],
@@ -703,14 +704,14 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 26,
@@ -721,7 +722,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Substitute and partial delivery succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Substitute and partial delivery.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_production_readiness.test_food_delivery_fee_snapshot_price_preservation_allergens_subsidy_and_finance_sync"
       ],
@@ -730,13 +731,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 27,
@@ -747,7 +748,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Refund after completion succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Refund after completion.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_production_readiness.test_food_delivery_fee_snapshot_price_preservation_allergens_subsidy_and_finance_sync",
         "tests.test_fix_business_food_finance.test_company_refund_after_completion_is_deducted"
@@ -757,13 +758,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 28,
@@ -774,25 +775,24 @@
         "Platform API integration suite"
       ],
       "expected_result": "Budget limits and pending reservation succeeds in the stated scope.",
-      "actual_result": "Matched checks passed within the limits below.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_finance.test_budget_limit_enforced_on_final_approval",
-        "tests.test_v1_final_features.test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapshot"
+        "tests.test_v1_final_features.test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapshot",
+        "tests.test_finance.test_pending_reservations_serialize_and_convert_once"
       ],
       "browser": [],
       "artifacts": [
-        "local-regression",
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
-        ],
-        "local_source": "58bafe5281325bc5674ab496f3cc3e73a71a4b16"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
+        ]
       },
-      "status": "PARTIAL",
-      "limitations": "Pending amount reported. Effect on available balance before approval remains unverified."
+      "status": "PASS",
+      "limitations": "Reservation enabled explicitly. Default policy checks at final approval per ADR-0007."
     },
     {
       "id": 29,
@@ -804,7 +804,7 @@
         "Browser E2E"
       ],
       "expected_result": "Multi-stage policy succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Multi-stage policy.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_finance.test_multi_stage_policy_with_department_scope"
       ],
@@ -816,14 +816,14 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 30,
@@ -834,7 +834,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Idempotent adjustments succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Idempotent adjustments.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_fix_business_food_finance.test_adjustments_are_idempotent_and_not_self_recorded"
       ],
@@ -843,13 +843,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 31,
@@ -861,7 +861,7 @@
         "Browser E2E"
       ],
       "expected_result": "Invoice and reconciliation succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Invoice and reconciliation.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_v1_final_features.test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapshot"
       ],
@@ -869,18 +869,18 @@
         "n-invoice.spec.ts"
       ],
       "artifacts": [
-        "local-regression",
+        "platform-pytest.xml",
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
-        ],
-        "local_source": "58bafe5281325bc5674ab496f3cc3e73a71a4b16"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
+        ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 32,
@@ -891,7 +891,7 @@
         "Platform API integration suite"
       ],
       "expected_result": "Create drafts once succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Create drafts once.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_audit_gaps.test_request_import_creates_drafts_once"
       ],
@@ -900,13 +900,13 @@
         "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 33,
@@ -917,21 +917,22 @@
         "Platform API integration suite"
       ],
       "expected_result": "FX and tax snapshots succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for FX and tax snapshots.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_v1_final_features.test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapshot"
       ],
       "browser": [],
       "artifacts": [
-        "local-regression"
+        "platform-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [],
-        "local_source": "58bafe5281325bc5674ab496f3cc3e73a71a4b16"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
+        ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 34,
@@ -943,7 +944,7 @@
         "Browser E2E"
       ],
       "expected_result": "AI full flow succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for AI full flow.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_agent.test_full_flow_needs_input_then_confirm"
       ],
@@ -955,14 +956,14 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028736",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217920"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 35,
@@ -974,7 +975,7 @@
         "Browser E2E"
       ],
       "expected_result": "Ask amount; confirmation succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Ask amount; confirmation.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_agent.test_budget_requested_without_amount_is_asked_for",
         "tests.test_agent.test_confirmation_gate"
@@ -987,14 +988,14 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028736",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217920"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 36,
@@ -1005,25 +1006,26 @@
         "AI deterministic integration suite"
       ],
       "expected_result": "Upload, version, deactivate/delete and async ingestion succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Upload, version, deactivate/delete and async ingestion.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_knowledge.test_upload_index_and_answer_with_citation",
         "tests.test_knowledge.test_versions_replace_and_failed_version_keeps_previous",
         "tests.test_knowledge.test_deactivate_delete_and_acl_changes",
-        "tests.test_final_features.test_async_ingestion_lifecycle_and_outdated_superseding"
+        "tests.test_final_features.test_async_ingestion_lifecycle_and_outdated_superseding",
+        "tests.test_final_features.test_recovery_after_worker_loss"
       ],
       "browser": [],
       "artifacts": [
         "ai-pytest.xml"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028736"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217920"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 37,
@@ -1035,7 +1037,7 @@
         "Browser E2E"
       ],
       "expected_result": "Offline model explicit failure succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Offline model explicit failure.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_agent.test_llm_timeout_and_malformed_output"
       ],
@@ -1047,14 +1049,14 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028736",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217920"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 38,
@@ -1066,7 +1068,7 @@
         "Browser E2E"
       ],
       "expected_result": "Controlled calendar-outage recovery succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Controlled calendar-outage recovery.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_scenarios_e2e.test_scenario_12_external_calendar_outage_and_reconciliation"
       ],
@@ -1078,14 +1080,14 @@
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 39,
@@ -1097,7 +1099,7 @@
         "Browser E2E"
       ],
       "expected_result": "Plugin independence and disablement succeeds in the stated scope.",
-      "actual_result": "All listed checks passed for Plugin independence and disablement.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_custom_module.test_third_party_inventory_module_via_extra_modules_zero_core_edits",
         "tests.test_module_independence.test_two_independent_custom_plugins_and_version_compat"
@@ -1106,20 +1108,18 @@
         "g-module-disabled.spec.ts"
       ],
       "artifacts": [
-        "local-regression",
         "platform-pytest.xml",
         "playwright-list.txt"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
-        ],
-        "local_source": "58bafe5281325bc5674ab496f3cc3e73a71a4b16"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
+        ]
       },
       "status": "PASS",
-      "limitations": "Synthetic API and browser checks. local-regression denotes the targeted rerun on 58bafe5. PASS applies only to the stated requirement."
+      "limitations": "Synthetic execution in the stated scope. External dependencies controlled."
     },
     {
       "id": 40,
@@ -1127,12 +1127,11 @@
       "requirement": "Migration and recovery drill",
       "preconditions": "Isolated synthetic CI organization and test fixtures; no production data or credentials.",
       "execution_method": [
-        "Platform API integration suite",
-        "Migration roundtrip and same-container restore",
-        "scripts/dr_verify.py against a separate target"
+        "scripts/dr_verify.py --previous-root previous-release",
+        "Separate-target login and resource read/write"
       ],
       "expected_result": "Migration and recovery drill succeeds in the stated scope.",
-      "actual_result": "Matched checks passed within the limits below.",
+      "actual_result": "Matched all listed checks.",
       "pytest": [
         "tests.test_scenarios_e2e.test_scenario_15_upgrade_compatibility_0012_to_0013"
       ],
@@ -1142,14 +1141,14 @@
         "recovery.json"
       ],
       "evidence": {
-        "source_sha": "5bc145e75221f9cf08181dbf1295d4742831138e",
-        "runs": [
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028635",
-          "https://github.com/denusbtw/OfficeFlow/actions/runs/51182028622"
+        "source_sha": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+        "workflows": [
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812",
+          "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
         ]
       },
-      "status": "PARTIAL",
-      "limitations": "Separate-target recovery and migration tested independently. No complete previous-release upgrade and recovery sequence."
+      "status": "PASS",
+      "limitations": "Populated prior candidate, platform 0020 unchanged, AI 0004 to 0005. No live production data."
     }
   ]
 }

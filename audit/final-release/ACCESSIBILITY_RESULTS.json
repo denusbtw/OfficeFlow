@@ -1,5 +1,7 @@
 {
-  "generated_at": "2026-12-22T20:12:19.712Z",
+  "source_commit": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+  "scope": "Automated browser checks only. No WCAG certification.",
+  "generated_at": "2026-12-23T10:35:12.427Z",
   "standard": "WCAG 2.2 AA (axe-core: wcag2a, wcag2aa, wcag21a, wcag21aa, wcag22aa)",
   "total_views_audited": 15,
   "total_critical_or_serious_violations": 0,

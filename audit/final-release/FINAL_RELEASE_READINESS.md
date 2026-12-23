@@ -1,17 +1,17 @@
-# Conditional release candidate
+# OfficeFlow 1.0 candidate
 
-Evidence frozen 2026-12-22T22:16:47.461521+00:00 at 58bafe5281325bc5674ab496f3cc3e73a71a4b16. CI artifacts refer to 5bc145e75221f9cf08181dbf1295d4742831138e. Only test fixtures changed between these commits.
+**CONDITIONAL** for application revision ca78e806287b8438dcfb4c26e2d54e4d8bb3009d. Suitable for a supervised academic demonstration with seeded data and controlled integrations. Production release remains blocked.
 
-**CONDITIONAL** for continued validation. Production approval withheld.
+## Implementation
 
-| Gate | Evidence |
-|---|---|
-| Regression | Nine targeted passes after four finance failures and four setup errors. Earlier CI passed 549 platform cases. |
-| Integration | 170 AI tests, 260 web tests and 16 browser tests passed. Local n8n structure checks passed 41 cases and six workflows ran with controlled endpoints. |
-| Data | Platform 0020 and AI 0004 restored on a separate server. All 82 synthetic tables matched. CI independently exercised login and post-restore writes. |
-| Concurrency | Seven phases met correctness and latency gates on the candidate application. One booking and 49 conflicts in the race. |
-| Acceptance | 37/40 scoped requirements matched to passing tests across the two revisions. No production pilot. |
-| Quality | 21/200 scoped passes. 136 partial, 38 unverified and 5 externally blocked. |
-| Models | Historical Ollama 193/200. Deterministic CI 200/200. Fresh evaluation in progress at freeze. |
+Compose supports core workflows without AI. Finance exposes reserved pending, net outstanding and actual spending. Reservation on submission requires both budget enforcement and the reservation setting. The default approval policy remains compatible. AI migration 0005 persists ingestion leases and recovery attempts. See [architecture decisions](ARCHITECTURE_DECISIONS.md) and [system invariants](SYSTEM_INVARIANTS.md).
 
-The [PR timeline](https://github.com/denusbtw/OfficeFlow/pull/4) carries subsequent CI and model results. See REMAINING_BLOCKERS.md for outstanding gates. Historical closure statuses were retained separately from this review.
+## Verification
+
+- [Five CI workflows](TEST_EXECUTION_RESULTS.json) passed. Platform 631, AI 249, automation 41, web 263, browser 16. The five core-only browser cases repeat a subset. Deterministic evaluation passed 200/200.
+- [Acceptance](E2E_RESULTS.json) passed 40/40 within the documented scope. [Compose](DEPLOYMENT_RESULTS.json) started ten long-running services. [Recovery](RECOVERY_RESULTS.json) passed populated upgrade and isolated restore with authenticated reads and writes.
+- [Ollama](AI_EVALUATION_RESULTS.json) scored 196/200 (84/88 knowledge, 112/112 agent) on a243e1214cdcb902f3b104ded892cc6e35879989. The AI application tree matches the candidate. [RAG results](RAG_EVALUATION_RESULTS.json) include failed responses.
+- [Load testing](CONCURRENCY_RESULTS.json) passed seven correctness checks. Resource and booking p95 reached 5.405 s and 7.181 s at 100 clients against a 4 s limit.
+- [Quality matrix](QUALITY_MATRIX_200.csv) covers 200 criteria. 98 PASS, 54 PARTIAL, 2 FAIL, 36 NOT VERIFIED, 10 BLOCKED EXTERNAL. A pass applies to the stated scope. Historical results remain separate. [Disposition counts](EXECUTION_STATE.json) summarize defect and contradiction reviews.
+
+See [blockers](REMAINING_BLOCKERS.md) before using live data or providers.

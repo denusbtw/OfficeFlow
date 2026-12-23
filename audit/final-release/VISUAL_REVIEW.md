@@ -1,11 +1,5 @@
-# Mobile and accessibility review
+# Browser review
 
-Evidence frozen 2026-12-22T22:16:47.461521+00:00 at 58bafe5281325bc5674ab496f3cc3e73a71a4b16. CI artifacts refer to 5bc145e75221f9cf08181dbf1295d4742831138e. Only test fixtures changed between these commits.
+Source ca78e806287b8438dcfb4c26e2d54e4d8bb3009d. The full suite exercised Chromium, with 15 views scanned and 0 automated violations. The core-only subset ran before AI startup. Artifact officeflow-e2e-evidence is attached to https://github.com/denusbtw/OfficeFlow/actions/runs/51310217812.
 
-Playwright run 51182028622, officeflow-e2e-evidence, audit/final-release/screenshots.
-
-- 15-dashboard-mobile.png shows a readable two-column summary, stacked event and booking cards and a visible menu.
-- 16-events-mobile.png shows readable filters, but the status header and badge extend beyond the visible table area. Verify touch and keyboard access to trailing columns. Page-level overflow detection does not measure this.
-- The older Ukrainian resources capture at f695d324 also shows a cropped final column. This is historical context only.
-
-The bundled axe report found zero violations and zero page overflow cases across 15 views. Review covered two current screenshots. Keyboard traversal, screen readers and full bilingual coverage remain unverified.
+In the current 15-dashboard-mobile.png and 16-events-mobile.png, the reviewer observed a readable dashboard and an events table with trailing cells beyond the visible area. Calendar and integration tables now expose named focusable regions. Horizontal scrolling may still be necessary. Keyboard and screen-reader access across every locale, width and browser remains unverified.

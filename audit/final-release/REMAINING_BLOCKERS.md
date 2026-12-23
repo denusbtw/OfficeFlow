@@ -1,15 +1,13 @@
-# Release gates
+# Release blockers
 
-Evidence frozen 2026-12-22T22:16:47.461521+00:00 at 58bafe5281325bc5674ab496f3cc3e73a71a4b16. CI artifacts refer to 5bc145e75221f9cf08181dbf1295d4742831138e. Only test fixtures changed between these commits.
+## Internal
 
-## P0
-No reproduced failure remains in the nine-case rerun. The last completed Platform job at evidence freeze failed. Require five successful workflows on the same final source before promotion.
-
-## P1
-- Scenarios 1, 28 and 40 need a clean full-profile deployment, proof of pending reservation semantics beyond reporting, and an integrated prior-release upgrade through recovered operation.
-- Confirm the current Ollama report and the seven historical misses. Synthetic model scores cannot establish model quality.
-- Verify mobile table navigation and repeat operational checks on a pinned full stack. A single load sample does not establish sustained performance.
-- Quality coverage is incomplete. See the matrix for per-row limitations.
+- The real evaluation failed kr-09, kr-22, kr-30, ap-01. The CLI requires every case to pass. Missed aggregate thresholds: none.
+- QA cases qa-03 and qa-04 passed. In kr-09 and kr-30 retrieval found the intended source but the model declined to answer. In kr-22 the response spelled out multi-factor authentication and omitted the required acronym. In ap-01 it attributed the manager's approval limit to Finance. Treat generated policy answers as advisory. Platform authorization and confirmation remain mandatory.
+- At 100 clients the resource and booking p95 values exceeded the 4 s limit. Repeat under isolated load before capacity planning.
+- Mobile events require horizontal scrolling. Manual accessibility and broader device coverage remain open.
+- The quality and defect matrices retain incomplete checks, including P0/P1 items. A missing verification record does not establish a reproducible defect.
 
 ## External
-Owner license authorization, live Google Calendar, Telegram and SMTP credentials, legal tax validation, an organizational production pilot, independent professional security certification and Kubernetes infrastructure remain outside this verification.
+
+Repository licensing requires an owner decision. External delivery requires authorized Google Calendar, SMTP and Telegram environments. No jurisdiction-specific tax sign-off, independent security review, organizational pilot or live Kubernetes rollout is established. Synthetic mail, controlled providers and Helm validation cannot establish those results.

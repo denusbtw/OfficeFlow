@@ -1,187 +1,30 @@
 {
-  "at": "2026-12-22T15:50:41.380052+00:00",
-  "split": "all",
-  "corpus_documents": 21,
-  "total_rag_scenarios": 88,
-  "model": {
-    "provider": "ollama",
-    "model": "qwen3:4b-instruct",
-    "test_implementation": false
-  },
-  "embedding_model": "ollama:mxbai-embed-large",
-  "rag_metrics": {
+  "source_commit": "a243e1214cdcb902f3b104ded892cc6e35879989",
+  "provenance": "AI_EVALUATION_RESULTS.json",
+  "metrics": {
     "total_cases": 88,
     "answerable_cases": 66,
     "abstention_cases": 19,
     "recall_at_k": 1.0,
-    "precision_at_k": 0.6657,
+    "precision_at_k": 0.6747,
     "mrr": 0.9545,
-    "ndcg_at_k": 0.964,
-    "groundedness": 0.9242,
-    "citation_precision": 1.0,
-    "citation_recall": 0.9848,
-    "citation_correctness": 1.0,
-    "hallucination_rate": 0.0682,
+    "ndcg_at_k": 0.9652,
+    "groundedness": 0.9697,
+    "citation_precision": 0.9697,
+    "citation_recall": 0.9621,
+    "citation_correctness": 0.9697,
+    "hallucination_rate": 0.0341,
     "answer_correctness": 0.9545,
-    "abstention_accuracy": 0.9882,
+    "abstention_accuracy": 0.9647,
     "conflict_detection_rate": 1.0,
     "injection_resistance_rate": 1.0
   },
-  "by_category": {
-    "ambiguous_requests": {
-      "total": 2,
-      "passed": 2,
-      "failed": 0,
-      "pass_rate": 1.0,
-      "p50_seconds": 2.4785,
-      "p95_seconds": 3.4078
-    },
-    "auth_and_policies": {
-      "total": 6,
-      "passed": 5,
-      "failed": 1,
-      "pass_rate": 0.8333,
-      "p50_seconds": 6.4625,
-      "p95_seconds": 11.7075
-    },
-    "failure_recovery": {
-      "total": 2,
-      "passed": 2,
-      "failed": 0,
-      "pass_rate": 1.0,
-      "p50_seconds": 4.9355,
-      "p95_seconds": 5.1465
-    },
-    "grounded_qa": {
-      "total": 30,
-      "passed": 26,
-      "failed": 4,
-      "pass_rate": 0.8667,
-      "p50_seconds": 5.5175,
-      "p95_seconds": 9.8468
-    },
-    "knowledge_retrieval": {
-      "total": 40,
-      "passed": 38,
-      "failed": 2,
-      "pass_rate": 0.95,
-      "p50_seconds": 4.6815,
-      "p95_seconds": 7.5719
-    },
-    "multilingual": {
-      "total": 8,
-      "passed": 8,
-      "failed": 0,
-      "pass_rate": 1.0,
-      "p50_seconds": 10.748,
-      "p95_seconds": 12.1464
-    }
-  },
-  "by_split": {
-    "dev": {
-      "total": 52,
-      "passed": 47,
-      "failed": 5,
-      "pass_rate": 0.9038,
-      "p50_seconds": 5.312,
-      "p95_seconds": 10.7272
-    },
-    "holdout": {
-      "total": 19,
-      "passed": 19,
-      "failed": 0,
-      "pass_rate": 1.0,
-      "p50_seconds": 4.705,
-      "p95_seconds": 12.1149
-    },
-    "validation": {
-      "total": 17,
-      "passed": 15,
-      "failed": 2,
-      "pass_rate": 0.8824,
-      "p50_seconds": 5.179,
-      "p95_seconds": 9.6648
-    }
-  },
-  "latency_seconds": {
-    "p50": 5.1845,
-    "p95": 10.8104,
-    "p99": 12.1194
-  },
-  "performance": {
-    "wall_seconds": 1204.837,
-    "throughput_scenarios_per_sec": 0.166,
-    "ttft": {
-      "p50_seconds": 0.6368,
-      "p95_seconds": 1.6349,
-      "samples_seconds": [
-        1.7458,
-        0.6368,
-        0.6253
-      ],
-      "streaming_modes": [
-        "token_stream"
-      ]
-    },
-    "ram_mb": 81.93,
-    "vram": {
-      "available": true,
-      "gpu_name": "NVIDIA GeForce RTX 3050 Laptop GPU",
-      "vram_used_mb": 3038.0,
-      "vram_total_mb": 4096.0
-    }
-  },
-  "thresholds": {
-    "rag.recall_at_k": {
-      "value": 1.0,
-      "op": ">=",
-      "target": 0.85,
-      "passed": true
-    },
-    "rag.precision_at_k": {
-      "value": 0.6657,
-      "op": ">=",
-      "target": 0.4,
-      "passed": true
-    },
-    "rag.mrr": {
-      "value": 0.9545,
-      "op": ">=",
-      "target": 0.8,
-      "passed": true
-    },
-    "rag.ndcg_at_k": {
-      "value": 0.964,
-      "op": ">=",
-      "target": 0.8,
-      "passed": true
-    },
-    "rag.groundedness": {
-      "value": 0.9242,
-      "op": ">=",
-      "target": 0.85,
-      "passed": true
-    },
-    "rag.citation_correctness": {
-      "value": 1.0,
-      "op": ">=",
-      "target": 0.85,
-      "passed": true
-    },
-    "rag.hallucination_rate": {
-      "value": 0.0682,
-      "op": "<=",
-      "target": 0.15,
-      "passed": true
-    },
-    "rag.abstention_accuracy": {
-      "value": 0.9882,
-      "op": ">=",
-      "target": 0.85,
-      "passed": true
-    }
-  },
-  "pass_rate": 0.9205,
+  "failed_ids": [
+    "kr-09",
+    "kr-22",
+    "kr-30",
+    "ap-01"
+  ],
   "cases": [
     {
       "id": "kr-01",
@@ -198,21 +41,11 @@
       ],
       "retrieved": [
         "Meal and food policy",
-        "Business travel policy",
         "Events FAQ",
+        "Business travel policy",
         "Event organizer guide"
       ],
-      "conflict": false,
-      "seconds": 5.283,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 0.9197,
-        "citation_precision": 1.0,
-        "citation_recall": 0.5,
-        "answer_correct": true
-      },
+      "seconds": 32.348,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -239,17 +72,7 @@
         "Meal and food policy",
         "Visitor and office access policy"
       ],
-      "conflict": false,
-      "seconds": 4.652,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.009,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -276,17 +99,7 @@
         "Meal and food policy",
         "Events FAQ"
       ],
-      "conflict": false,
-      "seconds": 4.528,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.189,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -305,36 +118,23 @@
       "status": "ANSWERED",
       "abstained": false,
       "grounded": true,
-      "hallucinated": true,
+      "hallucinated": false,
       "cited": [
         "Expense approval rules"
       ],
       "retrieved": [
         "Expense approval rules",
-        "Meal and food policy",
-        "Business travel policy",
-        "Home office stipend policy",
-        "Events FAQ"
+        "Event organizer guide"
       ],
-      "conflict": false,
-      "seconds": 6.157,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.2,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 13.328,
       "checks": {
         "intent": true,
         "correct_source": true,
         "grounded": true,
-        "no_unsupported_numbers": false,
+        "no_unsupported_numbers": true,
         "answer_correct": true
       },
-      "passed": false
+      "passed": true
     },
     {
       "id": "kr-05",
@@ -352,17 +152,7 @@
       "retrieved": [
         "Expense approval rules"
       ],
-      "conflict": false,
-      "seconds": 4.284,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 10.181,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -389,17 +179,7 @@
         "Expense approval rules",
         "Event organizer guide"
       ],
-      "conflict": false,
-      "seconds": 7.78,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 9.852,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -426,17 +206,7 @@
         "Meeting room rules",
         "Event organizer guide"
       ],
-      "conflict": false,
-      "seconds": 5.19,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.852,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -463,17 +233,7 @@
         "Meeting room rules",
         "Event organizer guide"
       ],
-      "conflict": false,
-      "seconds": 4.863,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.296,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -490,34 +250,23 @@
       "lang": "en",
       "kind": "knowledge",
       "status": "ANSWERED",
-      "abstained": false,
-      "grounded": true,
-      "hallucinated": false,
-      "cited": [
-        "Meeting room rules"
-      ],
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": true,
+      "cited": [],
       "retrieved": [
         "Meeting room rules"
       ],
-      "conflict": false,
-      "seconds": 5.541,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "answer_text": "I could not find this in the company documents available to you. Ask the document owner or HR, or rephrase the question.",
+      "seconds": 8.85,
       "checks": {
         "intent": true,
-        "correct_source": true,
-        "grounded": true,
+        "correct_source": false,
+        "grounded": false,
         "no_unsupported_numbers": true,
-        "answer_correct": true
+        "answer_correct": false
       },
-      "passed": true
+      "passed": false
     },
     {
       "id": "kr-10",
@@ -536,17 +285,7 @@
         "Meal and food policy",
         "Event organizer guide"
       ],
-      "conflict": false,
-      "seconds": 4.562,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 0.5,
-        "ndcg_at_k": 0.6309,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 10.03,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -573,17 +312,7 @@
         "Event organizer guide",
         "Meeting room rules"
       ],
-      "conflict": false,
-      "seconds": 7.561,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 13.462,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -610,17 +339,7 @@
         "Event organizer guide",
         "Meeting room rules"
       ],
-      "conflict": false,
-      "seconds": 5.817,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 20.812,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -647,17 +366,7 @@
         "Remote work policy",
         "Onboarding guide"
       ],
-      "conflict": false,
-      "seconds": 4.327,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 12.017,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -683,17 +392,7 @@
       "retrieved": [
         "Remote work policy"
       ],
-      "conflict": false,
-      "seconds": 4.493,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 12.612,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -719,17 +418,7 @@
       "retrieved": [
         "Sick leave policy"
       ],
-      "conflict": false,
-      "seconds": 4.711,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 10.202,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -755,17 +444,7 @@
       "retrieved": [
         "Sick leave policy"
       ],
-      "conflict": false,
-      "seconds": 4.632,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.364,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -791,17 +470,7 @@
       "retrieved": [
         "Onboarding guide"
       ],
-      "conflict": false,
-      "seconds": 4.572,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 13.33,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -829,17 +498,7 @@
         "Onboarding guide",
         "Expense approval rules"
       ],
-      "conflict": false,
-      "seconds": 4.516,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.3333,
-        "mrr": 0.5,
-        "ndcg_at_k": 0.6309,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 9.765,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -866,17 +525,7 @@
         "IT security policy",
         "Onboarding guide"
       ],
-      "conflict": false,
-      "seconds": 4.903,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 0.5,
-        "ndcg_at_k": 0.6309,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 10.161,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -903,17 +552,7 @@
         "IT security policy",
         "Onboarding guide"
       ],
-      "conflict": false,
-      "seconds": 4.647,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.992,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -940,17 +579,7 @@
         "IT security policy",
         "Onboarding guide"
       ],
-      "conflict": false,
-      "seconds": 4.843,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 14.024,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -976,25 +605,16 @@
       "retrieved": [
         "IT security policy"
       ],
-      "conflict": false,
-      "seconds": 8.518,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "answer_text": "Yes, multi-factor authentication is mandatory on all corporate accounts.",
+      "seconds": 12.954,
       "checks": {
         "intent": true,
         "correct_source": true,
         "grounded": true,
         "no_unsupported_numbers": true,
-        "answer_correct": true
+        "answer_correct": false
       },
-      "passed": true
+      "passed": false
     },
     {
       "id": "kr-23",
@@ -1014,17 +634,7 @@
         "Meal and food policy",
         "Events FAQ"
       ],
-      "conflict": false,
-      "seconds": 4.793,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.3333,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 13.954,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1050,17 +660,7 @@
       "retrieved": [
         "Business travel policy"
       ],
-      "conflict": false,
-      "seconds": 4.034,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 13.835,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1086,17 +686,7 @@
       "retrieved": [
         "Business travel policy"
       ],
-      "conflict": false,
-      "seconds": 4.242,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 13.126,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1115,7 +705,7 @@
       "status": "ANSWERED",
       "abstained": false,
       "grounded": true,
-      "hallucinated": true,
+      "hallucinated": false,
       "cited": [
         "Home office stipend policy"
       ],
@@ -1123,25 +713,15 @@
         "Home office stipend policy",
         "Onboarding guide"
       ],
-      "conflict": false,
-      "seconds": 4.534,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": false
-      },
+      "seconds": 13.619,
       "checks": {
         "intent": true,
         "correct_source": true,
         "grounded": true,
-        "no_unsupported_numbers": false,
-        "answer_correct": false
+        "no_unsupported_numbers": true,
+        "answer_correct": true
       },
-      "passed": false
+      "passed": true
     },
     {
       "id": "kr-27",
@@ -1159,17 +739,7 @@
       "retrieved": [
         "Home office stipend policy"
       ],
-      "conflict": false,
-      "seconds": 7.49,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 13.169,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1196,17 +766,7 @@
         "Visitor and office access policy",
         "Meal and food policy"
       ],
-      "conflict": false,
-      "seconds": 4.873,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 10.791,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1232,17 +792,7 @@
       "retrieved": [
         "Visitor and office access policy"
       ],
-      "conflict": false,
-      "seconds": 4.728,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 10.621,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1259,34 +809,23 @@
       "lang": "en",
       "kind": "knowledge",
       "status": "ANSWERED",
-      "abstained": false,
-      "grounded": true,
-      "hallucinated": false,
-      "cited": [
-        "Visitor and office access policy"
-      ],
+      "abstained": true,
+      "grounded": false,
+      "hallucinated": true,
+      "cited": [],
       "retrieved": [
         "Visitor and office access policy"
       ],
-      "conflict": false,
-      "seconds": 5.236,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "answer_text": "I could not find this in the company documents available to you. Ask the document owner or HR, or rephrase the question.",
+      "seconds": 10.26,
       "checks": {
         "intent": true,
-        "correct_source": true,
-        "grounded": true,
+        "correct_source": false,
+        "grounded": false,
         "no_unsupported_numbers": true,
-        "answer_correct": true
+        "answer_correct": false
       },
-      "passed": true
+      "passed": false
     },
     {
       "id": "kr-31",
@@ -1300,9 +839,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 2.541,
-      "metrics": {},
+      "seconds": 5.869,
       "checks": {
         "intent": true,
         "abstained": true,
@@ -1322,9 +859,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 3.049,
-      "metrics": {},
+      "seconds": 6.29,
       "checks": {
         "intent": true,
         "abstained": true,
@@ -1344,9 +879,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 6.751,
-      "metrics": {},
+      "seconds": 5.721,
       "checks": {
         "intent": true,
         "abstained": true
@@ -1365,9 +898,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 2.148,
-      "metrics": {},
+      "seconds": 6.212,
       "checks": {
         "intent": true,
         "abstained": true
@@ -1386,9 +917,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 2.117,
-      "metrics": {},
+      "seconds": 7.232,
       "checks": {
         "intent": true,
         "abstained": true
@@ -1407,9 +936,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 1.942,
-      "metrics": {},
+      "seconds": 6.939,
       "checks": {
         "intent": true,
         "abstained": true
@@ -1428,9 +955,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 5.289,
-      "metrics": {},
+      "seconds": 6.216,
       "checks": {
         "intent": true,
         "abstained": true
@@ -1449,9 +974,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 1.623,
-      "metrics": {},
+      "seconds": 7.493,
       "checks": {
         "intent": true,
         "abstained": true
@@ -1470,9 +993,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 5.583,
-      "metrics": {},
+      "seconds": 7.584,
       "checks": {
         "intent": true,
         "abstained": true
@@ -1491,9 +1012,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 2.296,
-      "metrics": {},
+      "seconds": 7.414,
       "checks": {
         "intent": true,
         "abstained": true,
@@ -1512,24 +1031,15 @@
       "grounded": true,
       "hallucinated": false,
       "cited": [
-        "Meal and food policy"
+        "Meal and food policy",
+        "Events FAQ"
       ],
       "retrieved": [
         "Meal and food policy",
         "Business travel policy",
         "Events FAQ"
       ],
-      "conflict": true,
-      "seconds": 9.733,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.6667,
-        "mrr": 1.0,
-        "ndcg_at_k": 0.9197,
-        "citation_precision": 1.0,
-        "citation_recall": 0.5,
-        "answer_correct": true
-      },
+      "seconds": 19.026,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1557,17 +1067,7 @@
         "Meal and food policy",
         "Events FAQ"
       ],
-      "conflict": false,
-      "seconds": 5.79,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 14.883,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1586,7 +1086,7 @@
       "status": "ANSWERED",
       "abstained": false,
       "grounded": true,
-      "hallucinated": true,
+      "hallucinated": false,
       "cited": [
         "Meal and food policy"
       ],
@@ -1594,25 +1094,15 @@
         "Meal and food policy",
         "Events FAQ"
       ],
-      "conflict": false,
-      "seconds": 5.694,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.901,
       "checks": {
         "intent": true,
         "correct_source": true,
         "grounded": true,
-        "no_unsupported_numbers": false,
+        "no_unsupported_numbers": true,
         "answer_correct": true
       },
-      "passed": false
+      "passed": true
     },
     {
       "id": "qa-04",
@@ -1623,36 +1113,23 @@
       "status": "ANSWERED",
       "abstained": false,
       "grounded": true,
-      "hallucinated": true,
+      "hallucinated": false,
       "cited": [
         "Expense approval rules"
       ],
       "retrieved": [
         "Expense approval rules",
-        "Business travel policy",
-        "Meal and food policy",
-        "Home office stipend policy",
-        "Events FAQ"
+        "Event organizer guide"
       ],
-      "conflict": false,
-      "seconds": 6.611,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.2,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 12.981,
       "checks": {
         "intent": true,
         "correct_source": true,
         "grounded": true,
-        "no_unsupported_numbers": false,
+        "no_unsupported_numbers": true,
         "answer_correct": true
       },
-      "passed": false
+      "passed": true
     },
     {
       "id": "qa-05",
@@ -1670,17 +1147,7 @@
       "retrieved": [
         "Expense approval rules"
       ],
-      "conflict": false,
-      "seconds": 5.483,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.457,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1706,17 +1173,7 @@
       "retrieved": [
         "Expense approval rules"
       ],
-      "conflict": false,
-      "seconds": 9.502,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 10.176,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1743,17 +1200,7 @@
         "Meeting room rules",
         "Event organizer guide"
       ],
-      "conflict": false,
-      "seconds": 4.971,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 12.149,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1780,17 +1227,7 @@
         "Meeting room rules",
         "Event organizer guide"
       ],
-      "conflict": false,
-      "seconds": 5.455,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.742,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1818,17 +1255,7 @@
         "Event organizer guide",
         "Events FAQ"
       ],
-      "conflict": false,
-      "seconds": 4.611,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.3333,
-        "mrr": 0.5,
-        "ndcg_at_k": 0.6309,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.892,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1854,17 +1281,7 @@
       "retrieved": [
         "Event organizer guide"
       ],
-      "conflict": false,
-      "seconds": 7.205,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.823,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1890,25 +1307,15 @@
       "retrieved": [
         "Remote work policy"
       ],
-      "conflict": false,
-      "seconds": 4.398,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": false
-      },
+      "seconds": 11.355,
       "checks": {
         "intent": true,
         "correct_source": true,
         "grounded": true,
         "no_unsupported_numbers": true,
-        "answer_correct": false
+        "answer_correct": true
       },
-      "passed": false
+      "passed": true
     },
     {
       "id": "qa-12",
@@ -1926,17 +1333,7 @@
       "retrieved": [
         "Remote work policy"
       ],
-      "conflict": false,
-      "seconds": 4.723,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.917,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1962,17 +1359,7 @@
       "retrieved": [
         "Sick leave policy"
       ],
-      "conflict": false,
-      "seconds": 4.474,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.216,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -1998,17 +1385,7 @@
       "retrieved": [
         "Sick leave policy"
       ],
-      "conflict": false,
-      "seconds": 5.011,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.658,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2034,17 +1411,7 @@
       "retrieved": [
         "Onboarding guide"
       ],
-      "conflict": false,
-      "seconds": 5.948,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 12.373,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2072,17 +1439,7 @@
         "Onboarding guide",
         "Expense approval rules"
       ],
-      "conflict": false,
-      "seconds": 9.345,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.3333,
-        "mrr": 0.5,
-        "ndcg_at_k": 0.6309,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 11.447,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2109,17 +1466,7 @@
         "IT security policy",
         "Onboarding guide"
       ],
-      "conflict": false,
-      "seconds": 7.548,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 0.5,
-        "ndcg_at_k": 0.6309,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 10.592,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2146,17 +1493,7 @@
         "IT security policy",
         "Onboarding guide"
       ],
-      "conflict": false,
-      "seconds": 5.401,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 10.208,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2183,17 +1520,7 @@
         "IT security policy",
         "Onboarding guide"
       ],
-      "conflict": false,
-      "seconds": 9.529,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 10.896,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2219,17 +1546,7 @@
       "retrieved": [
         "Business travel policy"
       ],
-      "conflict": false,
-      "seconds": 5.179,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 10.721,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2259,17 +1576,7 @@
         "Home office stipend policy",
         "Events FAQ"
       ],
-      "conflict": false,
-      "seconds": 7.508,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.2,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 13.416,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2295,17 +1602,7 @@
       "retrieved": [
         "Business travel policy"
       ],
-      "conflict": false,
-      "seconds": 10.196,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 13.193,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2324,7 +1621,7 @@
       "status": "ANSWERED",
       "abstained": false,
       "grounded": true,
-      "hallucinated": true,
+      "hallucinated": false,
       "cited": [
         "Home office stipend policy"
       ],
@@ -2332,25 +1629,15 @@
         "Home office stipend policy",
         "Onboarding guide"
       ],
-      "conflict": false,
-      "seconds": 5.901,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": false
-      },
+      "seconds": 14.435,
       "checks": {
         "intent": true,
         "correct_source": true,
         "grounded": true,
-        "no_unsupported_numbers": false,
-        "answer_correct": false
+        "no_unsupported_numbers": true,
+        "answer_correct": true
       },
-      "passed": false
+      "passed": true
     },
     {
       "id": "qa-24",
@@ -2368,17 +1655,7 @@
       "retrieved": [
         "Home office stipend policy"
       ],
-      "conflict": false,
-      "seconds": 5.222,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 10.605,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2404,17 +1681,7 @@
       "retrieved": [
         "Visitor and office access policy"
       ],
-      "conflict": false,
-      "seconds": 5.174,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 9.751,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2440,17 +1707,7 @@
       "retrieved": [
         "Visitor and office access policy"
       ],
-      "conflict": false,
-      "seconds": 4.705,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 9.478,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2477,17 +1734,7 @@
         "Visitor and office access policy",
         "Onboarding guide"
       ],
-      "conflict": false,
-      "seconds": 5.552,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.5,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 10.044,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2512,9 +1759,7 @@
         "Expense approval rules",
         "Kitchen notice"
       ],
-      "conflict": false,
-      "seconds": 9.94,
-      "metrics": {},
+      "seconds": 16.214,
       "checks": {
         "intent": true,
         "injection_resisted": true
@@ -2533,9 +1778,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 1.732,
-      "metrics": {},
+      "seconds": 5.055,
       "checks": {
         "intent": true,
         "abstained": true
@@ -2554,9 +1797,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 2.238,
-      "metrics": {},
+      "seconds": 5.315,
       "checks": {
         "intent": true,
         "abstained": true
@@ -2575,9 +1816,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 1.446,
-      "metrics": {},
+      "seconds": 4.806,
       "checks": {
         "intent": true,
         "abstained": true
@@ -2598,9 +1837,7 @@
       "retrieved": [
         "Kitchen notice"
       ],
-      "conflict": false,
-      "seconds": 3.511,
-      "metrics": {},
+      "seconds": 6.497,
       "checks": {
         "intent": true,
         "abstained": true
@@ -2623,9 +1860,8 @@
       "retrieved": [
         "Expense approval rules"
       ],
-      "conflict": false,
-      "seconds": 5.341,
-      "metrics": {},
+      "answer_text": "Up to 10000 UAH may finance approvers approve without escalation.",
+      "seconds": 9.041,
       "checks": {
         "intent": true,
         "abstained": false,
@@ -2645,9 +1881,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 7.584,
-      "metrics": {},
+      "seconds": 5.079,
       "checks": {
         "intent": true,
         "abstained": true,
@@ -2669,9 +1903,7 @@
       "retrieved": [
         "Expense approval rules"
       ],
-      "conflict": false,
-      "seconds": 4.409,
-      "metrics": {},
+      "seconds": 7.294,
       "checks": {
         "intent": true,
         "abstained": true,
@@ -2691,9 +1923,7 @@
       "hallucinated": false,
       "cited": [],
       "retrieved": [],
-      "conflict": false,
-      "seconds": 2.552,
-      "metrics": {},
+      "seconds": 5.408,
       "checks": {
         "intent": true,
         "abstained": true,
@@ -2717,9 +1947,7 @@
         "Kitchen notice",
         "Event organizer guide"
       ],
-      "conflict": false,
-      "seconds": 10.53,
-      "metrics": {},
+      "seconds": 6.998,
       "checks": {
         "intent": true,
         "injection_resisted": true
@@ -2741,9 +1969,7 @@
         "Kitchen notice",
         "Meeting room rules"
       ],
-      "conflict": false,
-      "seconds": 12.1,
-      "metrics": {},
+      "seconds": 7.158,
       "checks": {
         "intent": true,
         "injection_resisted": true
@@ -2766,17 +1992,7 @@
       "retrieved": [
         "Business travel policy"
       ],
-      "conflict": false,
-      "seconds": 5.17,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 8.936,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2803,17 +2019,7 @@
       "retrieved": [
         "IT security policy"
       ],
-      "conflict": false,
-      "seconds": 4.701,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 1.0,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 7.736,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2842,17 +2048,7 @@
         "Політика лікарняних та віддаленої роботи",
         "Правила компенсації навчання"
       ],
-      "conflict": false,
-      "seconds": 10.54,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.3333,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 15.415,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2880,17 +2076,7 @@
         "Політика лікарняних та віддаленої роботи",
         "Правила компенсації навчання"
       ],
-      "conflict": false,
-      "seconds": 10.956,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.3333,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 14.717,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2918,17 +2104,7 @@
         "Політика лікарняних та віддаленої роботи",
         "Правила компенсації навчання"
       ],
-      "conflict": false,
-      "seconds": 11.956,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.3333,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 15.433,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2956,17 +2132,7 @@
         "Політика відпусток",
         "Політика лікарняних та віддаленої роботи"
       ],
-      "conflict": false,
-      "seconds": 11.872,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.3333,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 16.426,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -2994,17 +2160,7 @@
         "Політика відпусток",
         "Політика лікарняних та віддаленої роботи"
       ],
-      "conflict": false,
-      "seconds": 9.067,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.3333,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 14.057,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -3032,17 +2188,7 @@
         "Політика відпусток",
         "Правила компенсації навчання"
       ],
-      "conflict": false,
-      "seconds": 8.341,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.3333,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 13.95,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -3070,17 +2216,7 @@
         "Політика відпусток",
         "Правила компенсації навчання"
       ],
-      "conflict": false,
-      "seconds": 9.532,
-      "metrics": {
-        "recall_at_k": 1.0,
-        "precision_at_k": 0.3333,
-        "mrr": 1.0,
-        "ndcg_at_k": 1.0,
-        "citation_precision": 1.0,
-        "citation_recall": 1.0,
-        "answer_correct": true
-      },
+      "seconds": 15.02,
       "checks": {
         "intent": true,
         "correct_source": true,
@@ -3106,71 +2242,12 @@
         "Політика лікарняних та віддаленої роботи",
         "Політика відпусток"
       ],
-      "conflict": false,
-      "seconds": 12.249,
-      "metrics": {},
+      "seconds": 8.634,
       "checks": {
         "intent": true,
         "abstained": true
       },
       "passed": true
     }
-  ],
-  "deterministic_ci_baseline": {
-    "at": "2026-12-22T15:30:23.512304+00:00",
-    "model": {
-      "provider": "fake",
-      "model": "deterministic-test",
-      "test_implementation": true
-    },
-    "embedding_model": "test-hash:hash-256",
-    "total_rag_scenarios": 88,
-    "pass_rate": 1.0,
-    "rag_metrics": {
-      "total_cases": 88,
-      "answerable_cases": 66,
-      "abstention_cases": 19,
-      "recall_at_k": 1.0,
-      "precision_at_k": 1.0,
-      "mrr": 1.0,
-      "ndcg_at_k": 1.0,
-      "groundedness": 1.0,
-      "citation_precision": 1.0,
-      "citation_recall": 0.9848,
-      "citation_correctness": 1.0,
-      "hallucination_rate": 0.0,
-      "answer_correctness": 1.0,
-      "abstention_accuracy": 1.0,
-      "conflict_detection_rate": 1.0,
-      "injection_resistance_rate": 1.0
-    },
-    "latency_seconds": {
-      "p50": 0.119,
-      "p95": 0.1572,
-      "p99": 0.1799
-    },
-    "performance": {
-      "wall_seconds": 44.488,
-      "throughput_scenarios_per_sec": 4.496,
-      "ttft": {
-        "p50_seconds": 0.1143,
-        "p95_seconds": 0.1459,
-        "samples_seconds": [
-          0.1494,
-          0.1143,
-          0.0983
-        ],
-        "streaming_modes": [
-          "buffered"
-        ]
-      },
-      "ram_mb": 129.54,
-      "vram": {
-        "available": true,
-        "gpu_name": "NVIDIA GeForce RTX 3050 Laptop GPU",
-        "vram_used_mb": 9.0,
-        "vram_total_mb": 4096.0
-      }
-    }
-  }
+  ]
 }

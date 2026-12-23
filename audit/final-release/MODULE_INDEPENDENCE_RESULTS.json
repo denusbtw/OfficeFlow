@@ -1,35 +1,32 @@
 {
-  "generated_at": "2026-12-22T15:37:15Z",
-  "test_file": "services/platform-api/tests/test_module_independence.py",
-  "companion_tests": [
-    "services/platform-api/tests/test_module_boundaries.py",
-    "services/platform-api/tests/test_custom_module.py",
-    "services/platform-api/tests/test_fix_core_sdk.py",
-    "services/platform-api/tests/test_v1_final_features.py"
+  "source_commit": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+  "scope": "Organization activation, declared contract and example plugins. Physical code removal is outside the lifecycle contract.",
+  "tests": [
+    "tests.test_custom_module.test_topological_sort_and_cycle_detection",
+    "tests.test_custom_module.test_transitive_enabled_modules",
+    "tests.test_custom_module.test_third_party_inventory_module_via_extra_modules_zero_core_edits",
+    "tests.test_fix_core_sdk.test_unsafe_specs_are_rejected",
+    "tests.test_fix_core_sdk.test_every_dependency_states_a_valid_version_range",
+    "tests.test_fix_core_sdk.test_plugin_reusing_a_builtin_id_stops_discovery",
+    "tests.test_fix_core_sdk.test_lifecycle_transitions_are_guarded",
+    "tests.test_fix_core_sdk.test_plugin_tables_are_created_at_startup",
+    "tests.test_fix_core_sdk.test_image_ships_the_example_plugin",
+    "tests.test_module_boundaries.test_no_module_imports_another",
+    "tests.test_module_boundaries.test_only_declared_foreign_keys_name_another_modules_tables",
+    "tests.test_module_boundaries.test_contracts_are_provided_with_the_declared_signatures",
+    "tests.test_module_boundaries.test_a_missing_provider_is_a_clear_error",
+    "tests.test_module_boundaries.test_core_does_not_hardcode_module_default_group_events",
+    "tests.test_module_guide.test_the_guide_builds_a_working_module",
+    "tests.test_module_guide.test_a_module_from_the_future_stops_startup_with_a_clear_message",
+    "tests.test_module_independence.test_module_independence_matrix_all_standard_combinations",
+    "tests.test_module_independence.test_two_independent_custom_plugins_and_version_compat",
+    "tests.test_modules.test_list_modules",
+    "tests.test_modules.test_disabled_module_is_enforced_at_api_and_data_retained",
+    "tests.test_modules.test_module_settings_validated",
+    "tests.test_modules.test_only_admin_configures_modules",
+    "tests.test_modules.test_extension_contract",
+    "tests.test_modules.test_module_archive_and_uninstall_preserve_historical_resources"
   ],
-  "mandatory_configurations_verified": [
-    { "id": 1, "name": "Core only (all 4 standard modules disabled)", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
-    { "id": 2, "name": "Core + Events only", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
-    { "id": 3, "name": "Core + Booking only", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
-    { "id": 4, "name": "Core + Food only", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
-    { "id": 5, "name": "Core + Finance only", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
-    { "id": 6, "name": "All standard modules enabled", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
-    { "id": 7, "name": "All modules without AI", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
-    { "id": 8, "name": "All modules without n8n", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
-    { "id": 9, "name": "All modules without external providers", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
-    { "id": 10, "name": "Inventory example module via OFFICEFLOW_EXTRA_MODULES (zero core edits)", "status": "PASS", "evidence": "test_two_independent_custom_plugins_and_version_compat + test_custom_module.py" },
-    { "id": 11, "name": "Second independently developed example module (visitor_log_module, zero core edits)", "status": "PASS", "evidence": "test_two_independent_custom_plugins_and_version_compat" },
-    { "id": 12, "name": "Disabled module with historical data (API blocked 403, rows preserved)", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations + test_two_independent_custom_plugins_and_version_compat" },
-    { "id": 13, "name": "Re-enabled module restores capabilities & historical data intact", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations + test_two_independent_custom_plugins_and_version_compat" },
-    { "id": 14, "name": "Missing required capability rejected with 409 booking_capability_missing", "status": "PASS", "evidence": "test_module_independence_matrix_all_standard_combinations" },
-    { "id": 15, "name": "Incompatible core/module version rejected at registration", "status": "PASS", "evidence": "test_two_independent_custom_plugins_and_version_compat + test_module_dependency_version_compat" }
-  ],
-  "boundary_invariants": {
-    "zero_cross_module_peer_imports": true,
-    "zero_hardcoded_module_events_in_core": true,
-    "retained_cross_schema_fks_adr_0026": 5,
-    "physical_table_uninstallation_supported": false,
-    "physical_table_uninstallation_policy": "Runtime disable/archive supported with historical preservation; destructive schema drop is intentionally unsupported to protect referential & audit integrity (ADR-0026)."
-  },
-  "overall_status": "PASS"
+  "browser": "minimal-playwright.txt and full suite G",
+  "workflow": "https://github.com/denusbtw/OfficeFlow/actions/runs/51310218011"
 }

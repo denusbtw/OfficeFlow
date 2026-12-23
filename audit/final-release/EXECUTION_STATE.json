@@ -1,214 +1,36 @@
 {
-  "mission": "OfficeFlow 1.0 Final Autonomous Engineering & Release Readiness",
-  "branch": "release/officeflow-v1-final-candidate",
-  "initial_commit": "59350dd51e0ca949ffd8f5f5d10168f9043a3a93",
-  "checkpoint": {
-    "source_commit": "58bafe5281325bc5674ab496f3cc3e73a71a4b16",
-    "release_pr": 4,
-    "verification_timestamp": "2026-12-22T22:16:47.461521+00:00",
-    "scope": "Local regression after CI on 5bc145e75221f9cf08181dbf1295d4742831138e"
+  "source_commit": "ca78e806287b8438dcfb4c26e2d54e4d8bb3009d",
+  "verdict": "CONDITIONAL",
+  "quality": {
+    "PASS": 98,
+    "PARTIAL": 54,
+    "FAIL": 2,
+    "NOT VERIFIED": 36,
+    "BLOCKED EXTERNAL": 10
   },
-  "current_phase": "CONDITIONAL",
-  "quality_review": {
-    "outcomes": {
-      "NOT VERIFIED": 38,
-      "PARTIAL": 136,
-      "PASS": 21,
-      "BLOCKED_EXTERNAL": 5
-    }
+  "defects": {
+    "PARTIAL": 13,
+    "NOT VERIFIED": 29,
+    "PASS": 32,
+    "BLOCKED EXTERNAL": 3
   },
-  "acceptance_pass": 37,
-  "external_blockers": [
-    "Real model/GPU runtime",
-    "Production-like load and organizational pilot",
-    "Live external integration credentials",
-    "Owner licensing approval",
-    "Legal tax sign-off",
-    "Independent professional security review",
-    "Live Kubernetes verification"
+  "contradictions": {
+    "NOT VERIFIED": 8,
+    "PASS": 11,
+    "PARTIAL": 15,
+    "BLOCKED EXTERNAL": 1
+  },
+  "acceptance_passed": 40,
+  "real_evaluation_revision": "a243e1214cdcb902f3b104ded892cc6e35879989",
+  "real_passed": 196,
+  "real_failed": [
+    "kr-09",
+    "kr-22",
+    "kr-30",
+    "ap-01"
   ],
-  "next_action": "See NEXT_ACTIONS.md and latest PR checks.",
-  "previous_state": {
-    "mission": "OfficeFlow 1.0 Final Autonomous Engineering & Release Readiness",
-    "branch": "release/officeflow-v1-final-candidate",
-    "initial_commit": "59350dd51e0ca949ffd8f5f5d10168f9043a3a93",
-    "checkpoint": {
-      "source_commit": "7f627b81e97d642e92fd81b33d6462677e952a57",
-      "previous_source_commit": "53879911a949953296b1f162f971a778cf331f81",
-      "release_pr": 4,
-      "workflow_checkout_commit": "ab2249ba1d99bd2d4a23e177393e5148a2485728",
-      "verification_timestamp": "2026-12-22T17:35:46Z",
-      "note": "All five workflows passed; evidence pinned to source SHA and PR merge checkout. New source changes require new CI."
-    },
-    "current_phase": "IN_PROGRESS",
-    "workstreams": [
-      {
-        "id": "ENG-001",
-        "owner": "Backend/Core",
-        "status": "VERIFIED",
-        "dependencies": [],
-        "description": "Declare SDK dependency constraints; normalize audit UUID values",
-        "evidence": [
-          "Platform run 51123617229: lint/format/Mypy/OpenAPI, 332 tests, migration roundtrip, n8n structural 41 tests, dependency audit and image PASS."
-        ],
-        "remaining": [
-          "Review remaining module requirements and separate ordinary business changes."
-        ]
-      },
-      {
-        "id": "ENG-002",
-        "owner": "Frontend",
-        "status": "VERIFIED",
-        "description": "Budget utilization accessibility and truncation notice",
-        "evidence": [
-          "Web run 51123617633: 126 tests, lint/typecheck/build/contract, audit/image PASS."
-        ],
-        "remaining": [
-          "Verify latest onboarding and finance amount proposed changes in CI.",
-          "Retain browser artifacts and complete manual workflow coverage."
-        ]
-      },
-      {
-        "id": "ENG-003",
-        "owner": "QA",
-        "status": "IN_PROGRESS",
-        "description": "Canonical 40 scenario mapping recovered; full verification outstanding.",
-        "evidence": [
-          "16/16 browser specs passed on run 51123617198; 40 canonical scenario IDs mapped to 73 verified source references."
-        ],
-        "remaining": [
-          "11 direct PASS under scoped evidence, 29 PARTIAL (including suite-only mapped tests); retain per-test JUnit and reconcile remaining scenarios."
-        ]
-      },
-      {
-        "id": "ENG-004",
-        "owner": "AI/RAG",
-        "status": "IN_PROGRESS",
-        "description": "Model benchmark quality and ingestion regression",
-        "evidence": [
-          "AI run 51123617173: 90 tests, deterministic 200/200 all thresholds PASS; real-model historical 193/200 remains unchanged."
-        ],
-        "remaining": [
-          "Latest real model benchmark BLOCKED_EXTERNAL: no Ollama/GPU in Dot environment",
-          "Ordering regression and diagnostic evidence"
-        ]
-      },
-      {
-        "id": "ENG-005",
-        "owner": "DevOps",
-        "status": "IN_PROGRESS",
-        "description": "Full Compose, performance and DR evidence",
-        "evidence": [
-          "Deployment config 51123617180 PASS; core Compose ready 4s, browser 16/16, same-container restore PASS 24.13s, n8n imports six and executes two controlled workflows."
-        ],
-        "remaining": [
-          "Full runtime observability, performance/concurrency, separate restore target and extended four remaining n8n workflow tests.",
-          "Retain synthetic CI artifacts."
-        ]
-      },
-      {
-        "id": "ENG-006",
-        "owner": "Independent QA",
-        "status": "IN_PROGRESS",
-        "description": "200 criteria, original 68 defects + 9 additions, 35 contradictions, 208 questions, 29 release artifacts",
-        "remaining": [
-          "Recheck historical claims vs current evidence; don't count unverified rows as pass"
-        ]
-      }
-    ],
-    "historical_environment": {
-      "os": "Windows",
-      "docker": "29.7.2 (12 CPUs, 7.9 GB RAM)",
-      "node": "v22.22.3",
-      "npm": "10.9.8",
-      "ollama_models": [
-        "qwen3:4b-instruct",
-        "mxbai-embed-large:latest"
-      ],
-      "gpu": "NVIDIA GeForce RTX 3050 Laptop GPU (4096 MiB)"
-    },
-    "current_environment": {
-      "workspace": "Dot cloud: read-only; no Docker/PostgreSQL CLI/Ollama; GitHub Actions used for actual synthetic tests",
-      "github_write_access": "VERIFIED by successful atomic commit and nonforce update on 53879911…"
-    },
-    "external_blockers": [
-      "Real model/GPU runtime",
-      "Production-like load and organizational pilot",
-      "Live external integration credentials",
-      "Owner licensing approval",
-      "Legal tax sign-off",
-      "Independent professional security review",
-      "Live Kubernetes verification"
-    ],
-    "next_action": "Verify organization-unit reparenting audit, mixed-currency historical FX, archive/uninstall data retention and no-show notification tests; collect precise pytest cases from verbose CI.",
-    "latest_attempt": {
-      "source_commit": "597d12d8be0a60237fb57974622e4ddc13c56ced",
-      "status": "IN_PROGRESS",
-      "workflow_runs": [
-        {
-          "name": "e2e",
-          "id": 51131202202,
-          "status": "in_progress",
-          "conclusion": null
-        },
-        {
-          "name": "deploy-config",
-          "id": 51131202294,
-          "status": "completed",
-          "conclusion": "success"
-        },
-        {
-          "name": "ai-agent",
-          "id": 51131202429,
-          "status": "completed",
-          "conclusion": "success"
-        },
-        {
-          "name": "web",
-          "id": 51131202203,
-          "status": "completed",
-          "conclusion": "success"
-        },
-        {
-          "name": "platform-api",
-          "id": 51131202228,
-          "status": "completed",
-          "conclusion": "success"
-        }
-      ],
-      "verified_evidence": "Platform named tests 338 PASS, n8n structural 41 PASS; 48 mapped platform acceptance references individually observed PASSED; org-unit, FX, archive/uninstall and owner-notification regressions passed. AI, web and deploy-config workflows succeeded; E2E result as recorded in workflow status."
-    },
-    "quality_review": {
-      "source_commit": "7f627b81e97d642e92fd81b33d6462677e952a57",
-      "artifact": "audit/final-release/QUALITY_MATRIX_200.csv",
-      "outcomes": {
-        "NOT VERIFIED": 39,
-        "PARTIAL": 137,
-        "PASS": 19,
-        "BLOCKED_EXTERNAL": 5
-      },
-      "note": "Conservative evidence classification; partial or blocked rows intentionally unscored, original severity and historical values preserved. No final aggregate score claimed."
-    },
-    "stop_checkpoint": {
-      "status": "IMPLEMENTED",
-      "note": "Owner requested stop and upload assembled source work. The checkpoint includes independently reviewed source/test proposals, not fresh runtime verification. No real-model benchmark or new observability workflow was launched. Existing normal repository CI may trigger automatically from push; no manual tests/reruns initiated.",
-      "included": [
-        "services/ai-agent/app/ingestion/pipeline.py",
-        "services/ai-agent/tests/test_final_features.py",
-        "services/ai-agent/app/evaluations/run.py",
-        "apps/web/src/pages/DynamicModulePage.tsx",
-        "apps/web/src/test/v1Final.test.tsx",
-        "apps/web/src/pages/ai/Assistant.tsx",
-        "apps/web/src/test/ai.test.tsx",
-        "services/ai-agent/README.md",
-        "scripts/dr_verify.py"
-      ],
-      "unpublished": [
-        "one-time CPU benchmark workflow (would start a new long-running benchmark)",
-        "new synthetic observability runtime workflow step",
-        "verbose AI test workflow changes"
-      ],
-      "next_action": "Owner-directed stop; resume only upon new owner request. Review/verify checkpoint CI and then address remaining requirements."
-    }
-  }
+  "latency_failures": [
+    "peak-resources",
+    "peak-bookings"
+  ]
 }
