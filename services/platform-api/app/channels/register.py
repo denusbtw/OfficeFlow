@@ -1,0 +1,40 @@
+"""Wire Telegram channel adapters at the application composition boundary."""
+
+from app.channels import (
+    telegram_finance_native,
+    telegram_food_native,
+    telegram_group_entry,
+    telegram_native,
+)
+from app.core import telegram
+
+
+def _events(db, acc, owner, locale, command, arg):
+    return telegram_native.events_menu(db, acc, owner, locale) if arg is None else "ignored"
+
+
+def _booking(db, acc, owner, locale, command, arg):
+    return telegram_native.booking_menu(db, acc, owner, locale, arg, create=command == "book_room")
+
+
+def _finance_overview(db, acc, owner, locale, command, arg):
+    if arg is not None:
+        return "ignored"
+    return telegram_native.business_menu(db, acc, owner, locale, command)
+
+
+def register() -> None:
+    telegram.register_native_command("events_chat", _events)
+    telegram.register_native_command("group_entry", telegram_group_entry.open_entry)
+    for command in ("bookings_chat", "book_room"):
+        telegram.register_native_command(command, _booking)
+    for command in telegram_food_native.COMMANDS:
+        telegram.register_native_command(command, telegram_food_native.food_command)
+    for command in telegram_finance_native.COMMANDS:
+        telegram.register_native_command(command, telegram_finance_native.finance_command)
+    telegram.register_native_command("finance_chat", _finance_overview)
+    telegram.register_native_callback("r", telegram_native.rsvp_callback)
+    telegram.register_native_callback("b", telegram_native.booking_callback)
+    telegram.register_native_callback("c", telegram_native.booking_callback)
+    telegram.register_native_callback("f", telegram_food_native.food_callback)
+    telegram.register_native_callback("tf", telegram_finance_native.finance_callback)

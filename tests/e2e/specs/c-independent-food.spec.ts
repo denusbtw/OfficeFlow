@@ -69,7 +69,7 @@ test("C: independent group lunch with shared item, deadline and per-vendor summa
   expect(sm.company_total_minor + sm.employee_total_minor).toBe(sm.total_minor);
   expect(sm.company_total_minor).toBeLessThanOrEqual(2 * 25_000); // allowance caps the company share
   expect(sm.participants_total).toBe(2);
-  await expect(page.getByText("Organizer summary")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Organizer summary", exact: true })).toBeVisible();
   await expect(page.locator(".subcard", { hasText: "Pizza Napoli" })).toBeVisible();
   await expect(page.locator(".subcard", { hasText: "Sushi Bar" })).toBeVisible();
 

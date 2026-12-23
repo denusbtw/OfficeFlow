@@ -42,6 +42,9 @@ def _register_modules() -> None:
 
     jobs.register()
     registry.load_all()
+    from app.channels import register as channel_registry
+
+    channel_registry.register()
 
 
 def create_app() -> FastAPI:

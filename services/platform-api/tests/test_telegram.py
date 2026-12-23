@@ -465,9 +465,9 @@ def test_private_callback_menu_uses_own_fresh_button_once(admin, tg, monkeypatch
         "where chat_id = :c order by created_at desc limit 1",
         c=31,
     )[0][0]
-    assert reply["inline_keyboard"][0][0]["web_app"]["url"] == (
-        "https://app.example.com/tg?startapp=events"
-    )
+    fresh = reply["inline_keyboard"][0][0]["callback_data"]
+    assert fresh.startswith("m:events:") and fresh != data
+    assert any("expired" in message.lower() for message in _messages(31))
 
 
 def _outcome(api, tg_id, txt):
@@ -714,3 +714,45 @@ def test_native_private_finance_menus(admin, tg):
     before = len(_messages(1907))
     assert _update(u, _private(1907, "/approvals_chat")).json()["outcome"] == "native_approvals"
     assert all("Native personal request" not in m for m in _messages(1907)[before:])
+
+
+def test_all_private_menu_buttons_dispatch_and_offer_back_and_main(admin, tg):
+    link(admin, 2260)
+    assert _outcome(admin, 2260, "/start") == "help"
+    query = (
+        "select reply_markup from integration.telegram_messages "
+        "where chat_id = :c and reply_markup is not null order by next_attempt_at desc limit 1"
+    )
+    menu = _sql(query, c=2260)[0][0]
+    buttons = [row[0]["callback_data"] for row in menu["inline_keyboard"]]
+    assert {button.split(":")[1] for button in buttons} == {
+        "events",
+        "bookings",
+        "food",
+        "finance",
+        "approvals",
+        "activity",
+        "ai",
+    }
+
+    def click(data, ident):
+        return _update(
+            admin,
+            callback_query={
+                "id": ident,
+                "from": {"id": 2260, "language_code": "en"},
+                "message": {"chat": {"id": 2260, "type": "private"}},
+                "data": data,
+            },
+        ).json()["outcome"]
+
+    for index, data in enumerate(buttons):
+        before = len(_messages(2260))
+        assert click(data, f"all-sections-{index}") == "callback_navigation"
+        assert len(_messages(2260)) > before
+        nav = _sql(query, c=2260)[0][0]["inline_keyboard"][0]
+        assert [x["callback_data"].split(":")[1] for x in nav] == ["back", "main"]
+    assert click(nav[0]["callback_data"], "nav-back") == "callback_navigation"
+    menu = _sql(query, c=2260)[0][0]
+    assert len(menu["inline_keyboard"]) == 7
+    assert click(nav[1]["callback_data"], "nav-main") == "callback_navigation"

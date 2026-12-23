@@ -53,6 +53,7 @@ EVENT_RESCHEDULED = "events.event_rescheduled"
 OUTBOX_PUBLISHED = "events.event_published"
 OUTBOX_CANCELLED = "events.event_cancelled"
 OUTBOX_UPDATED = "events.event_updated"
+OUTBOX_ATTENDANCE_MILESTONE = "events.public_attendance_milestone"
 OUTBOX_WAITLIST_PROMOTED = "events.waitlist_promoted"
 OUTBOX_INVITED = "events.participants_invited"
 OUTBOX_SUBMITTED = "events.event_submitted"
@@ -713,6 +714,27 @@ def _accepted_count(db, event_id) -> int:
     )
 
 
+def public_attendance_bucket(db: Session, ev: Event) -> int:
+    """Anonymous buckets of ten current, active organization members."""
+    count = db.scalar(
+        select(func.count())
+        .select_from(EventParticipant)
+        .where(
+            EventParticipant.organization_id == ev.organization_id,
+            EventParticipant.event_id == ev.id,
+            EventParticipant.rsvp_status == "ACCEPTED",
+            EventParticipant.user_id.in_(
+                select(Membership.user_id).where(
+                    Membership.organization_id == ev.organization_id,
+                    Membership.status == "ACTIVE",
+                    Membership.kind == "MEMBER",
+                )
+            ),
+        )
+    )
+    return (count or 0) // 10 * 10
+
+
 def _active_members(ctx, *conditions):
     return select(Membership.user_id).where(
         Membership.organization_id == ctx.org_id,
@@ -894,6 +916,13 @@ def rsvp(db, ctx, event_id, choice: RsvpChoice, *, waitlist: bool = False) -> Ev
             target_status = "WAITLISTED"
         else:
             require_free_seat(db, ev, ctx.user_id)
+    track_public_count = (
+        was_accepted != (target_status == "ACCEPTED")
+        and ev.visibility == "ORGANIZATION"
+        and ev.published_at is not None
+        and ev.archived_at is None
+    )
+    before = public_attendance_bucket(db, ev) if track_public_count else 0
     if p is None:
         p = EventParticipant(
             organization_id=ctx.org_id,
@@ -909,6 +938,10 @@ def rsvp(db, ctx, event_id, choice: RsvpChoice, *, waitlist: bool = False) -> Ev
     _audit(db, ctx, "event.rsvp", ev.id, {"status": target_status})
     if was_accepted and target_status != "ACCEPTED":
         _promote_waitlist(db, ctx, ev)
+    if track_public_count:
+        after = public_attendance_bucket(db, ev)
+        if after >= 10 and after != before:
+            emit(db, ctx, OUTBOX_ATTENDANCE_MILESTONE, ev.id, bucket=after)
     return p
 
 

@@ -50,6 +50,7 @@ from app.core.config import get_settings
 from app.core.db import Base, created_at_col, uuid_pk
 from app.core.l10n import T, resolve
 from app.core.models import Membership, Organization, User
+from app.core.tenancy import current_tenant
 
 log = logging.getLogger(__name__)
 # Telegram Bot API credentials are part of the URL; never emit HTTP request URLs.
@@ -477,6 +478,7 @@ def unlink(
 # ------------------------------------------------------------------ bot updates
 
 _COMMAND = re.compile(r"^/([a-z_]+)(?:@(\w+))?(?:\s+(\S+))?\s*$", re.IGNORECASE)
+_PRIVATE_COMMAND = re.compile(r"^/([a-z_]+)(?:@(\w+))?(?:[ \t]+([^\r\n]{1,1500}))?$", re.IGNORECASE)
 
 
 def _reply(
@@ -486,6 +488,7 @@ def _reply(
         db,
         chat_id=chat_id,
         kind="REPLY",
+        organization_id=current_tenant(db),
         text=text.render(locale),
         reply_markup=markup,
         user_id=user_id,
@@ -581,6 +584,28 @@ def _callback_menu_markup(db: Session, acc: TelegramAccount, locale: str | None)
     return {"inline_keyboard": rows} if rows else mini_app_markup(locale)
 
 
+def _refresh_menu(db: Session, acc: TelegramAccount, locale: str | None, text: T) -> None:
+    _reply(
+        db,
+        acc.telegram_user_id,
+        text,
+        locale,
+        _callback_menu_markup(db, acc, locale),
+        user_id=acc.user_id,
+    )
+
+
+def _back_markup(acc: TelegramAccount, locale: str | None) -> dict:
+    expires, nonce = _menu_now() + MENU_TTL_SECONDS, secrets.token_hex(6)
+    buttons = []
+    for section, label in (("back", T("Back", "Назад")), ("main", T("Main menu", "Головне меню"))):
+        sig = _menu_signature(acc, section, expires, nonce)
+        buttons.append(
+            {"text": label.render(locale), "callback_data": f"m:{section}:{expires}:{nonce}:{sig}"}
+        )
+    return {"inline_keyboard": [buttons]}
+
+
 def _menu_callback(db: Session, callback: Any) -> str:
     if not isinstance(callback, dict):
         return "ignored"
@@ -601,26 +626,45 @@ def _menu_callback(db: Session, callback: Any) -> str:
     prefix, section, expiry, nonce, signature = fields
     if (
         prefix != "m"
-        or section not in _PRIVATE_SECTIONS
+        or section not in (*_PRIVATE_SECTIONS, "back", "main")
         or not re.fullmatch(r"[0-9]{1,10}", expiry)
         or not re.fullmatch(r"[0-9a-f]{12}", nonce)
     ):
         return "ignored"
     expires = int(expiry)
     now = _menu_now()
-    if not now <= expires <= now + MENU_TTL_SECONDS:
-        return "callback_expired"
     acc = db.scalar(select(TelegramAccount).where(TelegramAccount.telegram_user_id == tg_id))
     owner = db.get(User, acc.user_id) if acc is not None else None
-    if acc is None or owner is None or owner.status != "ACTIVE":
+    if acc is None or acc.blocked_at is not None or owner is None or owner.status != "ACTIVE":
         return "ignored"
     if not re.fullmatch(r"[0-9a-f]{24}", signature) or not hmac.compare_digest(
         signature, _menu_signature(acc, section, expires, nonce)
     ):
         return "ignored"
-    if section not in _account_sections(db, acc):
-        return "ignored"
-    # Domain-separated replay record. This is a one-use menu action, never a session grant.
+    locale = resolve(owner.locale, sender.get("language_code"))
+    if not now <= expires <= now + MENU_TTL_SECONDS:
+        _refresh_menu(
+            db,
+            acc,
+            locale,
+            T(
+                "This button expired. Choose a fresh menu item.",
+                "Термін дії кнопки минув. Оберіть пункт оновленого меню.",
+            ),
+        )
+        return "callback_expired"
+    if section not in ("back", "main") and section not in _account_sections(db, acc):
+        _refresh_menu(
+            db,
+            acc,
+            locale,
+            T(
+                "That section is no longer available. Choose another.",
+                "Цей розділ більше недоступний. Оберіть інший.",
+            ),
+        )
+        return "callback_unavailable"
+    # Keep the signed menu action single-use; repeated clicks receive a new menu.
     claimed = db.execute(
         insert(TelegramAuthReplay)
         .values(
@@ -630,9 +674,56 @@ def _menu_callback(db: Session, callback: Any) -> str:
         .returning(TelegramAuthReplay.digest)
     ).scalar()
     if claimed is None:
+        _refresh_menu(
+            db,
+            acc,
+            locale,
+            T(
+                "Already opened. Choose a fresh menu item.",
+                "Це меню вже використано. Оберіть новий пункт.",
+            ),
+        )
         return "callback_replayed"
-    _private(db, tg_id, sender, section, None)
+    if section in ("back", "main"):
+        _refresh_menu(db, acc, locale, T("Main menu", "Головне меню"))
+        return "callback_navigation"
+    native = {
+        "events": "events_chat",
+        "bookings": "bookings_chat",
+        "food": "food_chat",
+        "finance": "finance_chat",
+        "approvals": "approvals_chat",
+    }.get(section)
+    handler = _native_commands.get(native) if native is not None else None
+    if handler is not None and native is not None:
+        handler(db, acc, owner, locale, native, None)
+    else:
+        _private(db, tg_id, sender, section, None)
+    _reply(
+        db,
+        tg_id,
+        T("Navigation", "Навігація"),
+        locale,
+        _back_markup(acc, locale),
+        user_id=acc.user_id,
+    )
     return "callback_navigation"
+
+
+# Domain adapters register at the application composition boundary.
+# Core owns the transport and verification, not domain service imports.
+NativeCommand = Callable[[Session, TelegramAccount, User, str | None, str, str | None], str]
+NativeCallback = Callable[[Session, dict[str, Any]], str]
+_native_commands: dict[str, NativeCommand] = {}
+_native_callbacks: dict[str, NativeCallback] = {}
+
+
+def register_native_command(command: str, handler: NativeCommand) -> None:
+    _native_commands[command] = handler
+
+
+def register_native_callback(prefix: str, handler: NativeCallback) -> None:
+    _native_callbacks[prefix] = handler
 
 
 def handle_update(db: Session, update: dict) -> str:
@@ -650,22 +741,42 @@ def handle_update(db: Session, update: dict) -> str:
         return "duplicate"
     if "callback_query" in update:
         callback = update["callback_query"]
-        if (
-            isinstance(callback, dict)
-            and isinstance(callback.get("data"), str)
-            and callback["data"].startswith("r:")
-        ):
-            from app.core import telegram_native
-
-            return telegram_native.rsvp_callback(db, callback)
-        if (
-            isinstance(callback, dict)
-            and isinstance(callback.get("data"), str)
-            and callback["data"].startswith(("b:", "c:"))
-        ):
-            from app.core import telegram_native
-
-            return telegram_native.booking_callback(db, callback)
+        if isinstance(callback, dict) and isinstance(callback.get("data"), str):
+            prefix = callback["data"].partition(":")[0]
+            handler = _native_callbacks.get(prefix)
+            if handler is not None:
+                result = handler(db, callback)
+                if result in ("callback_expired", "callback_replayed"):
+                    sender, message = callback.get("from"), callback.get("message")
+                    if isinstance(sender, dict) and isinstance(message, dict):
+                        chat = message.get("chat")
+                        tg_id = sender.get("id")
+                        if (
+                            isinstance(chat, dict)
+                            and chat.get("type") == "private"
+                            and isinstance(tg_id, int)
+                            and chat.get("id") == tg_id
+                        ):
+                            account = db.scalar(
+                                select(TelegramAccount).where(
+                                    TelegramAccount.telegram_user_id == tg_id
+                                )
+                            )
+                            owner = db.get(User, account.user_id) if account else None
+                            if (
+                                account
+                                and account.blocked_at is None
+                                and owner
+                                and owner.status == "ACTIVE"
+                            ):
+                                locale = resolve(owner.locale, sender.get("language_code"))
+                                _refresh_menu(
+                                    db,
+                                    account,
+                                    locale,
+                                    T("Choose a fresh menu item.", "Оберіть новий пункт меню."),
+                                )
+                return result
         return _menu_callback(db, callback)
     if "my_chat_member" in update:
         return _on_membership(db, update["my_chat_member"])
@@ -675,7 +786,13 @@ def handle_update(db: Session, update: dict) -> str:
     chat, sender = msg.get("chat") or {}, msg.get("from") or {}
     if not isinstance(chat.get("id"), int) or not isinstance(sender.get("id"), int):
         return "ignored"
-    m = _COMMAND.match(msg["text"].strip())
+    raw = msg["text"].strip()
+    # Private business commands accept structured multi-word values.
+    # Group /connect stays on the original single-token parser.
+    if len(raw) > 1600:
+        return "ignored"
+    parser = _PRIVATE_COMMAND if chat.get("type") == "private" else _COMMAND
+    m = parser.fullmatch(raw)
     if m is None:
         return "ignored"
     command, bot, arg = m.group(1).lower(), m.group(2), m.group(3)
@@ -695,6 +812,31 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
     owner = db.get(User, acc.user_id) if acc is not None else None
     # Before an account is linked, the language of the Telegram app is all we know.
     locale = resolve(owner.locale if owner else None, sender.get("language_code"))
+    from app.core import telegram_group_announcements
+
+    if command == "start" and (
+        arg in ("of_group_events", "of_group_food")
+        or telegram_group_announcements.decode_entry(arg) is not None
+    ):
+        if chat_id != tg_id or acc is None or owner is None or owner.status != "ACTIVE":
+            _reply(
+                db,
+                chat_id,
+                T(
+                    "Link your OfficeFlow account first.",
+                    "Спочатку прив'яжіть обліковий запис OfficeFlow.",
+                ),
+                locale,
+            )
+            return "help_unlinked"
+        if telegram_group_announcements.decode_entry(arg) is not None:
+            target = "group_entry"
+        else:
+            target = "events_chat" if arg == "of_group_events" else "food_chat"
+        handler = _native_commands.get(target)
+        if handler is None:
+            return "ignored"
+        return handler(db, acc, owner, locale, target, arg if target == "group_entry" else None)
     if command == "start" and arg:
         if acc is not None:
             _reply(
@@ -804,24 +946,10 @@ def _private(db: Session, chat_id: int, sender: dict, command: str, arg: str | N
             locale,
         )
         return "account_inactive"
-    if command == "events_chat" and arg is None and chat_id == tg_id:
-        from app.core import telegram_native
-
-        return telegram_native.events_menu(db, acc, owner, locale)
-    if command in ("bookings_chat", "book_room") and chat_id == tg_id:
-        from app.core import telegram_native
-
-        return telegram_native.booking_menu(
-            db, acc, owner, locale, arg, create=command == "book_room"
-        )
-    if (
-        command in ("food_chat", "finance_chat", "approvals_chat")
-        and arg is None
-        and chat_id == tg_id
-    ):
-        from app.core import telegram_native
-
-        return telegram_native.business_menu(db, acc, owner, locale, command)
+    if chat_id == tg_id:
+        handler = _native_commands.get(command)
+        if handler is not None:
+            return handler(db, acc, owner, locale, command, arg)
     if command == "assistant":
         command = "ai"
     if command in _PRIVATE_SECTIONS and arg is None:
@@ -1075,12 +1203,22 @@ def _direct(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDeliv
 
 
 def _group(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDelivery) -> None:
-    render = _group_renderers.get(event.event_type)
-    if render is None:
-        return
-    text = render(db, event)
-    if not text:
-        return
+    from app.core import telegram_group_announcements
+
+    markup = None
+    if telegram_group_announcements.handles(event.event_type):
+        announcement = telegram_group_announcements.render(db, event)
+        if announcement is None:
+            return
+        text, markup = announcement.text, announcement.reply_markup
+    else:
+        render = _group_renderers.get(event.event_type)
+        if render is None:
+            return
+        legacy_text = render(db, event)
+        if not legacy_text:
+            return
+        text = legacy_text
     for d in db.scalars(
         select(TelegramDestination).where(
             TelegramDestination.organization_id == event.organization_id,
@@ -1093,6 +1231,7 @@ def _group(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDelive
             chat_id=d.chat_id,
             kind="GROUP",
             text=text,
+            reply_markup=markup,
             destination_id=d.id,
             organization_id=event.organization_id,
             source_delivery_id=delivery.id,
@@ -1113,7 +1252,7 @@ outbox.register_consumer(outbox.Consumer(GROUP_CONSUMER, _group, accepts=_has_de
 TRANSPORT: httpx.BaseTransport | None = None
 
 
-def acknowledge_callback(callback: Any) -> None:
+def acknowledge_callback(callback: Any, outcome: str = "") -> None:
     """Clear Telegram's callback loading state after the webhook transaction commits."""
     if not isinstance(callback, dict):
         return
@@ -1124,10 +1263,33 @@ def acknowledge_callback(callback: Any) -> None:
         return
     try:
         with httpx.Client(timeout=2.0, transport=TRANSPORT, follow_redirects=False) as client:
-            client.post(
-                f"https://api.telegram.org/bot{_bot_token()}/answerCallbackQuery",
-                json={"callback_query_id": callback_id},
+            sender = callback.get("from")
+            locale = resolve(
+                None, sender.get("language_code") if isinstance(sender, dict) else None
             )
+            feedback = {
+                "callback_expired": T(
+                    "Button expired. Use the refreshed menu or /help.",
+                    "Кнопка прострочена. Оновіть меню або /help.",
+                ),
+                "callback_replayed": T(
+                    "Already handled. Use a new menu.", "Вже оброблено. Оберіть нове меню."
+                ),
+                "callback_unavailable": T("Section unavailable.", "Розділ недоступний."),
+                "ignored": T("Action unavailable. Open /help.", "Дія недоступна. Відкрийте /help."),
+                "callback_navigation": T(
+                    "Opened. Check the new message.", "Відкрито. Перевірте нове повідомлення."
+                ),
+            }.get(outcome)
+            body = {"callback_query_id": callback_id}
+            if feedback is not None:
+                body["text"] = feedback.render(locale)
+            response = client.post(
+                f"https://api.telegram.org/bot{_bot_token()}/answerCallbackQuery",
+                json=body,
+            )
+            if response.status_code != 200:
+                log.warning("telegram callback acknowledgement HTTP %s", response.status_code)
     except httpx.HTTPError:
         # Best effort: no credentials, request URL or private data in logs.
         return
@@ -1196,6 +1358,15 @@ def send_due(
                 )
                 if m is None:
                     break
+                if m.kind == "GROUP":
+                    from app.core import telegram_group_announcements
+
+                    announcement = telegram_group_announcements.current_message(db, m)
+                    if announcement is None:
+                        m.status = "SUPPRESSED"
+                        db.commit()
+                        continue
+                    m.text, m.reply_markup = announcement.text, announcement.reply_markup
                 m.attempts += 1
                 outcome, error, after = _send(client, m)
                 m.last_error = error

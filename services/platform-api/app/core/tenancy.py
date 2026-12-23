@@ -21,6 +21,12 @@ _ENTER = text(
 _CURRENT_ORG = "(SELECT NULLIF(current_setting('app.current_org_id', true), '')::uuid)"
 
 
+def current_tenant(db: Session) -> uuid.UUID | None:
+    """Return the current enforced session tenant without changing privileges."""
+    value = db.info.get(_KEY)
+    return value if isinstance(value, uuid.UUID) else None
+
+
 def enter_tenant(db: Session, organization_id: uuid.UUID) -> None:
     """Confine this session to one organization, now and after every commit or rollback."""
     known = db.info.get(_KEY)

@@ -65,7 +65,12 @@ SPEC = ModuleSpec(
         ),
     ),
     events=EventContract(
-        emits=("food.session_locked", "food.group_dropped", "food.group_submitted"),
+        emits=(
+            "food.session_opened",
+            "food.session_locked",
+            "food.group_dropped",
+            "food.group_submitted",
+        ),
     ),
     frontend_routes=(
         FrontendRoute(

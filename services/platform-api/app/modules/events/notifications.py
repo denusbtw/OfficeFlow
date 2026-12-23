@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.l10n import T
@@ -148,29 +148,40 @@ def register() -> None:
     register_group()
 
 
-def _group(prefix: T):
-    """Group-safe text (ADR-0015): organization-wide events only, title and local
-    start time; no description, location, participants or budget."""
+def _group(prefix: T, *, statuses: tuple[str, ...] | None = None):
+    """Organization-wide announcements only, with public title and local time."""
 
     def render(db: Session, ev: OutboxEvent) -> str | None:
-        from app.core.models import Organization
+        from app.core import telegram_group_announcements as group
 
-        event = db.get(Event, uuid.UUID(ev.payload["event_id"]))
-        if event is None or event.visibility != "ORGANIZATION" or event.published_at is None:
+        event_id = group.entity_id(ev, "event_id")
+        event = db.get(Event, event_id) if event_id else None
+        if (
+            event is None
+            or event.organization_id != ev.organization_id
+            or event.visibility != "ORGANIZATION"
+            or event.published_at is None
+            or event.archived_at is not None
+            or (statuses is not None and event.status not in statuses)
+        ):
             return None
-        org = db.get(Organization, event.organization_id)
+        org = group.public_org(db, ev, "events")
         if org is None:
             return None
         local = event.starts_at.astimezone(ZoneInfo(org.timezone))
         return (
-            f"{prefix.render(org.locale)}: {event.title}\n{local:%Y-%m-%d %H:%M} ({org.timezone})"
+            f"{prefix.render(org.locale)}: {group.public_title(event.title)}"
+            f"\n{local:%Y-%m-%d %H:%M} ({org.timezone})"
         )
 
     return render
 
 
 def _group_reminder(db: Session, ev: OutboxEvent) -> str | None:
-    event = db.get(Event, uuid.UUID(ev.payload["event_id"]))
+    from app.core import telegram_group_announcements as group
+
+    event_id = group.entity_id(ev, "event_id")
+    event = db.get(Event, event_id) if event_id else None
     if (
         event is None
         or event.organization_id != ev.organization_id
@@ -178,44 +189,95 @@ def _group_reminder(db: Session, ev: OutboxEvent) -> str | None:
         or event.starts_at <= datetime.now(UTC)
     ):
         return None
-    message = _group(REMINDER)(db, ev)
+    message = _group(REMINDER, statuses=("SCHEDULED",))(db, ev)
     if message is None:
         return None
-    count = (
-        db.scalar(
-            select(func.count())
-            .select_from(EventParticipant)
-            .join(
-                Membership,
-                (Membership.user_id == EventParticipant.user_id)
-                & (Membership.organization_id == event.organization_id),
-            )
-            .where(
-                EventParticipant.event_id == event.id,
-                EventParticipant.rsvp_status == "ACCEPTED",
-                Membership.status == "ACTIVE",
-                Membership.kind == "MEMBER",
-            )
-        )
-        or 0
-    )
+    from app.modules.events.service import public_attendance_bucket
+
+    count = public_attendance_bucket(db, event)
     if count >= 10:
         from app.core.models import Organization
 
         org = db.get(Organization, event.organization_id)
         message += "\n" + T(
-            "{count}+ confirmed", "Підтвердили участь: {count}+", count=(count // 10) * 10
+            "{count}+ confirmed", "Підтвердили участь: {count}+", count=count
         ).render(org.locale if org else None)
     return message
 
 
-def register_group() -> None:
-    from app.core.telegram import register_group_renderer
-    from app.modules.events.jobs import OUTBOX_REMINDER
-    from app.modules.events.service import OUTBOX_CANCELLED, OUTBOX_PUBLISHED, OUTBOX_UPDATED
+def _group_milestone(db: Session, ev: OutboxEvent) -> str | None:
+    from app.core import telegram_group_announcements as group
+    from app.modules.events.service import public_attendance_bucket
 
-    register_group_renderer(OUTBOX_PUBLISHED, _group(NEW))
-    register_group_renderer(OUTBOX_CANCELLED, _group(CANCELLED))
-    register_group_renderer(OUTBOX_UPDATED, _group(CHANGED))
-    # Opt-in only; group destinations explicitly select this event type.
-    register_group_renderer(OUTBOX_REMINDER, _group_reminder)
+    event_id = group.entity_id(ev, "event_id")
+    event = db.get(Event, event_id) if event_id else None
+    if event is None or event.organization_id != ev.organization_id:
+        return None
+    title = _group(T("Event participation", "Участь у події"), statuses=("SCHEDULED",))(db, ev)
+    if title is None or event.starts_at <= datetime.now(UTC):
+        return None
+    count = public_attendance_bucket(db, event)
+    if count < 10 or count != ev.payload.get("bucket"):
+        return None  # the queued milestone became stale or too small to disclose
+    org = group.public_org(db, ev, "events")
+    if org is None:
+        return None
+    return (
+        title
+        + "\n"
+        + T("{count}+ confirmed", "Підтвердили участь: {count}+", count=count).render(org.locale)
+    )
+
+
+def _announcement(text_renderer, *, private_entry: bool):
+    from app.core import telegram_group_announcements as group
+    from app.core.models import Organization
+
+    def render(db: Session, event: OutboxEvent) -> group.GroupAnnouncement | None:
+        text = text_renderer(db, event)
+        if text is None:
+            return None
+        org = db.get(Organization, event.organization_id)
+        markup = None
+        event_id = group.entity_id(event, "event_id")
+        if private_entry and org is not None and event_id is not None:
+            model = db.get(Event, event_id)
+            if model is not None:
+                open_rsvp = (
+                    model.status == "SCHEDULED"
+                    and "rsvp" in model.capabilities
+                    and datetime.now(UTC) < (model.registration_deadline or model.starts_at)
+                )
+                actions = ("y", "n", "e") if open_rsvp else ("e",)
+                markup = group.object_markup(event_id, actions, org.locale)
+        return group.GroupAnnouncement(text, markup)
+
+    return render
+
+
+def register_group() -> None:
+    from app.core import telegram_group_announcements as group
+    from app.modules.events.jobs import OUTBOX_REMINDER
+    from app.modules.events.service import (
+        OUTBOX_ATTENDANCE_MILESTONE,
+        OUTBOX_CANCELLED,
+        OUTBOX_PUBLISHED,
+        OUTBOX_UPDATED,
+    )
+
+    upcoming = ("SCHEDULED", "ACTIVE")
+    group.register(
+        OUTBOX_PUBLISHED, _announcement(_group(NEW, statuses=upcoming), private_entry=True)
+    )
+    group.register(
+        OUTBOX_CANCELLED,
+        _announcement(_group(CANCELLED, statuses=("CANCELLED",)), private_entry=False),
+    )
+    group.register(
+        OUTBOX_UPDATED, _announcement(_group(CHANGED, statuses=upcoming), private_entry=True)
+    )
+    # Group destinations explicitly opt in to reminders. The aggregate is
+    # suppressed below ten and rounded down above ten; no participant's name
+    # or individual RSVP status is ever disclosed.
+    group.register(OUTBOX_REMINDER, _announcement(_group_reminder, private_entry=True))
+    group.register(OUTBOX_ATTENDANCE_MILESTONE, _announcement(_group_milestone, private_entry=True))

@@ -63,6 +63,7 @@ from app.modules.food.schemas import (
 )
 
 MODULE_ID = "food"
+EV_OPENED = "food.session_opened"
 EV_LOCKED = "food.session_locked"
 EV_GROUP_DROPPED = "food.group_dropped"
 EV_GROUP_SUBMITTED = "food.group_submitted"
@@ -395,6 +396,10 @@ def create_session(db, ctx, body: SessionCreate) -> FoodSession:
         s.id,
         {"vendors": [str(v.id) for v in vendors], "funding": s.funding},
     )
+    # Group announcements are explicit opt-in and only eligible for standalone
+    # organization-wide sessions. The renderer rechecks audience/state at delivery.
+    if s.audience == "ORGANIZATION" and s.event_id is None:
+        outbox.emit_by(db, ctx, EV_OPENED, {"session_id": str(s.id)})
     return s
 
 

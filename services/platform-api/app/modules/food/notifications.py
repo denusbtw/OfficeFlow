@@ -113,8 +113,67 @@ def _dropped(db: Session, ev: OutboxEvent) -> list[Message]:
     ]
 
 
+def _group_session(*, opening: bool):
+    """Only standalone organization-audience sessions are eligible.
+
+    Linked event visibility is not present in the cross-module EventRef contract,
+    so event-linked food sessions fail closed rather than revealing a potentially
+    private event. No funding, prices, order contents, participant names or
+    dietary preferences are ever sent to a group.
+    """
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    from app.core import telegram_group_announcements as group
+
+    def render(db: Session, ev: OutboxEvent) -> group.GroupAnnouncement | None:
+        session_id = group.entity_id(ev, "session_id")
+        session = db.get(FoodSession, session_id) if session_id else None
+        if (
+            session is None
+            or session.organization_id != ev.organization_id
+            or session.audience != "ORGANIZATION"
+            or session.event_id is not None
+        ):
+            return None
+        if opening:
+            if session.status != "OPEN" or session.deadline_at <= datetime.now(UTC):
+                return None
+        elif session.status not in (
+            "LOCKED",
+            "PENDING_APPROVAL",
+            "READY_FOR_SUBMISSION",
+            "SUBMITTED",
+            "COMPLETED",
+        ):
+            return None
+        org = group.public_org(db, ev, "food")
+        if org is None:
+            return None
+        prefix = (
+            T("Food ordering is open", "Замовлення їжі відкрито")
+            if opening
+            else T("Food ordering closed", "Замовлення їжі закрито")
+        )
+        text = f"{prefix.render(org.locale)}: {group.public_title(session.title)}"
+        if opening:
+            local = session.deadline_at.astimezone(ZoneInfo(org.timezone))
+            text += "\n" + T(
+                "Order by {when} ({zone})",
+                "Замовити до {when} ({zone})",
+                when=local.strftime("%Y-%m-%d %H:%M"),
+                zone=org.timezone,
+            ).render(org.locale)
+        return group.GroupAnnouncement(
+            text, group.object_markup(session.id, ("f",), org.locale) if opening else None
+        )
+
+    return render
+
+
 def register() -> None:
     from app.core import outbox
+    from app.core import telegram_group_announcements as group
     from app.core.notifications import register_builder
     from app.modules.food.service import EV_EVENT_CANCELLED_AFTER_ORDER
 
@@ -122,6 +181,9 @@ def register() -> None:
     from app.modules.food import service
 
     register_builder(service.EV_LOCKED, _locked)
+    # Both event types must be explicitly selected on the linked destination.
+    group.register(service.EV_OPENED, _group_session(opening=True))
+    group.register(service.EV_LOCKED, _group_session(opening=False))
     register_builder(service.EV_GROUP_DROPPED, _dropped)
     outbox.register_consumer(
         outbox.Consumer(
