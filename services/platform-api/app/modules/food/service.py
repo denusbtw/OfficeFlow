@@ -1198,6 +1198,13 @@ def finalize(db, ctx, session_id) -> FoodSession:
         )
     )
     if company > 0 and s.finance_category_id and finance_on:
+        if s.currency != ctx.organization.currency:
+            # Finance would take the amount as minor units of the new currency.
+            raise Conflict(
+                "The organization currency changed after this session was opened",
+                code="currency_mismatch",
+                details={"session": s.currency, "organization": ctx.organization.currency},
+            )
         # F5: clamp expected_on to today+, pass event_id & department_id when permitted.
         zone = ZoneInfo(s.timezone or ctx.organization.timezone)
         day = max(
@@ -1259,7 +1266,8 @@ def submit_group(db, ctx, group_id) -> FulfillmentGroup:
     s.status = "SUBMITTED"
     db.flush()
     audit.record_by(db, ctx, "food.group_submitted", "food_session", s.id, {"group_id": str(g.id)})
-    outbox.emit_by(db, ctx, EV_GROUP_SUBMITTED, {"group_id": str(g.id)})
+    # The amounts are in the session's currency; the organization's may have changed since.
+    outbox.emit_by(db, ctx, EV_GROUP_SUBMITTED, {"group_id": str(g.id), "currency": s.currency})
     return g
 
 

@@ -466,3 +466,19 @@ def test_cancelling_the_event_keeps_the_money_of_an_order_at_the_vendor(admin):
     for gid in (a, b):
         ok(admin.post(f"food/groups/{gid}/deliver", {}))
     assert actual(admin, fid) == 200_00
+
+
+def test_company_money_is_not_asked_for_in_another_currency(admin):
+    """The session keeps the currency it was opened in; Finance works in the organization's."""
+    add_member(admin, roles=[{"role": "org_admin"}])  # somebody who may approve it
+    category = ok(admin.post("finance/categories", {"name": "Food"}))["id"]
+    v, item = vendor(admin)
+    s = session(admin, [v], finance_category_id=category)
+    ok(order(admin, s["id"], item))
+    ok(admin.post(f"food/sessions/{s['id']}/close"))
+    ok(admin.patch("organizations/current", {"currency": "EUR"}))
+    r = admin.post(f"food/sessions/{s['id']}/finalize")
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "currency_mismatch")
+    assert ok(admin.get("finance/requests"))["items"] == []
+    ok(admin.patch("organizations/current", {"currency": "UAH"}))
+    assert ok(admin.post(f"food/sessions/{s['id']}/finalize"))["status"] == "PENDING_APPROVAL"
