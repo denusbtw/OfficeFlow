@@ -102,6 +102,22 @@ def test_a_project_budget_limits_only_its_own_project(org):
     refused(admin.post(f"finance/requests/{r['id']}/approve"), "budget_exceeded")
 
 
+def test_each_cost_center_and_project_has_a_budget_of_its_own(org):
+    admin = org[0]
+    period = {
+        "period_start": TODAY.isoformat(),
+        "period_end": (TODAY + timedelta(days=60)).isoformat(),
+    }
+    base = {"name": "B", "currency": "UAH", "limit_minor": 100_00, **period}
+    ok(admin.post("finance/budgets", base))
+    for path, field in (("cost-centers", "cost_center_id"), ("projects", "project_id")):
+        for code in ("A", "B"):
+            row = ok(admin.post(f"finance/{path}", {"code": code, "name": code}))
+            budget = {**base, field: row["id"]}
+            ok(admin.post("finance/budgets", budget))
+            refused(admin.post("finance/budgets", budget), "budget_exists")
+
+
 # ------------------------------------------------------------------ invoices
 
 
