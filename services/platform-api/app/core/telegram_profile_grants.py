@@ -16,7 +16,9 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     String,
+    UniqueConstraint,
     delete,
     select,
     text,
@@ -37,9 +39,12 @@ class Scope(Base):
     """Durable Telegram ownership survives removal of any one OfficeFlow user."""
 
     __tablename__ = "telegram_profile_scopes"
-    __table_args__ = {"schema": "identity"}
+    __table_args__ = (
+        UniqueConstraint("telegram_user_id", name="telegram_profile_scopes_telegram_user_id_key"),
+        {"schema": "identity"},
+    )
     account_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    telegram_user_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False)
+    telegram_user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     epoch: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     switched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     blocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -59,15 +64,18 @@ class Scope(Base):
 
 class ProfileGrant(Base):
     __tablename__ = "telegram_profile_grants"
-    __table_args__ = {"schema": "identity"}
+    __table_args__ = (
+        UniqueConstraint("user_id", name="telegram_profile_grants_user_id_key"),
+        Index("ix_telegram_grants_account", "account_id"),
+        {"schema": "identity"},
+    )
     id: Mapped[uuid.UUID] = uuid_pk()
     account_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("identity.telegram_profile_scopes.account_id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("identity.users.id", ondelete="CASCADE"), nullable=False, unique=True
+        ForeignKey("identity.users.id", ondelete="CASCADE"), nullable=False
     )
     notifications_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     linked_at: Mapped[datetime] = created_at_col()
@@ -75,12 +83,11 @@ class ProfileGrant(Base):
 
 class Selection(Base):
     __tablename__ = "telegram_profile_selections"
-    __table_args__ = {"schema": "identity"}
+    __table_args__ = (Index("ix_telegram_profile_select_grant", "grant_id"), {"schema": "identity"})
     digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     grant_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("identity.telegram_profile_grants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("core.organizations.id", ondelete="CASCADE"), nullable=False
@@ -91,10 +98,10 @@ class Selection(Base):
 
 class Proof(Base):
     __tablename__ = "telegram_profile_proofs"
-    __table_args__ = {"schema": "identity"}
+    __table_args__ = (Index("ix_telegram_proofs_user", "user_id"), {"schema": "identity"})
     digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("identity.users.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("identity.users.id", ondelete="CASCADE"), nullable=False
     )
     web_session_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("identity.sessions.id", ondelete="CASCADE"), nullable=False

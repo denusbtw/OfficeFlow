@@ -38,6 +38,9 @@ def copy():
         conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
+SCHEMAS = {"identity", "core", "events", "booking", "audit", "finance", "integration", "food"}
+
+
 def rows(url):
     with psycopg.connect(url) as conn:
         tables = conn.execute(
@@ -96,18 +99,19 @@ def test_downgrade_and_upgrade_keep_the_data(org, copy, monkeypatch):
     assert open_tables == (0,)
 
 
-def test_the_business_models_describe_the_migrated_schema(admin):
-    business = {"booking", "events", "finance", "food"}
+def test_the_models_describe_the_migrated_schema(admin):
+    """`alembic revision --autogenerate` starts from an empty difference. The audit trigger
+    functions and RLS policies are outside what it compares; other tests cover those."""
 
     def include(name, type_, _):
-        return type_ != "schema" or name in business
+        return type_ != "schema" or name in SCHEMAS
 
     with get_engine().connect() as conn:
         context = MigrationContext.configure(
             conn, opts={"include_schemas": True, "include_name": include, "compare_type": True}
         )
         found = compare_metadata(context, Base.metadata)
-    assert [d for d in found if _schema(d) in business] == []
+    assert [d for d in found if _schema(d) in SCHEMAS] == []
 
 
 def _schema(difference):
