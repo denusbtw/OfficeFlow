@@ -1,5 +1,12 @@
 # Product
 
+## Release boundary
+
+Four standard modules cover events, booking, catering and finance. Administrative
+requests are limited to domain workflows such as expense and booking approvals.
+Activity, notifications and integrations support operational communication. Neither
+a general employee ticket queue nor a staff messaging product is specified for 1.0.
+
 ## Vision
 
 OfficeFlow automates the internal coordination work of a small or medium company (10 to 100

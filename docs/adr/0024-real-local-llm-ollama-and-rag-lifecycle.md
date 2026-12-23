@@ -34,6 +34,14 @@ In the baseline repository, all 40 `ai-agent` unit tests and all 19 evaluation c
 
 ## Consequences
 
-- **Positive:** Real local GPU/CPU inference works reliably with Qwen3 + mxbai-embed-large; zero connection-pool warnings; citation history survives document retirement; prompt injection risk reduced.
-- **Negative:** Real Ollama inference takes 2–15s per turn (vs ~30ms fake), requiring clear frontend loading UX (`D-063`) and slightly longer eval runtime.
-- **Scaling Note:** At ~100 employees (<10,000 chunks), exact cosine scan over tenant-filtered rows in PostgreSQL is fast (<20ms). An HNSW index was added in migration 0003 and dropped in 0004: PostgreSQL never used it (measurements in ADR-0017).
+Retrieval uses exact cosine ranking after authorization filters. Migration 0004
+dropped the HNSW index introduced by 0003. Reconsider approximate search only
+when representative corpus sizes cause unacceptable measured latency and a
+filtered comparison preserves recall, authorization and citation quality.
+
+Migration 0005 stores a lease and attempt count. Every 30 seconds each running
+AI instance scans up to 16 jobs. Claiming a document serializes activation.
+An interrupted claim becomes eligible after five minutes. Three interrupted
+attempts exhaust the automatic budget. Provider and extraction failures are
+recorded as FAILED for explicit retry. A failed replacement leaves the previous
+active version available. See ADR-0017 for the retrieval measurements.

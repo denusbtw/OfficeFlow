@@ -1,9 +1,4 @@
-"""Tests for final-release AI & RAG capabilities:
-- Task 1: Dynamic module AI tool registration (discovery, validation, RBAC, confirmation, tracing)
-- Task 2: GPU concurrency queue depth metric, saturation (503 llm_busy), honest SSE streaming
-- Task 3: Async ingestion lifecycle (PENDING -> PROCESSING -> READY, OUTDATED, ARCHIVED, retry,
-  and pgvector HNSW 1024-dim index)
-"""
+"""Module tool authorization, streaming, indexing lifecycle and exact vector search."""
 
 import json
 import threading

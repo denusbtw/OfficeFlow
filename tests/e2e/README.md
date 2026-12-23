@@ -22,7 +22,7 @@ the public API, so specs are independent, can run in parallel and never touch th
 
 ## Running
 
-Start the stack (local processes, see the root README; or `make up`), then:
+Start the stack (local processes, see the root README; or `COMPOSE_PROFILES=ai make up`), then:
 
 ```bash
 cd tests/e2e

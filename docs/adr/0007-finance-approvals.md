@@ -40,6 +40,15 @@ Status: accepted, 2026-12-09
   step, so requests cannot get stuck silently.
 - Delegation: an approver grants their authority to a member for a time window;
   decisions record both `decided_by` and `on_behalf_of`. Revocable.
+- By default, pending amounts describe the approval pipeline. To reserve on submission,
+  PATCH /api/v1/modules/finance with settings.enforce_budgets and settings.reserve_pending
+  both true. Preserve other organization settings when updating the module.
+  Pending and partially approved requests then count once at their estimate. Approval
+  replaces that amount with the approved commitment. Rejection and cancellation release it.
+  Used funds equal reserved estimates plus the larger of approved and net actual per open
+  commitment plus completed net actuals. Remaining equals allocation minus used. The
+  actual column overlaps open commitments and must not be added again. Amounts are
+  integer minor units and each budget matches its own currency and period.
 - Budgets are checked at final approval with the matching budget rows locked
   (`FOR UPDATE`), so concurrent approvals cannot overshoot. Tested with four
   parallel approvals against one budget.

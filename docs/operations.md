@@ -10,7 +10,7 @@ The root `README.md` has the commands; in short:
 | Platform API on :8000, worker | `make run`; `cd services/platform-api && uv run python -m app.worker` |
 | AI service on :8100 | `cd services/ai-agent && uv run uvicorn app.main:app --port 8100` |
 | Web app on :5173 | `make run-web` |
-| Everything in containers | `cp .env.example infrastructure/compose/.env`, edit it, `make up` |
+| Core services in containers | `cp .env.example infrastructure/compose/.env`, edit it, `make up` |
 | Demo data | `make seed` (logins in `data/README.md`) |
 | Metrics and dashboards | `make obs-up` |
 | All checks | `make lint test test-ai test-web contracts-check`; stack running: `make e2e perf` |
@@ -139,3 +139,14 @@ backups made before; they disappear when the backups expire.
 
 Logs are JSON with `correlation_id`; the same id is returned in `X-Request-ID` and in every
 error body, so a user-reported error can be traced across the API, worker and AI service.
+
+## Adding an optional service to an existing database
+
+Back up the stack and verify the backup first. Setting a password in the Compose
+environment does not create a role on an existing volume. For an installation
+that has never enabled the service, configure its credentials and recreate the
+PostgreSQL container with the existing volume during a maintenance window.
+Review the relevant script in infrastructure/compose/postgres-init and run it
+once inside that container as the database administrator. Use 20-ai-database.sh
+for AI and 10-n8n-database.sh for automation. Check role ownership and connectivity
+before starting the corresponding profile. Do not reset a populated volume.

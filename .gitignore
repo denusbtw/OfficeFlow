@@ -8,3 +8,7 @@ coverage.json
 .coverage
 apps/web/coverage/
 backups/
+.mypy_cache/
+tests/e2e/playwright-report/
+tests/e2e/test-results/
+ci-evidence/

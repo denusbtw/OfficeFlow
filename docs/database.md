@@ -4,6 +4,14 @@ PostgreSQL 16 (14+ works). Two databases: the platform database (`officeflow`) a
 database (`officeflow_ai`, with the `vector` extension). Separate roles in Compose and Helm; the
 AI service cannot reach the platform database.
 
+## Migration heads and retrieval
+
+Platform revision 0020 and AI revision 0005 use independent Alembic histories.
+AI 0004 removed the HNSW index. Retrieval filters by organization, visibility,
+active version, model and dimension, then combines exact cosine and full-text ranks.
+AI 0005 persists background ingestion claims and the approval policy for activation.
+Use the service management command to initialize LangGraph storage too.
+
 ## Entity relationships (platform, main tables)
 
 Every tenant-owned table carries `organization_id`; child tables reference their parent through a
@@ -66,7 +74,7 @@ Alembic, one linear history per service. Run them before starting a new version:
 
 ```bash
 make migrate                                          # platform, uses OFFICEFLOW_DATABASE_URL
-cd services/ai-agent && uv run alembic upgrade head   # AI, uses AI_DATABASE_URL
+cd services/ai-agent && uv run python -m app.manage migrate   # AI, uses AI_DATABASE_URL
 ```
 
 Compose runs both as one-shot `migrate` and `ai-migrate` services; Helm runs the platform

@@ -302,7 +302,7 @@ the person holds there; an exception cancels the removal.
 |---|---|---|
 | `ENABLED` | works | kept |
 | `DISABLED`, `ARCHIVED` | 403 | kept |
-| `UNINSTALLED` (needs `confirm: true`) | 403 | kept; enabling the module again brings it back |
+| `UNINSTALLED` (organization only, needs `confirm: true`) | 403 | kept; enabling the module again brings it back |
 
 A module cannot be disabled while an enabled module depends on it, nor enabled while a dependency is
 off. Tables are never dropped: other modules and the audit trail may refer to the rows (ADR-0026).
@@ -320,3 +320,12 @@ security and manifest validation do not confine a hostile package. Therefore:
   `app/core/contracts.py` and events; `tests/test_module_boundaries.py` enforces it for built-ins.
 
 Code you do not trust belongs outside the process: use an API token with narrow scopes and webhooks.
+
+## Lifecycle boundary
+
+A module registration installs code in the platform process. Each organization
+controls access through its own configuration. UNINSTALLED is reversible and
+retains historical data. Removing code or dropping schema objects requires a
+separate deployment or migration plan. Foreign keys in the transactional
+database remain intentional under ADR-0026. A module is not an independently
+deployable service.

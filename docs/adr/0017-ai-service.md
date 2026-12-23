@@ -130,3 +130,9 @@ corrective retry. Default model `qwen2.5:3b-instruct` fits 4 GB VRAM in Q4.
   quality.
 - Not done: audit log of document ACL changes, rate limiting of AI endpoints,
   OCR, streaming responses.
+
+## Operational update
+
+AI migration 0004 removed the unused approximate index. AI migration 0005
+persists worker claims and approval state. See [ADR-0024](0024-real-local-llm-ollama-and-rag-lifecycle.md)
+for recovery semantics and the measurement criteria for reconsidering the index.
