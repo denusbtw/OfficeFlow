@@ -999,13 +999,13 @@ def _maybe_complete(
     terminal = ("DELIVERED", "PARTIALLY_DELIVERED", "FAILED", "REFUNDED")
     if not all(g.status in terminal for g in groups):
         return
-    # F4: if ALL non-dropped groups failed, cancel session and linked finance request.
+    # If all non-dropped groups failed, cancel session and linked finance request.
     if all(g.status == "FAILED" for g in groups):
         s.status = "CANCELLED"
         s.status_reason = "all vendor groups failed"
         _cancel_request(db, s, s.status_reason, actor_user_id, correlation_id)
         return
-    # F3: at least one group succeeded -> COMPLETE session and auto-record ExpenseRecord in finance.
+    # At least one group succeeded -> complete session and record ExpenseRecord in finance.
     s.status, s.status_reason = "COMPLETED", None
     if s.finance_request_id is None:
         return
@@ -1399,7 +1399,7 @@ def on_finance_cancelled(db: Session, payload: dict) -> None:
 
 def on_member_deactivated(db: Session, payload: dict) -> None:
     """Offboarding: remove user's open unpaid order lines in OPEN sessions before deadline
-    and hand over active food sessions organized by the leaver (CO-09)."""
+    and hand over active food sessions organized by the leaver."""
     now = datetime.now(UTC)
     org_id = payload["organization_id"]
     uid = payload["user_id"]

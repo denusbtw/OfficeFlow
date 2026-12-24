@@ -433,7 +433,7 @@ def _check_department_quota(
     *,
     exclude_booking_id: uuid.UUID | None = None,
 ) -> None:
-    """Enforce per-department active booking and weekly hour quotas (BK-07)."""
+    """Enforce per-department active booking and weekly hour quotas."""
     dept_id = db.scalar(
         select(Membership.department_id).where(
             Membership.organization_id == org_id,

@@ -901,7 +901,7 @@ def test_food_delivery_fee_snapshot_price_preservation_allergens_subsidy_and_fin
 def test_finance_budgets_adjustments_variance_csv_and_tax_adapters(admin):
     from app.modules.finance.notifications import format_minor
 
-    # FN12: ISO currency minor-unit formatting
+    # ISO currency minor-unit formatting
     assert format_minor(12345, "USD") == "123.45 USD"
     assert format_minor(500, "JPY") == "500 JPY"
     assert format_minor(12345, "KWD") == "12.345 KWD"
@@ -917,7 +917,7 @@ def test_finance_budgets_adjustments_variance_csv_and_tax_adapters(admin):
     today = date.today()
     day = (today + timedelta(days=5)).isoformat()
 
-    # Budget CRUD + FN1: record_expense enforces Budget.limit_minor even with overspend tolerance!
+    # Budget CRUD: record_expense enforces Budget.limit_minor even with overspend tolerance
     admin.patch("modules/finance", {"settings": {"overspend_tolerance_percent": 20}})
     bud = admin.post(
         "finance/budgets",
@@ -936,11 +936,11 @@ def test_finance_budgets_adjustments_variance_csv_and_tax_adapters(admin):
         admin.patch(f"finance/budgets/{bud['id']}", {"name": "Eng Cloud Q4"}).json()["name"]
         == "Eng Cloud Q4"
     )
-    # FN10: dept manager with department-scoped FINANCE_VIEW_REPORTS sees budgets & approvals
+    # Dept manager with department-scoped FINANCE_VIEW_REPORTS sees budgets & approvals
     assert mgr.get("finance/reports/budgets").status_code == 200
     assert mgr.get("finance/reports/approvals").status_code == 200
 
-    # Request 1000_00, approve reduced to 950_00 (FN11), record 1050_00 -> exceeds budget -> 409!
+    # Request 1000_00, approve reduced to 950_00, record 1050_00 -> exceeds budget -> 409
     req = emp.post(
         "finance/requests",
         {

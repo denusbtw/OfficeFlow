@@ -275,7 +275,7 @@ class ModuleConfiguration(Base):
 
 class OrgUnit(Base):
     """Flexible organizational structure: branches, offices, floors, and teams
-    alongside departments without forcing one rigid tree (CO-05)."""
+    alongside departments without forcing one rigid tree."""
 
     __tablename__ = "org_units"
     __table_args__ = (

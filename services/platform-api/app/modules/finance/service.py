@@ -1023,7 +1023,7 @@ def approve(
         db.flush()
         outbox.emit_by(db, ctx, EV_STEP_PENDING, {"request_id": str(r.id), "step_id": str(nxt.id)})
     else:
-        # FN11: allow approving a reduced amount <= estimated_amount_minor.
+        # Allow approving a reduced amount <= estimated_amount_minor.
         final_amount = r.estimated_amount_minor
         if approved_amount_minor is not None:
             if approved_amount_minor > r.estimated_amount_minor:

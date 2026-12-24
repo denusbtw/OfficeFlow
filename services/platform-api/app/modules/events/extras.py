@@ -258,7 +258,7 @@ def _fold(line: str) -> str:
 
 
 def event_ics(db, ctx, event_id) -> str:
-    """RFC 5545 VCALENDAR export for a single event (EV-15)."""
+    """RFC 5545 VCALENDAR export for a single event."""
     ev = service.get_visible(db, ctx, event_id)
 
     def _esc(val: str) -> str:
