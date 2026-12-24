@@ -24,6 +24,6 @@ current code.
 
 ## Attribution
 
-OfficeFlow development and verification used AI-assisted tools including Gemini, Claude Code and
-OpenAI Codex. The commit history and the removed records preserve provenance. Automated review does
-not confer external certification or replace institutional disclosure requirements.
+OfficeFlow development and verification used AI-assisted tools. The commit history and the removed
+records preserve provenance. Automated review does not confer external certification or replace
+institutional disclosure requirements.
