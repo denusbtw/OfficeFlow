@@ -506,7 +506,7 @@ def test_events_waitlist_promotion_guests_reschedule_and_rejected_cancel(admin):
     )
     assert upd.status_code == 200
     shifted = admin.get(f"events/{eid}/sessions").json()[0]
-    assert shifted["starts_at"].startswith(future(50, 30).strftime("%Y-%m-%dT%H"))
+    assert datetime.fromisoformat(shifted["starts_at"]) == future(50, 30)
     # E11: event_updated emitted in outbox
     outbox_evs = admin.get(
         "outbox/deliveries", params={"event_type": "events.event_updated"}

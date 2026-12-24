@@ -180,7 +180,7 @@ def test_cancel_and_reschedule_propagate_and_duplicates_are_harmless(admin):
     drain()
     eid = "of" + b["id"].replace("-", "")
     ev = _mock_events(admin, cid)[eid]
-    assert ev["starts_at"].startswith(future(14).strftime("%Y-%m-%dT%H"))
+    assert datetime.fromisoformat(ev["starts_at"]) == future(14)
     assert admin.get(f"bookings/{b['id']}").json()["status"] == "CONFIRMED"
     assert admin.post(f"bookings/{b['id']}/cancel").json()["external_sync"] == "PENDING"
     # A duplicated sync message must not resurrect or double-delete anything.
@@ -247,7 +247,7 @@ def test_pull_imports_moves_cancels_and_skips_echoes(admin):
     _put_external(admin, cid, "of" + eid, future(11), future(12), summary="Standup moved")
     assert _pull(admin, rid) == {"updated": 1}
     b = admin.get(f"bookings/{mine['id']}").json()
-    assert b["starts_at"].startswith(future(11).strftime("%Y-%m-%dT%H"))
+    assert datetime.fromisoformat(b["starts_at"]) == future(11)
     drain()
     titles = [n["title"] for n in admin.get("notifications").json()["items"]]
     assert "Booking changed in calendar: Standup" in titles
@@ -265,10 +265,8 @@ def test_external_move_onto_local_booking_is_a_conflict(admin):
     _pull(admin, rid)
     _put_external(admin, cid, "of" + a["id"].replace("-", ""), future(12), future(13))
     assert _pull(admin, rid) == {"conflict": 1}
-    assert (
-        admin.get(f"bookings/{a['id']}")
-        .json()["starts_at"]
-        .startswith(future(10).strftime("%Y-%m-%dT%H"))
+    assert datetime.fromisoformat(admin.get(f"bookings/{a['id']}").json()["starts_at"]) == future(
+        10
     )  # local state kept, admin decides
     issue = _issues(admin, "CONFLICT")[0]
     assert issue["booking_id"] == a["id"]
