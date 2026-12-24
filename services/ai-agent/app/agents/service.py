@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 # Proposals that only the signed Telegram ledger may decide (telegram_rsvp_decisions).
 TELEGRAM_KINDS = frozenset({"telegram_private_rsvp_v1", "telegram_own_booking_cancel_v1"})
 STALE_EXECUTION = timedelta(minutes=2)
+STALE_RUNNING = timedelta(minutes=15)
 ABANDONED_EXECUTION = timedelta(hours=24)
 
 
@@ -101,7 +102,7 @@ def expire_due(db: Session) -> int:
 
 
 def _abandon(db: Session, now: datetime) -> None:
-    """Close executions nobody resumed, saying what had already been done."""
+    """Close runs left behind by a stopped process, saying what had already been done."""
     rows = db.execute(
         select(Run, Action)
         .join(Action, Action.run_id == Run.id)
@@ -121,6 +122,25 @@ def _abandon(db: Session, now: datetime) -> None:
         run.status, run.finished_at, run.updated_at = "FAILED", now, now
         run.error_code, run.error = "execution_abandoned", reply[:500]
         act.status = "FAILED"
+        db.add(
+            Message(
+                conversation_id=run.conversation_id,
+                organization_id=run.organization_id,
+                role="assistant",
+                content=reply,
+                data={"run_id": str(run.id), "status": run.status},
+                run_id=run.id,
+            )
+        )
+    interrupted = db.scalars(
+        select(Run)
+        .where(Run.status == "RUNNING", Run.updated_at < now - STALE_RUNNING)
+        .with_for_update(skip_locked=True)
+    ).all()
+    for run in interrupted:
+        reply = "This run was interrupted before it finished. Try asking again."
+        run.status, run.finished_at, run.updated_at = "FAILED", now, now
+        run.error_code, run.error = "run_interrupted", reply
         db.add(
             Message(
                 conversation_id=run.conversation_id,

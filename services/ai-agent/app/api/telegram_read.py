@@ -204,6 +204,21 @@ def _native_text(answer: dict, locale: str) -> str:
         )
     else:
         reply = _plain(str(answer.get("answer", "")), 2400)
+    conflict_text = ""
+    if answer.get("grounded") and not answer.get("abstained") and answer.get("conflict"):
+        note = _plain(str(answer.get("conflict_note") or ""), 300)
+        if locale == "uk":
+            conflict_text = (
+                f"\n\nПримітка: джерела суперечать одне одному. {note}"
+                if note
+                else "\n\nПримітка: джерела суперечать одне одному; перевірте наведені документи."
+            )
+        else:
+            conflict_text = (
+                f"\n\nNote: sources disagree. {note}"
+                if note
+                else "\n\nNote: sources disagree; review the cited documents."
+            )
     citations = []
     if answer.get("grounded") and not answer.get("abstained"):
         for c in answer.get("citations", [])[:4]:
@@ -214,7 +229,7 @@ def _native_text(answer: dict, locale: str) -> str:
                 citations.append(f"[{ref}] {title} (v{version})")
     source_label = "Джерела" if locale == "uk" else "Sources"
     source_text = "\n\n" + source_label + ":\n" + "\n".join(citations) if citations else ""
-    return (prefix + "\n\n" + reply + source_text)[:3600]
+    return (prefix + "\n\n" + reply + conflict_text + source_text)[:3600]
 
 
 def _process(body: ReadRequest) -> dict:
