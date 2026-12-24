@@ -570,6 +570,74 @@ def _vendor_lines(b: Breakdown, vendor_id: uuid.UUID, names: dict[uuid.UUID, str
     ]
 
 
+def _apply_line_substitutions(lines: list[dict], adjustments: list[dict]) -> list[dict]:
+    """Reflect group substitutions in vendor lines so exported totals match subtotal_minor."""
+    deltas: dict[uuid.UUID, int] = defaultdict(int)
+    names: dict[uuid.UUID, str] = {}
+    for adj in adjustments:
+        if adj.get("kind") != "SUBSTITUTION":
+            continue
+        item_id = uuid.UUID(str(adj["original_menu_item_id"]))
+        deltas[item_id] += int(adj.get("price_delta_minor", 0))
+        if adj.get("substitute_name"):
+            names[item_id] = str(adj["substitute_name"])
+    if not names and not deltas:
+        return lines
+
+    grouped: dict[uuid.UUID, list[dict]] = defaultdict(list)
+    order: list[uuid.UUID] = []
+    for ln in lines:
+        item_id = ln["menu_item_id"]
+        if item_id not in grouped:
+            order.append(item_id)
+        grouped[item_id].append(ln)
+
+    out: list[dict] = []
+    for item_id in order:
+        item_lines = grouped[item_id]
+        if item_id not in names and item_id not in deltas:
+            out.extend(item_lines)
+            continue
+        qty = sum(ln["quantity"] for ln in item_lines)
+        total = max(0, sum(ln["total_minor"] for ln in item_lines) + deltas[item_id])
+        notes = sorted({n for ln in item_lines for n in ln["notes"]})
+        name = names.get(item_id, item_lines[0]["name"])
+        base, rem = divmod(total, qty)
+        if rem == 0:
+            out.append(
+                {
+                    "menu_item_id": item_id,
+                    "name": name,
+                    "quantity": qty,
+                    "unit_price_minor": base,
+                    "total_minor": total,
+                    "notes": notes,
+                }
+            )
+        else:
+            out.append(
+                {
+                    "menu_item_id": item_id,
+                    "name": name,
+                    "quantity": rem,
+                    "unit_price_minor": base + 1,
+                    "total_minor": rem * (base + 1),
+                    "notes": notes,
+                }
+            )
+            out.append(
+                {
+                    "menu_item_id": item_id,
+                    "name": name,
+                    "quantity": qty - rem,
+                    "unit_price_minor": base,
+                    "total_minor": (qty - rem) * base,
+                    "notes": [],
+                }
+            )
+    return sorted(out, key=lambda x: (x["name"], -x["unit_price_minor"]))
+
+
 def _group_out(vendor: Vendor, g: FulfillmentGroup | None, b: Breakdown, names) -> dict:
     if g is None:
         # The session is still open; the group exists only once it is locked.
@@ -584,6 +652,9 @@ def _group_out(vendor: Vendor, g: FulfillmentGroup | None, b: Breakdown, names) 
     dropped = g.status == "DROPPED"
     subtotal = 0 if dropped else g.subtotal_minor
     fee = 0 if dropped else g.delivery_fee_minor
+    lines = _vendor_lines(b, vendor.id, names)
+    if not dropped and g.adjustments:
+        lines = _apply_line_substitutions(lines, g.adjustments)
     return {
         "id": g.id,
         "vendor_id": vendor.id,
@@ -598,7 +669,7 @@ def _group_out(vendor: Vendor, g: FulfillmentGroup | None, b: Breakdown, names) 
         "refund_minor": g.refund_minor,
         "adjustments": g.adjustments,
         "external_ref": g.external_ref,
-        "lines": _vendor_lines(b, vendor.id, names),
+        "lines": lines,
     }
 
 
