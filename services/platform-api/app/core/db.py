@@ -38,6 +38,7 @@ def get_engine():
         settings = get_settings()
         _engine = create_engine(
             settings.database_url,
+            connect_args={"options": "-c timezone=UTC"},
             pool_pre_ping=True,
             hide_parameters=True,  # errors are logged and stored; values may be personal data
             pool_size=settings.db_pool_size,
