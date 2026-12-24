@@ -64,7 +64,7 @@ def create_exchange_rate(db: Session, ctx: TenantContext, body: ExchangeRateCrea
 def convert_currency(
     db: Session, ctx: TenantContext, body: CurrencyConvertIn
 ) -> CurrencyConvertOut:
-    """Convert a historical major-unit FX quote, rounded in target minor units (FN-12)."""
+    """Convert a historical major-unit FX quote, rounded in target minor units."""
     if body.from_currency == body.to_currency:
         return CurrencyConvertOut(
             amount_minor=body.amount_minor,

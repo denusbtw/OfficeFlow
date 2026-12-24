@@ -1,4 +1,4 @@
-// Scenario E (spec 28.4): a two-stage approval is rejected at the first stage. Nothing downstream
+// Scenario E: a two-stage approval is rejected at the first stage. Nothing downstream
 // may proceed: the second approver never gets the step, no spending can be recorded, the budget is
 // not consumed, and only the requester can take it back to draft and resubmit.
 import { expect, test } from "@playwright/test";

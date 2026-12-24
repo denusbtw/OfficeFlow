@@ -1,4 +1,4 @@
-// Scenario D (spec 28.4): two people try to book the same room for the same time. Both see it as
+// Scenario D: two people try to book the same room for the same time. Both see it as
 // free; the database exclusion constraint lets exactly one win and the other gets a clear message.
 import { expect, test } from "@playwright/test";
 import { Org, browserAs, daysFromNow, items } from "../lib/world";

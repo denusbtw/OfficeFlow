@@ -331,7 +331,7 @@ def test_reencrypt_job_moves_legacy_and_old_keys(admin, monkeypatch):
 
     created = _create(admin).json()
     sid = uuid.UUID(created["id"])
-    with _sf()() as db:  # simulate a row written before slice 8
+    with _sf()() as db:  # simulate a row written before secrets were encrypted
         db.get(WebhookSubscription, sid).secret = created["secret"]
         db.commit()
     old_ring = get_settings().secrets_keys

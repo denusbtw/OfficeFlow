@@ -359,7 +359,7 @@ def unlink(
 
 # ------------------------------------------------------------------ outbox consumers
 
-# Registered by domain modules via ModuleSpec.default_group_events (D-004: no
+# Registered by domain modules via ModuleSpec.default_group_events (no
 # hardcoded module event names in Core).
 _default_group_events: dict[str, frozenset[str]] = {}
 

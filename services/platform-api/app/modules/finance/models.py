@@ -452,7 +452,7 @@ class TaxRule(Base):
 
 
 class CostCenter(Base):
-    """Organizational cost center for budgets, expense requests, and invoices (FN-02)."""
+    """Organizational cost center for budgets, expense requests, and invoices."""
 
     __tablename__ = "cost_centers"
     __table_args__ = (
@@ -476,7 +476,7 @@ class CostCenter(Base):
 
 
 class Project(Base):
-    """Operational project with optional budget ceiling and cost center (FN-02)."""
+    """Operational project with optional budget ceiling and cost center."""
 
     __tablename__ = "projects"
     __table_args__ = (
@@ -515,7 +515,7 @@ INVOICE_STATUSES = ("DRAFT", "RECEIVED", "APPROVED", "PAID", "DISPUTED", "VOID")
 
 
 class Invoice(Base):
-    """Operational vendor invoice with explicit lifecycle and reconciliation (FN-09)."""
+    """Operational vendor invoice with explicit lifecycle and reconciliation."""
 
     __tablename__ = "invoices"
     __table_args__ = (
@@ -579,7 +579,7 @@ class Invoice(Base):
 
 
 class ExchangeRate(Base):
-    """Historical effective-dated currency exchange rate table (FN-12)."""
+    """Historical effective-dated currency exchange rate table."""
 
     __tablename__ = "exchange_rates"
     __table_args__ = (

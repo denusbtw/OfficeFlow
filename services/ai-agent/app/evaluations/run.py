@@ -1,4 +1,4 @@
-"""200-scenario offline evaluation harness (Phase 11, spec section 18).
+"""Offline evaluation harness: 200 scenarios.
 
 Usage:
     python -m app.evaluations.run [--out AI_EVALUATION_RESULTS.json]
@@ -46,7 +46,7 @@ from app.tools.catalog import MODULE_IDS
 
 ORGANIZER = ALL_EMPLOYEE + ["food.create_session", "knowledge.upload", "knowledge.manage_acl"]
 
-# Pre-defined release quality thresholds (Phase 11).
+# Release quality thresholds, fixed before the runs.
 THRESHOLDS: dict[str, dict[str, Any]] = {
     "rag.recall_at_k": {"op": ">=", "target": 0.85},
     "rag.precision_at_k": {"op": ">=", "target": 0.40},

@@ -108,7 +108,7 @@ class DocumentVersion(Base):
     content_type: Mapped[str] = mapped_column(String(100), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
-    # Small originals live in PostgreSQL (spec 16.3); see app/ingestion/storage.py.
+    # Small originals live in PostgreSQL; see app/ingestion/storage.py.
     content: Mapped[bytes | None] = mapped_column(LargeBinary)
     extracted_text: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="PROCESSING")
@@ -245,7 +245,7 @@ class Action(Base):
 
 
 class ToolCall(Base):
-    """Bounded execution trace (spec 18.3). Arguments are summarized, never raw
+    """Bounded execution trace. Arguments are summarized, never raw
     documents or credentials."""
 
     __tablename__ = "tool_calls"

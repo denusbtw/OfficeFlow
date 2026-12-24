@@ -1,4 +1,4 @@
-// Scenario A (spec 28.4) / Demo 1: universal corporate event from the builder through approval,
+// Scenario A / Demo 1: universal corporate event from the builder through approval,
 // budget approval, room reservation, publication, invitations, RSVP and completion.
 import { expect, test } from "@playwright/test";
 import { Org, browserAs, daysFromNow } from "../lib/world";

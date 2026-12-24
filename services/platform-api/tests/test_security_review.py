@@ -1,4 +1,4 @@
-"""Regression tests of the internal security review (see audit/final-release)."""
+"""Regression tests of the internal security review (audit/security-review.md)."""
 
 import re
 import socket

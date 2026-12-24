@@ -1,5 +1,4 @@
-"""Regressions for the Food/Finance defects of the final business audit
-(NB-02, 03, 05, 06, 09, 11, 17, 18, 20) and migration 0014."""
+"""Regressions: food, finance and migration 0014."""
 
 import uuid
 from concurrent.futures import ThreadPoolExecutor

@@ -257,7 +257,7 @@ def resolve_tenant_context(
     membership, org = row
     if org.status != "ACTIVE" and not (allow_suspended and org.status == "SUSPENDED"):
         raise Forbidden("Organization is not active", code="organization_inactive")
-    # From here on PostgreSQL itself refuses other organizations' rows (DB-06).
+    # From here on PostgreSQL itself refuses other organizations' rows.
     enter_tenant(db, org.id)
     if token_scopes is not None:
         return TenantContext(

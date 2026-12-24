@@ -728,7 +728,7 @@ def _is_external(r: Resource) -> bool:
 
 
 def _initial_status(r: Resource) -> str:
-    # A local insert does not make an external reservation real (spec 9.4).
+    # A local insert does not make an external reservation real.
     return "PENDING_EXTERNAL" if _is_external(r) else "CONFIRMED"
 
 

@@ -1,4 +1,4 @@
-// Scenario C (spec 28.4) / Demo 3: a group lunch with no event. Two vendors (vendor policy
+// Scenario C / Demo 3: a group lunch with no event. Two vendors (vendor policy
 // MULTIPLE), several items, a shared item split between two people, a company allowance, the
 // deadline enforced when ordering closes, consolidation per vendor and the organizer summary.
 import { expect, test } from "@playwright/test";

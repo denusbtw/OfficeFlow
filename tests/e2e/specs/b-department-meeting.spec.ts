@@ -1,4 +1,4 @@
-// Scenario B (spec 28.4) / Demo 2: an ordinary department meeting. The template has no food and no
+// Scenario B / Demo 2: an ordinary department meeting. The template has no food and no
 // finance capability, so the builder never asks for them and nothing is created in those modules.
 import { expect, test } from "@playwright/test";
 import { Org, browserAs, daysFromNow, items } from "../lib/world";

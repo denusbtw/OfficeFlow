@@ -21,7 +21,7 @@ def test_core_manifest_org_units_traceparent_audit_immutability_and_rls(app, adm
     dept_id = create_department(admin, "Engineering")
     emp = add_member(admin, roles=[{"role": "employee"}], department_id=dept_id, name="V1 Employee")
 
-    # 1. W3C traceparent echo (DO-09 / D-068)
+    # 1. W3C traceparent echo
     tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
     r = admin.get("modules/manifest", headers={"traceparent": tp})
     assert r.status_code == 200
@@ -78,7 +78,7 @@ def test_core_manifest_org_units_traceparent_audit_immutability_and_rls(app, adm
             db.execute(text("DELETE FROM audit.audit_events WHERE id = :id"), {"id": ev.id})
         db.rollback()
 
-    # 4. PostgreSQL Row-Level Security: the role API requests run under (DB-06 / D-016)
+    # 4. PostgreSQL Row-Level Security: the role API requests run under
     other_admin = signup_login(app, name="Other Admin")
     create_org(other_admin)
     create_department(other_admin, "Secret Dept")
@@ -288,7 +288,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
     emp = add_member(admin, roles=[{"role": "employee"}], department_id=dept_id, name="Fin Emp")
     cat = admin.post("finance/categories", {"name": "Hardware"}).json()
 
-    # 1. Cost center & project (FN-02)
+    # 1. Cost center & project
     cc = admin.post(
         "finance/cost-centers",
         {"code": "CC-ENG", "name": "Engineering CC", "department_id": dept_id},
@@ -321,7 +321,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
     )
     assert b.status_code == 201
 
-    # 2. Tax snapshot (D-038 / FN-13) + pending budget (D-044)
+    # 2. Tax snapshot + pending budget
     rule = admin.post(
         "finance/tax-rules",
         {
@@ -370,12 +370,12 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
     assert taxed.json()["tax_is_verified_legal"] is False
     assert taxed.json()["tax_snapshot"]["unverified_warning"] is not None
 
-    # Submit -> pending_minor appears in budget report (D-044)
+    # Submit -> pending_minor appears in budget report
     assert emp.post(f"finance/requests/{rid}/submit").status_code == 200
     brep = admin.get("finance/reports/budgets").json()
     assert any(x["id"] == b.json()["id"] and x["pending_minor"] == 100000 for x in brep)
 
-    # Approve, record expense, reconcile expense & payout (FN-10, FN-11)
+    # Approve, record expense, reconcile expense & payout
     assert admin.post(f"finance/requests/{rid}/approve").status_code == 200
     exp = emp.post(
         f"finance/requests/{rid}/expenses",
@@ -415,7 +415,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
     assert admin.post(payout_path, {"payout_status": "PAID"}).status_code == 409
     assert admin.post(payout_path, {**same, "reconciliation_ref": "PAY-2"}).status_code == 409
 
-    # 3. Invoice lifecycle (FN-09): a vendor is paid for a purchase, not for the reimbursement
+    # 3. Invoice lifecycle: a vendor is paid for a purchase, not for the reimbursement
     purchase = emp.post(
         "finance/requests",
         {
@@ -455,7 +455,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
     assert replay.status_code == 200
     assert replay.json() == inv_rec.json()
 
-    # 4. Historical exchange rates & deterministic conversion (FN-12)
+    # 4. Historical exchange rates & deterministic conversion
     fx = admin.post(
         "finance/exchange-rates",
         {
@@ -481,7 +481,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
 
 
 def test_module_to_module_semver_compatibility_rejected():
-    """AR-03: Registering a module with incompatible peer version constraint fails clearly."""
+    """Registering a module with incompatible peer version constraint fails clearly."""
     bad_spec = ModuleSpec(
         id="bad_peer_ver",
         version="1.0.0",
