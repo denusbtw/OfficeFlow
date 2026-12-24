@@ -3,7 +3,7 @@ import { getLocale, translate, useI18n, type MessageKey } from "../../i18n";
 
 export const RESOURCE_TYPES = ["ROOM", "WORKSTATION", "PARKING", "EQUIPMENT", "CUSTOM", "OTHER"] as const;
 
-export const TYPE_LABEL: Record<(typeof RESOURCE_TYPES)[number], MessageKey> = {
+const TYPE_LABEL: Record<(typeof RESOURCE_TYPES)[number], MessageKey> = {
   ROOM: "resources.typeRoom", WORKSTATION: "resources.typeWorkstation", PARKING: "resources.typeParking",
   EQUIPMENT: "resources.typeEquipment", CUSTOM: "resources.typeCustom", OTHER: "resources.typeOther",
 };

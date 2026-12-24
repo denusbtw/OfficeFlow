@@ -131,7 +131,7 @@ function useBack(): (() => void) | null {
   return detail ? back : null;
 }
 
-export function MiniShell() {
+function MiniShell() {
   const { t } = useI18n();
   const s = useSession();
   const navigate = useNavigate();

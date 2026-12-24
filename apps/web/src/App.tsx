@@ -78,7 +78,7 @@ const page = (r: AppRoute) => {
   return r.module ? <ModuleRoute module={r.module}>{content}</ModuleRoute> : content;
 };
 
-export function AppRoutes() {
+function AppRoutes() {
   const { pathname } = useLocation();
   const s = useSession();
   const { locale } = useI18n();

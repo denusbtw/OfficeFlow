@@ -6,7 +6,7 @@ import { App } from "../App";
 import { I18nProvider } from "../i18n";
 import { ToastProvider } from "../ui/ui";
 
-export function testClient() {
+function testClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } });
 }
 

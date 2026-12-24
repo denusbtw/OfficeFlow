@@ -21,7 +21,7 @@ export function Button({
 
 interface FieldProps { label: string; hint?: string; error?: string | null; children: (id: string, describedBy?: string) => ReactNode }
 
-export function Field({ label, hint, error, children }: FieldProps) {
+function Field({ label, hint, error, children }: FieldProps) {
   const id = useId();
   const hintId = hint ? `${id}-hint` : undefined;
   const errId = error ? `${id}-err` : undefined;

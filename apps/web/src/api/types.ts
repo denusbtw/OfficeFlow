@@ -2,7 +2,6 @@ import type { components as P } from "./platform";
 import type { components as A } from "./ai";
 
 type PS = P["schemas"];
-export type User = PS["UserOut"];
 export type Me = PS["MeOut"];
 export type Organization = PS["OrganizationOut"];
 export type Access = PS["MyAccessOut"];
@@ -20,7 +19,6 @@ export type AttendanceReport = PS["AttendanceReport"];
 export type EventReport = PS["EventReport"];
 export type CsvImportOut = PS["CsvImportOut"];
 export type Preferences = PS["PreferencesOut"];
-export type AttendanceOut = PS["AttendanceOut"];
 export type EventSession = PS["app__modules__events__extras__SessionOut"];
 export type EventGuest = PS["GuestOut"];
 export type Resource = PS["ResourceOut"];
@@ -111,7 +109,7 @@ export interface AiRun {
   tool_calls?: ToolCall[];
 }
 
-export interface ToolCall {
+interface ToolCall {
   tool: string;
   side_effect: "read" | "write";
   status: string;
@@ -121,7 +119,7 @@ export interface ToolCall {
   at: string;
 }
 
-export interface StepResult {
+interface StepResult {
   step: string;
   status: string;
   id?: string;
@@ -167,7 +165,7 @@ export interface ToolProposal {
   parameters: Record<string, string>;
 }
 
-export interface Citation {
+interface Citation {
   ref: string;
   document_id: string;
   title: string;
