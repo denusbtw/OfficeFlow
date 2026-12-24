@@ -1,7 +1,8 @@
 """Recurring series, attendance and agenda sessions (ADR-0013)."""
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import update
 
@@ -10,7 +11,21 @@ from app.core.scheduler import run_due
 from app.modules.events.models import Event
 from tests.conftest import add_member, drain, iso, template_id
 
-START = "2027-01-04T09:00:00"  # a Monday, Europe/Kyiv (UTC+2)
+KYIV = ZoneInfo("Europe/Kyiv")
+_SOON = datetime.now(KYIV).date() + timedelta(days=10)
+MONDAY = _SOON + timedelta(days=-_SOON.weekday() % 7)
+START = f"{MONDAY}T09:00:00"
+
+
+def day(n):
+    """The local date `n` days after the first occurrence."""
+    return str(MONDAY + timedelta(days=n))
+
+
+def at(clock):
+    """A local time on the first day, in UTC."""
+    local = datetime.combine(MONDAY, time.fromisoformat(clock), KYIV)
+    return local.astimezone(UTC).strftime("%Y-%m-%dT%H:%M")
 
 
 def _sf():
@@ -41,15 +56,8 @@ def test_create_publish_and_invite(admin):
     emp = add_member(admin, name="Emp")
     s = _series(admin)
     occ = s["occurrences"]
-    assert [o["occurrence_key"] for o in occ] == [
-        "2027-01-04",
-        "2027-01-06",
-        "2027-01-11",
-        "2027-01-13",
-        "2027-01-18",
-        "2027-01-20",
-    ]
-    assert occ[0]["starts_at"].startswith("2027-01-04T07:00")
+    assert [o["occurrence_key"] for o in occ] == [day(n) for n in (0, 2, 7, 9, 14, 16)]
+    assert occ[0]["starts_at"].startswith(at("09:00"))
     assert {o["status"] for o in occ} == {"DRAFT"}
     r = admin.post(f"event-series/{s['id']}/invitations", {"user_ids": [emp.user_id]})
     assert r.status_code == 200 and r.json()["invited"] == 6
@@ -59,7 +67,7 @@ def test_create_publish_and_invite(admin):
     titles = [n["title"] for n in emp.get("notifications").json()["items"]]
     assert titles.count("Event published: Standup") == 6
     ev = emp.get(f"events/{occ[0]['id']}").json()
-    assert ev["series_id"] == s["id"] and ev["occurrence_key"] == "2027-01-04"
+    assert ev["series_id"] == s["id"] and ev["occurrence_key"] == day(0)
 
 
 def test_series_edit_skips_exceptions_and_running_occurrences(admin):
@@ -82,7 +90,7 @@ def test_series_edit_skips_exceptions_and_running_occurrences(admin):
     assert r.status_code == 200, r.text
     by_id = {e["id"]: admin.get(f"events/{e['id']}").json() for e in occ}
     assert by_id[occ[0]["id"]]["title"] == "Daily sync"
-    assert by_id[occ[0]["id"]]["starts_at"].startswith("2027-01-04T08:30")
+    assert by_id[occ[0]["id"]]["starts_at"].startswith(at("10:30"))
     assert by_id[occ[1]["id"]]["title"] == "Special standup"
     assert by_id[occ[2]["id"]]["title"] == "Standup"
     # stale version is rejected
@@ -100,9 +108,9 @@ def test_shorten_cancel_single_and_end(admin):
     status = {
         o["occurrence_key"]: (o["status"], o["is_exception"]) for o in r.json()["occurrences"]
     }
-    assert status["2027-01-04"] == ("CANCELLED", True)
-    assert status["2027-01-18"][0] == "CANCELLED" and status["2027-01-20"][0] == "CANCELLED"
-    assert status["2027-01-13"][0] == "DRAFT"
+    assert status[day(0)] == ("CANCELLED", True)
+    assert status[day(14)][0] == "CANCELLED" and status[day(16)][0] == "CANCELLED"
+    assert status[day(9)][0] == "DRAFT"
     r = admin.post(f"{path}/end")
     assert r.json()["status"] == "ENDED"
     assert {o["status"] for o in r.json()["occurrences"]} == {"CANCELLED"}
@@ -140,7 +148,7 @@ def test_rejects_past_start_and_bad_rule(admin):
     }
     assert admin.post("event-series", body).status_code == 422
     body["start_local"] = START
-    body["recurrence"] = {"freq": "DAILY", "count": 2, "until": "2027-02-01T00:00:00Z"}
+    body["recurrence"] = {"freq": "DAILY", "count": 2, "until": f"{day(28)}T00:00:00Z"}
     assert admin.post("event-series", body).status_code == 422
     body["recurrence"] = {"freq": "DAILY", "by_weekday": [1]}
     assert admin.post("event-series", body).status_code == 422

@@ -9,7 +9,7 @@
 
 ## Context
 
-Phase Zero security audit identified three P0 defects in identity, RBAC, and secret lifecycle management:
+A security audit identified three P0 defects in identity, RBAC, and secret lifecycle management:
 
 1. **No atomic offboarding (`app/core/api_org.py:344-347`):** Setting `Membership.status = 'DEACTIVATED'` leaves active browser sessions (`identity.sessions`), linked Telegram accounts (`identity.telegram_accounts`), service-account `ApiToken`s, active finance `Delegation`s, stuck `ApprovalStep`s, upcoming `Booking`s, and `OPEN` `FoodSession` order lines untouched.
 2. **Last-admin guard flaw (`app/core/api_org.py:291-297`):** `_admin_count()` queries `RoleAssignment.role == Role.ORG_ADMIN` without filtering `RoleAssignment.department_id.is_(None)`. If a department-scoped `ORG_ADMIN` row exists, the guard can permit stripping the sole organization-wide `ORG_ADMIN`, locking the tenant out of organization-wide administration.

@@ -1,6 +1,6 @@
 # ADR-0020: Kubernetes deployment (Helm) and continuous integration
 
-Status: accepted (slice 15)
+Status: accepted
 
 ## Context
 
@@ -66,4 +66,5 @@ in a release workflow triggered by tags, deploying by digest.
   1.31 schemas), and the images were run under the same restrictions with plain Docker
   (read-only root, uid 10001/101, no capabilities). A real cluster install was **not** done: kind
   could not start inside the sandbox container (kubeadm init failed).
-- [CI evidence](../../audit/final-release/TEST_EXECUTION_RESULTS.json) records workflow runs by revision.
+- Workflow runs are recorded by GitHub Actions; what is still unverified is in
+  [release-readiness.md](../release-readiness.md).

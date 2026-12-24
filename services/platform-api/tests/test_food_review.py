@@ -3,6 +3,7 @@
 import csv
 import io
 import threading
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -12,6 +13,7 @@ from sqlalchemy.orm import sessionmaker
 from app.core.config import get_settings
 from app.core.db import get_engine
 from app.core.scheduler import run_due
+from app.modules.finance import facade
 from app.modules.food import service
 from app.modules.food.models import FulfillmentGroup
 from tests.conftest import add_member, create_org, future, iso, signup_login
@@ -466,3 +468,98 @@ def test_cancelling_the_event_keeps_the_money_of_an_order_at_the_vendor(admin):
     for gid in (a, b):
         ok(admin.post(f"food/groups/{gid}/deliver", {}))
     assert actual(admin, fid) == 200_00
+
+
+def test_company_money_is_not_asked_for_in_another_currency(admin):
+    """The session keeps the currency it was opened in; Finance works in the organization's."""
+    add_member(admin, roles=[{"role": "org_admin"}])  # somebody who may approve it
+    category = ok(admin.post("finance/categories", {"name": "Food"}))["id"]
+    v, item = vendor(admin)
+    s = session(admin, [v], finance_category_id=category)
+    ok(order(admin, s["id"], item))
+    ok(admin.post(f"food/sessions/{s['id']}/close"))
+    ok(admin.patch("organizations/current", {"currency": "EUR"}))
+    r = admin.post(f"food/sessions/{s['id']}/finalize")
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "currency_mismatch")
+    assert ok(admin.get("finance/requests"))["items"] == []
+    ok(admin.patch("organizations/current", {"currency": "UAH"}))
+    assert ok(admin.post(f"food/sessions/{s['id']}/finalize"))["status"] == "PENDING_APPROVAL"
+
+
+def test_refunds_add_up_to_what_was_delivered_at_most(admin):
+    _, fid, (a, b), _ = flow(admin)
+    for gid in (a, b):
+        ok(admin.post(f"food/groups/{gid}/deliver", {}))
+    ok(admin.post(f"food/groups/{a}/refund", {"refund_minor": 60_00}))
+    r = admin.post(f"food/groups/{a}/refund", {"refund_minor": 40_01})
+    assert (r.status_code, code(r)) == (422, "refund_exceeds_total")
+    ok(admin.post(f"food/groups/{a}/refund", {"refund_minor": 40_00}))
+    assert actual(admin, fid) == 100_00
+
+
+def test_a_vendor_refund_never_takes_the_recorded_spend_below_zero(admin):
+    """Finance may have recorded part of the money coming back already."""
+    _, fid, (a, b), _ = flow(admin)
+    for gid in (a, b):
+        ok(admin.post(f"food/groups/{gid}/deliver", {}))
+    finance = add_member(admin, roles=[{"role": "org_admin"}])
+    correction = {"kind": "REFUND", "amount_minor": 150_00, "currency": "UAH", "reason": "Bank"}
+    ok(finance.post(f"finance/requests/{fid}/adjustments", correction))
+    ok(admin.post(f"food/groups/{a}/refund", {"refund_minor": 100_00}))
+    assert actual(admin, fid) == 0
+
+
+def test_a_linked_expense_in_another_currency_is_left_to_people(admin):
+    _, fid, _, _ = flow(admin)
+    with sessionmaker(get_engine())() as db:
+        recorded = facade.record_linked_expense(
+            db,
+            uuid.UUID(admin.org),
+            uuid.UUID(fid),
+            amount_minor=1_00,
+            currency="EUR",
+            incurred_on=datetime.now(UTC).date(),
+            note="",
+            external_ref=None,
+            actor_user_id=uuid.UUID(admin.user_id),
+        )
+    assert recorded is None
+
+
+@pytest.mark.parametrize(
+    "threshold,minimum,reasons",
+    [
+        (50, 100_00, []),
+        (51, 100_00, ["BELOW_THRESHOLD"]),
+        (50, 100_01, ["MIN_ORDER_NOT_MET"]),
+    ],
+)
+def test_a_vendor_that_just_meets_the_conditions_is_eligible(admin, threshold, minimum, reasons):
+    first, item = vendor(admin, "A", min_order_minor=minimum)
+    second, other = vendor(admin, "B")
+    s = session(admin, [first, second], threshold_percent=threshold, funding="EMPLOYEE")
+    ok(order(admin, s["id"], item))
+    ok(order(add_member(admin), s["id"], other))
+    ok(admin.post(f"food/sessions/{s['id']}/close"))
+    groups = {g["vendor_name"]: g for g in summary(admin, s["id"])["groups"]}
+    assert groups["A"]["ineligible_reasons"] == reasons
+    assert groups["A"]["status"] == ("INELIGIBLE" if reasons else "PENDING")
+
+
+def test_the_delivery_fee_is_fixed_at_closing_and_the_last_to_become_free(admin):
+    v, item = vendor(admin, delivery_fee_minor=10_00)
+    s = session(admin, [v], funding="EMPLOYEE")
+    ok(order(admin, s["id"], item))
+    (gid,) = closed(admin, s["id"])
+    ok(admin.patch(f"food/vendors/{v['id']}", {"delivery_fee_minor": 99_00}))
+
+    def paid():
+        (person,) = summary(admin, s["id"])["participants"]
+        return person["items_minor"], person["delivery_fee_share_minor"]
+
+    assert paid() == (100_00, 10_00)
+    ok(admin.post(f"food/groups/{gid}/submit"))
+    ok(admin.post(f"food/groups/{gid}/confirm", {}))
+    body = {"delivered_amount_minor": 50_00}
+    ok(admin.post(f"food/groups/{gid}/partial-deliver", body))
+    assert paid() == (40_00, 10_00)

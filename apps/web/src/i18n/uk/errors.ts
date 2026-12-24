@@ -136,6 +136,7 @@ export const errors: Record<keyof typeof source, string> = {
   "error.invalid_state": "Дія неможлива в поточному стані.",
   "error.invalid_transition": "Дія неможлива в поточному стані.",
   "error.conflict": "Конфлікт із наявними даними.",
+  "error.concurrent_update": "Хтось одночасно змінив ці самі дані. Нічого не збережено, спробуйте ще раз.",
   "error.rate_limited": "Забагато запитів. Спробуйте пізніше.",
   "error.account_locked": "Обліковий запис тимчасово заблоковано.",
   "error.internal_error": "Внутрішня помилка сервера.",

@@ -7,6 +7,7 @@ the worker never repeats a send whose outcome might be unknown.
 
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from dataclasses import dataclass, field
@@ -31,10 +32,14 @@ from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
 from app.core import crypto, telegram
 from app.core import telegram_ai_channel as channel
+from app.core import telegram_callbacks as callbacks
 from app.core.config import get_settings
 from app.core.db import Base, created_at_col
 from app.core.l10n import resolve
-from app.core.models import User
+from app.core.telegram_models import TelegramMessage, TelegramUpdate
+from app.core.telegram_profile_grants import lock
+
+log = logging.getLogger(__name__)
 
 PENDING_TTL = timedelta(minutes=5)
 CLAIM_TIMEOUT = timedelta(minutes=8)
@@ -98,46 +103,45 @@ def _aad(update_id: int, account: uuid.UUID, org: uuid.UUID) -> str:
     return f"telegram_ai_jobs:{org}:{account}:{update_id}:question"
 
 
+def _private_sender(chat: dict[str, Any], sender: dict[str, Any]) -> int | None:
+    tg = sender.get("id")
+    if type(tg) is not int or not 0 < tg < 2**63 or sender.get("is_bot") is True:
+        return None
+    return tg if chat.get("type") == "private" and chat.get("id") == tg else None
+
+
+def _busy(db: Session, account_id: uuid.UUID, now: datetime) -> bool:
+    """One question at a time per person, a few per minute, and a bound for all together."""
+    jobs = select(func.count()).select_from(PrivateQuestionJob)
+    active = jobs.where(PrivateQuestionJob.status.in_(ACTIVE))
+    own = PrivateQuestionJob.account_id == account_id
+    recent = jobs.where(own, PrivateQuestionJob.created_at >= now - timedelta(minutes=1))
+    return bool(
+        db.scalar(active.where(own))
+        or (db.scalar(active) or 0) >= MAX_ACTIVE
+        or (db.scalar(recent) or 0) >= MAX_REQUESTS_PER_MINUTE
+    )
+
+
 def enqueue_private_question(
     db: Session, *, update_id: int, chat: dict[str, Any], sender: dict[str, Any], question: str
 ) -> str:
     """Called ONLY after webhook verification + new TelegramUpdate insertion; no commit."""
     if not enabled():
         return "private_ai_disabled"
-    tg = sender.get("id")
-    if (
-        chat.get("type") != "private"
-        or type(tg) is not int
-        or tg <= 0
-        or tg >= 2**63
-        or type(chat.get("id")) is not int
-        or chat.get("id") != tg
-        or sender.get("is_bot") is True
-        or type(update_id) is not int
-        or not 0 <= update_id < 2**63
-    ):
+    tg = _private_sender(chat, sender)
+    if tg is None or type(update_id) is not int or not 0 <= update_id < 2**63:
         return "ignored"
     if not isinstance(question, str) or not 0 < len(question.strip()) <= 1800:
         return "private_ai_invalid"
     now = datetime.now(UTC)
-    verified = db.get(telegram.TelegramUpdate, update_id)
+    verified = db.get(TelegramUpdate, update_id)
     if verified is None or verified.received_at < now - timedelta(seconds=90):
         return "ignored"
-    from app.core.telegram_profile_grants import lock
-
-    lock(db, tg)
-    row = db.execute(
-        select(telegram.TelegramAccount, User)
-        .join(User, User.id == telegram.TelegramAccount.user_id)
-        .where(
-            telegram.TelegramAccount.telegram_user_id == tg,
-            telegram.TelegramAccount.blocked_at.is_(None),
-            User.status == "ACTIVE",
-        )
-    ).first()
-    if row is None:
+    person = callbacks.linked(db, tg)
+    if person is None:
         return "private_ai_link_required"
-    acc, owner = row
+    acc, owner = person
     locale = resolve(owner.locale, sender.get("language_code"))
     binding = channel.PrivateBinding(acc.id, tg, tg, "private", update_id, locale)
     try:
@@ -149,24 +153,7 @@ def enqueue_private_question(
         return "private_ai_busy"
     if db.get(PrivateQuestionJob, update_id) is not None:
         return "duplicate"
-    active = (
-        select(func.count())
-        .select_from(PrivateQuestionJob)
-        .where(PrivateQuestionJob.status.in_(ACTIVE))
-    )
-    recent = (
-        select(func.count())
-        .select_from(PrivateQuestionJob)
-        .where(
-            PrivateQuestionJob.account_id == acc.id,
-            PrivateQuestionJob.created_at >= now - timedelta(minutes=1),
-        )
-    )
-    if (
-        db.scalar(active.where(PrivateQuestionJob.account_id == acc.id))
-        or (db.scalar(active) or 0) >= MAX_ACTIVE
-        or (db.scalar(recent) or 0) >= MAX_REQUESTS_PER_MINUTE
-    ):
+    if _busy(db, acc.id, now):
         return "private_ai_busy"
     sealed = crypto.encrypt(question.strip(), _aad(update_id, acc.id, scope.organization_id))
     if not sealed.startswith(crypto.PREFIX):
@@ -269,9 +256,7 @@ def _send_once(delivery: channel.NativeDelivery) -> str:
         return "MOCK_SENT"
     if get_settings().telegram_mode != "live":
         return "SUPPRESSED"
-    message = telegram.TelegramMessage(
-        kind="REPLY", chat_id=delivery.binding.chat_id, text=delivery.text
-    )
+    message = TelegramMessage(kind="REPLY", chat_id=delivery.binding.chat_id, text=delivery.text)
     with httpx.Client(timeout=10.0, follow_redirects=False, trust_env=False) as client:
         outcome, _, _ = telegram._send(client, message)
     return "SENT" if outcome == "sent" else "UNCERTAIN"
@@ -328,8 +313,6 @@ def process_one(
             raise channel.PrivateAiUnavailable("Access changed")
         # Final actor check and the single external delivery are serialized
         # with every profile switch. Never retain the answer for a retry.
-        from app.core.telegram_profile_grants import lock
-
         with sessions.begin() as guard:
             lock(guard, b.telegram_user_id)
             if not channel.still_authorized(delivery):
@@ -337,7 +320,8 @@ def process_one(
             outcome = _send_once(delivery)
     except channel.PrivateAiUnavailable:
         outcome = "SUPPRESSED"
-    except Exception:  # noqa: BLE001 - never log sensitive question, answer, token or provider exception
+    except Exception as exc:  # noqa: BLE001 - its text may hold the question, answer or token
+        log.warning("private AI job failed while %s: %s", state, type(exc).__name__)
         outcome = "UNCERTAIN" if state == "SENDING" else "SUPPRESSED"
     _advance(sessions, b.update_id, state, outcome)
     return outcome.lower()

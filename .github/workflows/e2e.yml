@@ -148,7 +148,6 @@ jobs:
             ci-evidence/minimal-playwright.txt
             ci-evidence/recovery.json
             ci-evidence/n8n-runtime.txt
-            audit/final-release/ACCESSIBILITY_RESULTS.json
-            audit/final-release/screenshots/
+            ci-evidence/accessibility/
           if-no-files-found: warn
           retention-days: 30

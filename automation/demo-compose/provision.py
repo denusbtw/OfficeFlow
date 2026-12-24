@@ -45,14 +45,8 @@ API = """async ({origin, org, path, body}) => {
 
 
 def private_dir(tenant, org):
-    base = (
-        Path(os.environ["LOCALAPPDATA"])
-        if os.name == "nt"
-        else Path.home() / ".local" / "share"
-    )
-    dest = (
-        base / "OfficeFlow" / "MockIntegrationSecrets" / f"{tenant}-{org}"
-    ).resolve()
+    base = Path(os.environ["LOCALAPPDATA"]) if os.name == "nt" else Path.home() / ".local" / "share"
+    dest = (base / "OfficeFlow" / "MockIntegrationSecrets" / f"{tenant}-{org}").resolve()
     if Path(__file__).resolve().parents[2] in dest.parents or any(
         (ancestor / ".git").exists() for ancestor in [dest, *dest.parents]
     ):
@@ -103,9 +97,7 @@ def provision(page, origin, org, tenant, apply=False):
         raise ValueError("Use an exact loopback Web Portal origin")
 
     def request(path, body=None):
-        r = page.evaluate(
-            API, {"origin": origin, "org": org, "path": path, "body": body}
-        )
+        r = page.evaluate(API, {"origin": origin, "org": org, "path": path, "body": body})
         if r["status"] != (200 if body is None else 201):
             raise RuntimeError(f"OfficeFlow {path} returned HTTP {r['status']}")
         return r["data"]
@@ -140,16 +132,11 @@ def provision(page, origin, org, tenant, apply=False):
             )
         prepared[service] = (name, url)
     if not apply:
-        print(
-            "Read-only preflight passed; two tokens and two subscriptions would be created."
-        )
+        print("Read-only preflight passed; two tokens and two subscriptions would be created.")
         return
     os.umask(0o077)
     dest = private_dir(tenant, org)
-    keys = {
-        k: secrets.token_urlsafe(48)
-        for k in ("workbook", "reconcile", "submit", "operator")
-    }
+    keys = {k: secrets.token_urlsafe(48) for k in ("workbook", "reconcile", "submit", "operator")}
     persist(
         dest,
         "sheet-provider.json",
@@ -162,16 +149,10 @@ def provision(page, origin, org, tenant, apply=False):
     )
     for service, (name, url) in prepared.items():
         scope, event, _, _ = SPEC[service]
-        credential = request(
-            "api-tokens", {"name": name, "scopes": [scope], "expires_in_days": 7}
-        )
+        credential = request("api-tokens", {"name": name, "scopes": [scope], "expires_in_days": 7})
         # Durable journal enables rollback after a subsequent failure. No other tenant is touched.
-        persist(
-            dest, service + "-issued-token.json", {"id": str(UUID(credential["id"]))}
-        )
-        sub = request(
-            "webhooks", {"url": url, "event_types": [event], "description": name}
-        )
+        persist(dest, service + "-issued-token.json", {"id": str(UUID(credential["id"]))})
+        sub = request("webhooks", {"url": url, "event_types": [event], "description": name})
         persist(
             dest,
             service + "-subscription.json",
@@ -221,15 +202,11 @@ def main():
     ):
         raise ValueError("Loopback portal URL required")
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            channel="msedge" if os.name == "nt" else None, headless=False
-        )
+        browser = p.chromium.launch(channel="msedge" if os.name == "nt" else None, headless=False)
         try:
             page = browser.new_page()
             page.goto(origin)
-            input(
-                "Sign in to the local demo Portal in the opened browser. Then press Enter. "
-            )
+            input("Sign in to the local demo Portal in the opened browser. Then press Enter. ")
             provision(page, origin, args.org, args.tenant, args.apply)
         finally:
             browser.close()
@@ -240,9 +217,7 @@ if __name__ == "__main__":
         main()
     except (ValueError, RuntimeError, FileExistsError) as e:
         print(
-            str(e)
-            if isinstance(e, RuntimeError)
-            else f"Provisioning stopped: {type(e).__name__}",
+            str(e) if isinstance(e, RuntimeError) else f"Provisioning stopped: {type(e).__name__}",
             file=sys.stderr,
         )
         raise SystemExit(1) from None

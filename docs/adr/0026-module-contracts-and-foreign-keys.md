@@ -6,7 +6,7 @@
 
 Booking, Finance and Food imported each other's services inside functions (12 places), and Booking
 read the tables of Events. The rule against private names did not stop that. The audit also objects
-to foreign keys between module schemas (D-027, D-033, AR-16).
+to foreign keys between module schemas (D-027, D-033).
 
 ## Decision
 
@@ -31,4 +31,4 @@ module moved to its own database, which nobody plans. The test keeps the list fr
 - A module cannot be uninstalled together with its tables while others point at them; archiving works.
 - Moving a module to its own service starts with replacing its contract by an HTTP client and dropping
   the keys listed above.
-- Audit row AR-16 asks for no foreign keys between schemas, so by its letter it is met only in part.
+- The audit asked for no foreign keys between schemas; that is met only in part.

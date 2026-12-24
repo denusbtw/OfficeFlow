@@ -10,11 +10,13 @@ import { DateTime, Money, TimeRange } from "../../ui/format";
 import {
   Badge, Button, Card, Dialog, Loading, PageHeader, Query, SelectInput, TabPanel, Tabs, TextArea, TextInput, useToast,
 } from "../../ui/ui";
+import { useVersionGuard } from "../../ui/useVersionGuard";
 import { Agenda } from "./Agenda";
 import { approvalForAll, isWebLink } from "./labels";
 import { Attendance } from "./Attendance";
 import { Guests } from "./Guests";
 import { Participants } from "./Participants";
+import { useEventsChanged } from "./refresh";
 import { Report } from "./Report";
 import "./events.css";
 
@@ -81,7 +83,7 @@ type Tab = "overview" | "participants" | "agenda" | "guests" | "attendance";
 
 function EventView({ ev, s }: { ev: EventT; s: Session }) {
   const { t, locale } = useI18n();
-  const qc = useQueryClient();
+  const changed = useEventsChanged();
   const toast = useToast();
   const [reasonFor, setReasonFor] = useState<null | "reject" | "cancel">(null);
   const [reason, setReason] = useState("");
@@ -97,24 +99,30 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
     mutationFn: ({ action, reason }: { action: Transition; reason?: string }) =>
       post<EventT>(`events/${ev.id}/${action}`, reason ? { reason } : undefined),
     onSuccess: (updated, v) => {
-      qc.setQueryData(["event", ev.id], updated);
-      void qc.invalidateQueries({ queryKey: ["events"] });
+      changed(updated);
       toast(t("events.transitionDone", { action: t(LABEL[v.action]), status: enumLabel(updated.status, locale) }));
       setReasonFor(null);
-      setReason("");
     },
-    onError: (e) => toast(errorMessage(e), "bad"),
+    onError: (e) => {
+      toast(errorMessage(e), "bad");
+      // A refusal often means that another person changed the event first.
+      changed();
+    },
   });
 
   const archive = useMutation({
     mutationFn: () => post<EventT>(`events/${ev.id}/${ev.archived_at ? "unarchive" : "archive"}`),
     onSuccess: (updated) => {
-      qc.setQueryData(["event", ev.id], updated);
-      void qc.invalidateQueries({ queryKey: ["events"] });
+      changed(updated);
       toast(t(updated.archived_at ? "events.archivedDone" : "events.unarchivedDone"));
     },
     onError: (e) => toast(errorMessage(e), "bad"),
   });
+
+  const askReason = (action: "reject" | "cancel") => {
+    setReason("");
+    setReasonFor(action);
+  };
 
   const tabs: { id: Tab; label: string }[] = [
     { id: "overview", label: t("events.tabOverview") },
@@ -126,7 +134,7 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
 
   return (
     <>
-      <div className="event-breadcrumb"><Link to="/events">{t("events.title")}</Link><span aria-hidden="true">/</span><span>{ev.title}</span></div>
+      <div className="event-breadcrumb"><Link className="page-link" to="/events">{t("events.title")}</Link><span aria-hidden="true">/</span><span>{ev.title}</span></div>
       <PageHeader title={ev.title} actions={
         <>
           {EDITABLE.includes(ev.status) && manage
@@ -143,8 +151,8 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
           ))}
           {manage && ["COMPLETED", "CANCELLED"].includes(ev.status)
             ? <Button busy={archive.isPending} onClick={() => archive.mutate()}>{t(ev.archived_at ? "events.unarchive" : "events.archive")}</Button> : null}
-          {actions.includes("reject") ? <Button variant="danger" onClick={() => setReasonFor("reject")}>{t("events.actReject")}</Button> : null}
-          {actions.includes("cancel") ? <Button variant="danger" onClick={() => setReasonFor("cancel")}>{t("events.actCancel")}</Button> : null}
+          {actions.includes("reject") ? <Button variant="danger" onClick={() => askReason("reject")}>{t("events.actReject")}</Button> : null}
+          {actions.includes("cancel") ? <Button variant="danger" onClick={() => askReason("cancel")}>{t("events.actCancel")}</Button> : null}
         </>
       }>
         <div className="row"><Badge value={ev.status} /><span className="event-category">{enumLabel(ev.category, locale)}</span>{ev.archived_at ? <span className="muted">· {t("events.archived")}</span> : null}</div>
@@ -214,8 +222,12 @@ function EventView({ ev, s }: { ev: EventT; s: Session }) {
 
 function Reschedule({ ev, onClose }: { ev: EventT; onClose: () => void }) {
   const { t } = useI18n();
-  const qc = useQueryClient();
+  const changed = useEventsChanged();
   const toast = useToast();
+  const guard = useVersionGuard(ev, {
+    path: `events/${ev.id}`, queryKey: ["event", ev.id], message: t("events.conflictNotice"),
+    refill: (latest) => { setStarts(isoToZoned(latest.starts_at, ev.timezone)); setEnds(isoToZoned(latest.ends_at, ev.timezone)); },
+  });
   const [starts, setStarts] = useState(() => isoToZoned(ev.starts_at, ev.timezone));
   const [ends, setEnds] = useState(() => isoToZoned(ev.ends_at, ev.timezone));
   const [reason, setReason] = useState("");
@@ -223,23 +235,22 @@ function Reschedule({ ev, onClose }: { ev: EventT; onClose: () => void }) {
   const to = ends ? zonedToIso(ends, ev.timezone) : "";
   const move = useMutation({
     mutationFn: () => post<EventT>(`events/${ev.id}/reschedule`,
-      { starts_at: from, ends_at: to, reason: reason.trim() || null },
-      { headers: { "If-Match": `"${ev.version}"` } }),
+      { starts_at: from, ends_at: to, reason: reason.trim() || null }, guard.ifMatch),
     onSuccess: (u) => {
-      qc.setQueryData(["event", ev.id], u);
-      void qc.invalidateQueries();
+      changed(u);
       toast(t("events.rescheduled"));
       onClose();
     },
-    onError: (e) => toast(errorMessage(e), "bad"),
+    onError: (e) => { if (!guard.caught(e)) toast(errorMessage(e), "bad"); },
   });
   return (
     <Dialog open title={t("events.reschedule")} onClose={onClose} footer={
       <>
         <Button onClick={onClose}>{t("common.cancel")}</Button>
-        <Button variant="primary" busy={move.isPending} disabled={!from || !to || to <= from} onClick={() => move.mutate()}>{t("events.reschedule")}</Button>
+        <Button variant="primary" busy={move.isPending} disabled={guard.conflict || !from || !to || to <= from} onClick={() => move.mutate()}>{t("events.reschedule")}</Button>
       </>
     }>
+      {guard.notice}
       <p className="muted">{t("events.rescheduleHint")}</p>
       <TextInput label={t("events.newStart")} type="datetime-local" value={starts} onChange={(e) => setStarts(e.target.value)} />
       <TextInput label={t("events.newEnd")} type="datetime-local" value={ends} onChange={(e) => setEnds(e.target.value)} />
@@ -250,16 +261,19 @@ function Reschedule({ ev, onClose }: { ev: EventT; onClose: () => void }) {
 
 function EditEvent({ ev, onClose }: { ev: EventT; onClose: () => void }) {
   const { t } = useI18n();
-  const qc = useQueryClient();
+  const changed = useEventsChanged();
   const toast = useToast();
   const { tz } = useOrgFormat();
-  const [f, setF] = useState({
-    title: ev.title, description: ev.description, start: isoToZoned(ev.starts_at, tz), end: isoToZoned(ev.ends_at, tz),
-    capacity: ev.capacity?.toString() ?? "", location: ev.location_text ?? "", mode: ev.location_mode,
-    url: ev.online_url ?? "", visibility: ev.visibility,
-    deadline: ev.registration_deadline ? isoToZoned(ev.registration_deadline, tz) : "",
+  const initial = (x: EventT) => ({
+    title: x.title, description: x.description, start: isoToZoned(x.starts_at, tz), end: isoToZoned(x.ends_at, tz),
+    capacity: x.capacity?.toString() ?? "", location: x.location_text ?? "", mode: x.location_mode,
+    url: x.online_url ?? "", visibility: x.visibility,
+    deadline: x.registration_deadline ? isoToZoned(x.registration_deadline, tz) : "",
   });
-  const [err, setErr] = useState<string | null>(null);
+  const [f, setF] = useState(() => initial(ev));
+  const guard = useVersionGuard(ev, {
+    path: `events/${ev.id}`, queryKey: ["event", ev.id], message: t("events.conflictNotice"), refill: (latest) => setF(initial(latest)),
+  });
   const starts = zonedToIso(f.start, tz);
   const ends = zonedToIso(f.end, tz);
   const periodOk = !!starts && !!ends && ends > starts;
@@ -272,28 +286,23 @@ function EditEvent({ ev, onClose }: { ev: EventT; onClose: () => void }) {
       online_url: f.mode === "ONSITE" ? null : f.url || null,
       visibility: f.visibility,
       registration_deadline: f.deadline ? zonedToIso(f.deadline, tz) : null,
-    }, { headers: { "If-Match": `"${ev.version}"` } }),
+    }, guard.ifMatch),
     onSuccess: (u) => {
-      qc.setQueryData(["event", ev.id], u);
-      void qc.invalidateQueries({ queryKey: ["events"] });
+      changed(u);
       toast(t("events.saved"));
       onClose();
     },
-    onError: (e) => {
-      // 412: someone else changed the event since it was loaded.
-      setErr(errorMessage(e));
-      void qc.invalidateQueries({ queryKey: ["event", ev.id] });
-    },
+    onError: (e) => { guard.caught(e); },
   });
   return (
     <Dialog open title={t("events.editTitle")} onClose={onClose} footer={
       <>
         <Button onClick={onClose}>{t("common.cancel")}</Button>
-        <Button variant="primary" busy={save.isPending} disabled={!f.title.trim() || !periodOk || !linkOk} onClick={() => save.mutate()}>{t("common.save")}</Button>
+        <Button variant="primary" busy={save.isPending} disabled={guard.conflict || !f.title.trim() || !periodOk || !linkOk} onClick={() => save.mutate()}>{t("common.save")}</Button>
       </>
     }>
       <div className="stack">
-        {err ? <div className="notice bad" role="alert">{err}</div> : null}
+        {guard.notice ?? (save.error ? <div className="notice bad" role="alert">{errorMessage(save.error)}</div> : null)}
         <TextInput label={t("events.fieldTitle")} required value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
         <TextArea label={t("events.fieldDescription")} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
         <TextInput label={t("events.fieldStarts", { tz })} type="datetime-local" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} />

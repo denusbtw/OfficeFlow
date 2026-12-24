@@ -1216,7 +1216,6 @@ def test_budget_concurrency_race_and_secret_reencrypt_all_modules(admin, monkeyp
     today = local_today("Europe/Kyiv")
     month_start = today.replace(day=1).isoformat()
     next_month = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
-    month_end = (next_month - timedelta(days=1)).isoformat()
     b = admin.post(
         "finance/budgets",
         {
@@ -1224,7 +1223,7 @@ def test_budget_concurrency_race_and_secret_reencrypt_all_modules(admin, monkeyp
             "category_id": cat,
             "currency": "UAH",
             "period_start": month_start,
-            "period_end": month_end,
+            "period_end": next_month.isoformat(),
             "limit_minor": 10_500,
         },
     )

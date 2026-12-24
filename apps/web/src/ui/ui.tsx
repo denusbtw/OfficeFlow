@@ -4,7 +4,7 @@ import {
   type TextareaHTMLAttributes,
 } from "react";
 import { ApiError } from "../api/client";
-import { applyTheme, getTheme, setTheme, type Theme } from "../app/theme";
+import { getTheme, setTheme, type Theme } from "../app/theme";
 import { apiErrorMessage, enumLabel, useI18n, type Locale } from "../i18n";
 
 export function Button({
@@ -21,7 +21,7 @@ export function Button({
 
 interface FieldProps { label: string; hint?: string; error?: string | null; children: (id: string, describedBy?: string) => ReactNode }
 
-export function Field({ label, hint, error, children }: FieldProps) {
+function Field({ label, hint, error, children }: FieldProps) {
   const id = useId();
   const hintId = hint ? `${id}-hint` : undefined;
   const errId = error ? `${id}-err` : undefined;
@@ -271,7 +271,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     // Errors stay until dismissed, so there is time to read them.
     if (tone === "ok") setTimeout(() => dismiss(id), 6000);
   }, [dismiss]);
-  useEffect(() => applyTheme(), []);
   const list = (tone: "ok" | "bad") => items.filter((x) => x.tone === tone).map((x) => (
     <div key={x.id} className={`toast toast-${x.tone}`}>
       <span>{x.text}</span>

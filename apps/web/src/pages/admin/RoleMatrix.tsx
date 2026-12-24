@@ -14,7 +14,7 @@ export function RoleMatrix() {
       <div className="admin-members-toolbar"><TextInput type="search" label={t("common.search")} value={search} onChange={(e) => setSearch(e.target.value)} /></div>
       <Query q={q} empty={(d) => d.length === 0}>
         {(rows) => (
-          <ul className="list admin-role-grid">
+          <ul className="admin-role-grid">
             {rows.filter((r) => [roleLabel(r.role, locale), ...r.permissions].join(" ").toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).map((r) => (
               <li key={r.role}>
                 <details>

@@ -32,7 +32,7 @@ Have counsel review it before a commercial launch.
   (ADR-0011). No database access.
 - Business rules live in the platform. Workflows only move data and notify.
 - Replacing n8n with another runtime (Temporal, Windmill, Activepieces under
-  MIT, or plain workers) means re-implementing five small flows against the same
+  MIT, or plain workers) means re-implementing six small flows against the same
   contracts. The platform does not change.
 - n8n runs as an optional compose profile (`automation`), so OfficeFlow works without it.
 

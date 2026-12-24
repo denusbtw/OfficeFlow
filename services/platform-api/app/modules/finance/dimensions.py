@@ -1,6 +1,7 @@
 """Cost centers and projects: what a request can be charged to."""
 
 import uuid
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core import audit
 from app.core.context import TenantContext
-from app.core.errors import Conflict, NotFound
+from app.core.errors import Conflict, NotFound, UnprocessableEntity
 from app.core.models import Department
 from app.core.permissions import Perm
 from app.modules.finance.models import CostCenter, Project
@@ -46,6 +47,23 @@ def require_project(db: Session, org_id: uuid.UUID, project_id: uuid.UUID) -> Pr
     return proj
 
 
+def _check_department(db: Session, org_id: uuid.UUID, department_id: uuid.UUID) -> None:
+    found = db.scalar(
+        select(Department.id).where(
+            Department.organization_id == org_id, Department.id == department_id
+        )
+    )
+    if found is None:
+        raise NotFound("Department not found")
+
+
+def _set_fields(row: CostCenter | Project, changes: dict[str, Any], *, required: set[str]) -> None:
+    for k, v in changes.items():
+        if v is None and k in required:
+            raise UnprocessableEntity(f"{k} cannot be null")
+        setattr(row, k, v)
+
+
 def list_cost_centers(
     db: Session, ctx: TenantContext, include_archived: bool = False
 ) -> list[CostCenter]:
@@ -58,13 +76,7 @@ def list_cost_centers(
 def create_cost_center(db: Session, ctx: TenantContext, body: CostCenterCreate) -> CostCenter:
     ctx.require(Perm.FINANCE_MANAGE_POLICIES)
     if body.department_id is not None:
-        dept = db.scalar(
-            select(Department).where(
-                Department.organization_id == ctx.org_id, Department.id == body.department_id
-            )
-        )
-        if dept is None:
-            raise NotFound("Department not found")
+        _check_department(db, ctx.org_id, body.department_id)
     cc = CostCenter(organization_id=ctx.org_id, **body.model_dump())
     db.add(cc)
     try:
@@ -88,8 +100,9 @@ def update_cost_center(
     if cc is None:
         raise NotFound("Cost center not found")
     changes = body.model_dump(exclude_unset=True)
-    for k, v in changes.items():
-        setattr(cc, k, v)
+    if changes.get("department_id") is not None:
+        _check_department(db, ctx.org_id, changes["department_id"])
+    _set_fields(cc, changes, required={"name", "archived"})
     db.flush()
     audit.record_by(
         db,
@@ -138,8 +151,7 @@ def update_project(
     changes = body.model_dump(exclude_unset=True)
     if changes.get("cost_center_id") is not None:
         require_cost_center(db, ctx.org_id, changes["cost_center_id"])
-    for k, v in changes.items():
-        setattr(proj, k, v)
+    _set_fields(proj, changes, required={"name", "status", "archived"})
     db.flush()
     audit.record_by(
         db,

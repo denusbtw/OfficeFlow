@@ -6,9 +6,11 @@ import uuid
 import psycopg
 import pytest
 from alembic import command
+from alembic.autogenerate import compare_metadata
 from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
 
-from app.core.db import get_engine
+from app.core.db import Base, get_engine
 from tests import test_finance_money_trail as money
 from tests.conftest import ADMIN_URL, TEST_DB
 
@@ -34,6 +36,9 @@ def copy():
     yield make
     with psycopg.connect(ADMIN_URL, autocommit=True) as conn:
         conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+SCHEMAS = {"identity", "core", "events", "booking", "audit", "finance", "integration", "food"}
 
 
 def rows(url):
@@ -92,3 +97,26 @@ def test_downgrade_and_upgrade_keep_the_data(org, copy, monkeypatch):
         ).fetchone()
     assert paid == (60_00,)
     assert open_tables == (0,)
+
+
+def test_the_models_describe_the_migrated_schema(admin):
+    """`alembic revision --autogenerate` starts from an empty difference. The audit trigger
+    functions and RLS policies are outside what it compares; other tests cover those."""
+
+    def include(name, type_, _):
+        return type_ != "schema" or name in SCHEMAS
+
+    with get_engine().connect() as conn:
+        context = MigrationContext.configure(
+            conn, opts={"include_schemas": True, "include_name": include, "compare_type": True}
+        )
+        found = compare_metadata(context, Base.metadata)
+    assert [d for d in found if _schema(d) in SCHEMAS] == []
+
+
+def _schema(difference):
+    """The schema of an autogenerate entry; column changes come as a list of tuples."""
+    if isinstance(difference, list):
+        return difference[0][1]
+    item = difference[1]
+    return item if isinstance(item, str) else getattr(item, "table", item).schema

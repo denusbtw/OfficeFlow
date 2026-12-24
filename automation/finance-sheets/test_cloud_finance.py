@@ -54,9 +54,7 @@ class Remote:
         )
         assert q.headers["authorization"] == "Bearer fake_short_lived_test_token"
         if self.pct == SHEETS:
-            assert q.url.path.startswith(
-                f"/v4/spreadsheets/{TARGET}/values/OfficeFlowFinance!A"
-            )
+            assert q.url.path.startswith(f"/v4/spreadsheets/{TARGET}/values/OfficeFlowFinance!A")
         else:
             assert q.url.path.startswith(
                 f"/v1.0/me/drive/items/{TARGET}/workbook/worksheets/OfficeFlowFinance/range(address='A"
@@ -145,14 +143,44 @@ def test_offline_ambiguous_response_and_retry(tmp_path, pct):
     op = uuid4()
     with pytest.raises(httpx.ReadTimeout):
         w.sync(op, [record()])
-    assert (
-        w.sync(op, [record()])["result"] == "UNCHANGED_VERIFIED" and len(r.writes) == 1
-    )
+    assert w.sync(op, [record()])["result"] == "UNCHANGED_VERIFIED" and len(r.writes) == 1
     r.corrupt = True
     with pytest.raises(ValueError):
         w.sync(uuid4(), [record(amount=99)])
     assert w.status()["history"][0]["state"] == "FAILED_UNVERIFIED"
     w.close()
+
+
+@pytest.mark.parametrize("pct", [SHEETS, EXCEL])
+@pytest.mark.parametrize("answer", [[], None, "x", {}])
+def test_an_unexpected_answer_is_recorded_as_a_failed_attempt(tmp_path, pct, answer):
+    transport = httpx.MockTransport(lambda q: httpx.Response(200, json=answer))
+    b = CloudWorkbook(pct, TARGET, ORG, lambda: "token", tmp_path / "h.db", transport)
+    with pytest.raises(ValueError):
+        b.sync(uuid4(), [record()])
+    assert [h["state"] for h in b.status()["history"]] == ["FAILED_UNVERIFIED"]
+
+
+@pytest.mark.parametrize("pct", [SHEETS, EXCEL])
+@pytest.mark.parametrize(
+    "column,value",
+    [
+        (2, " APPROVED"),
+        (4, "501234"),
+        (4, 1.5),
+        (4, True),
+        (5, 20261232),
+        (5, "20261225"),
+    ],
+)
+def test_a_hand_edited_row_is_never_overwritten(tmp_path, pct, column, value):
+    b, cloud = make(tmp_path, pct)
+    row = ["Requests", RID, "APPROVED", "UAH", 501234, 20261225]
+    row[column] = value
+    cloud.cells = [[MARK, ORG], HEADER, row]
+    with pytest.raises(ValueError):
+        b.sync(uuid4(), [record()])
+    assert cloud.writes == []
 
 
 @pytest.mark.parametrize("pct", [SHEETS, EXCEL])
@@ -247,9 +275,9 @@ def test_legitimate_signed_webhook_triggers_scoped_projection(tmp_path, pct):
         assert event(ORG, testkey).json()["result"] == "APPLIED_VERIFIED"
         assert event(ORG, testkey).json()["result"] == "UNCHANGED_VERIFIED"
         assert len(remote.writes) == 1 and RID in str(remote.writes)
-        assert "DO NOT EXPORT" not in str(
+        assert "DO NOT EXPORT" not in str(remote.writes) and "private@example.invalid" not in str(
             remote.writes
-        ) and "private@example.invalid" not in str(remote.writes)
+        )
         assert w.status()["history"][0]["op"] == op
         assert c.post("/reconcile").status_code == 403
 
@@ -259,9 +287,7 @@ def test_default_off_and_reject_non_id(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="disabled"):
         factory()
     with pytest.raises(ValueError):
-        CloudWorkbook(
-            SHEETS, "https://other.test", ORG, lambda: "unused", tmp_path / "x"
-        )
+        CloudWorkbook(SHEETS, "https://other.test", ORG, lambda: "unused", tmp_path / "x")
 
 
 @pytest.mark.parametrize("mode", ["tenant", "limit"])
@@ -276,9 +302,7 @@ def test_source_guard_before_any_cloud_request(tmp_path, mode):
         )
         return httpx.Response(200, json=data)
 
-    a = httpx.Client(
-        base_url="http://platform-api:8000/api/v1", transport=httpx.MockTransport(src)
-    )
+    a = httpx.Client(base_url="http://platform-api:8000/api/v1", transport=httpx.MockTransport(src))
     b = CloudBridge(ORG, a, w)
     with pytest.raises(ValueError):
         b.reconcile()
@@ -301,10 +325,7 @@ def test_operator_enrollment_uses_delegated_ms_token_without_printing_it(
 
     class Fake:
         def __init__(self, app, authority):
-            assert (
-                app == client
-                and authority == "https://login.microsoftonline.com/" + tenant
-            )
+            assert app == client and authority == "https://login.microsoftonline.com/" + tenant
 
         def acquire_token_interactive(self, scopes, prompt):
             assert (
@@ -318,9 +339,7 @@ def test_operator_enrollment_uses_delegated_ms_token_without_printing_it(
                 "expires_in": 3600,
             }
 
-    monkeypatch.setitem(
-        sys.modules, "msal", SimpleNamespace(PublicClientApplication=Fake)
-    )
+    monkeypatch.setitem(sys.modules, "msal", SimpleNamespace(PublicClientApplication=Fake))
     path = tmp_path / "credential.json"
     enroll(
         {
@@ -342,9 +361,7 @@ def test_operator_enrollment_uses_delegated_ms_token_without_printing_it(
     assert val not in capsys.readouterr().out
 
 
-def test_read_only_status_has_no_false_success_without_operations(
-    tmp_path, monkeypatch
-):
+def test_read_only_status_has_no_false_success_without_operations(tmp_path, monkeypatch):
     cfg = tmp_path / "config.json"
     key = tmp_path / "access.json"
     cfg.write_text(
@@ -368,14 +385,8 @@ def test_read_only_status_has_no_false_success_without_operations(
     monkeypatch.setenv("OFFICEFLOW_CLOUD_FINANCE_CONFIG", str(cfg))
     with TestClient(factory()) as c:
         assert c.get("/status").status_code == 403
-        j = c.get(
-            "/status", headers={"Authorization": "Bearer " + "operator_fixture_" * 3}
-        ).json()
-        assert (
-            j["configured_mode"] == "LIVE"
-            and j["last_verified_at"] is None
-            and not j["history"]
-        )
+        j = c.get("/status", headers={"Authorization": "Bearer " + "operator_fixture_" * 3}).json()
+        assert j["configured_mode"] == "LIVE" and j["last_verified_at"] is None and not j["history"]
 
 
 @pytest.mark.parametrize("pct", [SHEETS, EXCEL])

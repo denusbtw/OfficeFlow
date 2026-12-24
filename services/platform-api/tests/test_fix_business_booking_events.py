@@ -1,5 +1,4 @@
-"""Regressions for the Booking/Events defects of the final business audit
-(NB-01, 04, 07, 08, 10, 12, 13, 14, 16; D-020, D-031)."""
+"""Regressions: booking and events."""
 
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo

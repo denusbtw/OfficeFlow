@@ -35,14 +35,8 @@ class Batch(BaseModel):
 
 def build(path: Path, keys: dict[str, str], *, fail_first: int = 0) -> FastAPI:
     """A distinct bearer per organization. The default factory runs one demo tenant."""
-    if (
-        not keys
-        or len(keys) != len(set(keys.values()))
-        or any(len(v) < 32 for v in keys.values())
-    ):
-        raise ValueError(
-            "Unique per-tenant secrets of at least 32 characters are required"
-        )
+    if not keys or len(keys) != len(set(keys.values())) or any(len(v) < 32 for v in keys.values()):
+        raise ValueError("Unique per-tenant secrets of at least 32 characters are required")
     keys = {str(UUID(k)): v for k, v in keys.items()}
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -83,9 +77,7 @@ def build(path: Path, keys: dict[str, str], *, fail_first: int = 0) -> FastAPI:
             raise HTTPException(422, "Duplicate source row in batch")
         with connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            if db.execute(
-                "SELECT 1 FROM receipts WHERE tenant=? AND op=?", (org, op)
-            ).fetchone():
+            if db.execute("SELECT 1 FROM receipts WHERE tenant=? AND op=?", (org, op)).fetchone():
                 result = "DUPLICATE"
             elif (
                 db.execute(
@@ -176,9 +168,7 @@ def build(path: Path, keys: dict[str, str], *, fail_first: int = 0) -> FastAPI:
         state = workbook(tenant, request)  # same current per-tenant bearer requirement
 
         def cells(values):
-            return "".join(
-                "<td>" + html.escape(str(value)) + "</td>" for value in values
-            )
+            return "".join("<td>" + html.escape(str(value)) + "</td>" for value in values)
 
         parts = [
             "<!doctype html><html lang='en'><meta charset='utf-8'>",
@@ -191,9 +181,7 @@ def build(path: Path, keys: dict[str, str], *, fail_first: int = 0) -> FastAPI:
         ]
         for name in ("Requests", "Expenses", "Budgets", "Invoices"):
             parts += [
-                "<h2>"
-                + name
-                + "</h2><table><tr><th>OfficeFlow record</th><th>Status</th>",
+                "<h2>" + name + "</h2><table><tr><th>OfficeFlow record</th><th>Status</th>",
                 "<th>Currency</th><th>Amount (minor units)</th><th>Business date</th></tr>",
             ]
             for row in state["rows"]:
@@ -217,9 +205,7 @@ def build(path: Path, keys: dict[str, str], *, fail_first: int = 0) -> FastAPI:
             "<h2>Recent synchronization attempts</h2><table><tr><th>Outcome</th><th>UTC</th></tr>"
         )
         for item in state["history"][:5]:
-            parts.append(
-                "<tr>" + cells((item["result"], item["recorded_at"])) + "</tr>"
-            )
+            parts.append("<tr>" + cells((item["result"], item["recorded_at"])) + "</tr>")
         parts.append("</table></html>")
         return HTMLResponse(
             "".join(parts),

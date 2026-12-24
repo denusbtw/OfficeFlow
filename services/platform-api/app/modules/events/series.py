@@ -176,10 +176,6 @@ def _rule(s: EventSeries) -> recurrence.Rule:
     )
 
 
-def _occurrences(db, s: EventSeries) -> list[Event]:
-    return list(db.scalars(select(Event).where(Event.series_id == s.id).order_by(Event.starts_at)))
-
-
 def _open_occurrences(db, s: EventSeries, now: datetime) -> list[Event]:
     """Future occurrences a series operation may touch, locked until it commits."""
     rows = db.scalars(
@@ -193,6 +189,20 @@ def _open_occurrences(db, s: EventSeries, now: datetime) -> list[Event]:
 
 
 def out(db, s: EventSeries) -> SeriesOut:
+    return out_many(db, [s])[0]
+
+
+def out_many(db: Session, rows: list[EventSeries]) -> list[SeriesOut]:
+    occurrences: dict[uuid.UUID, list[Event]] = {s.id: [] for s in rows}
+    for e in db.scalars(
+        select(Event).where(Event.series_id.in_(occurrences)).order_by(Event.starts_at)
+    ):
+        if e.series_id is not None:
+            occurrences[e.series_id].append(e)
+    return [_series_out(s, occurrences[s.id]) for s in rows]
+
+
+def _series_out(s: EventSeries, occurrences: list[Event]) -> SeriesOut:
     return SeriesOut(
         id=s.id,
         title=s.template.get("title", ""),
@@ -219,7 +229,7 @@ def out(db, s: EventSeries) -> SeriesOut:
                 status=e.status,
                 is_exception=e.is_exception,
             )
-            for e in _occurrences(db, s)
+            for e in occurrences
         ],
     )
 
@@ -662,12 +672,11 @@ def end_series(db, ctx, series_id) -> EventSeries:
 
 
 def list_series(db, ctx) -> list[EventSeries]:
-    rows = db.scalars(
-        select(EventSeries)
-        .where(EventSeries.organization_id == ctx.org_id)
-        .order_by(EventSeries.created_at.desc())
-        .limit(200)
-    )
+    stmt = select(EventSeries).where(EventSeries.organization_id == ctx.org_id)
+    if not ctx.has_any_scope(Perm.EVENTS_UPDATE):
+        # Before the limit: other people's newer series must not push out one's own.
+        stmt = stmt.where(EventSeries.organizer_user_id == ctx.user_id)
+    rows = db.scalars(stmt.order_by(EventSeries.created_at.desc()).limit(200))
     return [s for s in rows if _can_manage(ctx, s)]
 
 

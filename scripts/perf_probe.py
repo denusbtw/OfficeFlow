@@ -222,7 +222,7 @@ def main() -> int:
     if any(row["errors"] for row in rows):
         raise RuntimeError("HTTP failures during performance probe")
 
-    # AI pipeline, measured separately (spec 30). With the fake model this is the service
+    # AI pipeline, measured separately. With the fake model this is the service
     # overhead (retrieval, graph, persistence); a real model adds its own latency on top.
     ai = Client(a.ai)
     ai.http.cookies = admin.http.cookies

@@ -1,5 +1,5 @@
-"""Food orders: vendors, menus, ordering sessions, shared items, per-vendor
-fulfillment groups, cost allocation, finance hand-off.
+"""Food orders: ordering sessions, shared items, per-vendor fulfillment groups,
+finance hand-off. Vendors and menus are in `vendors`, the cost model in `costs`.
 
 Session lifecycle:
   OPEN --close--> LOCKED --finalize--> PENDING_APPROVAL (company money + finance
@@ -21,22 +21,31 @@ import hashlib
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, or_, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core import audit, contracts, csvio, modules, outbox
 from app.core.clock import local_today
 from app.core.errors import Conflict, Forbidden, InvalidState, NotFound, UnprocessableEntity
 from app.core.models import Membership, Organization, RoleAssignment
-from app.core.money import format_major, format_minor, parse_major
+from app.core.money import format_minor
 from app.core.org_service import require_department
 from app.core.permissions import Perm, Role
-from app.modules.food.allocation import allocate
+from app.modules.food.costs import (
+    Breakdown,
+    _fees,
+    actual,
+    compute,
+    item_amounts,
+    participant_costs,
+    planned,
+    substitution_deltas,
+    vendor_ids,
+)
+from app.modules.food.costs import _excluded_for_actual as _excluded_for_actual
 from app.modules.food.models import (
     FoodSession,
     FulfillmentGroup,
@@ -49,8 +58,6 @@ from app.modules.food.models import (
 )
 from app.modules.food.schemas import (
     FoodSettings,
-    MenuItemCreate,
-    MenuItemUpdate,
     MyOrderIn,
     PartialDeliverIn,
     RefundIn,
@@ -58,9 +65,9 @@ from app.modules.food.schemas import (
     SessionOut,
     SharedItemCreate,
     SubstituteIn,
-    VendorCreate,
-    VendorUpdate,
 )
+from app.modules.food.vendors import get_vendor
+from app.modules.food.vendors import menu as menu
 
 MODULE_ID = "food"
 EV_OPENED = "food.session_opened"
@@ -75,213 +82,6 @@ CANCELLABLE = ("OPEN", "LOCKED", "PENDING_APPROVAL", "READY_FOR_SUBMISSION")
 
 def _settings(db, org_id: uuid.UUID) -> FoodSettings:
     return modules.module_settings(db, org_id, MODULE_ID)  # type: ignore[return-value]
-
-
-# ------------------------------------------------------------------ vendors & menu
-
-
-def get_vendor(db, ctx, vendor_id) -> Vendor:
-    v = db.scalar(
-        select(Vendor).where(Vendor.organization_id == ctx.org_id, Vendor.id == vendor_id)
-    )
-    if v is None:
-        raise NotFound("Vendor not found")
-    return v
-
-
-def list_vendors(db, ctx, include_inactive=False):
-    stmt = select(Vendor).where(Vendor.organization_id == ctx.org_id)
-    if not include_inactive:
-        stmt = stmt.where(Vendor.status == "ACTIVE")
-    return db.scalars(stmt.order_by(Vendor.name)).all()
-
-
-def create_vendor(db, ctx, body: VendorCreate) -> Vendor:
-    ctx.require(Perm.FOOD_MANAGE_VENDORS)
-    v = Vendor(organization_id=ctx.org_id, **body.model_dump(mode="json"))
-    db.add(v)
-    try:
-        db.flush()
-    except IntegrityError:
-        db.rollback()
-        raise Conflict("Vendor already exists", code="vendor_exists") from None
-    audit.record_by(db, ctx, "food.vendor_created", "food_vendor", v.id, {"name": v.name})
-    return v
-
-
-def update_vendor(db, ctx, vendor_id, body: VendorUpdate) -> Vendor:
-    ctx.require(Perm.FOOD_MANAGE_VENDORS)
-    v = get_vendor(db, ctx, vendor_id)
-    changes = body.model_dump(exclude_unset=True)
-    for k, val in changes.items():
-        if val is None:
-            raise UnprocessableEntity(f"{k} cannot be null")
-        setattr(v, k, val)
-    try:
-        db.flush()
-    except IntegrityError:
-        db.rollback()
-        raise Conflict("Vendor already exists", code="vendor_exists") from None
-    audit.record_by(db, ctx, "food.vendor_updated", "food_vendor", v.id, changes)
-    return v
-
-
-def menu(db, ctx, vendor_id, include_unavailable=False):
-    get_vendor(db, ctx, vendor_id)
-    stmt = select(MenuItem).where(
-        MenuItem.organization_id == ctx.org_id, MenuItem.vendor_id == vendor_id
-    )
-    if not include_unavailable:
-        stmt = stmt.where(MenuItem.available.is_(True))
-    return db.scalars(stmt.order_by(MenuItem.category, MenuItem.name)).all()
-
-
-def add_menu_item(db, ctx, vendor_id, body: MenuItemCreate) -> MenuItem:
-    ctx.require(Perm.FOOD_MANAGE_VENDORS)
-    v = get_vendor(db, ctx, vendor_id)
-    m = MenuItem(organization_id=ctx.org_id, vendor_id=v.id, **body.model_dump())
-    db.add(m)
-    try:
-        db.flush()
-    except IntegrityError:
-        db.rollback()
-        raise Conflict("Menu item already exists", code="menu_item_exists") from None
-    audit.record_by(
-        db,
-        ctx,
-        "food.menu_item_created",
-        "food_menu_item",
-        m.id,
-        {"name": m.name, "price_minor": m.price_minor},
-    )
-    return m
-
-
-def update_menu_item(db, ctx, item_id, body: MenuItemUpdate) -> MenuItem:
-    """Price changes apply to future selections only; existing lines keep the
-    price snapshotted when they were added."""
-    ctx.require(Perm.FOOD_MANAGE_VENDORS)
-    m = db.scalar(
-        select(MenuItem).where(MenuItem.organization_id == ctx.org_id, MenuItem.id == item_id)
-    )
-    if m is None:
-        raise NotFound("Menu item not found")
-    changes = body.model_dump(exclude_unset=True)
-    for k, val in changes.items():
-        if val is None:
-            raise UnprocessableEntity(f"{k} cannot be null")
-        setattr(m, k, val)
-    try:
-        db.flush()
-    except IntegrityError:
-        db.rollback()
-        raise Conflict("Menu item already exists", code="menu_item_exists") from None
-    audit.record_by(db, ctx, "food.menu_item_updated", "food_menu_item", m.id, changes)
-    return m
-
-
-MENU_COLUMNS = ("name", "price")
-MENU_OPTIONAL = ("category", "description", "allergens", "dietary_labels", "available")
-_YES = {"", "1", "yes", "true", "y", "так"}
-_NO = {"0", "no", "false", "n", "ні"}
-
-
-def _menu_row(row: dict[str, str], currency: str) -> tuple[MenuItemCreate, bool]:
-    flag = row.get("available", "").lower()
-    if flag not in _YES | _NO:
-        raise ValueError(f"available: expected yes or no, got {flag!r}")
-
-    def several(key: str) -> list[str]:
-        return [x.strip() for x in row.get(key, "").split("|") if x.strip()]
-
-    item = MenuItemCreate(
-        name=row["name"],
-        category=row.get("category", ""),
-        description=row.get("description", ""),
-        price_minor=parse_major(row["price"], currency),
-        allergens=several("allergens"),
-        dietary_labels=several("dietary_labels"),
-    )
-    return item, flag in _YES
-
-
-def import_menu(db, ctx, vendor_id, body: csvio.CsvImportIn) -> csvio.CsvImportOut:
-    """Upsert by item name. Columns absent from the file are left as they are;
-    items absent from the file are not touched."""
-    ctx.require(Perm.FOOD_MANAGE_VENDORS)
-    v = get_vendor(db, ctx, vendor_id)
-    parsed = csvio.parse(
-        body.csv,
-        required=MENU_COLUMNS,
-        optional=MENU_OPTIONAL,
-        convert=lambda row: (row, *_menu_row(row, v.currency)),
-    )
-    existing = {
-        m.name: m
-        for m in db.scalars(select(MenuItem).where(MenuItem.vendor_id == v.id).with_for_update())
-    }
-    seen: dict[str, int] = {}
-    duplicates = []
-    created = updated = 0
-    for line, (row, item, available) in parsed:
-        if item.name in seen:
-            duplicates.append({"line": line, "message": f"name: already on line {seen[item.name]}"})
-            continue
-        seen[item.name] = line
-        values = item.model_dump()
-        m = existing.get(item.name)
-        if m is None:
-            created += 1
-            db.add(
-                MenuItem(organization_id=ctx.org_id, vendor_id=v.id, available=available, **values)
-            )
-            continue
-        values["available"] = available
-        given = {"price_minor", *row}
-        changes = {k: x for k, x in values.items() if k in given and getattr(m, k) != x}
-        for k, x in changes.items():
-            setattr(m, k, x)
-        updated += bool(changes)
-    csvio.raise_rows(duplicates)
-    if body.dry_run:
-        db.rollback()
-        return csvio.CsvImportOut(dry_run=True, created=created, updated=updated)
-    try:
-        db.flush()
-    except IntegrityError:
-        db.rollback()
-        raise Conflict(
-            "The menu was changed meanwhile; try again", code="menu_item_exists"
-        ) from None
-    audit.record_by(
-        db,
-        ctx,
-        "food.menu_imported",
-        "food_vendor",
-        v.id,
-        {"created": created, "updated": updated},
-    )
-    return csvio.CsvImportOut(dry_run=False, created=created, updated=updated)
-
-
-def export_menu(db, ctx, vendor_id) -> str:
-    """The same columns `import_menu` reads."""
-    v = get_vendor(db, ctx, vendor_id)
-    return csvio.dump(
-        [*MENU_COLUMNS, *MENU_OPTIONAL],
-        [
-            (
-                m.name,
-                format_major(m.price_minor, v.currency),
-                m.category,
-                m.description,
-                "|".join(m.allergens),
-                "|".join(m.dietary_labels),
-                "yes" if m.available else "no",
-            )
-            for m in menu(db, ctx, vendor_id, include_unavailable=True)
-        ],
-    )
 
 
 # ------------------------------------------------------------------ sessions
@@ -315,10 +115,6 @@ def get_session(db, ctx, session_id, *, lock=False) -> FoodSession:
     if s is None:
         raise NotFound("Session not found")
     return s
-
-
-def vendor_ids(db, s: FoodSession) -> list[uuid.UUID]:
-    return list(db.scalars(select(SessionVendor.vendor_id).where(SessionVendor.session_id == s.id)))
 
 
 def list_sessions(db, ctx, status=None, *, limit=200, offset=0):
@@ -464,9 +260,18 @@ def _monthly_company_spend(
         end = start.replace(year=start.year + 1, month=1)
     else:
         end = start.replace(month=start.month + 1)
+    takes_part = or_(
+        exists().where(OrderLine.session_id == FoodSession.id, OrderLine.user_id == user_id),
+        exists().where(
+            SharedItem.session_id == FoodSession.id,
+            SharedItemShare.shared_item_id == SharedItem.id,
+            SharedItemShare.user_id == user_id,
+        ),
+    )
     sessions = db.scalars(
         select(FoodSession).where(
             FoodSession.organization_id == org_id,
+            takes_part,
             FoodSession.status != "CANCELLED",
             FoodSession.funding.in_(("COMPANY", "MIXED")),
             FoodSession.deadline_at >= start,
@@ -477,7 +282,7 @@ def _monthly_company_spend(
     for sess in sessions:
         if exclude_session_id is not None and sess.id == exclude_session_id:
             continue
-        b = compute(db, sess, excluded_vendors=_excluded_for_actual(db, sess), fees=_fees(db, sess))
+        b = actual(db, sess)
         if user_id in b.user_items:
             costs = participant_costs(sess, b)
             for c in costs:
@@ -492,7 +297,7 @@ def _check_subsidy_limit(db: Session, s: FoodSession, user_ids: list[uuid.UUID])
     limit = _settings(db, s.organization_id).monthly_subsidy_limit_minor
     if limit is None:
         return
-    b = compute(db, s, excluded_vendors=_dropped(db, s), fees=_fees(db, s))
+    b = planned(db, s)
     costs = {c["user_id"]: c["company_pays_minor"] for c in participant_costs(s, b)}
     for uid in sorted(user_ids, key=str):
         this_session = costs.get(uid, 0)
@@ -563,7 +368,8 @@ def _after_public_edit(db, ctx, s, before):
     if before is None:
         return
     after = public_order_bucket(db, s)
-    if after >= 10 and after != before:
+    # Only growth is news: a post after somebody left would say that they did.
+    if after > before:
         outbox.emit_by(db, ctx, EV_PARTICIPATION, {"session_id": str(s.id), "bucket": after})
 
 
@@ -684,203 +490,18 @@ def remove_shared_item(db, ctx, shared_item_id) -> None:
     )
 
 
-# ------------------------------------------------------------------ cost model
-
-
-@dataclass
-class Breakdown:
-    lines: list[OrderLine]
-    shared: list[tuple[SharedItem, list[tuple[uuid.UUID, int, int]]]]  # (user, weight, share)
-    vendor_users: dict[uuid.UUID, set[uuid.UUID]] = field(default_factory=dict)
-    vendor_subtotal: dict[uuid.UUID, int] = field(default_factory=dict)
-    user_vendor_items: dict[tuple[uuid.UUID, uuid.UUID], int] = field(default_factory=dict)
-    user_items: dict[uuid.UUID, int] = field(default_factory=dict)
-    user_fee: dict[uuid.UUID, int] = field(default_factory=dict)
-    user_vendor_fee: dict[tuple[uuid.UUID, uuid.UUID], int] = field(default_factory=dict)
-    vendor_fee: dict[uuid.UUID, int] = field(default_factory=dict)
-
-
-def _shared_items(
-    db, s: FoodSession, excluded: set[uuid.UUID]
-) -> list[tuple[SharedItem, list[tuple[uuid.UUID, int, int]]]]:
-    """Shared items with everybody's (person, weight, part of the price)."""
-    shared = []
-    for si in db.scalars(
-        select(SharedItem)
-        .where(SharedItem.session_id == s.id)
-        .order_by(SharedItem.created_at, SharedItem.id)
-    ):
-        if si.vendor_id in excluded or si.status != "ACTIVE":
-            continue
-        shares = sorted(
-            db.scalars(select(SharedItemShare).where(SharedItemShare.shared_item_id == si.id)),
-            key=lambda x: str(x.user_id),
-        )
-        if not shares:
-            continue
-        parts = allocate(si.quantity * si.unit_price_minor, [x.weight for x in shares])
-        shared.append((si, [(x.user_id, x.weight, p) for x, p in zip(shares, parts, strict=True)]))
-    return shared
-
-
-def compute(
-    db,
-    s: FoodSession,
-    *,
-    excluded_vendors: set[uuid.UUID] | None = None,
-    fees: dict[uuid.UUID, int] | None = None,
-) -> Breakdown:
-    excluded = excluded_vendors or set()
-    lines = [
-        ln
-        for ln in db.scalars(select(OrderLine).where(OrderLine.session_id == s.id))
-        if ln.vendor_id not in excluded and ln.status == "ACTIVE"
-    ]
-    shared = _shared_items(db, s, excluded)
-    b = Breakdown(lines=lines, shared=shared)
-    uv: dict[tuple[uuid.UUID, uuid.UUID], int] = defaultdict(int)
-    for ln in lines:
-        uv[(ln.user_id, ln.vendor_id)] += ln.quantity * ln.unit_price_minor
-    for si, share_parts in shared:
-        for u, _, p in share_parts:
-            uv[(u, si.vendor_id)] += p
-    b.user_vendor_items = dict(uv)
-    for (u, v), amt in uv.items():
-        b.vendor_users.setdefault(v, set()).add(u)
-        b.vendor_subtotal[v] = b.vendor_subtotal.get(v, 0) + amt
-        b.user_items[u] = b.user_items.get(u, 0) + amt
-    # Delivery fee of each vendor is split over that vendor's participants in
-    # proportion to what they ordered from it.
-    fees = fees if fees is not None else {}
-    for v, users in b.vendor_users.items():
-        fee = fees.get(v, 0)
-        b.vendor_fee[v] = fee
-        ordered = sorted(users, key=str)
-        weights = [b.user_vendor_items[(u, v)] for u in ordered]
-        for u, part in zip(
-            ordered, allocate(fee, weights) if sum(weights) else [0] * len(ordered), strict=True
-        ):
-            b.user_fee[u] = b.user_fee.get(u, 0) + part
-            b.user_vendor_fee[(u, v)] = part
-    if s.status != "OPEN":
-        _apply_substitutions(db, s, b)
-        if fees:
-            _apply_actual_costs(db, s, b)
-    return b
-
-
-def _item_amounts(b: Breakdown, vendor_id: uuid.UUID) -> dict[uuid.UUID, dict[uuid.UUID, int]]:
-    """Menu item -> person -> what they ordered of it, at snapshot prices."""
-    out: dict[uuid.UUID, dict[uuid.UUID, int]] = defaultdict(lambda: defaultdict(int))
-    for ln in b.lines:
-        if ln.vendor_id == vendor_id:
-            out[ln.menu_item_id][ln.user_id] += ln.quantity * ln.unit_price_minor
-    for si, parts in b.shared:
-        if si.vendor_id == vendor_id:
-            for u, _, part in parts:
-                out[si.menu_item_id][u] += part
-    return out
-
-
-def _substitution_deltas(g: FulfillmentGroup) -> dict[uuid.UUID, int]:
-    out: dict[uuid.UUID, int] = defaultdict(int)
-    for a in g.adjustments or []:
-        if a["kind"] == "SUBSTITUTION":
-            out[uuid.UUID(a["original_menu_item_id"])] += a["price_delta_minor"]
-    return out
-
-
-def _apply_substitutions(db, s: FoodSession, b: Breakdown) -> None:
-    """The people who ordered the replaced item pay (or save) the difference."""
-    for g in db.scalars(select(FulfillmentGroup).where(FulfillmentGroup.session_id == s.id)):
-        deltas = _substitution_deltas(g)
-        amounts = _item_amounts(b, g.vendor_id) if deltas else {}
-        for item_id, delta in deltas.items():
-            if item_id not in amounts:
-                continue
-            users = sorted(amounts[item_id], key=str)
-            before = [amounts[item_id][u] for u in users]
-            after = allocate(max(0, sum(before) + delta), before)
-            for u, was, now in zip(users, before, after, strict=True):
-                b.user_items[u] += now - was
-                b.user_vendor_items[(u, g.vendor_id)] += now - was
-
-
-def _group_cost(g: FulfillmentGroup) -> int:
-    """What the vendor is paid in the end."""
-    billed = g.delivered_amount_minor
-    if billed is None:
-        billed = g.subtotal_minor + g.delivery_fee_minor
-    return max(0, billed - g.refund_minor)
-
-
-def _apply_actual_costs(db, s: FoodSession, b: Breakdown) -> None:
-    """After a partial delivery or a refund, those who ordered from that vendor pay less,
-    in proportion to their orders. The delivery itself is the last thing to become free."""
-    for g in db.scalars(select(FulfillmentGroup).where(FulfillmentGroup.session_id == s.id)):
-        v = g.vendor_id
-        users = sorted(b.vendor_users.get(v, ()), key=str)
-        items = [b.user_vendor_items[(u, v)] for u in users]
-        fees = [b.user_vendor_fee[(u, v)] for u in users]
-        cost = _group_cost(g)
-        if cost >= sum(items) + sum(fees):
-            continue
-        new_fee = min(sum(fees), cost)
-        for total, before, per_user in (
-            (cost - new_fee, items, b.user_items),
-            (new_fee, fees, b.user_fee),
-        ):
-            after = allocate(total, before) if sum(before) else before
-            for u, was, now in zip(users, before, after, strict=True):
-                per_user[u] += now - was
-
-
-def _fees(db, s: FoodSession, vendor_list=None) -> dict[uuid.UUID, int]:
-    """F1: Once a session is LOCKED or later, ALWAYS use the snapshotted
-    FulfillmentGroup.delivery_fee_minor, NEVER live Vendor.delivery_fee_minor."""
-    if s.status != "OPEN":
-        snap = {
-            g.vendor_id: g.delivery_fee_minor
-            for g in db.scalars(select(FulfillmentGroup).where(FulfillmentGroup.session_id == s.id))
-        }
-        if snap:
-            return snap
-    ids = vendor_list or vendor_ids(db, s)
-    if not ids:
-        return {}
-    rows = db.scalars(select(Vendor).where(Vendor.id.in_(ids)))
-    return {v.id: v.delivery_fee_minor for v in rows}
-
-
-def participant_costs(s: FoodSession, b: Breakdown) -> list[dict]:
-    out = []
-    for u in sorted(b.user_items, key=str):
-        total = b.user_items[u] + b.user_fee.get(u, 0)
-        company = {
-            "COMPANY": total,
-            "EMPLOYEE": 0,
-            "MIXED": min(total, s.company_allowance_minor or 0),
-        }[s.funding]
-        out.append(
-            {
-                "user_id": u,
-                "items_minor": b.user_items[u],
-                "delivery_fee_share_minor": b.user_fee.get(u, 0),
-                "total_minor": total,
-                "company_pays_minor": company,
-                "employee_pays_minor": total - company,
-            }
-        )
-    return out
+def _item_names(db: Session, b: Breakdown) -> dict[uuid.UUID, str]:
+    ids = {ln.menu_item_id for ln in b.lines} | {si.menu_item_id for si, _ in b.shared}
+    return {
+        i: name
+        for i, name in db.execute(select(MenuItem.id, MenuItem.name).where(MenuItem.id.in_(ids)))
+    }
 
 
 def my_order(db, ctx, session_id) -> dict:
     s = get_session(db, ctx, session_id)
-    names = {
-        m.id: m.name
-        for m in db.scalars(select(MenuItem).where(MenuItem.organization_id == ctx.org_id))
-    }
-    b = compute(db, s, excluded_vendors=_excluded_for_actual(db, s), fees=_fees(db, s))
+    b = actual(db, s)
+    names = _item_names(db, b)
     lines = [
         {
             "menu_item_id": ln.menu_item_id,
@@ -923,25 +544,62 @@ def my_order(db, ctx, session_id) -> dict:
     }
 
 
-def _dropped(db, s) -> set[uuid.UUID]:
-    return set(
-        db.scalars(
-            select(FulfillmentGroup.vendor_id).where(
-                FulfillmentGroup.session_id == s.id, FulfillmentGroup.status == "DROPPED"
-            )
-        )
-    )
+def _vendor_lines(b: Breakdown, vendor_id: uuid.UUID, names: dict[uuid.UUID, str]) -> list[dict]:
+    """What to order from one vendor: equal items at the same price are one line."""
+    quantity: dict[tuple[uuid.UUID, int], int] = defaultdict(int)
+    notes: dict[tuple[uuid.UUID, int], list[str]] = defaultdict(list)
+    for ln in b.lines:
+        if ln.vendor_id == vendor_id:
+            key = (ln.menu_item_id, ln.unit_price_minor)
+            quantity[key] += ln.quantity
+            if text := "; ".join(x for x in (ln.dietary_note, ln.note) if x):
+                notes[key].append(f"{ln.quantity} x {text}")
+    for si, _ in b.shared:
+        if si.vendor_id == vendor_id:
+            quantity[(si.menu_item_id, si.unit_price_minor)] += si.quantity
+    return [
+        {
+            "menu_item_id": item,
+            "name": names.get(item, ""),
+            "quantity": n,
+            "unit_price_minor": price,
+            "total_minor": n * price,
+            "notes": sorted(notes[(item, price)]),
+        }
+        for (item, price), n in sorted(quantity.items(), key=lambda x: names.get(x[0][0], ""))
+    ]
 
 
-def _excluded_for_actual(db, s) -> set[uuid.UUID]:
-    return set(
-        db.scalars(
-            select(FulfillmentGroup.vendor_id).where(
-                FulfillmentGroup.session_id == s.id,
-                FulfillmentGroup.status.in_(("DROPPED", "FAILED")),
-            )
+def _group_out(vendor: Vendor, g: FulfillmentGroup | None, b: Breakdown, names) -> dict:
+    if g is None:
+        # The session is still open; the group exists only once it is locked.
+        g = FulfillmentGroup(
+            status="COLLECTING",
+            ineligible_reasons=[],
+            subtotal_minor=b.vendor_subtotal[vendor.id],
+            delivery_fee_minor=b.vendor_fee[vendor.id],
+            refund_minor=0,
+            adjustments=[],
         )
-    )
+    dropped = g.status == "DROPPED"
+    subtotal = 0 if dropped else g.subtotal_minor
+    fee = 0 if dropped else g.delivery_fee_minor
+    return {
+        "id": g.id,
+        "vendor_id": vendor.id,
+        "vendor_name": vendor.name,
+        "status": g.status,
+        "ineligible_reasons": g.ineligible_reasons,
+        "participants": len(b.vendor_users.get(vendor.id, ())),
+        "subtotal_minor": subtotal,
+        "delivery_fee_minor": fee,
+        "total_minor": subtotal + fee,
+        "delivered_amount_minor": g.delivered_amount_minor,
+        "refund_minor": g.refund_minor,
+        "adjustments": g.adjustments,
+        "external_ref": g.external_ref,
+        "lines": _vendor_lines(b, vendor.id, names),
+    }
 
 
 def summary(db, ctx, session_id) -> dict:
@@ -951,64 +609,18 @@ def summary(db, ctx, session_id) -> dict:
         g.vendor_id: g
         for g in db.scalars(select(FulfillmentGroup).where(FulfillmentGroup.session_id == s.id))
     }
-    fees = _fees(db, s)
-    b = compute(db, s, excluded_vendors=_dropped(db, s), fees=fees)
-    vendors = {v.id: v for v in db.scalars(select(Vendor).where(Vendor.id.in_(vendor_ids(db, s))))}
-    names = {
-        m.id: m.name
-        for m in db.scalars(select(MenuItem).where(MenuItem.organization_id == ctx.org_id))
-    }
-    out_groups = []
-    for vid in sorted(set(b.vendor_users) | set(groups), key=lambda v: vendors[v].name):
-        g = groups.get(vid)
-        agg: dict[tuple[uuid.UUID, int], int] = defaultdict(int)
-        notes: dict[tuple[uuid.UUID, int], list[str]] = defaultdict(list)
-        for ln in b.lines:
-            if ln.vendor_id == vid:
-                agg[(ln.menu_item_id, ln.unit_price_minor)] += ln.quantity
-                if text := "; ".join(x for x in (ln.dietary_note, ln.note) if x):
-                    notes[(ln.menu_item_id, ln.unit_price_minor)].append(f"{ln.quantity} x {text}")
-        for si, _ in b.shared:
-            if si.vendor_id == vid:
-                agg[(si.menu_item_id, si.unit_price_minor)] += si.quantity
-        sub = g.subtotal_minor if g and g.status != "DROPPED" else b.vendor_subtotal.get(vid, 0)
-        fee = g.delivery_fee_minor if g and g.status != "DROPPED" else b.vendor_fee.get(vid, 0)
-        out_groups.append(
-            {
-                "id": g.id if g else None,
-                "vendor_id": vid,
-                "vendor_name": vendors[vid].name,
-                "status": g.status if g else "COLLECTING",
-                "ineligible_reasons": g.ineligible_reasons if g else [],
-                "participants": len(b.vendor_users.get(vid, ())),
-                "subtotal_minor": sub,
-                "delivery_fee_minor": fee,
-                "total_minor": sub + fee,
-                "delivered_amount_minor": g.delivered_amount_minor if g else None,
-                "refund_minor": g.refund_minor if g else 0,
-                "adjustments": g.adjustments if g else [],
-                "external_ref": g.external_ref if g else None,
-                "lines": [
-                    {
-                        "menu_item_id": m,
-                        "name": names.get(m, ""),
-                        "quantity": q,
-                        "unit_price_minor": p,
-                        "total_minor": q * p,
-                        "notes": sorted(notes[(m, p)]),
-                    }
-                    for (m, p), q in sorted(agg.items(), key=lambda x: names.get(x[0][0], ""))
-                ],
-            }
-        )
+    b = planned(db, s)
+    ordered_from = set(b.vendor_users) | set(groups)
+    vendors = db.scalars(select(Vendor).where(Vendor.id.in_(ordered_from)))
+    names = _item_names(db, b)
     # Nobody pays for a vendor that did not deliver.
-    costs = participant_costs(
-        s, compute(db, s, excluded_vendors=_excluded_for_actual(db, s), fees=fees)
-    )
+    costs = participant_costs(s, actual(db, s))
     return {
         "session": session_out(db, ctx, s),
         "participants_total": len(b.user_items),
-        "groups": out_groups,
+        "groups": [
+            _group_out(v, groups.get(v.id), b, names) for v in sorted(vendors, key=lambda v: v.name)
+        ],
         "participants": costs,
         "total_minor": sum(c["total_minor"] for c in costs),
         "company_total_minor": sum(c["company_pays_minor"] for c in costs),
@@ -1165,6 +777,53 @@ def keep_group(db, ctx, group_id, note=None):
     return g
 
 
+def _finance_event(db, ctx, s: FoodSession) -> uuid.UUID | None:
+    """The session's event, when a finance request of this caller may name it."""
+    if not s.event_id or not modules.is_enabled(db, ctx.org_id, "events"):
+        return None
+    try:
+        ev = contracts.events().ref(db, ctx, s.event_id)
+    except NotFound:
+        return None
+    usable = ev.can_link and "finance" in ev.capabilities and ev.status not in contracts.FINISHED
+    return s.event_id if usable else None
+
+
+def _finance_department(ctx, s: FoodSession) -> uuid.UUID | None:
+    if s.department_id and (
+        s.department_id == ctx.membership.department_id
+        or ctx.has(Perm.FINANCE_MANAGE_POLICIES, s.department_id)
+    ):
+        return s.department_id
+    return None
+
+
+def _request_company_share(
+    db, ctx, s: FoodSession, category_id: uuid.UUID, company_minor: int
+) -> uuid.UUID:
+    if s.currency != ctx.organization.currency:
+        # Finance would take the amount as minor units of the new currency.
+        raise Conflict(
+            "The organization currency changed after this session was opened",
+            code="currency_mismatch",
+            details={"session": s.currency, "organization": ctx.organization.currency},
+        )
+    timezone = s.timezone or ctx.organization.timezone
+    day = (s.delivery_at or s.deadline_at).astimezone(ZoneInfo(timezone)).date()
+    return contracts.finance().request_approval(
+        db,
+        ctx,
+        title=f"Food: {s.title}",
+        description=f"Company share of food session {s.id}",
+        category_id=category_id,
+        department_id=_finance_department(ctx, s),
+        event_id=_finance_event(db, ctx, s),
+        amount_minor=company_minor,
+        # Finance refuses a date in the past.
+        expected_on=max(day, local_today(timezone)),
+    )
+
+
 def finalize(db, ctx, session_id) -> FoodSession:
     s = get_session(db, ctx, session_id, lock=True)
     _require_manage(ctx, s)
@@ -1180,48 +839,9 @@ def finalize(db, ctx, session_id) -> FoodSession:
         )
     if not any(g.status == "PENDING" for g in groups):
         raise InvalidState("No vendor groups left to order", code="nothing_to_order")
-    company = sum(
-        c["company_pays_minor"]
-        for c in participant_costs(
-            s, compute(db, s, excluded_vendors=_dropped(db, s), fees=_fees(db, s))
-        )
-    )
+    company = sum(c["company_pays_minor"] for c in participant_costs(s, planned(db, s)))
     if company > 0 and s.finance_category_id and finance_on:
-        # F5: clamp expected_on to today+, pass event_id & department_id when permitted.
-        zone = ZoneInfo(s.timezone or ctx.organization.timezone)
-        day = max(
-            (s.delivery_at or s.deadline_at).astimezone(zone).date(),
-            local_today(s.timezone or ctx.organization.timezone),
-        )
-        link_event_id = None
-        if s.event_id and modules.is_enabled(db, ctx.org_id, "events"):
-            try:
-                ev = contracts.events().ref(db, ctx, s.event_id)
-                if (
-                    ev.can_link
-                    and "finance" in ev.capabilities
-                    and ev.status not in contracts.FINISHED
-                ):
-                    link_event_id = s.event_id
-            except NotFound:
-                link_event_id = None
-        link_dept_id = None
-        if s.department_id and (
-            s.department_id == ctx.membership.department_id
-            or ctx.has(Perm.FINANCE_MANAGE_POLICIES, s.department_id)
-        ):
-            link_dept_id = s.department_id
-        s.finance_request_id = contracts.finance().request_approval(
-            db,
-            ctx,
-            title=f"Food: {s.title}",
-            description=f"Company share of food session {s.id}",
-            category_id=s.finance_category_id,
-            department_id=link_dept_id,
-            event_id=link_event_id,
-            amount_minor=company,
-            expected_on=day,
-        )
+        s.finance_request_id = _request_company_share(db, ctx, s, s.finance_category_id, company)
         s.status = "PENDING_APPROVAL"
     else:
         s.status = "READY_FOR_SUBMISSION"
@@ -1248,7 +868,8 @@ def submit_group(db, ctx, group_id) -> FulfillmentGroup:
     s.status = "SUBMITTED"
     db.flush()
     audit.record_by(db, ctx, "food.group_submitted", "food_session", s.id, {"group_id": str(g.id)})
-    outbox.emit_by(db, ctx, EV_GROUP_SUBMITTED, {"group_id": str(g.id)})
+    # The amounts are in the session's currency; the organization's may have changed since.
+    outbox.emit_by(db, ctx, EV_GROUP_SUBMITTED, {"group_id": str(g.id), "currency": s.currency})
     return g
 
 
@@ -1279,7 +900,7 @@ def _set_group(db, ctx, group_id, allowed, to, note=None, ref=None):
 def _company_share(db: Session, s: FoodSession) -> int:
     """The company's part of what the vendors are paid, person by person: an allowance one
     person did not use never pays for another."""
-    b = compute(db, s, excluded_vendors=_excluded_for_actual(db, s), fees=_fees(db, s))
+    b = actual(db, s)
     return sum(c["company_pays_minor"] for c in participant_costs(s, b))
 
 
@@ -1374,12 +995,12 @@ def substitute_group(db, ctx, group_id, body: SubstituteIn) -> FulfillmentGroup:
     g, s = _group(db, ctx, group_id)
     if g.status not in ("SUBMITTED", "CONFIRMED"):
         raise InvalidState("Substitutions are only allowed for SUBMITTED or CONFIRMED groups")
-    ordered = _item_amounts(compute(db, s), g.vendor_id).get(body.original_menu_item_id)
+    ordered = item_amounts(compute(db, s), g.vendor_id).get(body.original_menu_item_id)
     if ordered is None:
         raise UnprocessableEntity(
             "The replaced item is not part of this order", code="item_not_in_order"
         )
-    earlier = _substitution_deltas(g)[body.original_menu_item_id]
+    earlier = substitution_deltas(g)[body.original_menu_item_id]
     if sum(ordered.values()) + earlier + body.price_delta_minor < 0:
         raise UnprocessableEntity("The replacement cannot cost less than nothing")
     g.subtotal_minor += body.price_delta_minor

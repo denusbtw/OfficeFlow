@@ -1,4 +1,4 @@
-// Scenario F (spec 28.4) / Demo 4: the AI agent interprets the request, retrieves an authorized
+// Scenario F / Demo 4: the AI agent interprets the request, retrieves an authorized
 // policy, looks up rooms, drafts a plan and waits. Nothing exists on the platform until a human
 // confirms; then the platform (not the model) executes it with the user's own permissions.
 // The AI service runs with LLM_PROVIDER=fake: the labelled deterministic test model (ADR-0017).

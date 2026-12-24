@@ -8,9 +8,11 @@ from typing import Literal
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
 
 from app.core import csvio
 from app.core.config import get_settings
+from app.core.context import TenantContext
 from app.core.errors import Conflict, Forbidden, InvalidState, NotFound, UnprocessableEntity
 from app.core.models import Membership, User
 from app.core.schemas import Strict
@@ -80,38 +82,50 @@ def _record(db, ev: Event, user_id, status, method, actor, now) -> None:
     )
 
 
-def check_in(db, ctx, event_id) -> str:
-    """Self check-in: from 30 min before start until the end. Idempotent: a
-    second check-in keeps the first record."""
-    ev = service.get_visible(db, ctx, event_id, lock=True)
-    now = datetime.now(UTC)
+def _require_check_in_open(ev: Event, now: datetime) -> None:
     if S(ev.status) not in (S.SCHEDULED, S.ACTIVE) or not (
         ev.starts_at - CHECK_IN_OPENS <= now < ev.ends_at
     ):
         raise InvalidState("Check-in is not open for this event", code="check_in_closed")
+
+
+def _attend(
+    db: Session, ctx: TenantContext, ev: Event, user_id: uuid.UUID, method: str, now: datetime
+) -> tuple[str, str, bool]:
+    """(status, method, came before). A second check-in keeps the first record."""
     p = db.scalar(
         select(EventParticipant).where(
-            EventParticipant.event_id == ev.id, EventParticipant.user_id == ctx.user_id
+            EventParticipant.event_id == ev.id, EventParticipant.user_id == user_id
         )
     )
     if p is not None and p.rsvp_status in ("DECLINED", "CANCELLED"):
-        raise Forbidden("You declined or were removed from this event", code="not_attending")
+        raise Forbidden("Participant declined or was removed from this event", code="not_attending")
     if p is not None and p.rsvp_status == "WAITLISTED":
-        raise Conflict("You are currently on the waitlist for this event", code="waitlisted")
+        raise Conflict("Participant is currently on the waitlist", code="waitlisted")
     if p is None and ev.visibility == "INVITE_ONLY":
         raise Forbidden("This event is invitation-only", code="not_invited")
     existing = db.scalar(
         select(EventAttendance).where(
-            EventAttendance.event_id == ev.id, EventAttendance.user_id == ctx.user_id
+            EventAttendance.event_id == ev.id, EventAttendance.user_id == user_id
         )
     )
     if existing is not None:
-        return existing.status
+        return existing.status, existing.method, True
     if p is None or p.rsvp_status != "ACCEPTED":
-        service.require_free_seat(db, ev, ctx.user_id)
+        service.require_free_seat(db, ev, user_id)
     status = "LATE" if now > ev.starts_at + LATE_AFTER else "PRESENT"
-    _record(db, ev, ctx.user_id, status, "SELF_CHECK_IN", ctx.user_id, now)
-    service._audit(db, ctx, "event.check_in", ev.id, {"status": status})
+    _record(db, ev, user_id, status, method, ctx.user_id, now)
+    return status, method, False
+
+
+def check_in(db, ctx, event_id) -> str:
+    """Self check-in: from 30 min before start until the end. Idempotent."""
+    ev = service.get_visible(db, ctx, event_id, lock=True)
+    now = datetime.now(UTC)
+    _require_check_in_open(ev, now)
+    status, _, before = _attend(db, ctx, ev, ctx.user_id, "SELF_CHECK_IN", now)
+    if not before:
+        service._audit(db, ctx, "event.check_in", ev.id, {"status": status})
     return status
 
 
@@ -201,13 +215,9 @@ def _require_can_check_in(db, ctx, ev: Event, user_id: uuid.UUID) -> None:
 
 
 def qr_check_in(db, ctx, event_id, body: QrCheckInIn) -> QrCheckInOut:
-    """Server-validated QR check-in with expiry, duplicate prevention, and capacity check."""
     ev = service.get_visible(db, ctx, event_id, lock=True)
     now = datetime.now(UTC)
-    if S(ev.status) not in (S.SCHEDULED, S.ACTIVE) or not (
-        ev.starts_at - CHECK_IN_OPENS <= now < ev.ends_at
-    ):
-        raise InvalidState("Check-in is not open for this event", code="check_in_closed")
+    _require_check_in_open(ev, now)
     tok = db.scalar(
         select(EventCheckInToken).where(
             EventCheckInToken.organization_id == ev.organization_id,
@@ -217,50 +227,16 @@ def qr_check_in(db, ctx, event_id, body: QrCheckInIn) -> QrCheckInOut:
     )
     if tok is None or tok.revoked_at is not None or tok.expires_at <= now:
         raise UnprocessableEntity("Invalid or expired QR check-in code", code="invalid_qr_token")
-    target_user_id = body.user_id or ctx.user_id
-    if target_user_id != ctx.user_id:
-        _require_can_check_in(db, ctx, ev, target_user_id)
-    p = db.scalar(
-        select(EventParticipant).where(
-            EventParticipant.event_id == ev.id, EventParticipant.user_id == target_user_id
+    user_id = body.user_id or ctx.user_id
+    if user_id != ctx.user_id:
+        _require_can_check_in(db, ctx, ev, user_id)
+    status, method, before = _attend(db, ctx, ev, user_id, "QR_CODE", now)
+    if not before:
+        service._audit(
+            db, ctx, "event.qr_check_in", ev.id, {"user_id": str(user_id), "status": status}
         )
-    )
-    if p is not None and p.rsvp_status in ("DECLINED", "CANCELLED"):
-        raise Forbidden("Participant declined or was removed from this event", code="not_attending")
-    if p is not None and p.rsvp_status == "WAITLISTED":
-        raise Conflict("Participant is currently on the waitlist", code="waitlisted")
-    if p is None and ev.visibility == "INVITE_ONLY":
-        raise Forbidden("This event is invitation-only", code="not_invited")
-    existing = db.scalar(
-        select(EventAttendance).where(
-            EventAttendance.event_id == ev.id, EventAttendance.user_id == target_user_id
-        )
-    )
-    if existing is not None:
-        return QrCheckInOut(
-            event_id=ev.id,
-            user_id=target_user_id,
-            status=existing.status,
-            method=existing.method,
-            already_checked_in=True,
-        )
-    if p is None or p.rsvp_status != "ACCEPTED":
-        service.require_free_seat(db, ev, target_user_id)
-    status = "LATE" if now > ev.starts_at + LATE_AFTER else "PRESENT"
-    _record(db, ev, target_user_id, status, "QR_CODE", ctx.user_id, now)
-    service._audit(
-        db,
-        ctx,
-        "event.qr_check_in",
-        ev.id,
-        {"user_id": str(target_user_id), "status": status},
-    )
     return QrCheckInOut(
-        event_id=ev.id,
-        user_id=target_user_id,
-        status=status,
-        method="QR_CODE",
-        already_checked_in=False,
+        event_id=ev.id, user_id=user_id, status=status, method=method, already_checked_in=before
     )
 
 

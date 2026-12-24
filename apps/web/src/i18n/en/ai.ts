@@ -90,7 +90,6 @@ export const ai = {
   "kb.updated": "Updated",
   "kb.open": "Manage",
   "kb.openNamed": "Manage {title}",
-  "kb.state": "State",
   "kb.versions": "Versions",
   "kb.version": "v{version}",
   "kb.chunks": "Fragments: {count}",

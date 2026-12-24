@@ -11,23 +11,40 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import NoReturn
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, String, select, text, update
-from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    UniqueConstraint,
+    delete,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.orm import Mapped, Session, mapped_column, object_session
 
-from app.core import audit, telegram
+from app.core import audit
+from app.core.config import get_settings
 from app.core.context import Principal, resolve_tenant_context
 from app.core.db import Base, created_at_col, uuid_pk
-from app.core.errors import Conflict, Forbidden
+from app.core.errors import Conflict, Forbidden, Unauthenticated
 from app.core.models import Membership, Organization, User, UserSession
+from app.core.telegram_models import TelegramAccount, TelegramLinkCode, TelegramMessage, digest
 
 
 class Scope(Base):
     """Durable Telegram ownership survives removal of any one OfficeFlow user."""
 
     __tablename__ = "telegram_profile_scopes"
-    __table_args__ = {"schema": "identity"}
+    __table_args__ = (
+        UniqueConstraint("telegram_user_id", name="telegram_profile_scopes_telegram_user_id_key"),
+        {"schema": "identity"},
+    )
     account_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    telegram_user_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False)
+    telegram_user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     epoch: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     switched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     blocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -40,8 +57,6 @@ class Scope(Base):
         # This is an identity preference for one *verified membership*, not an
         # organization-wide record. Resolving it always uses the current DB role's
         # actual membership row, then rechecks the active owner and permissions.
-        from sqlalchemy.orm import object_session
-
         db = object_session(self)
         membership = db.get(Membership, self.membership_id) if db and self.membership_id else None
         return membership.organization_id if membership and membership.status == "ACTIVE" else None
@@ -49,15 +64,18 @@ class Scope(Base):
 
 class ProfileGrant(Base):
     __tablename__ = "telegram_profile_grants"
-    __table_args__ = {"schema": "identity"}
+    __table_args__ = (
+        UniqueConstraint("user_id", name="telegram_profile_grants_user_id_key"),
+        Index("ix_telegram_grants_account", "account_id"),
+        {"schema": "identity"},
+    )
     id: Mapped[uuid.UUID] = uuid_pk()
     account_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("identity.telegram_profile_scopes.account_id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("identity.users.id", ondelete="CASCADE"), nullable=False, unique=True
+        ForeignKey("identity.users.id", ondelete="CASCADE"), nullable=False
     )
     notifications_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     linked_at: Mapped[datetime] = created_at_col()
@@ -65,12 +83,11 @@ class ProfileGrant(Base):
 
 class Selection(Base):
     __tablename__ = "telegram_profile_selections"
-    __table_args__ = {"schema": "identity"}
+    __table_args__ = (Index("ix_telegram_profile_select_grant", "grant_id"), {"schema": "identity"})
     digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     grant_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("identity.telegram_profile_grants.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("core.organizations.id", ondelete="CASCADE"), nullable=False
@@ -81,10 +98,10 @@ class Selection(Base):
 
 class Proof(Base):
     __tablename__ = "telegram_profile_proofs"
-    __table_args__ = {"schema": "identity"}
+    __table_args__ = (Index("ix_telegram_proofs_user", "user_id"), {"schema": "identity"})
     digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("identity.users.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("identity.users.id", ondelete="CASCADE"), nullable=False
     )
     web_session_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("identity.sessions.id", ondelete="CASCADE"), nullable=False
@@ -126,8 +143,8 @@ def transport(db, tg_id):
     lock(db, tg_id)
     st = db.scalar(select(Scope).where(Scope.telegram_user_id == tg_id))
     acc = db.scalar(
-        select(telegram.TelegramAccount)
-        .where(telegram.TelegramAccount.telegram_user_id == tg_id)
+        select(TelegramAccount)
+        .where(TelegramAccount.telegram_user_id == tg_id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
@@ -139,8 +156,8 @@ def transport(db, tg_id):
 def _account(db, tg_id):
     lock(db, tg_id)
     account = db.scalar(
-        select(telegram.TelegramAccount)
-        .where(telegram.TelegramAccount.telegram_user_id == tg_id)
+        select(TelegramAccount)
+        .where(TelegramAccount.telegram_user_id == tg_id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
@@ -208,7 +225,7 @@ def issue(db: Session, principal: Principal, token: str | None = None) -> str:
     token = token or secrets.token_urlsafe(24)
     db.add(
         Proof(
-            digest=telegram._digest(token),
+            digest=digest(token),
             user_id=principal.user.id,
             web_session_id=session.id,
             expires_at=datetime.now(UTC) + timedelta(minutes=5),
@@ -223,7 +240,7 @@ def _open(db, token):
     proof = db.scalar(
         select(Proof)
         .where(
-            Proof.digest == telegram._digest(token),
+            Proof.digest == digest(token),
             Proof.used.is_(False),
             Proof.expires_at > datetime.now(UTC),
         )
@@ -260,9 +277,7 @@ def confirm_proof(db: Session, principal: Principal, proof: Proof) -> ProfileGra
         _deny()
     # Refuse to adopt an existing one-to-one binding or another active grant.
     bound = db.scalar(
-        select(telegram.TelegramAccount.id).where(
-            telegram.TelegramAccount.user_id == principal.user.id
-        )
+        select(TelegramAccount.id).where(TelegramAccount.user_id == principal.user.id)
     )
     if bound or db.scalar(select(ProfileGrant.id).where(ProfileGrant.user_id == principal.user.id)):
         raise Conflict("Profile already linked", code="profile_linked")
@@ -293,17 +308,37 @@ class Actor:
     epoch: int
 
 
+def member_orgs(db: Session, account: TelegramAccount) -> list[uuid.UUID]:
+    """Active organizations this person works in, narrowed to the one selected in Telegram.
+
+    A profile that was switched or unlinked has a positive epoch; if its selected
+    membership is gone, nothing is left to use.
+    """
+    stmt = (
+        select(Membership.organization_id)
+        .join(Organization, Organization.id == Membership.organization_id)
+        .where(
+            Membership.user_id == account.user_id,
+            Membership.status == "ACTIVE",
+            Membership.kind == "MEMBER",
+            Organization.status == "ACTIVE",
+        )
+    )
+    scope = db.get(Scope, account.id)
+    if scope is not None and (scope.epoch or scope.membership_id is not None):
+        stmt = stmt.where(Membership.id == scope.membership_id)
+    return list(db.scalars(stmt))
+
+
 def actor(db: Session, tg_id: int) -> Actor:
+    """The verified active profile. Does not confine the session to its organization:
+    account endpoints also write rows that belong to no organization."""
     acc = _account(db, tg_id)
     scope = _state(db, acc)
-    owner = db.get(User, acc.user_id, populate_existing=True)
-    if owner is None or owner.status != "ACTIVE":
+    selected = scope.organization_id
+    if (scope.epoch or selected is not None) and selected not in member_orgs(db, acc):
         _deny()
-    if scope.epoch and scope.organization_id is None:
-        _deny()
-    if scope.organization_id is not None:
-        eligible_context(db, owner, scope.organization_id)
-    return Actor(acc.id, acc.user_id, scope.organization_id, scope.epoch)
+    return Actor(acc.id, acc.user_id, selected, scope.epoch)
 
 
 def eligible_context(db, user, org_id):
@@ -367,7 +402,7 @@ def switch(
             _deny()
         old_grant.notifications_enabled = acc.notifications_enabled
     else:
-        acc = telegram.TelegramAccount(
+        acc = TelegramAccount(
             id=scope.account_id, telegram_user_id=verified_private_sender, user_id=target.id
         )
         db.add(acc)
@@ -403,11 +438,6 @@ def switch(
     return Actor(acc.id, target.id, ctx.org_id, scope.epoch)
 
 
-def check_scope(db, tg_id, original: Actor):
-    if actor(db, tg_id) != original:
-        _deny()
-
-
 class DeliveryEpoch(Base):
     __tablename__ = "telegram_private_delivery_epochs"
     __table_args__ = {"schema": "integration"}
@@ -420,34 +450,24 @@ class DeliveryEpoch(Base):
     epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
-def enabled():
-    return True  # always enforce stored lineage after schema upgrade
-
-
 def switching_enabled():
-    from app.core.config import get_settings
-
     return get_settings().telegram_multi_profile_enabled
 
 
 def lookup(db, tg_id):
     lock(db, tg_id)
-    stmt = select(telegram.TelegramAccount).where(
-        telegram.TelegramAccount.telegram_user_id == tg_id
+    account = db.scalar(
+        select(TelegramAccount)
+        .where(TelegramAccount.telegram_user_id == tg_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    if enabled():
-        stmt = stmt.with_for_update().execution_options(populate_existing=True)
-    account = db.scalar(stmt)
     if account:
         _state(db, account)
     return account
 
 
 def signature_scope(acc):
-    if not enabled():
-        return str(acc.id)
-    from sqlalchemy.orm import object_session
-
     db = object_session(acc)
     if db is None:
         _deny()
@@ -477,68 +497,40 @@ def prepare_ticket(db, chat_id, user_id, org_id):
     return acc.id, scope.epoch if scope else 0, False
 
 
-def deliverable(db, message):
+def deliverable(db: Session, message: TelegramMessage) -> bool:
+    """Whether a queued private message still belongs to the profile it was written for."""
     ticket = db.get(DeliveryEpoch, message.id)
-    acc = lookup(db, message.chat_id)
-    if not acc:
-        st = db.scalar(select(Scope).where(Scope.telegram_user_id == message.chat_id))
-        if st:
-            return bool(
-                message.kind == "REPLY"
-                and message.user_id is None
-                and st.blocked_at is None
-                and ticket
-                and ticket.account_id == st.account_id
-                and ticket.epoch == st.epoch
-            )
-        return message.user_id is None and ticket is None
-    scope = db.get(Scope, acc.id)
-    epoch = scope.epoch if scope else 0
-    if acc.blocked_at is not None or (
-        message.user_id is not None and message.user_id != acc.user_id
-    ):
-        return False
-    if ticket is None:
-        if epoch:
+    lineage = (ticket.account_id, ticket.epoch) if ticket else None
+    account = lookup(db, message.chat_id)
+    scope = db.scalar(select(Scope).where(Scope.telegram_user_id == message.chat_id))
+    current = (scope.account_id, scope.epoch) if scope else None
+    if account is None:
+        # Without an active profile the chat only gets answers that name no person.
+        if message.user_id is not None or lineage != current:
             return False
-    elif ticket.account_id != acc.id or ticket.epoch != epoch:
+        return scope is None or (message.kind == "REPLY" and scope.blocked_at is None)
+    # Messages queued before lineage was recorded are good until the first switch.
+    if lineage != current and (lineage is not None or (scope is not None and scope.epoch)):
         return False
-    if message.kind == "DIRECT" and not acc.notifications_enabled:
+    return _may_receive(db, account, message)
+
+
+def _may_receive(db: Session, account: TelegramAccount, message: TelegramMessage) -> bool:
+    owner = db.get(User, account.user_id)
+    if account.blocked_at is not None or owner is None or owner.status != "ACTIVE":
         return False
-    owner = db.get(User, acc.user_id)
-    if owner is None or owner.status != "ACTIVE":
+    if message.user_id not in (None, account.user_id):
         return False
-    if message.organization_id is not None:
-        if (
-            scope
-            and (scope.epoch or scope.organization_id)
-            and scope.organization_id != message.organization_id
-        ):
-            return False
-        return (
-            db.scalar(
-                select(Membership.id)
-                .join(Organization, Organization.id == Membership.organization_id)
-                .where(
-                    Membership.user_id == acc.user_id,
-                    Membership.organization_id == message.organization_id,
-                    Membership.status == "ACTIVE",
-                    Membership.kind == "MEMBER",
-                    Organization.status == "ACTIVE",
-                )
-            )
-            is not None
-        )
-    return True
+    if message.kind == "DIRECT" and not account.notifications_enabled:
+        return False
+    return message.organization_id is None or message.organization_id in member_orgs(db, account)
 
 
 def check_session(db, user, sess):
-    from app.core.errors import Unauthenticated
-
     origin = db.get(SessionOrigin, sess.id)
     if origin is None or origin.method != "telegram_mini_app":
         return None
-    acc = db.get(telegram.TelegramAccount, origin.account_id)
+    acc = db.get(TelegramAccount, origin.account_id)
     if acc is None:
         raise Unauthenticated("Telegram profile unavailable")
     current = actor(db, acc.telegram_user_id)
@@ -549,17 +541,13 @@ def check_session(db, user, sess):
 
 def remove_grant(db, user_id):
     """Detach only the requested user. A dormant transport is not an identity."""
-    from sqlalchemy import delete
-
     row = db.execute(
         select(Scope.telegram_user_id, ProfileGrant.id)
         .join(ProfileGrant, ProfileGrant.account_id == Scope.account_id)
         .where(ProfileGrant.user_id == user_id)
     ).first()
     if row is None:
-        acc = db.scalar(
-            select(telegram.TelegramAccount).where(telegram.TelegramAccount.user_id == user_id)
-        )
+        acc = db.scalar(select(TelegramAccount).where(TelegramAccount.user_id == user_id))
         if not acc:
             return False
         _state(db, acc)
@@ -577,9 +565,9 @@ def remove_grant(db, user_id):
     # User's pending output cannot be sent after explicit unlink or erasure.
     db.execute(delete(Proof).where(Proof.user_id == user_id))
     db.execute(
-        delete(telegram.TelegramLinkCode).where(
-            telegram.TelegramLinkCode.user_id == user_id,
-            telegram.TelegramLinkCode.purpose == "USER",
+        delete(TelegramLinkCode).where(
+            TelegramLinkCode.user_id == user_id,
+            TelegramLinkCode.purpose == "USER",
         )
     )
     if acc and acc.user_id == user_id:
@@ -616,7 +604,7 @@ def member_choices(db, tg_id):
     if not st or st.blocked_at is not None or (acc and acc.blocked_at):
         return []
     return db.execute(
-        select(ProfileGrant, User, Organization, Membership)
+        select(ProfileGrant, User, Organization)
         .join(User, User.id == ProfileGrant.user_id)
         .join(Membership, Membership.user_id == User.id)
         .join(Organization, Organization.id == Membership.organization_id)
@@ -632,122 +620,16 @@ def member_choices(db, tg_id):
     ).all()
 
 
-def show_choices(db, tg_id, locale):
-    from sqlalchemy import delete
-
-    from app.core.l10n import T
-
-    choices = member_choices(db, tg_id)
-    st, acc = transport(db, tg_id)
-    if not choices or not st:
-        return "help_unlinked"
-    # At most one menu per proven transport; no click can resurrect an old
-    # selection after a newer menu or a scope change.
-    db.execute(
-        delete(Selection).where(
-            Selection.grant_id.in_(
-                select(ProfileGrant.id).where(ProfileGrant.account_id == st.account_id)
-            )
+def cleanup(db: Session, now: datetime, limit: int) -> int:
+    """Delete expired linking proofs and profile menus."""
+    removed = 0
+    for model in (Proof, Selection):
+        expired = select(model.digest).where(model.expires_at < now).limit(limit)
+        removed += len(
+            db.scalars(
+                delete(model)
+                .where(model.digest.in_(expired.scalar_subquery()))
+                .returning(model.digest)
+            ).all()
         )
-    )
-    rows = []
-    for grant, owner, org, _membership in choices:
-        token = secrets.token_urlsafe(18)
-        db.add(
-            Selection(
-                digest=telegram._digest(token),
-                grant_id=grant.id,
-                organization_id=org.id,
-                epoch=st.epoch,
-                expires_at=datetime.now(UTC) + timedelta(minutes=5),
-            )
-        )
-        name = " ".join(owner.full_name.split())[:70]
-        label = " ".join(org.name.split())[:70]
-        rows.append([{"text": f"{name} · {label}", "callback_data": f"pf:{token}"}])
-    text = T(
-        "Select a verified account and organization to activate.",
-        "Виберіть підтверджений обліковий запис і організацію для активації.",
-    ).render(locale)
-    telegram.queue(
-        db,
-        chat_id=tg_id,
-        user_id=acc.user_id if acc else None,
-        kind="REPLY",
-        text=text,
-        reply_markup={"inline_keyboard": rows},
-    )
-    return "profile_choices"
-
-
-def choose(db, callback):
-    from app.core.errors import AppError
-    from app.core.l10n import T
-
-    sender = callback.get("from") or {}
-    chat = (callback.get("message") or {}).get("chat") or {}
-    tg_id = sender.get("id")
-    data = callback.get("data")
-    if (
-        type(tg_id) is not int
-        or sender.get("is_bot") is not False
-        or chat.get("type") != "private"
-        or chat.get("id") != tg_id
-        or not isinstance(data, str)
-        or not data.startswith("pf:")
-        or len(data) != 27
-        or not switching_enabled()
-    ):
-        return "ignored"
-    st, _ = transport(db, tg_id)
-    if not st:
-        return "ignored"
-    selection = db.scalar(
-        select(Selection)
-        .join(ProfileGrant, ProfileGrant.id == Selection.grant_id)
-        .where(
-            Selection.digest == telegram._digest(data[3:]),
-            ProfileGrant.account_id == st.account_id,
-            Selection.epoch == st.epoch,
-            Selection.expires_at > datetime.now(UTC),
-        )
-        .with_for_update()
-    )
-    if not selection:
-        return "profile_choice_expired"
-    try:
-        with db.begin_nested():
-            next_actor = switch(
-                db,
-                verified_private_sender=tg_id,
-                chat_id=tg_id,
-                chat_type="private",
-                grant_id=selection.grant_id,
-                org_id=selection.organization_id,
-                expected_epoch=selection.epoch,
-            )
-    except AppError as e:
-        return (
-            "profile_legacy_sessions"
-            if e.code == "profile_legacy_sessions"
-            else "profile_unavailable"
-        )
-    db.delete(selection)
-    acc = db.get(telegram.TelegramAccount, next_actor.account_id)
-    owner = db.get(User, next_actor.user_id)
-    from app.core.l10n import resolve
-
-    locale = resolve(owner.locale, sender.get("language_code"))
-    org = db.get(Organization, next_actor.org_id)
-    telegram._refresh_menu(
-        db,
-        acc,
-        locale,
-        T(
-            "Active: {name} · {org}. /profile shows your current role.",
-            "Активний профіль: {name} · {org}. /profile показує поточну роль.",
-            name=" ".join(owner.full_name.split())[:120],
-            org=" ".join(org.name.split())[:120],
-        ),
-    )
-    return "profile_switched"
+    return removed

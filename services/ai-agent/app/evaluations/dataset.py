@@ -1,4 +1,4 @@
-"""200-scenario synthetic evaluation suite (Phase 11, spec section 18).
+"""200 synthetic evaluation scenarios.
 
 Documents and scenarios are invented for the demo company; nothing here is real
 company policy. All 200 scenarios are distinct (unique id and prompt), partitioned

@@ -1,10 +1,6 @@
 """Platform-only private RSVP orchestration. Explicit dispatcher registration is required."""
 
-import hashlib
-import hmac
-import json
 import os
-import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -12,10 +8,11 @@ import httpx
 from sqlalchemy import delete, or_, select, update
 
 from app.channels import telegram_rsvp_grant as grant
-from app.core import telegram
 from app.core import telegram_ai_channel as channel
 from app.core.config import get_settings
 from app.core.db import session_factory
+from app.core.telegram_models import TelegramAccount, TelegramUpdate
+from app.core.telegram_profile_grants import lock
 from app.modules.events import service
 
 DOMAIN = b"officeflow:telegram-private-rsvp:v1\n"
@@ -31,117 +28,90 @@ def configured() -> bool:
 def _rpc(op: str, binding: channel.PrivateBinding, data: dict, *, expected=None):
     if not configured() or op not in {"suggest", "stage", "decide", "settle"}:
         raise channel.PrivateAiUnavailable("RSVP disabled")
-    config = channel._config()  # fixed internal origin, no credentials or path in URL
     access, fp = channel._resolve(binding)
     if expected is not None and fp != expected:
         raise channel.PrivateAiUnavailable("Access changed")
-    payload = {
-        "issued_at": int(time.time()),
-        "account_id": str(binding.account_id),
-        "telegram_user_id": binding.telegram_user_id,
-        "private_chat_id": binding.chat_id,
-        "access": access,
-        **data,
-    }
-    raw = json.dumps(payload, default=str, separators=(",", ":"), ensure_ascii=False).encode()
-    if len(raw) > 32768:
-        raise channel.PrivateAiUnavailable("RSVP unavailable")
-    sig = hmac.new(
-        os.environ["OFFICEFLOW_TELEGRAM_RSVP_SECRET"].encode(),
-        DOMAIN + op.encode() + b"\n" + raw,
-        hashlib.sha256,
-    ).hexdigest()
-    try:
-        with httpx.Client(
-            follow_redirects=False,
-            trust_env=False,
-            timeout=httpx.Timeout(60 if op == "suggest" else 3, connect=2),
-        ) as client:
-            res = client.post(
-                config.base_url + "/internal/v1/telegram-rsvp/" + op,
-                content=raw,
-                headers={"Content-Type": "application/json", "X-OfficeFlow-RSVP-Signature": sig},
-            )
-        if res.status_code != 200 or len(res.content) > 2048:
-            raise ValueError
-        return res.json()
-    except (httpx.HTTPError, ValueError):
-        raise channel.PrivateAiUnavailable("RSVP unavailable") from None
+    return channel.post_signed(
+        "telegram-rsvp/" + op,
+        channel.card_payload(binding.account_id, binding.telegram_user_id, access, data),
+        secret=os.environ["OFFICEFLOW_TELEGRAM_RSVP_SECRET"],
+        domain=DOMAIN,
+        header="X-OfficeFlow-RSVP-Signature",
+        timeout=httpx.Timeout(60 if op == "suggest" else 3, connect=2),
+    )
 
 
 def _wire(a):
     return {"kind": "telegram_private_rsvp_v1", **vars(a), "expires_at": a.expires_at.isoformat()}
 
 
-def prepare_card(b: channel.PrivateBinding, question: str, expected: channel.AccessFingerprint):
-    """Only the private worker calls this. Never hold DB locks during inference."""
-    if not configured() or not question or len(question) > 600:
-        return None
-    _, fresh = channel._resolve(b)
-    if fresh != expected:
-        return None
+def _open_events(b: channel.PrivateBinding, expected: channel.AccessFingerprint):
+    """The next events this person may answer, with the versions a later click must match."""
     with session_factory().begin() as db:
         current = grant._ctx(db, b.telegram_user_id)
         if not current:
-            return None
+            return []
         acc, ctx = current
         if (acc.id, ctx.user_id, ctx.org_id) != (
             b.account_id,
             expected.user_id,
             expected.organization_id,
         ):
-            return None
+            return []
         now = datetime.now(UTC)
         events, _ = service.list_events(db, ctx, status="SCHEDULED", starts_from=now, limit=8)
-        items = [
+        return [
             (e.id, e.version, grant._snap(db, ctx, e), e.title, e.starts_at.isoformat())
             for e in events
             if "rsvp" in e.capabilities and (e.registration_deadline or e.starts_at) > now
         ]
-    if not items:
-        return None
-    suggestion = _rpc(
-        "suggest",
-        b,
-        {
-            "question": {
-                "question": question,
-                "visible_events": [
-                    {"title": title, "starts_at": start} for _, _, _, title, start in items
-                ],
-            }
-        },
-        expected=expected,
-    ).get("selection")
+
+
+def _selection(suggestion, count: int) -> tuple[int, grant.Choice] | None:
+    """The model's answer, if it is exactly a listed event and a known choice."""
     if not isinstance(suggestion, dict) or set(suggestion) != {"event_index", "choice"}:
         return None
-    i = suggestion["event_index"]
-    choice = suggestion["choice"]
-    if (
-        type(i) is not int
-        or not 1 <= i <= len(items)
-        or choice not in ("ACCEPTED", "DECLINED", "TENTATIVE")
-    ):
+    index, choice = suggestion["event_index"], suggestion["choice"]
+    if type(index) is not int or not 1 <= index <= count:
+        return None
+    return (index - 1, choice) if choice in ("ACCEPTED", "DECLINED", "TENTATIVE") else None
+
+
+def prepare_card(b: channel.PrivateBinding, question: str, expected: channel.AccessFingerprint):
+    """Only the private worker calls this. Never hold DB locks during inference."""
+    if not configured() or not question or len(question) > 600:
         return None
     if channel._resolve(b)[1] != expected:
         return None
-    event, version, pver, _, _ = items[i - 1]
+    items = _open_events(b, expected)
+    if not items:
+        return None
+    visible = [{"title": title, "starts_at": start} for _, _, _, title, start in items]
+    answer = _rpc(
+        "suggest",
+        b,
+        {"question": {"question": question, "visible_events": visible}},
+        expected=expected,
+    )
+    selected = _selection(answer.get("selection"), len(items))
+    if selected is None or channel._resolve(b)[1] != expected:
+        return None
+    index, choice = selected
+    event, version, revision, _, _ = items[index]
     a = grant.BoundAction(
-        uuid.uuid4(),
-        b.account_id,
-        expected.organization_id,
-        expected.user_id,
-        event,
-        version,
-        pver,
-        choice,
-        datetime.now(UTC) + timedelta(minutes=4),
+        action_id=uuid.uuid4(),
+        account_id=b.account_id,
+        organization_id=expected.organization_id,
+        user_id=expected.user_id,
+        event_id=event,
+        event_version=version,
+        participant_revision=revision,
+        choice=choice,
+        expires_at=datetime.now(UTC) + timedelta(minutes=4),
     )
     if _rpc("stage", b, {"action": _wire(a)}, expected=expected).get("proposal_hash") != a.digest:
         return None
     with session_factory().begin() as db:
-        from app.core.telegram_profile_grants import lock
-
         lock(db, b.telegram_user_id)
         if channel._resolve(b)[1] != expected:
             return None
@@ -151,7 +121,7 @@ def prepare_card(b: channel.PrivateBinding, question: str, expected: channel.Acc
 def handle_callback(db, callback, update_id: int):
     if not configured() or type(update_id) is not int or update_id < 0:
         return "ignored"
-    event = db.get(telegram.TelegramUpdate, update_id)
+    event = db.get(TelegramUpdate, update_id)
     if not event or event.received_at < datetime.now(UTC) - timedelta(seconds=90):
         return "ignored"
 
@@ -164,12 +134,15 @@ def handle_callback(db, callback, update_id: int):
         out = _rpc("decide", b, {"action": _wire(a), "decision": decision}, expected=before)
         if channel._resolve(b)[1] != before:
             raise channel.PrivateAiUnavailable("Access changed")
-        return grant.DecisionReceipt(
-            uuid.UUID(out["action_id"]),
-            out["proposal_hash"],
-            uuid.UUID(out["actor_account_id"]),
-            out["decision"],
-        )
+        try:
+            return grant.DecisionReceipt(
+                uuid.UUID(out["action_id"]),
+                out["proposal_hash"],
+                uuid.UUID(out["actor_account_id"]),
+                out["decision"],
+            )
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise channel.PrivateAiUnavailable("Invalid receipt") from None
 
     return grant.decide(db, callback=callback, confirm_at_ai=authoritative)
 
@@ -186,25 +159,7 @@ def deliver_card(binding, question, expected, claim_deadline):
     if get_settings().telegram_mode != "live":
         # A mock send has no actual message ID to bind. Never invent one.
         return "SUPPRESSED"
-    result = {}
-
-    def inspect(response):
-        response.read()
-        try:
-            m = response.json()["result"]
-            if (
-                response.status_code == 200
-                and m["chat"]["type"] == "private"
-                and m["chat"]["id"] == binding.chat_id
-                and type(m["message_id"]) is int
-            ):
-                result["id"] = m["message_id"]
-        except (ValueError, KeyError, TypeError):
-            pass
-
     with session_factory().begin() as db:
-        from app.core.telegram_profile_grants import lock
-
         lock(db, binding.telegram_user_id)
         if channel._resolve(binding)[1] != expected:
             return "SUPPRESSED"
@@ -221,19 +176,10 @@ def deliver_card(binding, question, expected, claim_deadline):
             or grant._snap(db, live[1], ev) != card.action.participant_revision
         ):
             return "SUPPRESSED"
-        message = telegram.TelegramMessage(
-            kind="REPLY", chat_id=binding.chat_id, text=card.text, reply_markup=card.markup
-        )
-        with httpx.Client(
-            timeout=8.0,
-            follow_redirects=False,
-            trust_env=False,
-            event_hooks={"response": [inspect]},
-        ) as client:
-            outcome, _, _ = telegram._send(client, message)
-        if outcome != "sent" or not result:
+        message_id = channel.send_card(binding.chat_id, card.text, card.markup)
+        if message_id is None:
             return "UNCERTAIN"
-        ok = grant.presented(db, card, chat_id=binding.chat_id, message_id=result["id"])
+        ok = grant.presented(db, card, chat_id=binding.chat_id, message_id=message_id)
     return "SENT" if ok else "UNCERTAIN"
 
 
@@ -269,18 +215,8 @@ def reconcile_one() -> bool:
         )
         if not row:
             return False
-        a = grant.BoundAction(
-            row.action_id,
-            row.account_id,
-            row.organization_id,
-            row.user_id,
-            row.event_id,
-            row.event_version,
-            row.participant_revision,
-            row.choice,
-            row.expires_at,
-        )
-        acc = db.get(telegram.TelegramAccount, row.account_id)
+        a = grant.bound_action(row)
+        acc = db.get(TelegramAccount, row.account_id)
         if not acc:
             return False
         b = channel.PrivateBinding(

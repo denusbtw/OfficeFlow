@@ -193,6 +193,16 @@ def test_dns_change_to_private_blocks_send(admin, net):
     assert stats["retried"] == 1 and net["requests"] == []
 
 
+def test_dns_change_between_the_check_and_the_connection_blocks_send(admin, net, monkeypatch):
+    _create(admin)
+    _publish(admin)
+    drain()
+    answers = iter([PUBLIC_IP, "127.0.0.1"])
+    monkeypatch.setattr(webhooks, "_resolve", lambda host: [next(answers)])
+    assert webhooks.send_due(_sf())["retried"] == 1
+    assert net["requests"] == []
+
+
 def test_secret_rotation_signs_with_both_during_grace(admin, net):
     created = _create(admin).json()
     rotated = admin.post(f"webhooks/{created['id']}/rotate-secret").json()
@@ -207,6 +217,34 @@ def test_secret_rotation_signs_with_both_during_grace(admin, net):
     admin.post(f"webhooks/{created['id']}/ping")
     webhooks.send_due(_sf(), now=datetime.now(UTC) + timedelta(hours=25))
     assert _verify(rotated["secret"], net["requests"][1]) == [True]
+
+
+@pytest.mark.parametrize("fault", ["key", "url"])
+def test_one_unsendable_delivery_does_not_stop_the_others(admin, net, monkeypatch, fault):
+    broken = _create(admin).json()["id"]
+    _create(admin, "https://other.example.com/hook")
+    with _sf()() as db:
+        sub = db.get(webhooks.WebhookSubscription, uuid.UUID(broken))
+        if fault == "key":
+            sub.secret = "enc:v1:gone:AAAA"
+        else:
+            sub.url = "https://hooks.example.com/\x01"
+        db.commit()
+    _publish(admin)
+    drain()
+    with _sf()() as db:  # the broken one is first in the queue
+        for d in db.scalars(select(webhooks.WebhookDelivery)):
+            if str(d.subscription_id) == broken:
+                d.next_attempt_at -= timedelta(minutes=1)
+        db.commit()
+    assert webhooks.send_due(_sf()) == {"delivered": 0, "retried": 1, "dead": 0}
+    assert webhooks.send_due(_sf()) == {"delivered": 1, "retried": 0, "dead": 0}
+    assert [r.headers["host"] for r in net["requests"]] == ["other.example.com"]
+
+
+def test_a_url_no_client_can_open_is_refused(admin):
+    r = _create(admin, "https://hooks.example.com/\x01")
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "webhook_url_invalid")
 
 
 def test_inactive_subscription_gets_nothing(admin, net):
@@ -293,7 +331,7 @@ def test_reencrypt_job_moves_legacy_and_old_keys(admin, monkeypatch):
 
     created = _create(admin).json()
     sid = uuid.UUID(created["id"])
-    with _sf()() as db:  # simulate a row written before slice 8
+    with _sf()() as db:  # simulate a row written before secrets were encrypted
         db.get(WebhookSubscription, sid).secret = created["secret"]
         db.commit()
     old_ring = get_settings().secrets_keys

@@ -360,93 +360,84 @@ class OutlookCalendarProvider(CalendarProvider):
                 headers={"If-Match": _etag(existing)},
             )
 
+    def _resume(self, sync_token, scope, path) -> str | None:
+        """The delta link of the last round, valid only for the same scope and window."""
+        if not sync_token:
+            return None
+        try:
+            saved = json.loads(sync_token)
+            if not isinstance(saved, dict) or saved.get("scope") != scope:
+                raise ValueError
+            return self._link(saved.get("link"), path)
+        except (TypeError, ValueError, ProviderError):
+            raise SyncTokenExpired("Graph cursor scope or window changed") from None
+
+    def _lookup(self, rid) -> ExternalEvent | None:
+        """The current state of one event, or None when it no longer exists."""
+        # Direct GET in the primary calendar finds a reschedule beyond the window.
+        # A second mailbox-level lookup distinguishes deletion from a move into a
+        # different calendar. Never import that secondary calendar's content.
+        event = quote(rid, safe="")
+        r = self._call("GET", f"{self.base}/calendar/events/{event}", {200, 404})
+        if r.status_code == 200:
+            row = _json(r)
+            if row.get("id") != rid:
+                raise ProviderError("Unexpected Graph event identity")
+            return _out(row)
+        elsewhere = self._call(
+            "GET", f"{self.base}/events/{event}", {200, 404}, params={"$select": "id"}
+        )
+        if elsewhere.status_code == 200:
+            raise ProviderError(
+                "Tracked event moved outside the configured calendar; review mapping"
+            )
+        return None
+
     def changes(self, calendar_id, sync_token):
         self.test(calendar_id)
         day = _utc(self.now()).replace(hour=0, minute=0, second=0, microsecond=0)
         start, end = day - timedelta(days=1), day + timedelta(days=90)
         endpoint = self.base + "/calendarView/delta"
-        scope = [
-            str(self.connection_id),
-            str(self.target.mailbox),
-            calendar_id,
-            day.date().isoformat(),
-        ]
-        link = None
-        if sync_token:
-            try:
-                saved = json.loads(sync_token)
-                if (
-                    not isinstance(saved, dict)
-                    or saved.get("scope") != scope
-                    or not isinstance(saved.get("link"), str)
-                ):
-                    raise ValueError
-                link = self._link(saved["link"], urlsplit(endpoint).path)
-            except (TypeError, ValueError, ProviderError):
-                raise SyncTokenExpired("Graph cursor scope or window changed") from None
+        mailbox = str(self.target.mailbox)
+        scope = [str(self.connection_id), mailbox, calendar_id, day.date().isoformat()]
+        link = self._resume(sync_token, scope, urlsplit(endpoint).path)
         known = {
             _remote(e[len(_PREFIX) :])
             for e in self.tracked(calendar_id, start, end)
             if e.startswith(_PREFIX)
         }
-        seen = {}
-        removed = set()
+
+        def relevant(rid, observed):
+            return rid in known or (observed.starts_at < end and observed.ends_at > start)
+
+        seen: dict[str, ExternalEvent] = {}
+        uncertain = set()
         final = None
-        for rows, last in self._pages(
-            endpoint,
-            {"startDateTime": start.isoformat(), "endDateTime": end.isoformat()},
-            delta=True,
-            link=link,
-        ):
+        window = {"startDateTime": start.isoformat(), "endDateTime": end.isoformat()}
+        for rows, last in self._pages(endpoint, window, delta=True, link=link):
             for row in rows:
                 rid = _remote(row.get("id"))
-                if "@removed" in row:
-                    removed.add(rid)
-                elif rid in seen:
-                    # Multiple states of one event in the round have no ordering guarantee.
-                    removed.add(rid)
-                else:
-                    observed = _out(row)
-                    if rid in known or (observed.starts_at < end and observed.ends_at > start):
-                        seen[rid] = observed
+                # Multiple states of one event in the round have no ordering guarantee.
+                if "@removed" in row or rid in seen:
+                    uncertain.add(rid)
+                elif relevant(rid, observed := _out(row)):
+                    seen[rid] = observed
             final = last
         if not final:
             raise ProviderError("Missing final Graph cursor")
         # Omitted (full snapshot), duplicate or @removed does not mean deleted.
         # Only confirm absence for previously tracked in-window bookings.
-        verify = (known - set(seen) if not link else set()) | (removed & (known | set(seen)))
-        for rid in verify:
-            # Direct GET in the primary calendar finds a reschedule beyond the window.
-            # A second mailbox-level lookup distinguishes deletion from a move into a
-            # different calendar. Never import that secondary calendar's content.
-            r = self._call("GET", self.base + "/calendar/events/" + quote(rid, safe=""), {200, 404})
-            if r.status_code == 404:
-                exists = self._call(
-                    "GET",
-                    self.base + "/events/" + quote(rid, safe=""),
-                    {200, 404},
-                    params={"$select": "id"},
-                )
-                if exists.status_code == 200:
-                    raise ProviderError(
-                        "Tracked event moved outside the configured calendar; review mapping"
-                    )
-            if r.status_code == 404:
-                if rid in known:
-                    seen[rid] = ExternalEvent(
-                        _PREFIX + rid, _EPOCH, _EPOCH, "", True, "graph:not-found"
-                    )
-                else:
-                    seen.pop(rid, None)
+        uncertain &= known | seen.keys()
+        if link is None:
+            uncertain |= known - seen.keys()
+        for rid in uncertain:
+            current = self._lookup(rid)
+            if current is None and rid in known:
+                current = ExternalEvent(_PREFIX + rid, _EPOCH, _EPOCH, "", True, "graph:not-found")
+            if current is not None and relevant(rid, current):
+                seen[rid] = current
             else:
-                row = _json(r)
-                if row.get("id") != rid:
-                    raise ProviderError("Unexpected Graph event identity")
-                observed = _out(row)
-                if rid in known or (observed.starts_at < end and observed.ends_at > start):
-                    seen[rid] = observed
-                else:
-                    seen.pop(rid, None)
+                seen.pop(rid, None)
         return list(seen.values()), json.dumps(
             {"scope": scope, "link": final}, separators=(",", ":")
         )
