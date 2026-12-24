@@ -1,6 +1,6 @@
 # ADR-0021: Extensible Module SDK and Lifecycle
 
-**Status:** Proposed / Active  
+**Status:** Accepted, and refined by ADR-0026  
 **Date:** 2026-12-21  
 **Extends:** ADR-0001, ADR-0004, ADR-0018  
 **Related Defects:** D-001 to D-007, D-027, D-033, D-050, D-060
@@ -9,11 +9,11 @@
 
 ## Context
 
-In the baseline repository (`cb59e781`), `app/core/modules.py` provides a minimal `ModuleSpec` supporting router mounting, static dependency checks, and a boolean `enabled` flag. However, Phase Zero audit uncovered concrete modularity violations that prevent adding a new business module (such as an office `inventory` module) without editing Core, Frontend, and AI Agent source files:
+In the baseline repository (`cb59e781`), `app/core/modules.py` provides a minimal `ModuleSpec` supporting router mounting, static dependency checks, and a boolean `enabled` flag. However, an audit uncovered concrete modularity violations that prevent adding a new business module (such as an office `inventory` module) without editing Core, Frontend, and AI Agent source files:
 
 1. `app/core/observability.py:112` executes raw SQL directly against `booking.calendar_sync_issues`.
 2. `app/core/permissions.py:16-106` hardcodes all domain module permissions inside a closed `Perm(StrEnum)`.
-3. `app/core/telegram.py:627` hardcodes `events.event_published` and `events.event_cancelled`.
+3. `app/core/telegram.py` hardcoded `events.event_published` and `events.event_cancelled`.
 4. `app/modules/food/service.py:247, 799-800, 896-897` imports Finance private helpers (`_category`, `_cancel`) and ORM model (`ExpenseRequest`).
 5. `app/core/jobs.py:92-113` only re-encrypts `WebhookSubscription` secrets and cannot discover module-owned encrypted fields (such as `booking.CalendarConnection.credentials`).
 6. `apps/web/src/App.tsx` and `AppShell.tsx` hardcode module routes and navigation; `services/ai-agent/app/tools/catalog.py` hardcodes all platform tools.

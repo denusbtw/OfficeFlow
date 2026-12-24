@@ -1,6 +1,6 @@
 # ADR-0016: n8n integration workflows and e-mail delivery
 
-Status: accepted (slice 12)
+Status: accepted
 
 ## n8n
 

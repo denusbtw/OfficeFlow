@@ -1,8 +1,6 @@
 # OfficeFlow
 
-Self-hosted, developer-extensible modular workplace automation platform for organizations of ~10–100 employees.
-
-## OfficeFlow 1.0 candidate
+Self-hosted, modular workplace automation for organizations of about 10 to 100 people.
 
 OfficeFlow coordinates events, resource bookings, food orders and expenses. The FastAPI
 platform owns permissions, approvals and transactions. A PostgreSQL outbox drives
@@ -13,7 +11,7 @@ The React portal and Telegram Mini App use the same API. Optional services add
 automation with n8n and an assistant with LangGraph, Ollama and permission-filtered
 pgvector retrieval. AI proposals require user confirmation and platform authorization.
 
-[Release status](docs/release-readiness.md) · [Verification evidence](audit/final-release/) ·
+**Not released.** [Status and open limitations](docs/release-readiness.md) ·
 [Licensing decision](docs/licensing-decision.md)
 
 ## Layout
@@ -26,19 +24,22 @@ services/platform-api/     FastAPI modular monolith (business core)
   app/modules/finance/     cost centers, projects, budgets, approvals, invoices, FX, tax snapshots
   app/modules/food/        vendors, canteens, menus, CSV import, group orders, snapshots, refunds
   examples/                independent custom plugins (inventory_module, visitor_log_module)
-  migrations/              Alembic revisions 0001–0020
+  migrations/              Alembic revisions 0001 to 0025
   tests/                   API, concurrency, RLS, migration, and module independence suites
-services/ai-agent/         AI service: exact hybrid RAG, LangGraph agent, dynamic tools, 200-scenario evals (migrations 0001–0005)
+services/ai-agent/         AI service: document search, LangGraph agent, module tools, evaluations
 apps/web/                  React web portal + Telegram Mini App + DynamicModulePage (EN & UK)
 packages/api-contracts/    openapi.json (platform) and ai-openapi.json (AI service)
 infrastructure/compose/    Docker Compose stack (+ mail, observability, automation profiles)
 infrastructure/kubernetes/ Helm chart with local/staging/production values (ADR-0020)
 infrastructure/monitoring/ Prometheus, Alertmanager, and Grafana dashboards (ADR-0019)
-automation/n8n/            6 hardened n8n workflows + workflow test suite
+automation/n8n/            six n8n workflows and their tests
+automation/finance-sheets/ copies approved finance data to a workbook (mock provider)
+automation/catering/       sends submitted food orders to a caterer (mock provider)
+automation/demo-compose/   the two bridges above as a Compose project
 data/                      synthetic demo companies and API seed script (make seed)
-tests/e2e/                 Playwright browser E2E + WCAG 2.2 AA accessibility suite
-scripts/                   OpenAPI export, perf probe, backup/restore DR drill, secret rotation
-audit/final-release/       canonical release-candidate verification evidence & 200-criterion matrix
+tests/e2e/                 Playwright scenarios and automated accessibility checks
+scripts/                   OpenAPI export, load test, backup, restore and recovery drill, secret rotation
+audit/                     live-model results, security review, attribution
 ```
 
 ## Run locally
@@ -112,9 +113,9 @@ OFFICEFLOW_TEST_ADMIN_URL=postgresql://postgres@localhost:5432/postgres make tes
 The suite creates and drops a database named `officeflow_test`; it builds the
 schema through the Alembic migration, so migrations are tested on every run.
 
-Other suites: `make test-ai`, `make eval-ai`, `make test-n8n`, `make test-web`. With the stack
+Other suites: `make test-ai`, `make eval-ai`, `make test-automation`, `make test-web`. With the stack
 running: `make e2e` (browser scenarios, [tests/e2e/README.md](tests/e2e/README.md)) and
-`make perf` (latency probe). Strategy and recorded results: [docs/testing.md](docs/testing.md).
+`make perf` (latency probe). Strategy: [docs/testing.md](docs/testing.md).
 
 ## API conventions
 
@@ -131,15 +132,3 @@ running: `make e2e` (browser scenarios, [tests/e2e/README.md](tests/e2e/README.m
   the `ETag` from `GET` (428 / 412).
 - Money: integer minor units (`*_amount_minor`) plus ISO 4217 `currency`.
 - Lists: `limit` (≤200) / `offset`, response `{items, total, limit, offset}`.
-
-## End-to-end smoke (local processes)
-
-```bash
-export OFFICEFLOW_COOKIE_SECURE=false OFFICEFLOW_WEBHOOK_ALLOW_HTTP=true \
-       OFFICEFLOW_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true   # local receiver only
-python scripts/webhook_receiver.py &              # 127.0.0.1:9911, logs to /tmp/smoke
-uv run uvicorn app.main:app --port 8800 &          # from services/platform-api
-uv run python -m app.worker &
-python scripts/smoke_setup.py                      # expects the API on :8800
-```
-Then watch `/tmp/smoke/received.jsonl` and the event/food statuses for 2–3 minutes.

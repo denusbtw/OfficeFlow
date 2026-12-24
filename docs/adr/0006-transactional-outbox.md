@@ -47,4 +47,4 @@ consistent with the database. The spec allows PostgreSQL-backed delivery.
 - Platform-wide (cross-tenant) operator view is not implemented; operators use
   SQL for now.
 - No n8n consumer exists yet. The contract n8n will consume is the outbox event
-  type + payload version, so the runtime stays replaceable (spec 13.6).
+  type + payload version, so the runtime stays replaceable.

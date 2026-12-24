@@ -1,4 +1,4 @@
-# Ten-minute demonstration (spec 36)
+# Ten-minute demonstration
 
 Two ways to show each demo: **live** in the browser with the seeded companies, or **recorded**
 by running the matching Playwright scenario (`npx playwright test specs/<file> --headed`, or open
@@ -39,7 +39,7 @@ real model.
 | 4:00 to 5:30 | 3. Group lunch | Food, New food order without an event: two vendors (Pizza Napoli, Smachno Bistro), mixed funding with allowance, deadline. Employee orders two items and shares a drink with a colleague. Close ordering: late change refused. Summary: totals per vendor, company and employee shares | `c-independent-food.spec.ts` |
 | 5:30 to 7:45 | 4. AI agent | Assistant as Oksana, paste: "Organize a team-building event for 15 colleagues next Friday, find a suitable room, check company policies, and prepare an estimated budget." The agent asks for the start time and the budget instead of guessing. Answer "at 15:00, budget 12000 UAH". The proposal names the room that fits 15, cites the policy document, shows the budget; nothing exists yet (show Events). Confirm: the event and the expense request now exist and wait for human approval, Oksana's confirmation did not approve them | `f-ai-assisted-event.spec.ts` |
 | 7:45 to 9:30 | 5. Security and failures | (a) Employee opens Admin: not in navigation; the URL shows no access. (b) Paste a Borealis event URL into an Atlas window: "not found", nothing leaks; Borealis policies never appear in Atlas answers. (c) Two windows book the same room and time: the second gets the conflict message. (d) Calendar outage: booking shows pending, then confirms after recovery. (e) AI instance without a model: the assistant says the model is unreachable while events and bookings keep working | `h-cross-tenant`, `d-resource-conflict`, `i-provider-failure`, `j-llm-offline` |
-| 9:30 to 10:00 | Close | Activity log shows who did what; tests: 11 browser scenarios, about 300 unit and integration tests, all green | `docs/testing.md` |
+| 9:30 to 10:00 | Close | Activity log shows who did what; the GitHub Actions run of the commit shows the tests | `docs/testing.md` |
 
 Fallbacks: if a live step fails, run the matching spec headed (each takes 2 to 20 seconds) or
 show the HTML report from the last run. Parts (d) and (e) of Demo 5 need setup that is easier to
@@ -49,6 +49,6 @@ instance.
 ## What not to claim
 
 - No real company uses it; no measured savings.
-- The AI quality with a real local model has not been evaluated yet.
+- The last run with a real local model answered 196 of 200 cases correctly, on older code.
 - Google Calendar, Telegram and e-mail were shown against local mocks, not the real services.
 - Kubernetes was validated by templates and schema checks, not by a cluster install.

@@ -1,4 +1,7 @@
-# OfficeFlow 1.0: defensive security review
+# Internal security review
+
+Reviewed on 22 December 2026. Changes since then are in [Since the review](#since-the-review); the rest
+describes the code of that day.
 
 This is an **internal** review by the project itself (code reading, automated tests, dependency
 scans, probes against local processes with synthetic data). It is **not** an independent
@@ -40,7 +43,7 @@ Platform tests are in `services/platform-api/tests`, AI tests in `services/ai-ag
 | Communication | Webhooks: https, public addresses only, address pinned, no redirects, signed | `core/webhooks.py` | `test_ssrf_guard`, `test_dns_change_to_private_blocks_send`, `test_webhook_is_sent_without_a_row_lock_to_the_checked_address`, `test_addresses_that_lead_back_inside_are_not_public` | Fixed |
 | Communication | A receiver cannot hold the worker | `core/webhooks.py` | `test_slow_webhook_receiver_cannot_hold_the_worker`, `test_unreachable_receiver_costs_one_timeout_per_round` | Fixed |
 | Communication | Google calendar: fixed hosts, credentials encrypted and never returned | `modules/booking/providers.py` | `test_google_adapter_over_mock_transport`, `test_google_credentials_validated_encrypted_and_never_returned` | Verified |
-| Communication | n8n checks the signature over the raw body, 300 s window, constant time | `automation/n8n/workflows` | `automation/n8n/tests/test_workflows.py` (41 tests, no running n8n) | Verified |
+| Communication | n8n checks the signature over the raw body, 300 s window, constant time | `automation/n8n/workflows` | `automation/n8n/tests/test_workflows.py` (no running n8n) | Verified |
 | Logging, errors | One error envelope without internals; SQL values are not in errors | `core/errors.py`, `core/db.py` | AI `test_unexpected_failure_uses_the_envelope_without_internals`, `test_database_errors_do_not_carry_personal_data` | Fixed |
 | Logging, errors | Append-only audit (database trigger) | migrations | `test_v1_final_features.py`, not run in this review | Read only |
 | AI trust boundary | Documents are data; no model output writes; retrieval filtered in SQL | AI `rag.py`, `retrieval/search.py` | `test_prompt_injection_in_documents_cannot_act`, `test_role_and_department_visibility`, `test_tenant_isolation` | Verified with test models |
@@ -81,13 +84,13 @@ All are fixed.
 
 ## Accepted residual risks
 
-- **Accounts.** Signup says that an address is registered (D-013) and does not verify it. Anybody
+- **Accounts.** Signup says that an address is registered and does not verify it. Anybody
   can lock an account for 15 minutes with wrong passwords. There is no second factor.
 - **Limits.** The limit for sign-in attempts is in memory, per replica. People have no general
   request limit; uploads have no storage quota.
 - **Webhooks.** One unreachable receiver still costs one timeout (5 s) per organization and round.
   `OFFICEFLOW_WEBHOOK_INTERNAL_TARGETS` can be used by every tenant's administrator.
-- **Organizations.** Members see the names and addresses of colleagues (D-014). An administrator who
+- **Organizations.** Members see the names and addresses of colleagues. An administrator who
   revokes a member's sessions ends them in all organizations. API tokens outlive the person who made
   them (ADR-0011).
 - **Invitation links** carry the token in the query, so it can appear in access logs. It only works
@@ -95,7 +98,7 @@ All are fixed.
 - **Retention.** Conversations with the assistant and its checkpoints are kept without a limit. The
   audit log keeps addresses, which conflicts with a request for erasure.
 - **Database errors.** PostgreSQL's own message can still quote the one value it refuses.
-- **Backups** are not encrypted; the folder is readable by its owner only, with checksums.
+- **Backups** are encrypted only when `BACKUP_KEY_FILE` is set, and never on Windows.
 - **Compose** has no `cap_drop`, `no-new-privileges` or read-only file systems, its database login is
   a superuser, and `COOKIE_SECURE` is `false` by default: it is for one trusted host. n8n has a
   writable file system in Helm too.
@@ -104,6 +107,16 @@ All are fixed.
   left to the TLS proxy.
 - **AI.** Resistance to prompt injection was tested with test models only. What holds independently of
   the model is that it cannot write, and sees only what the person may read.
+
+## Since the review
+
+- Backups can be encrypted, and a person can be erased (`docs/operations.md`).
+- Deactivating a person in one organization ended their sessions in all organizations. Fixed.
+- A one-time group code still worked after its author lost the right to connect groups. Fixed.
+- Expired Telegram proofs and discarded outbox rows were never deleted. Fixed.
+- `finance.approval_policy_steps` has no row-level security policy of its own. Open.
+- Not reviewed: the Telegram assistant, its grants and profiles (migrations 0021 to 0024) and the
+  finance and catering bridges. They came later.
 
 ## Not checked
 

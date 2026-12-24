@@ -1,10 +1,11 @@
-# OfficeFlow 1.0 — Canonical System Invariants
+# System invariants
 
-These are design requirements. Enforcement differs by domain. See the [quality matrix](QUALITY_MATRIX_200.csv) for the scope of verification and unresolved checks.
+Rules every change has to keep. Reasons are in the [ADRs](adr/README.md); known gaps are in the
+[release status](release-readiness.md).
 
 ## 1. Multi-Tenancy & Data Isolation
-1. **Row-scoped tenant isolation**: Every business table carries `organization_id NOT NULL` and composite tenant-aware foreign keys `(organization_id, <fk>)`. Cross-tenant `X-Organization-Id` headers return `404 Not Found` (zero org-ID enumeration).
-2. **PostgreSQL Row-Level Security (RLS) defense-in-depth (Migrations `0016` and `0017`)**: `ENABLE ROW LEVEL SECURITY` + `tenant_isolation` policy (`organization_id = NULLIF(current_setting('app.current_org_id', true), '')::uuid`) active on all 36 tenant-scoped tables, populated per request in `app/core/context.py::get_tenant()` via `set_config('app.current_org_id', ..., true)`.
+1. **Row-scoped tenant isolation**: Business tables carry `organization_id NOT NULL` and composite tenant-aware foreign keys `(organization_id, <fk>)`. Cross-tenant `X-Organization-Id` headers return `404 Not Found` (zero org-ID enumeration).
+2. **PostgreSQL Row-Level Security (RLS) defense-in-depth (Migrations `0016` and `0017`)**: `ENABLE ROW LEVEL SECURITY` + `tenant_isolation` policy (`organization_id = NULLIF(current_setting('app.current_org_id', true), '')::uuid`) on every tenant table (`test_row_level_security.py` finds tables without it), populated per request in `app/core/context.py::get_tenant()` via `set_config('app.current_org_id', ..., true)`.
 3. **Database role separation**: `platform-api`, `ai-agent`, and `n8n` use dedicated databases/roles; `ai` and `n8n` roles cannot connect to the core business database.
 
 ## 2. Identity, RBAC & Offboarding
@@ -35,17 +36,13 @@ These are design requirements. Enforcement differs by domain. See the [quality m
 20. **Tax rule legal boundary**: Tax rules carry `is_verified_legal`; unverified rules are blocked (`403`) from `official_filing=True` and persisted on `ExpenseRequest` with explicit `tax_is_verified_legal=False` and immutable `tax_snapshot` JSON.
 
 ## 7. AI, RAG & Automation Safety
-21. **Zero-trust RAG & tool execution**: AI Assistant executes every read and write through the caller's authenticated Platform session, obeying identical RBAC, module-enabled, and tenant checks. All mutating actions require explicit user confirmation (`proposal_hash` check).
+21. **RAG and tool execution**: AI Assistant executes every read and write through the caller's authenticated Platform session, obeying identical RBAC, module-enabled, and tenant checks. All mutating actions require explicit user confirmation (`proposal_hash` check).
 22. **Prompt-injection fencing**: Retrieved document chunks are fenced as untrusted data (`document_data`) and cannot override authorization or business policies.
-23. **Honest AI outcome & streaming reporting**: `ai-agent` never claims unverified execution succeeded, exposes partial multi-step failures accurately, enforces GPU concurrency & queue bounds (`503 llm_busy`), and honestly reports `token_stream` vs `buffered` streaming mode.
+23. **AI outcome reporting**: `ai-agent` never claims unverified execution succeeded, exposes partial multi-step failures accurately, enforces GPU concurrency & queue bounds (`503 llm_busy`), and honestly reports `token_stream` vs `buffered` streaming mode.
 24. **Webhook & n8n safety**: Outbound webhooks release DB locks before HTTP I/O, pin DNS-resolved non-private IPs (anti-SSRF/rebinding), enforce 5s timeouts, and n8n workflows enforce bounded node timeouts (`<= 5s` total in sync webhook handlers) plus `inFlight` + `seenWebhookIds` deduplication.
 
-## Release checks
+## Defaults
 
-The default finance policy enforces limits at final approval. An organization can
-reserve pending estimates at submission under ADR-0007. Both modes use integer
-minor units. The availability calculation is shared by the dashboard and finance report.
-
-An ingestion claim survives service restarts. Authorization filters precede exact
-vector ranking. Indexing failure leaves the previous successful version active.
-See ADR-0017 and ADR-0024 for recovery and evidence boundaries.
+- Budget limits are enforced at the final approval. An organization can also reserve estimates at
+  submission (ADR-0007).
+- A failed document import leaves the previous version active (ADR-0017, ADR-0024).

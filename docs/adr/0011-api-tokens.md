@@ -1,6 +1,6 @@
 # ADR-0011: Organization API tokens and service accounts
 
-Status: accepted (slice 6)
+Status: accepted
 
 ## Context
 
@@ -40,7 +40,7 @@ offboarding breaks automations, audit shows the wrong actor).
   service membership; `last_used_at` is written at most once a minute.
   Max 20 active tokens per organization.
 
-## Addendum (slice 7): rotation and rate limiting
+## Addendum: rotation and rate limiting
 
 - `POST /api-tokens/{id}/rotate` issues a new secret for the same service
   account and scopes. The previous hash stays valid for `grace_hours` (default

@@ -1,10 +1,10 @@
 # ADR-0014: Booking calendar modes and synchronization
 
-Status: accepted (slice 10)
+Status: accepted
 
 ## Context
 
-Spec 9.4–9.5 and 14.3–14.4: a resource is either owned by OfficeFlow (internal
+A resource is either owned by OfficeFlow (internal
 mode) or by a corporate calendar (external mode). A local insert must never be
 presented as an external confirmation. Sync must be bidirectional, idempotent,
 loop-free and recover from expired sync tokens. A real Google Workspace is not
@@ -67,7 +67,7 @@ bookings or deletions wait for the calendar, and cancels imported busy blocks.
 
 **Credentials.** Google uses a service-account key (JWT bearer grant, RS256 via
 `cryptography`), optionally with domain-wide delegation (`subject`). No user
-passwords (spec 14.3). The key is validated, `token_uri` is pinned to Google's
+passwords. The key is validated, `token_uri` is pinned to Google's
 endpoint (a stored URL elsewhere would exfiltrate the signed assertion), stored
 with AES-GCM (ADR-0012, AAD bound to the connection id), never returned by the
 API; revoke wipes it. Managing connections and mappings needs
@@ -82,7 +82,7 @@ calendar edits, token expiry and outages; they work only on MOCK connections.
 **ICS.** `GET /bookings/{id}/ics` and `GET /resources/{id}/ics?from&to`
 (RFC 5545: CRLF, escaping, 75-octet folding, UTC times, SEQUENCE = version).
 
-## Compensation (spec 12.2)
+## Compensation
 
 - Room reserved but calendar sync failed → `SYNC_ERROR`, visible in the booking,
   the issue list and a notification; retry or cancel.

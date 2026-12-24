@@ -60,7 +60,8 @@ restart the AI service, check `GET /llmz` returns 200 and `GET /api/v1/ai/status
 model without the test label. After changing the embedding model or dimension, run
 `POST /api/v1/knowledge/reindex` (organization admin): chunks embedded with another model are
 ignored by retrieval until re-indexed, never mixed. Then run `make eval-ai` against the real
-model before relying on it; the stored eval results so far are for the test model only.
+model before relying on it; the last recorded live run is described in
+`docs/release-readiness.md`.
 
 `LLM_PROVIDER=fake` is a deterministic test implementation; production values refuse it.
 

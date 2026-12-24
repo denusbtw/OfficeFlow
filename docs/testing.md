@@ -2,8 +2,8 @@
 
 ## Strategy
 
-The [release evidence](../audit/final-release/) records counts by source revision.
-Platform and AI tests use isolated PostgreSQL databases. The AI suite also requires
+Results of a commit are on its GitHub Actions run; [release status](release-readiness.md) lists what
+is not verified. Platform and AI tests use isolated PostgreSQL databases. The AI suite also requires
 pgvector. Browser checks run against Compose before and after AI starts. Unit tests
 for the web portal mock HTTP. n8n runtime tests use a controlled API and Mailpit.
 
@@ -62,18 +62,16 @@ incompatible revisions, datasets or model configurations.
 ## Performance
 
 Use `scripts/perf_probe.py` with a seeded local organization for endpoint timings.
-Use `scripts/verify_concurrency_and_perf.py` only with a disposable local API on
-port 18081. It creates synthetic records. The normal workload has a 1,000 ms p95
-target. The other phases have a 4,000 ms p95 target. A successful exclusive race
-creates one booking and returns 49 conflicts. See [measured results](../audit/final-release/CONCURRENCY_RESULTS.json).
-Short bursts cannot establish sustained production capacity.
+`scripts/load_test.py` runs ordinary reads and writes at 1 to 100 clients against a disposable stack,
+looks for lost writes and double bookings, and creates synthetic records. A short run says nothing about
+sustained load. Results: [release status](release-readiness.md).
 
-## Known limitations of the test evidence
+## What the tests do not cover
 
-- Real-model results and deterministic CI evaluations have separate provenance.
-- The browser E2E workflow runs weekly, manually and on `release/*` and `reengineering/*` pull requests, not on
-  every pull request (label `run-e2e` adds one).
-- No Kubernetes cluster install; Helm is validated by lint, template and kubeconform only.
-- Google Calendar, Telegram and SMTP are verified against mocks and local receivers only.
-- E2E runs in Chrome only (Chromium engine); no Firefox or Safari. Phone size is covered by one
-  scenario (K), not by running every scenario at phone size.
+- `LLM_PROVIDER=fake` results describe the code around the model, not a model. The last live run is in
+  [audit/](../audit/README.md).
+- The browser workflow runs weekly, manually and on pull requests from `release/*` and
+  `reengineering/*` branches, not on every pull request (label `run-e2e` adds one).
+- Browser tests run in Chromium. Phone size has one scenario (K).
+- Helm is checked by lint, template and kubeconform only. Google Calendar, Telegram and SMTP are checked
+  against mocks and local receivers.
