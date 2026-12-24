@@ -1,6 +1,9 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
+
+// Route pages are lazy-loaded; allow dynamic Vite imports to settle under parallel workers.
+configure({ asyncUtilTimeout: 4000 });
 
 afterEach(() => {
   cleanup();
