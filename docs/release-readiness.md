@@ -31,19 +31,14 @@ limitations; other documents link here. What each requirement is checked by is i
   the quality of a real one.
 - Settling the result of an interrupted run needs the permission the person has now, not the one
   they had when they confirmed.
-- A run that was in progress when the service stopped keeps the status `RUNNING`.
-- In Telegram the assistant does not say when its sources disagree; the web app does.
 
 **Telegram**
 
-- A multi-line `/ask` and private questions over 1,600 characters get no answer and no explanation.
 - When a group becomes a supergroup its chat id changes, and the group has to be connected again.
 - The bot and the Mini App were never run inside Telegram.
 
 **Catering and finance**
 
-- After a substitution the exported order lines can differ from the subtotal of the group. The
-  catering bridge then answers 503 and the delivery is retried until it is dead.
 - `finance.approval_policy_steps` has no `organization_id` of its own and no row-level security
   policy; it is reached only through its policy, which has both.
 - A budget milestone can be announced again after spending falls below it and rises.
