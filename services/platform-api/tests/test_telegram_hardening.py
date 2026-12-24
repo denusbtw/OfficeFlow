@@ -364,3 +364,28 @@ def test_a_disabled_module_has_no_private_commands(admin, module, command):
     before = len(_messages(7802))
     assert _say(user, 7802, command) == "native_org_required"
     assert len(_messages(7802)) == before + 1
+
+
+def test_multiline_ask_and_overlong_private_questions_are_explained(admin, monkeypatch):
+    link(admin, 7803)
+    monkeypatch.setenv("OFFICEFLOW_TELEGRAM_AI_ENABLED", "true")
+    monkeypatch.setenv("OFFICEFLOW_TELEGRAM_AI_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("OFFICEFLOW_TELEGRAM_AI_SECRET", "a" * 32)
+    monkeypatch.setenv("OFFICEFLOW_ENCRYPTION_KEYS", "k1:" + "b" * 32)
+    monkeypatch.setenv("OFFICEFLOW_ENCRYPTION_ACTIVE_KID", "k1")
+
+    # Multi-line /ask is accepted and queued instead of silently ignored.
+    assert _say(admin, 7803, "/ask Line one?\nLine two?", language="en") == "private_ai_queued"
+
+    # Overlong /ask and overlong plain private question get a localized explanation.
+    assert _say(admin, 7803, "/ask " + "a" * 1605, language="en") == "private_ai_too_long"
+    assert "1,600" in _messages(7803)[-1]
+
+    admin.patch("auth/me/preferences", {"locale": "uk"}, org=None)
+    assert _say(admin, 7803, "б" * 1605, language="en") == "private_ai_too_long"
+    assert "1600" in _messages(7803)[-1]
+
+    # Groups still ignore overlong messages silently.
+    msg = _private(7803, "/ask " + "x" * 1605)
+    msg["chat"] = {"id": -7803, "type": "supergroup", "title": "Quiet"}
+    assert _update(admin, msg).json()["outcome"] == "ignored"
