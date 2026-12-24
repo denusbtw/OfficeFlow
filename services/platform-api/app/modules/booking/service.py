@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import audit, contracts, modules, outbox
+from app.core.context import TenantContext
 from app.core.errors import (
     Conflict,
     Forbidden,
@@ -292,7 +293,14 @@ def _shared_used_and_blocked(
     return used, blocked
 
 
-def availability(db, ctx, starts_at, ends_at, resource_type=None, min_capacity=None):
+def availability(
+    db: Session,
+    ctx: TenantContext,
+    starts_at: datetime,
+    ends_at: datetime,
+    resource_type: str | None = None,
+    min_capacity: int | None = None,
+) -> list[tuple[Resource, bool, int | None]]:
     if ends_at <= starts_at:
         raise UnprocessableEntity("to must be after from", code="invalid_period")
     stmt = select(Resource).where(
@@ -327,7 +335,7 @@ def availability(db, ctx, starts_at, ends_at, resource_type=None, min_capacity=N
             seats.setdefault(rid, []).append((s_at, e_at, cnt or 1))
     used_shared = {rid: _peak(rows, starts_at, ends_at) for rid, rows in seats.items()}
 
-    out = []
+    out: list[tuple[Resource, bool, int | None]] = []
     for r in resources:
         if r.is_shared_capacity and r.capacity is not None:
             rem = 0 if r.id in blocked_shared else max(0, r.capacity - used_shared.get(r.id, 0))

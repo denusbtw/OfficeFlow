@@ -393,7 +393,7 @@ class OutlookCalendarProvider(CalendarProvider):
             )
         return None
 
-    def changes(self, calendar_id, sync_token):
+    def changes(self, calendar_id: str, sync_token: str | None) -> tuple[list[ExternalEvent], str]:
         self.test(calendar_id)
         day = _utc(self.now()).replace(hour=0, minute=0, second=0, microsecond=0)
         start, end = day - timedelta(days=1), day + timedelta(days=90)
