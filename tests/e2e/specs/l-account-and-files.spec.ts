@@ -1,4 +1,4 @@
-// Account self-service and files (audit CO-11, EV-12, EV-13, FD-10, FE-08): a manager works in
+// Account self-service and files: a manager works in
 // Ukrainian, changes the password, imports a menu from a spreadsheet file and closes an event.
 import { expect, test } from "@playwright/test";
 import { Org, browserAs, daysFromNow, eventually, items, pageErrors, PASSWORD } from "../lib/world";

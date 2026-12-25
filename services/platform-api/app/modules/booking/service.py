@@ -596,7 +596,7 @@ def get_booking(db, ctx, booking_id, *, lock=False) -> Booking:
 
 
 def mask_bookings(db: Session, ctx, items: list[Booking]) -> list[BookingOut]:
-    """B9: mask purpose and event_id for INVITE_ONLY events when caller is not invited/admin."""
+    """Mask purpose and event_id for INVITE_ONLY events when caller is not invited/admin."""
     if not items:
         return []
     event_ids = {b.event_id for b in items if b.event_id is not None}
@@ -677,7 +677,7 @@ def _add_booking(
 
 def create_booking(db, ctx, body: BookingCreate) -> Booking:
     ctx.require(Perm.BOOKINGS_CREATE)
-    # B1: lock Resource to serialize status/capacity/block checks.
+    # Lock Resource to serialize status/capacity/block checks.
     r = get_resource(db, ctx, body.resource_id, lock=True)
     period = (body.starts_at, body.ends_at)
     _check_request(db, ctx, r, body, [period])
@@ -906,7 +906,7 @@ def create_block(db, ctx, body: BlockCreate) -> Booking:
     bookings: the manager must cancel those explicitly, so nobody loses a
     reservation silently."""
     ctx.require(Perm.BOOKINGS_MANAGE_RESOURCES)
-    # B1 + B2: lock resource, require ACTIVE, reject past blocks.
+    # Lock resource, require ACTIVE, reject past blocks.
     r = get_resource(db, ctx, body.resource_id, lock=True)
     if r.status != "ACTIVE":
         raise InvalidState("Resource is not available for blocking", code="resource_inactive")
@@ -1151,7 +1151,7 @@ def reschedule_booking(
     _reject_external_owned(b)
     if b.status not in ("CONFIRMED", "PENDING_EXTERNAL"):
         raise InvalidState(f"Booking in status {b.status} cannot be rescheduled")
-    # B1 + B2: lock resource and enforce ACTIVE status on reschedule.
+    # Lock resource and enforce ACTIVE status on reschedule.
     r = get_resource(db, ctx, b.resource_id, lock=True)
     if r.status != "ACTIVE":
         raise InvalidState("Resource is not available for booking", code="resource_inactive")

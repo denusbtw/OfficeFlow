@@ -458,7 +458,7 @@ def eligible_users(
     db: Session, org_id: uuid.UUID, req: ExpenseRequest, step: ApprovalStep
 ) -> set[uuid.UUID]:
     """Users who could act on `step` right now (holders and their active delegates).
-    FN5: respects `allow_self_approval` setting."""
+    Respects `allow_self_approval` setting."""
     settings = _settings(db, org_id)
     scope_ok: Any = RoleAssignment.department_id.is_(None)
     if step.scope == "REQUEST_DEPARTMENT" and req.department_id is not None:
@@ -512,7 +512,7 @@ def create_delegation(db, ctx, body: DelegationCreate) -> Delegation:
         raise Forbidden("Only approvers can delegate approval authority", code="permission_denied")
     if body.delegate_user_id == ctx.user_id:
         raise UnprocessableEntity("Cannot delegate to yourself", code="self_delegation")
-    # FN9: reject delegating to SERVICE accounts.
+    # Reject delegating to SERVICE accounts.
     if (
         db.scalar(
             select(Membership.id).where(
@@ -769,7 +769,7 @@ def import_requests(db, ctx, body: csvio.CsvImportIn) -> csvio.CsvImportOut:
 
 def _set_fields(db, ctx, r: ExpenseRequest, body: RequestUpdate) -> dict:
     changes = body.model_dump(exclude_unset=True)
-    # FN4: guard all NOT NULL fields (including description).
+    # Guard all NOT NULL fields (including description).
     for k, v in changes.items():
         if v is None and k not in ("cost_center_id", "project_id"):
             raise UnprocessableEntity(f"{k} cannot be null")
@@ -879,7 +879,7 @@ def submit(db, ctx, request_id) -> ExpenseRequest:
     ]
     db.add_all(steps)
     db.flush()
-    # FN6: validate ALL policy steps at submit, not only step 1.
+    # Validate all policy steps at submit, not only step 1.
     for st in steps:
         if not eligible_users(db, ctx.org_id, r, st):
             raise Conflict(
@@ -1188,7 +1188,7 @@ def cancel(db, ctx, request_id, reason=None) -> ExpenseRequest:
     audit.record_by(
         db, ctx, "finance.request_cancelled", "finance_request", r.id, {"reason": reason}
     )
-    # FN3: emit outbox & domain event so linked modules (food) react cleanly.
+    # Emit outbox & domain event so linked modules (food) react cleanly.
     outbox.emit_by(db, ctx, EV_CANCELLED, {"request_id": str(r.id), "reason": reason})
     domain_events.publish(
         db,

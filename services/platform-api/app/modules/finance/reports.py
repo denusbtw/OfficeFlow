@@ -31,7 +31,7 @@ def summary(db, ctx, *, group_by: str, starts: date | None, ends: date | None):
     }[group_by]
     actual = net_actual()
     active_req = ExpenseRequest.status.not_in(("CANCELLED", "REJECTED"))
-    # FN2: exclude CANCELLED and REJECTED from estimated_minor and approved_minor.
+    # Exclude CANCELLED and REJECTED from estimated_minor and approved_minor.
     stmt = (
         select(
             key.label("key"),

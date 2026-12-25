@@ -378,7 +378,7 @@ def set_my_order(db, ctx, session_id, body: MyOrderIn):
     _require_open(s)
     if not _in_audience(db, ctx, s, ctx.user_id):
         raise Forbidden("You are not in this session's audience", code="not_in_audience")
-    # F2: preserve existing snapshotted unit_price_minor for items already in the user's order.
+    # Preserve existing snapshotted unit_price_minor for items already in the user's order.
     existing_prices = {
         ln.menu_item_id: ln.unit_price_minor
         for ln in db.scalars(
@@ -1374,7 +1374,7 @@ def on_finance_decided(db: Session, payload: dict) -> None:
 
 
 def on_finance_cancelled(db: Session, payload: dict) -> None:
-    """FN3/F6: when an approved/pending finance request is cancelled, revert session to LOCKED."""
+    """When an approved/pending finance request is cancelled, revert session to LOCKED."""
     s = db.scalar(
         select(FoodSession)
         .where(

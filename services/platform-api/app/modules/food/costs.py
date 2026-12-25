@@ -184,8 +184,8 @@ def _apply_actual_costs(groups: Sequence[FulfillmentGroup], b: Breakdown) -> Non
 
 
 def _fees(db, s: FoodSession, vendor_list=None) -> dict[uuid.UUID, int]:
-    """F1: Once a session is LOCKED or later, ALWAYS use the snapshotted
-    FulfillmentGroup.delivery_fee_minor, NEVER live Vendor.delivery_fee_minor."""
+    """Once a session is LOCKED or later, always use the snapshotted
+    FulfillmentGroup.delivery_fee_minor rather than live Vendor.delivery_fee_minor."""
     if s.status != "OPEN":
         snap = {
             g.vendor_id: g.delivery_fee_minor
