@@ -521,3 +521,95 @@ def test_expire_due_reaps_stale_running_runs(organizer, platform):
         assert still_running is not None and still_running.status == "RUNNING"
         msgs = db.scalars(select(Message).where(Message.run_id == stale_id)).all()
         assert len(msgs) == 1 and msgs[0].role == "assistant" and "interrupted" in msgs[0].content
+
+
+def test_active_running_run_heartbeat_prevents_stale_reaping(organizer, platform, monkeypatch):
+    import time
+
+    from app.agents import service as agent_service
+    from app.models import Message, Run
+
+    setup_org(platform)
+    conv_id = uuid.UUID(organizer.conversation())
+    monkeypatch.setattr(agent_service, "RUNNING_HEARTBEAT_INTERVAL", 0.05)
+    monkeypatch.setattr(agent_service, "STALE_RUNNING", timedelta(milliseconds=150))
+
+    with get_sessionmaker()() as db:
+        run = Run(
+            organization_id=uuid.UUID(platform.org_id),
+            conversation_id=conv_id,
+            user_id=uuid.UUID(organizer.user_id),
+            kind="AGENT",
+            status="RUNNING",
+            llm_provider="fake",
+            llm_model="fake",
+        )
+        db.add(run)
+        db.commit()
+        run_id = run.id
+
+    with agent_service._keep_run_alive(run_id):
+        # Exceed STALE_RUNNING while heartbeat ticks keep updated_at fresh.
+        time.sleep(0.28)
+        with get_sessionmaker()() as db:
+            agent_service.expire_due(db)
+            current = db.get(Run, run_id)
+            assert current is not None and current.status == "RUNNING"
+            msgs = db.scalars(select(Message).where(Message.run_id == run_id)).all()
+            assert msgs == []
+
+
+def test_finalize_run_does_not_overwrite_already_reaped_run(organizer, platform):
+    import time
+
+    from app.agents import service as agent_service
+    from app.models import Action, Message, Run
+    from app.security.access import Access, Caller
+
+    setup_org(platform)
+    conv_id = uuid.UUID(organizer.conversation())
+    stale_at = datetime.now(UTC) - agent_service.STALE_RUNNING - timedelta(minutes=1)
+    with get_sessionmaker()() as db:
+        run = Run(
+            organization_id=uuid.UUID(platform.org_id),
+            conversation_id=conv_id,
+            user_id=uuid.UUID(organizer.user_id),
+            kind="AGENT",
+            status="RUNNING",
+            llm_provider="fake",
+            llm_model="fake",
+            created_at=stale_at,
+            updated_at=stale_at,
+        )
+        db.add(run)
+        db.commit()
+        run_id = run.id
+
+        # Simulate another request reaping the stale run before finalization.
+        with get_sessionmaker()() as reaper_db:
+            agent_service.expire_due(reaper_db)
+
+        caller = Caller(
+            access=Access.from_platform(platform.sessions[organizer.token]),
+            platform=None,  # type: ignore[arg-type]
+            request_id="req-reaped",
+        )
+        msg = agent_service._finalize_run(
+            db,
+            caller,
+            run,
+            {
+                "status": "AWAITING_CONFIRMATION",
+                "reply": "Late proposal",
+                "proposal": {"kind": "plan"},
+                "proposal_hash": "h" * 64,
+            },
+            time.monotonic(),
+        )
+        assert "interrupted" in msg.content
+        persisted = db.get(Run, run_id)
+        assert persisted is not None and persisted.status == "FAILED"
+        assert persisted.error_code == "run_interrupted"
+        assert db.scalars(select(Action).where(Action.run_id == run_id)).all() == []
+        msgs = db.scalars(select(Message).where(Message.run_id == run_id)).all()
+        assert len(msgs) == 1 and msgs[0].role == "assistant"

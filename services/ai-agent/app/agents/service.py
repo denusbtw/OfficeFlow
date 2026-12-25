@@ -7,9 +7,11 @@ that also checks owner, expiry and the exact proposal hash.
 """
 
 import logging
+import threading
 import time
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -37,7 +39,35 @@ logger = logging.getLogger(__name__)
 TELEGRAM_KINDS = frozenset({"telegram_private_rsvp_v1", "telegram_own_booking_cancel_v1"})
 STALE_EXECUTION = timedelta(minutes=2)
 STALE_RUNNING = timedelta(minutes=15)
+RUNNING_HEARTBEAT_INTERVAL = 60.0
 ABANDONED_EXECUTION = timedelta(hours=24)
+
+
+@contextmanager
+def _keep_run_alive(run_id: uuid.UUID) -> Iterator[None]:
+    """Refresh updated_at while a run is actively executing so expire_due never reaps it."""
+    stop = threading.Event()
+
+    def _beat() -> None:
+        while not stop.wait(RUNNING_HEARTBEAT_INTERVAL):
+            try:
+                with get_sessionmaker()() as hb:
+                    hb.execute(
+                        update(Run)
+                        .where(Run.id == run_id, Run.status == "RUNNING")
+                        .values(updated_at=_now())
+                    )
+                    hb.commit()
+            except Exception:
+                logger.debug("Run heartbeat update failed", exc_info=True)
+
+    thread = threading.Thread(target=_beat, name=f"run-heartbeat-{run_id.hex[:8]}", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=2.0)
 
 
 def _now() -> datetime:
@@ -257,13 +287,39 @@ def _finalize_run(
     db: Session, caller: Caller, run: Run, values: dict[str, Any], started: float
 ) -> Message:
     s = get_settings()
-    msg = _apply(db, run, values)
-    RUNS.labels(kind=run.kind.lower(), status=run.status.lower()).inc()
-    RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
-    if run.status == "AWAITING_CONFIRMATION":
+    current = db.scalars(
+        select(Run)
+        .where(Run.id == run.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+    if current is None or current.status != "RUNNING":
+        db.rollback()
+        if current is not None and current in db:
+            db.refresh(current)
+        existing = db.scalars(
+            select(Message)
+            .where(Message.run_id == run.id, Message.role == "assistant")
+            .order_by(Message.created_at.desc())
+            .limit(1)
+        ).first()
+        if existing is not None:
+            return existing
+        return Message(
+            conversation_id=run.conversation_id,
+            organization_id=run.organization_id,
+            role="assistant",
+            content=run.error or "This run was interrupted before it finished.",
+            data={"run_id": str(run.id), "status": run.status},
+            run_id=run.id,
+        )
+    msg = _apply(db, current, values)
+    RUNS.labels(kind=current.kind.lower(), status=current.status.lower()).inc()
+    RUN_DURATION.labels(kind=current.kind.lower()).observe(time.monotonic() - started)
+    if current.status == "AWAITING_CONFIRMATION":
         db.add(
             Action(
-                run_id=run.id,
+                run_id=current.id,
                 organization_id=caller.access.organization_id,
                 user_id=caller.access.user_id,
                 proposal=values["proposal"],
@@ -324,10 +380,11 @@ def post_message(db: Session, caller: Caller, conv: Conversation, content: str) 
         "now": planner.now_iso(),
         "prior_intent": prior_intent,
     }
-    try:
-        values = _run_graph(db, caller, run, state, _ctx(db, caller, run), started)
-    except LLMBusy as exc:
-        raise ServiceUnavailable(str(exc), code=exc.code) from None
+    with _keep_run_alive(run.id):
+        try:
+            values = _run_graph(db, caller, run, state, _ctx(db, caller, run), started)
+        except LLMBusy as exc:
+            raise ServiceUnavailable(str(exc), code=exc.code) from None
     _finalize_run(db, caller, run, values, started)
     return run
 
@@ -359,7 +416,8 @@ def stream_message(
     run, prior_intent, trimmed = _start_run(db, caller, conv, content)
     started = time.monotonic()
     try:
-        yield from _stream_run(db, caller, run, prior_intent, trimmed, started)
+        with _keep_run_alive(run.id):
+            yield from _stream_run(db, caller, run, prior_intent, trimmed, started)
     except Exception as exc:
         db.rollback()
         if run.status != "RUNNING":
