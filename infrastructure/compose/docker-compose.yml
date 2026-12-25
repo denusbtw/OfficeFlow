@@ -83,6 +83,11 @@ services:
       OFFICEFLOW_COOKIE_SECURE: ${OFFICEFLOW_COOKIE_SECURE:-false}
       # Sign-in, signup and invitation attempts per client IP per minute; 0 disables.
       OFFICEFLOW_AUTH_RATE_LIMIT_PER_MINUTE: ${OFFICEFLOW_AUTH_RATE_LIMIT_PER_MINUTE:-60}
+      # Multi-worker API with shared multiprocess Prometheus aggregation (2 * 20 = 40 max conns << PG 100).
+      WEB_CONCURRENCY: ${PLATFORM_API_WORKERS:-2}
+      PROMETHEUS_MULTIPROC_DIR: /tmp/officeflow-metrics
+      OFFICEFLOW_DB_POOL_SIZE: ${OFFICEFLOW_DB_POOL_SIZE:-8}
+      OFFICEFLOW_DB_MAX_OVERFLOW: ${OFFICEFLOW_DB_MAX_OVERFLOW:-12}
     ports:
       - "127.0.0.1:${PLATFORM_API_PORT:-8000}:8000"
     depends_on:
