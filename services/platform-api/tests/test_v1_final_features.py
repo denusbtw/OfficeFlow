@@ -160,7 +160,9 @@ def test_booking_approvals_priorities_and_department_quotas(admin):
     assert res.status_code == 201
     rid = res.json()["id"]
 
-    start = datetime.now(UTC) + timedelta(days=2)
+    # Anchor on Tuesday 10:00 UTC so b1 and b2 always share one calendar week in any timezone.
+    base = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0) + timedelta(days=2)
+    start = base + timedelta(days=(1 - base.weekday()) % 7)
     end = start + timedelta(hours=2)
 
     # Priority below min_priority refused for employee
