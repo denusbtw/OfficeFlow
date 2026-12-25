@@ -8,6 +8,7 @@ paths or message text.
 import contextvars
 import json
 import logging
+import os
 import sys
 import time
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ from prometheus_client import (
     Counter,
     Histogram,
     generate_latest,
+    multiprocess,
 )
 from prometheus_client.core import GaugeMetricFamily
 from prometheus_client.registry import Collector
@@ -168,17 +170,23 @@ def unregister_backlog_query(name: str) -> None:
     _MODULE_BACKLOG_QUERIES.pop(name, None)
 
 
-_backlog_installed = False
+_backlog_collector: BacklogCollector | None = None
 
 
 def install_backlog_metrics(engine_factory) -> None:
-    global _backlog_installed
-    if not _backlog_installed:
-        REGISTRY.register(BacklogCollector(engine_factory))
-        _backlog_installed = True
+    global _backlog_collector
+    if _backlog_collector is None:
+        _backlog_collector = BacklogCollector(engine_factory)
+        REGISTRY.register(_backlog_collector)
 
 
 def metrics_payload() -> tuple[bytes, str]:
+    if os.environ.get("PROMETHEUS_MULTIPROC_DIR"):
+        reg = CollectorRegistry()
+        multiprocess.MultiProcessCollector(reg)
+        if _backlog_collector is not None:
+            reg.register(_backlog_collector)
+        return generate_latest(reg), CONTENT_TYPE_LATEST
     return generate_latest(REGISTRY), CONTENT_TYPE_LATEST
 
 

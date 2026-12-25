@@ -429,4 +429,5 @@ async def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))
+    _lf = asyncio.SelectorEventLoop if sys.platform == "win32" else None
+    raise SystemExit(asyncio.run(main(), loop_factory=_lf))

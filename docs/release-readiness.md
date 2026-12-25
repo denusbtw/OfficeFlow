@@ -59,5 +59,10 @@ limitations; other documents link here. What each requirement is checked by is i
   7.2 s for bookings ([record](https://github.com/denusbtw/OfficeFlow/blob/3854d9effeb66852bfa0a2e30975fdd74a16ac93/audit/final-release/CONCURRENCY_RESULTS.json)).
   Its script is gone and the code has changed since. A 20-second run of
   `scripts/load_test.py` at 100 clients gave p95 1.5 s without errors or double bookings
-  (24 December 2026, one API replica, 4 CPUs shared with the database and the client). This is a
-  different workload, so it does not close the earlier failure. No sustained test exists.
+  (24 December 2026, one API replica, 4 CPUs shared with the database and the client). A subsequent
+  20-second run against the 2-worker Docker Compose stack (`WEB_CONCURRENCY=2`, `500` people,
+  `5,000` events, `20,000` bookings, `5,000` requests, `think=0`, shared Windows Docker Desktop VM)
+  completed with `0.0%` unexpected errors, `0` lost/duplicated writes, `0` double bookings,
+  `db_connections_max=66`, read p95 `3.25 s`, write p95 `3.49 s`, and `GET /resources/availability`
+  p95 `3.17 s` (25 December 2026). These are different workloads from the retired script, so they do
+  not close the earlier failure retroactively. No sustained multi-hour soak test exists.
