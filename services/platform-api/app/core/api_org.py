@@ -860,7 +860,7 @@ def get_modules_manifest(ctx: Tenant, db: DbSession):
     return modules.manifest_for_org(db, ctx)
 
 
-# ------------------------------------------------------------------ org units (CO-05)
+# ------------------------------------------------------------------ org units
 
 
 @router.get("/organizations/current/org-units", response_model=list[OrgUnitOut])

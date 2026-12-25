@@ -204,7 +204,7 @@ def set_resource_calendar(db, ctx, resource_id, body: ResourceCalendarIn) -> Res
                 )
                 .execution_options(synchronize_session=False)
             )
-            # B3: clear external_sync on local bookings so cancel/edit skips unlinked calendar.
+            # Clear external_sync on local bookings so cancel/edit skips unlinked calendar.
             db.execute(
                 update(Booking)
                 .where(

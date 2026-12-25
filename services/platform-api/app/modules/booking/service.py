@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import audit, contracts, modules, outbox
+from app.core.context import TenantContext
 from app.core.errors import (
     Conflict,
     Forbidden,
@@ -292,7 +293,14 @@ def _shared_used_and_blocked(
     return used, blocked
 
 
-def availability(db, ctx, starts_at, ends_at, resource_type=None, min_capacity=None):
+def availability(
+    db: Session,
+    ctx: TenantContext,
+    starts_at: datetime,
+    ends_at: datetime,
+    resource_type: str | None = None,
+    min_capacity: int | None = None,
+) -> list[tuple[Resource, bool, int | None]]:
     if ends_at <= starts_at:
         raise UnprocessableEntity("to must be after from", code="invalid_period")
     stmt = select(Resource).where(
@@ -327,7 +335,7 @@ def availability(db, ctx, starts_at, ends_at, resource_type=None, min_capacity=N
             seats.setdefault(rid, []).append((s_at, e_at, cnt or 1))
     used_shared = {rid: _peak(rows, starts_at, ends_at) for rid, rows in seats.items()}
 
-    out = []
+    out: list[tuple[Resource, bool, int | None]] = []
     for r in resources:
         if r.is_shared_capacity and r.capacity is not None:
             rem = 0 if r.id in blocked_shared else max(0, r.capacity - used_shared.get(r.id, 0))
@@ -425,7 +433,7 @@ def _check_department_quota(
     *,
     exclude_booking_id: uuid.UUID | None = None,
 ) -> None:
-    """Enforce per-department active booking and weekly hour quotas (BK-07)."""
+    """Enforce per-department active booking and weekly hour quotas."""
     dept_id = db.scalar(
         select(Membership.department_id).where(
             Membership.organization_id == org_id,
@@ -588,7 +596,7 @@ def get_booking(db, ctx, booking_id, *, lock=False) -> Booking:
 
 
 def mask_bookings(db: Session, ctx, items: list[Booking]) -> list[BookingOut]:
-    """B9: mask purpose and event_id for INVITE_ONLY events when caller is not invited/admin."""
+    """Mask purpose and event_id for INVITE_ONLY events when caller is not invited/admin."""
     if not items:
         return []
     event_ids = {b.event_id for b in items if b.event_id is not None}
@@ -669,7 +677,7 @@ def _add_booking(
 
 def create_booking(db, ctx, body: BookingCreate) -> Booking:
     ctx.require(Perm.BOOKINGS_CREATE)
-    # B1: lock Resource to serialize status/capacity/block checks.
+    # Lock Resource to serialize status/capacity/block checks.
     r = get_resource(db, ctx, body.resource_id, lock=True)
     period = (body.starts_at, body.ends_at)
     _check_request(db, ctx, r, body, [period])
@@ -898,7 +906,7 @@ def create_block(db, ctx, body: BlockCreate) -> Booking:
     bookings: the manager must cancel those explicitly, so nobody loses a
     reservation silently."""
     ctx.require(Perm.BOOKINGS_MANAGE_RESOURCES)
-    # B1 + B2: lock resource, require ACTIVE, reject past blocks.
+    # Lock resource, require ACTIVE, reject past blocks.
     r = get_resource(db, ctx, body.resource_id, lock=True)
     if r.status != "ACTIVE":
         raise InvalidState("Resource is not available for blocking", code="resource_inactive")
@@ -1143,7 +1151,7 @@ def reschedule_booking(
     _reject_external_owned(b)
     if b.status not in ("CONFIRMED", "PENDING_EXTERNAL"):
         raise InvalidState(f"Booking in status {b.status} cannot be rescheduled")
-    # B1 + B2: lock resource and enforce ACTIVE status on reschedule.
+    # Lock resource and enforce ACTIVE status on reschedule.
     r = get_resource(db, ctx, b.resource_id, lock=True)
     if r.status != "ACTIVE":
         raise InvalidState("Resource is not available for booking", code="resource_inactive")
