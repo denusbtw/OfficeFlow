@@ -411,7 +411,7 @@ def build_router() -> APIRouter:
         db.commit()
         return req_out(db, req)
 
-    # ---------------------------------------------------------- cost centers & projects (FN-02)
+    # ---------------------------------------------------------- cost centers & projects
 
     @r.get("/cost-centers", response_model=list[CostCenterOut])
     def list_cost_centers(ctx: Ctx, db: DbSession, include_archived: bool = False):
@@ -447,7 +447,7 @@ def build_router() -> APIRouter:
         db.commit()
         return p
 
-    # ---------------------------------------------------------- invoices (FN-09)
+    # ---------------------------------------------------------- invoices
 
     @r.get("/invoices", response_model=Page[InvoiceOut])
     def list_invoices(
@@ -481,7 +481,7 @@ def build_router() -> APIRouter:
         db.commit()
         return inv
 
-    # ---------------------------------------------------------- reconciliation & payouts (FN-10/11)
+    # ---------------------------------------------------------- reconciliation & payouts
 
     @r.post("/expenses/{expense_id}/reconcile", response_model=ExpenseRecordOut)
     def reconcile_expense(expense_id: uuid.UUID, body: ReconcileIn, ctx: Ctx, db: DbSession):
@@ -495,7 +495,7 @@ def build_router() -> APIRouter:
         db.commit()
         return req_out(db, req)
 
-    # ---------------------------------------------------------- exchange rates (FN-12)
+    # ---------------------------------------------------------- exchange rates
 
     @r.get("/exchange-rates", response_model=Page[ExchangeRateOut])
     def list_exchange_rates(

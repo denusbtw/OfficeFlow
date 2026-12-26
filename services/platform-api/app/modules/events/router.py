@@ -298,7 +298,7 @@ def build_router() -> APIRouter:
 
     @r.get("/event-series", response_model=list[series.SeriesOut])
     def list_series(ctx: Ctx, db: DbSession):
-        return [series.out(db, s) for s in series.list_series(db, ctx)]
+        return series.out_many(db, series.list_series(db, ctx))
 
     @r.post("/event-series", status_code=201, response_model=series.SeriesOut)
     def create_series(body: series.SeriesCreate, ctx: Ctx, db: DbSession, response: Response):

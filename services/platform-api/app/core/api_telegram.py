@@ -9,7 +9,9 @@ from fastapi import APIRouter, Body, Header, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 
-from app.core import audit, telegram
+from app.core import audit, telegram, telegram_bot
+from app.core import telegram_group_announcements as announcements
+from app.core import telegram_profile_grants as profiles
 from app.core.api_auth import start_session
 from app.core.config import get_settings
 from app.core.context import CurrentPrincipal, DbSession, Tenant
@@ -72,8 +74,6 @@ def _status(db, user_id) -> TelegramStatusOut:
     acc = db.scalar(
         select(telegram.TelegramAccount).where(telegram.TelegramAccount.user_id == user_id)
     )
-    from app.core import telegram_profile_grants as profiles
-
     inactive = (
         db.execute(
             select(profiles.ProfileGrant, profiles.Scope)
@@ -135,8 +135,6 @@ def create_link_code(principal: CurrentPrincipal, db: DbSession):
     ):
         raise Conflict("Unlink the current Telegram account first", code="telegram_linked")
     code, expires = telegram.new_link_code(db, principal.user.id, "USER")
-    from app.core import telegram_profile_grants as profiles
-
     if profiles.switching_enabled():
         profiles.issue(db, principal, token=code)
     db.commit()
@@ -147,8 +145,6 @@ def create_link_code(principal: CurrentPrincipal, db: DbSession):
 @router.post("/me/telegram/confirm", response_model=TelegramStatusOut)
 def confirm_link(principal: CurrentPrincipal, db: DbSession, request: Request):
     _require_enabled()
-    from app.core import telegram_profile_grants as profiles
-
     claim = telegram.pending_claim(db, principal.user.id)
     proof = db.get(profiles.Proof, claim.code_hash, with_for_update=True) if claim else None
     if proof or profiles.switching_enabled():
@@ -183,8 +179,6 @@ def update_prefs(body: TelegramPrefsIn, principal: CurrentPrincipal, db: DbSessi
             telegram.TelegramAccount.user_id == principal.user.id
         )
     )
-    from app.core import telegram_profile_grants as profiles
-
     if acc is None:
         inactive = db.scalar(
             select(profiles.ProfileGrant)
@@ -229,11 +223,9 @@ def mini_app_auth(body: MiniAppAuthIn, db: DbSession, request: Request, response
         ) from None
     if not telegram.consume_init_data(db, data):
         raise Unauthenticated("Telegram init data was already used", code="init_data_replayed")
-    from app.core import telegram_profile_grants as profiles
-
     acc = profiles.lookup(db, data["telegram_user_id"])
     auth_actor = None
-    if profiles.enabled() and acc is not None:
+    if acc is not None:
         auth_actor = profiles.actor(db, acc.telegram_user_id)
         scope = db.get(profiles.Scope, acc.id)
         # Missing lineage or initData predating the switch cannot authenticate the active user.
@@ -267,11 +259,15 @@ def webhook(
     _require_enabled()
     if not telegram.verify_webhook_secret(secret):
         raise Unauthenticated("Bad webhook secret", code="bad_webhook_secret")
-    outcome = telegram.handle_update(db, update)
+    outcome = telegram_bot.handle_update(db, update)
+    callback = update.get("callback_query")
+    locale = telegram.reader_locale(
+        db, callback.get("from") if isinstance(callback, dict) else None
+    )
     db.commit()
-    if "callback_query" in update:
+    if callback is not None:
         telegram.log.info("telegram callback outcome=%s", outcome)
-    telegram.acknowledge_callback(update.get("callback_query"), outcome)
+        telegram.acknowledge_callback(callback, outcome, locale)
     return {"ok": True, "outcome": outcome}
 
 
@@ -296,7 +292,7 @@ class DestinationUpdate(Strict):
     @field_validator("event_types")
     @classmethod
     def _known(cls, v: list[str]) -> list[str]:
-        unknown = set(v) - set(telegram.group_event_types())
+        unknown = set(v) - set(announcements.event_types())
         if unknown:
             raise ValueError(f"not group-safe event types: {sorted(unknown)}")
         return sorted(set(v))
@@ -333,7 +329,7 @@ def _dest(db, ctx, dest_id, *, lock=False) -> telegram.TelegramDestination:
 @router.get("/telegram/group-event-types", response_model=list[str])
 def group_event_types(ctx: Tenant):
     ctx.require(Perm.TELEGRAM_MANAGE)
-    return telegram.group_event_types()
+    return announcements.event_types()
 
 
 @router.get("/telegram/destinations", response_model=list[DestinationOut])

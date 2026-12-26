@@ -1,4 +1,4 @@
-import { ApiError, CSRF_COOKIE, getOrganization } from "../../api/client";
+import { ApiError, request } from "../../api/client";
 import type { AiRun, ChatMessage } from "../../api/types";
 
 export interface Reply { message: ChatMessage | null; run: AiRun }
@@ -7,24 +7,10 @@ export interface Reply { message: ChatMessage | null; run: AiRun }
 export async function streamMessage(
   conversationId: string, content: string, onDelta: (text: string) => void, signal: AbortSignal,
 ): Promise<Reply> {
-  const headers: Record<string, string> = { Accept: "text/event-stream", "Content-Type": "application/json" };
-  const csrf = document.cookie.split("; ").find((c) => c.startsWith(`${CSRF_COOKIE}=`));
-  if (csrf) headers["X-CSRF-Token"] = decodeURIComponent(csrf.slice(CSRF_COOKIE.length + 1));
-  const org = getOrganization();
-  if (org) headers["X-Organization-Id"] = org;
-  let res: Response;
-  try {
-    res = await fetch(new URL(`/api/v1/ai/conversations/${conversationId}/messages/stream`, window.location.origin), {
-      method: "POST", headers, body: JSON.stringify({ content }), credentials: "same-origin", signal,
-    });
-  } catch (e) {
-    if ((e as Error).name === "AbortError") throw e;
-    throw new ApiError(0, "network_error", "Network error: the server could not be reached.");
-  }
-  if (!res.ok || !res.body) {
-    const err = await res.json().then((d) => d?.error, () => null);
-    throw new ApiError(res.status, err?.code ?? "error", err?.message ?? res.statusText, err?.details);
-  }
+  const res = await request("POST", `ai/conversations/${conversationId}/messages/stream`, {
+    body: { content }, headers: { Accept: "text/event-stream" }, signal,
+  });
+  if (!res.body) throw new ApiError(0, "stream_interrupted", "The answer was interrupted.");
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";

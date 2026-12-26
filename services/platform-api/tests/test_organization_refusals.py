@@ -5,7 +5,7 @@ import uuid
 from sqlalchemy import text
 
 from app.core.db import get_engine
-from tests.conftest import add_member, create_department
+from tests.conftest import add_member, create_department, signup_login
 
 NOBODY = str(uuid.uuid4())
 ORG = "organizations/current"
@@ -141,3 +141,16 @@ def test_invitations_are_revoked_once_and_not_sent_to_members(admin):
     listed = ok(admin.get(f"{ORG}/invitations", params={"status": "REVOKED"}))
     assert [i["email"] for i in listed] == ["new.person@example.com"]
     refused(emp.get(f"{ORG}/invitations"), 403)
+
+
+def test_an_invitation_into_a_deleted_department_is_no_longer_valid(admin):
+    dep = admin.post("departments", {"name": "Short-lived"}).json()["id"]
+    email = f"late-{uuid.uuid4().hex[:8]}@example.com"
+    invited = admin.post(
+        "organizations/current/invitations",
+        {"email": email, "roles": [{"role": "department_manager", "department_id": dep}]},
+    )
+    assert admin.delete(f"departments/{dep}").status_code == 204
+    person = signup_login(admin.app, email=email)
+    r = person.post("invitations/accept", {"token": invited.json()["token"]}, org=None)
+    assert r.status_code == 404, r.text

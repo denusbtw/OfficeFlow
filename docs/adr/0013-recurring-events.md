@@ -1,6 +1,6 @@
 # ADR-0013: Recurring event series, attendance, agenda
 
-Status: accepted (slice 9)
+Status: accepted
 
 ## Decisions
 
@@ -24,7 +24,7 @@ extends the horizon. Unbounded series therefore never create unbounded rows.
 **Exceptions and series edits.** Editing or cancelling one occurrence marks it as
 an exception. Series edits (title, description, location, capacity, time of day,
 duration, count/until) touch only future, non-exception occurrences. Running,
-completed and cancelled occurrences are never modified (spec 8.7). An APPROVED or
+completed and cancelled occurrences are never modified. An APPROVED or
 SCHEDULED occurrence that needs approval and is changed goes back to
 PENDING_APPROVAL, like a single event that is rescheduled; agenda sessions move with
 their occurrence and must still fit in it. Occurrences that fall outside a shortened rule are cancelled
@@ -41,13 +41,13 @@ published by the job only if no approval is required at that moment.
 and are stored (users and departments); departments are resolved again for each
 new occurrence.
 
-**Attendance** is a separate table from RSVP (spec 8.6): self check-in from
+**Attendance** is a separate table from RSVP: self check-in from
 30 min before start until the end (LATE after 15 min, idempotent), organizer
 marking for ACTIVE/COMPLETED events, report with no-shows (accepted, but neither
 present nor excused). People who come without an answer take a seat.
 
 **Agenda sessions** are children of an event, within its period, without their
-own lifecycle (spec 8.8).
+own lifecycle.
 
 ## Not supported (recorded, not hidden)
 

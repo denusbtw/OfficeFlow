@@ -11,7 +11,7 @@
 .finance-workspace td .field { min-width: 12rem; }
 .finance-record-title { display: grid; gap: .18rem; min-width: 12rem; }
 .finance-record-title a { color: var(--text); font-weight: 650; text-decoration: none; }
-.finance-record-title a:hover { color: var(--brand); text-decoration: underline; }
+.finance-record-title a:hover { color: var(--link); text-decoration: underline; }
 .finance-list-tools { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: .65rem; }
 .finance-list-tools .field { width: min(100%, 15rem); }
 .finance-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .7rem; }
@@ -26,7 +26,7 @@
 .finance-detail-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
 .finance-detail-grid > * { min-width: 0; }
 .finance-detail .domain-back { width: fit-content; font-size: .85rem; font-weight: 550; text-decoration: none; color: var(--muted); }
-.finance-detail .domain-back:hover { color: var(--brand); }
+.finance-detail .domain-back:hover { color: var(--link); }
 .finance-timeline { list-style: none; margin: 0 0 1rem; padding: 0; }
 .finance-timeline > li { position: relative; margin-left: .5rem; padding: .25rem 0 1rem 1.2rem; border-left: 1px solid var(--line); }
 .finance-timeline > li::before { content: ''; width: .65rem; height: .65rem; border-radius: 50%; background: var(--surface-2); border: 2px solid var(--muted); position: absolute; left: -.4rem; top: .55rem; }

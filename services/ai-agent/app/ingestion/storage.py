@@ -1,5 +1,5 @@
 """Original-file storage. PostgreSQL under a strict size limit for the initial
-self-hosted deployment (spec 16.3); the protocol leaves room for object storage."""
+self-hosted deployment; the protocol leaves room for object storage."""
 
 from typing import Protocol
 

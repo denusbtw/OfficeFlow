@@ -110,7 +110,6 @@ export const food = {
   "food.importMenu": "Import menu",
   "food.importNote": "Prices are in {currency}, such as 120.50. Separate allergens and labels with |. Items with the same name are updated; items missing from the file stay.",
   "food.dietaryNote": "Dietary / allergy note",
-  "food.timezone": "Session time zone",
   "food.orderOverview": "Order overview",
   "food.matchingOrders": "Matching orders",
   "food.openForOrders": "Accepting orders",

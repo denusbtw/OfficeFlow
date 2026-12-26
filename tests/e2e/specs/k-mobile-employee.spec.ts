@@ -1,4 +1,4 @@
-// Release criterion "the employee interface is responsive" (spec 35, Frontend): an employee on a
+// Release criterion "the employee interface is responsive": an employee on a
 // phone-sized screen finds an invitation, answers it and orders lunch without horizontal scrolling.
 import { type Page, expect, test } from "@playwright/test";
 import { Org, PASSWORD, daysFromNow } from "../lib/world";

@@ -103,7 +103,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Count only across BOTH PENDING_APPROVAL and PARTIALLY_APPROVED requests.\n// Amounts and requesters never go to a chat (spec 6.3, 20.4).\nconst pendingPage = ($('Pending requests').first() || {}).json || {};\nconst partialPage = ($('Partially approved requests').first() || {}).json || {};\nconst combined = [...(pendingPage.items || []), ...(partialPage.items || [])];\nconst seen = new Set();\nconst unique = [];\nfor (const r of combined) {\n  if (r.id) {\n    if (seen.has(r.id)) continue;\n    seen.add(r.id);\n  }\n  unique.push(r);\n}\nconst cutoff = Date.now() - 24 * 3600 * 1000;\nconst waiting = unique.filter((r) => r.submitted_at && Date.parse(r.submitted_at) < cutoff).length;\nreturn [{ json: { waiting } }];\n"
+        "jsCode": "// Count only across BOTH PENDING_APPROVAL and PARTIALLY_APPROVED requests.\n// Amounts and requesters never go to a chat.\nconst pendingPage = ($('Pending requests').first() || {}).json || {};\nconst partialPage = ($('Partially approved requests').first() || {}).json || {};\nconst combined = [...(pendingPage.items || []), ...(partialPage.items || [])];\nconst seen = new Set();\nconst unique = [];\nfor (const r of combined) {\n  if (r.id) {\n    if (seen.has(r.id)) continue;\n    seen.add(r.id);\n  }\n  unique.push(r);\n}\nconst cutoff = Date.now() - 24 * 3600 * 1000;\nconst waiting = unique.filter((r) => r.submitted_at && Date.parse(r.submitted_at) < cutoff).length;\nreturn [{ json: { waiting } }];\n"
       },
       "id": "5e33fdc9-c537-5783-b47c-060199395319",
       "name": "Count overdue",

@@ -42,9 +42,7 @@ class DemoPage:
                 "finance.request_approved",
                 "food.group_submitted",
             ],
-            "api-tokens": [{"name": "OfficeFlow MOCK atlas sheets"}]
-            if self.duplicate
-            else [],
+            "api-tokens": [{"name": "OfficeFlow MOCK atlas sheets"}] if self.duplicate else [],
             "webhooks": [],
         }
         return {"status": 200, "data": out[p]}
@@ -84,9 +82,7 @@ def test_default_preview_and_dedicated_configuration(tmp_path):
         ["finance.view_reports"],
         ["food.manage_session"],
     ]
-    assert [
-        (b["url"], b["event_types"]) for path, b in posts if path == "webhooks"
-    ] == [
+    assert [(b["url"], b["event_types"]) for path, b in posts if path == "webhooks"] == [
         ("http://of-atlas-sheets:18488/webhooks/finance", ["finance.request_approved"]),
         ("http://of-atlas-catering:8762/webhooks/catering", ["food.group_submitted"]),
     ]

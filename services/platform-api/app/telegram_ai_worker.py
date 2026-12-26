@@ -31,7 +31,8 @@ def main() -> None:
             if result == "idle":
                 reconcile_one()
                 telegram_booking_cancel.reconcile_one()
-        except Exception:  # noqa: BLE001 - no sensitive DB/network details in worker logs
+        except Exception as exc:  # noqa: BLE001 - its text may hold DB or network details
+            log.warning("private AI worker pass failed: %s", type(exc).__name__)
             result = "unavailable"
         if result in ("disabled", "idle", "unavailable"):
             stopping.wait(2.0)

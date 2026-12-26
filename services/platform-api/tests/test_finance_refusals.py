@@ -268,3 +268,22 @@ def test_tax_follows_the_dates_of_its_rule(org):
     assert patch(expected_on=later)["tax_amount_minor"] is None
     ok(emp.post(f"{url}/submit"))
     refused(emp.post(f"{url}/apply-tax", {**apply, "on_date": DAY}), 409)
+
+
+@pytest.mark.parametrize("change", [{"name": None}, {"archived": None}])
+@pytest.mark.parametrize("path", ["cost-centers", "projects"])
+def test_a_required_dimension_field_cannot_be_cleared(org, path, change):
+    admin = org[0]
+    row = ok(admin.post(f"finance/{path}", {"code": "A", "name": "A"}))
+    refused(admin.patch(f"finance/{path}/{row['id']}", change), 422)
+
+
+def test_a_dimension_points_only_at_the_organizations_own_rows(org):
+    admin, _, _, dept = org
+    cc = ok(admin.post("finance/cost-centers", {"code": "A", "name": "A"}))
+    url = f"finance/cost-centers/{cc['id']}"
+    assert ok(admin.patch(url, {"department_id": dept}))["department_id"] == dept
+    refused(admin.patch(url, {"department_id": NOBODY}), 404)
+    assert ok(admin.patch(url, {"department_id": None}))["department_id"] is None
+    project = ok(admin.post("finance/projects", {"code": "A", "name": "A"}))
+    refused(admin.patch(f"finance/projects/{project['id']}", {"status": None}), 422)

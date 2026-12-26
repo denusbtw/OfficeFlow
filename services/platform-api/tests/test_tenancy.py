@@ -1,6 +1,6 @@
 import uuid
 
-from tests.conftest import add_member, create_department, signup_login
+from tests.conftest import add_member, create_department, create_org, signup_login
 
 
 def test_creator_becomes_admin(admin):
@@ -104,6 +104,20 @@ def test_deactivated_member_loses_access(admin):
         == 200
     )
     assert emp.get("organizations/current").status_code == 401
+
+
+def test_offboarding_leaves_the_account_to_the_persons_other_organization(admin):
+    other = signup_login(admin.app)
+    create_org(other)
+    emp = add_member(admin)
+    invitation = other.post("organizations/current/invitations", {"email": emp.email}).json()
+    accepted = emp.post("invitations/accept", {"token": invitation["token"]}, org=None)
+    assert accepted.status_code == 200, accepted.text
+    mid = _membership_id(admin, emp)
+    assert admin.post(f"organizations/current/members/{mid}/offboard").status_code == 200
+    assert emp.get("organizations/current", org=admin.org).status_code == 404
+    # The other organization did not end the membership: its member stays signed in.
+    assert emp.get("organizations/current", org=other.org).status_code == 200
 
 
 def test_roles_catalog(admin):

@@ -91,6 +91,19 @@ describe("food orders", () => {
     });
   });
 
+  it("takes no quantity before the saved order is loaded, so that a save cannot drop it", async () => {
+    let load!: () => void;
+    const loaded = new Promise<void>((resolve) => { load = resolve; });
+    const line = { menu_item_id: MARGHERITA, name: "Margherita", quantity: 3, unit_price_minor: 20000, total_minor: 60000 };
+    start().on(`GET /food/sessions/${S}/my-order`, async () => { await loaded; return { ...order, lines: [line] }; });
+    renderApp(`/food/${S}`);
+    const quantity = await screen.findByLabelText("Quantity of Margherita");
+    expect(quantity).toBeDisabled();
+    load();
+    await waitFor(() => expect(quantity).toBeEnabled());
+    expect(quantity).toHaveValue(3);
+  });
+
   it("updates the organizer's totals after the own order was saved", async () => {
     const server = start().on(`PUT /food/sessions/${S}/my-order`, () => {
       server.on(`GET /food/sessions/${S}/summary`, summary(40000));

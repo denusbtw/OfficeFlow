@@ -6,9 +6,12 @@ A confirmation is accepted only through an atomic PENDING -> CONFIRMED update
 that also checks owner, expiry and the exact proposal hash.
 """
 
+import logging
+import threading
 import time
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -30,8 +33,41 @@ from app.providers.llm import LLMBusy, LLMError, model_info, supports_streaming
 from app.security.access import Caller
 from app.tools.catalog import ToolContext
 
+logger = logging.getLogger(__name__)
+
+# Proposals that only the signed Telegram ledger may decide (telegram_rsvp_decisions).
+TELEGRAM_KINDS = frozenset({"telegram_private_rsvp_v1", "telegram_own_booking_cancel_v1"})
 STALE_EXECUTION = timedelta(minutes=2)
+STALE_RUNNING = timedelta(minutes=15)
+RUNNING_HEARTBEAT_INTERVAL = 60.0
 ABANDONED_EXECUTION = timedelta(hours=24)
+
+
+@contextmanager
+def _keep_run_alive(run_id: uuid.UUID) -> Iterator[None]:
+    """Refresh updated_at while a run is actively executing so expire_due never reaps it."""
+    stop = threading.Event()
+
+    def _beat() -> None:
+        while not stop.wait(RUNNING_HEARTBEAT_INTERVAL):
+            try:
+                with get_sessionmaker()() as hb:
+                    hb.execute(
+                        update(Run)
+                        .where(Run.id == run_id, Run.status == "RUNNING")
+                        .values(updated_at=_now())
+                    )
+                    hb.commit()
+            except Exception:
+                logger.debug("Run heartbeat update failed", exc_info=True)
+
+    thread = threading.Thread(target=_beat, name=f"run-heartbeat-{run_id.hex[:8]}", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=2.0)
 
 
 def _now() -> datetime:
@@ -96,7 +132,7 @@ def expire_due(db: Session) -> int:
 
 
 def _abandon(db: Session, now: datetime) -> None:
-    """Close executions nobody resumed, saying what had already been done."""
+    """Close runs left behind by a stopped process, saying what had already been done."""
     rows = db.execute(
         select(Run, Action)
         .join(Action, Action.run_id == Run.id)
@@ -116,6 +152,25 @@ def _abandon(db: Session, now: datetime) -> None:
         run.status, run.finished_at, run.updated_at = "FAILED", now, now
         run.error_code, run.error = "execution_abandoned", reply[:500]
         act.status = "FAILED"
+        db.add(
+            Message(
+                conversation_id=run.conversation_id,
+                organization_id=run.organization_id,
+                role="assistant",
+                content=reply,
+                data={"run_id": str(run.id), "status": run.status},
+                run_id=run.id,
+            )
+        )
+    interrupted = db.scalars(
+        select(Run)
+        .where(Run.status == "RUNNING", Run.updated_at < now - STALE_RUNNING)
+        .with_for_update(skip_locked=True)
+    ).all()
+    for run in interrupted:
+        reply = "This run was interrupted before it finished. Try asking again."
+        run.status, run.finished_at, run.updated_at = "FAILED", now, now
+        run.error_code, run.error = "run_interrupted", reply
         db.add(
             Message(
                 conversation_id=run.conversation_id,
@@ -158,6 +213,36 @@ def _apply(db: Session, run: Run, values: dict) -> Message:
     return msg
 
 
+def _withdraw(db: Session, run: Run) -> bool:
+    """Close a run that waits for the person. False if its proposal was decided meanwhile:
+    `run` may have been read before that, so the action row settles it."""
+    now = _now()
+    if run.status == "AWAITING_CONFIRMATION":
+        withdrawn = db.scalar(
+            update(Action)
+            .where(Action.run_id == run.id, Action.status == "PENDING")
+            .values(status="CANCELLED", decided_at=now)
+            .returning(Action.id)
+        )
+        if withdrawn is None:
+            return False
+    run.status, run.finished_at, run.updated_at = "CANCELLED", now, now
+    return True
+
+
+def _supersede(db: Session, conv: Conversation) -> dict[str, Any] | None:
+    """A new message replaces an open question or an unconfirmed proposal; its intent is
+    what the message may add to."""
+    prior = db.scalars(
+        select(Run).where(Run.conversation_id == conv.id).order_by(Run.created_at.desc()).limit(1)
+    ).first()
+    if prior is None or prior.status not in ("NEEDS_INPUT", "AWAITING_CONFIRMATION"):
+        return None
+    if (prior.intent or {}).get("channel") in TELEGRAM_KINDS:
+        return None
+    return prior.intent if _withdraw(db, prior) else None
+
+
 def _start_run(
     db: Session, caller: Caller, conv: Conversation, content: str
 ) -> tuple[Run, dict[str, Any] | None, str]:
@@ -166,22 +251,7 @@ def _start_run(
     if not content:
         raise Unprocessable("Message is empty")
     a = caller.access
-    prior = db.scalars(
-        select(Run).where(Run.conversation_id == conv.id).order_by(Run.created_at.desc()).limit(1)
-    ).first()
-    prior_intent = (
-        prior.intent
-        if prior is not None and prior.status in ("NEEDS_INPUT", "AWAITING_CONFIRMATION")
-        else None
-    )
-    if prior is not None and prior.status in ("NEEDS_INPUT", "AWAITING_CONFIRMATION"):
-        # A new message supersedes an open question or an unconfirmed proposal.
-        prior.status, prior.finished_at, prior.updated_at = "CANCELLED", _now(), _now()
-        db.execute(
-            update(Action)
-            .where(Action.run_id == prior.id, Action.status == "PENDING")
-            .values(status="CANCELLED", decided_at=_now())
-        )
+    prior_intent = _supersede(db, conv)
     info = model_info()
     trimmed = content[: s.max_message_chars]
     run = Run(
@@ -194,6 +264,8 @@ def _start_run(
         llm_provider=str(info["provider"]),
         llm_model=str(info["model"]),
     )
+    db.add(run)
+    db.flush()  # gives the run the id that its messages refer to
     db.add(
         Message(
             conversation_id=conv.id,
@@ -207,7 +279,6 @@ def _start_run(
     if not conv.title:
         conv.title = trimmed[:80]
     conv.updated_at = _now()
-    db.add(run)
     db.commit()
     return run, prior_intent, trimmed
 
@@ -216,13 +287,39 @@ def _finalize_run(
     db: Session, caller: Caller, run: Run, values: dict[str, Any], started: float
 ) -> Message:
     s = get_settings()
-    msg = _apply(db, run, values)
-    RUNS.labels(kind=run.kind.lower(), status=run.status.lower()).inc()
-    RUN_DURATION.labels(kind=run.kind.lower()).observe(time.monotonic() - started)
-    if run.status == "AWAITING_CONFIRMATION":
+    current = db.scalars(
+        select(Run)
+        .where(Run.id == run.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+    if current is None or current.status != "RUNNING":
+        db.rollback()
+        if current is not None and current in db:
+            db.refresh(current)
+        existing = db.scalars(
+            select(Message)
+            .where(Message.run_id == run.id, Message.role == "assistant")
+            .order_by(Message.created_at.desc())
+            .limit(1)
+        ).first()
+        if existing is not None:
+            return existing
+        return Message(
+            conversation_id=run.conversation_id,
+            organization_id=run.organization_id,
+            role="assistant",
+            content=run.error or "This run was interrupted before it finished.",
+            data={"run_id": str(run.id), "status": run.status},
+            run_id=run.id,
+        )
+    msg = _apply(db, current, values)
+    RUNS.labels(kind=current.kind.lower(), status=current.status.lower()).inc()
+    RUN_DURATION.labels(kind=current.kind.lower()).observe(time.monotonic() - started)
+    if current.status == "AWAITING_CONFIRMATION":
         db.add(
             Action(
-                run_id=run.id,
+                run_id=current.id,
                 organization_id=caller.access.organization_id,
                 user_id=caller.access.user_id,
                 proposal=values["proposal"],
@@ -246,6 +343,7 @@ def _failure(exc: Exception, intent: dict[str, Any] | None = None) -> dict[str, 
 
 
 def _internal_failure(exc: Exception, intent: dict[str, Any] | None = None) -> dict[str, Any]:
+    logger.exception("A run failed unexpectedly", exc_info=exc)
     values = {
         "status": "FAILED",
         "error_code": "internal_error",
@@ -282,10 +380,11 @@ def post_message(db: Session, caller: Caller, conv: Conversation, content: str) 
         "now": planner.now_iso(),
         "prior_intent": prior_intent,
     }
-    try:
-        values = _run_graph(db, caller, run, state, _ctx(db, caller, run), started)
-    except LLMBusy as exc:
-        raise ServiceUnavailable(str(exc), code=exc.code) from None
+    with _keep_run_alive(run.id):
+        try:
+            values = _run_graph(db, caller, run, state, _ctx(db, caller, run), started)
+        except LLMBusy as exc:
+            raise ServiceUnavailable(str(exc), code=exc.code) from None
     _finalize_run(db, caller, run, values, started)
     return run
 
@@ -316,6 +415,25 @@ def stream_message(
     """Stream honest stage events and (when supported) live RAG tokens for one message."""
     run, prior_intent, trimmed = _start_run(db, caller, conv, content)
     started = time.monotonic()
+    try:
+        with _keep_run_alive(run.id):
+            yield from _stream_run(db, caller, run, prior_intent, trimmed, started)
+    except Exception as exc:
+        db.rollback()
+        if run.status != "RUNNING":
+            raise
+        values = _internal_failure(exc, run.intent)
+        yield _done(db, run, _finalize_run(db, caller, run, values, started))
+
+
+def _stream_run(
+    db: Session,
+    caller: Caller,
+    run: Run,
+    prior_intent: dict[str, Any] | None,
+    trimmed: str,
+    started: float,
+) -> Iterator[Event]:
     now_iso = planner.now_iso()
     ctx = _ctx(db, caller, run)
 
@@ -427,8 +545,7 @@ def _action(db: Session, caller: Caller, action_id: uuid.UUID) -> Action:
     act = db.get(Action, action_id)
     if (
         act is None
-        or act.proposal.get("kind")
-        in {"telegram_private_rsvp_v1", "telegram_own_booking_cancel_v1"}
+        or act.proposal.get("kind") in TELEGRAM_KINDS
         or act.organization_id != caller.access.organization_id
         or act.user_id != caller.access.user_id
     ):
@@ -599,6 +716,7 @@ def reject(db: Session, caller: Caller, action_id: uuid.UUID) -> Run:
     run = db.get(Run, act.run_id)
     if run is None:
         raise NotFound("Run not found")
+    run.status, run.updated_at, run.finished_at = "REJECTED", now, now
     db.commit()
     started = time.monotonic()
     try:
@@ -623,15 +741,10 @@ def reject(db: Session, caller: Caller, action_id: uuid.UUID) -> Run:
 
 def cancel(db: Session, caller: Caller, run_id: uuid.UUID) -> Run:
     run = own_run(db, caller, run_id)
-    if run.status not in ("NEEDS_INPUT", "AWAITING_CONFIRMATION"):
+    if run.status not in ("NEEDS_INPUT", "AWAITING_CONFIRMATION") or not _withdraw(db, run):
+        db.rollback()
+        db.refresh(run)
         raise Conflict(f"A run in status {run.status} cannot be cancelled", code="invalid_state")
-    now = _now()
-    run.status, run.finished_at, run.updated_at = "CANCELLED", now, now
-    db.execute(
-        update(Action)
-        .where(Action.run_id == run.id, Action.status == "PENDING")
-        .values(status="CANCELLED", decided_at=now)
-    )
     db.commit()
     return run
 

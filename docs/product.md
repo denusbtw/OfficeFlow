@@ -92,7 +92,7 @@ single sign-on (SAML/OIDC), tenant-defined custom roles (roles are code, ADR-000
 apps, multi-currency conversion within one organization, OCR of scanned documents.
 
 Implemented but not verified against the real service: Google Calendar, Telegram, SMTP to a real
-provider, a real local LLM (Ollama). See `docs/release-readiness.md`.
+provider. See `docs/release-readiness.md`.
 
 ## User stories and acceptance criteria
 

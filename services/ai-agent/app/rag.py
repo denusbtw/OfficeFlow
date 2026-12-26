@@ -12,14 +12,16 @@ final result is verified and it may replace or withdraw what was streamed.
 import json
 import re
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import zip_longest
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app import grounding
+from app.config import get_settings
 from app.providers import llm
 from app.providers.llm import complete_json
 from app.retrieval.search import Hit, search_with_meta
@@ -130,9 +132,14 @@ class Draft:
     conflict_note: str | None = None
 
 
-def _retrieve(db: Session, access: Access, question: str) -> Retrieved:
-    hits, meta = search_with_meta(db, access, question)
-    return Retrieved(question, hits, meta)
+def _retrieve(db: Session, access: Access, question: str, queries: Sequence[str] = ()) -> Retrieved:
+    """Evidence for `question`. `queries` are what to search for when that is not the
+    question's own text; their results are taken in turns, the best of each first."""
+    found = [search_with_meta(db, access, q) for q in queries or (question,)]
+    ranked = [h for row in zip_longest(*(hits for hits, _ in found)) for h in row if h]
+    hits = list({h.chunk_id: h for h in ranked}.values())
+    meta = next((m for _, m in found if m["degraded"]), found[0][1])
+    return Retrieved(question, hits[: get_settings().retrieval_top_k], meta)
 
 
 def _sanitize_note(note: str | None) -> str | None:
@@ -245,8 +252,10 @@ def _generate(found: Retrieved) -> dict[str, Any]:
     return _result(found, draft, check)
 
 
-def answer(db: Session, access: Access, question: str) -> dict[str, Any]:
-    found = _retrieve(db, access, question)
+def answer(
+    db: Session, access: Access, question: str, *, queries: Sequence[str] = ()
+) -> dict[str, Any]:
+    found = _retrieve(db, access, question, queries)
     return _generate(found) if found.hits else _result(found, Draft(), None)
 
 

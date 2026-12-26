@@ -21,7 +21,7 @@ def test_core_manifest_org_units_traceparent_audit_immutability_and_rls(app, adm
     dept_id = create_department(admin, "Engineering")
     emp = add_member(admin, roles=[{"role": "employee"}], department_id=dept_id, name="V1 Employee")
 
-    # 1. W3C traceparent echo (DO-09 / D-068)
+    # 1. W3C traceparent echo
     tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
     r = admin.get("modules/manifest", headers={"traceparent": tp})
     assert r.status_code == 200
@@ -31,7 +31,7 @@ def test_core_manifest_org_units_traceparent_audit_immutability_and_rls(app, adm
     assert set(manifest["enabled_modules"]) >= {"events", "booking", "food", "finance"}
     assert all("health" in m and "frontend_routes" in m for m in manifest["modules"])
 
-    # 2. Flexible OrgUnits: branches, offices, floors, teams (CO-05)
+    # 2. Flexible OrgUnits: branches, offices, floors, teams
     branch = admin.post(
         "organizations/current/org-units",
         {"unit_type": "BRANCH", "name": "Ukraine HQ", "code": "UA-HQ"},
@@ -64,7 +64,7 @@ def test_core_manifest_org_units_traceparent_audit_immutability_and_rls(app, adm
     assert members.status_code == 200
     assert len(members.json()) == 1 and members.json()[0]["role_in_unit"] == "LEAD"
 
-    # 3. Append-only audit trigger rejects UPDATE and DELETE (CO-13)
+    # 3. Append-only audit trigger rejects UPDATE and DELETE
     with core_db.session_factory()() as db:
         ev = db.query(AuditEvent).first()
         assert ev is not None
@@ -78,7 +78,7 @@ def test_core_manifest_org_units_traceparent_audit_immutability_and_rls(app, adm
             db.execute(text("DELETE FROM audit.audit_events WHERE id = :id"), {"id": ev.id})
         db.rollback()
 
-    # 4. PostgreSQL Row-Level Security: the role API requests run under (DB-06 / D-016)
+    # 4. PostgreSQL Row-Level Security: the role API requests run under
     other_admin = signup_login(app, name="Other Admin")
     create_org(other_admin)
     create_department(other_admin, "Secret Dept")
@@ -113,12 +113,12 @@ def test_events_qr_checkin_and_ics_export(admin):
     ).json()
     assert admin.post(f"events/{ev['id']}/publish").status_code == 200
 
-    # Export ICS (EV-15)
+    # Export ICS
     ics = emp.get(f"events/{ev['id']}/export.ics")
     assert ics.status_code == 200
     assert "BEGIN:VCALENDAR" in ics.text and "All Hands Q4" in ics.text
 
-    # Issue QR code (only organizer) (EV-06)
+    # Issue QR code (only organizer)
     assert emp.post(f"events/{ev['id']}/check-in-code").status_code == 403
     issued = admin.post(f"events/{ev['id']}/check-in-code", {"ttl_minutes": 60})
     assert issued.status_code == 201
@@ -160,7 +160,9 @@ def test_booking_approvals_priorities_and_department_quotas(admin):
     assert res.status_code == 201
     rid = res.json()["id"]
 
-    start = datetime.now(UTC) + timedelta(days=2)
+    # Anchor on Tuesday 10:00 UTC so b1 and b2 always share one calendar week in any timezone.
+    base = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0) + timedelta(days=2)
+    start = base + timedelta(days=(1 - base.weekday()) % 7)
     end = start + timedelta(hours=2)
 
     # Priority below min_priority refused for employee
@@ -271,7 +273,7 @@ def test_food_canteen_dietary_notes_and_offboarding_handover(admin):
     assert order.status_code == 200
     assert order.json()["lines"][0]["dietary_note"] == "Lactose-free"
 
-    # Offboarding emp hands over food session ownership to admin (CO-09)
+    # Offboarding emp hands over food session ownership to admin
     members = admin.get("organizations/current/members").json()["items"]
     emp_m = next(m for m in members if m["user_id"] == emp.user_id)
     off = admin.patch(
@@ -288,7 +290,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
     emp = add_member(admin, roles=[{"role": "employee"}], department_id=dept_id, name="Fin Emp")
     cat = admin.post("finance/categories", {"name": "Hardware"}).json()
 
-    # 1. Cost center & project (FN-02)
+    # 1. Cost center & project
     cc = admin.post(
         "finance/cost-centers",
         {"code": "CC-ENG", "name": "Engineering CC", "department_id": dept_id},
@@ -306,6 +308,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
     )
     assert proj.status_code == 201
 
+    this_year = local_today("Europe/Kyiv").year
     b = admin.post(
         "finance/budgets",
         {
@@ -313,14 +316,14 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
             "cost_center_id": cc.json()["id"],
             "project_id": proj.json()["id"],
             "currency": "USD",
-            "period_start": "2026-01-01",
-            "period_end": "2027-01-01",
+            "period_start": f"{this_year}-01-01",
+            "period_end": f"{this_year + 1}-01-01",
             "limit_minor": 500000,
         },
     )
     assert b.status_code == 201
 
-    # 2. Tax snapshot (D-038 / FN-13) + pending budget (D-044)
+    # 2. Tax snapshot + pending budget
     rule = admin.post(
         "finance/tax-rules",
         {
@@ -369,12 +372,12 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
     assert taxed.json()["tax_is_verified_legal"] is False
     assert taxed.json()["tax_snapshot"]["unverified_warning"] is not None
 
-    # Submit -> pending_minor appears in budget report (D-044)
+    # Submit -> pending_minor appears in budget report
     assert emp.post(f"finance/requests/{rid}/submit").status_code == 200
     brep = admin.get("finance/reports/budgets").json()
     assert any(x["id"] == b.json()["id"] and x["pending_minor"] == 100000 for x in brep)
 
-    # Approve, record expense, reconcile expense & payout (FN-10, FN-11)
+    # Approve, record expense, reconcile expense & payout
     assert admin.post(f"finance/requests/{rid}/approve").status_code == 200
     exp = emp.post(
         f"finance/requests/{rid}/expenses",
@@ -414,7 +417,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
     assert admin.post(payout_path, {"payout_status": "PAID"}).status_code == 409
     assert admin.post(payout_path, {**same, "reconciliation_ref": "PAY-2"}).status_code == 409
 
-    # 3. Invoice lifecycle (FN-09): a vendor is paid for a purchase, not for the reimbursement
+    # 3. Invoice lifecycle: a vendor is paid for a purchase, not for the reimbursement
     purchase = emp.post(
         "finance/requests",
         {
@@ -454,7 +457,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
     assert replay.status_code == 200
     assert replay.json() == inv_rec.json()
 
-    # 4. Historical exchange rates & deterministic conversion (FN-12)
+    # 4. Historical exchange rates & deterministic conversion
     fx = admin.post(
         "finance/exchange-rates",
         {
@@ -480,7 +483,7 @@ def test_finance_cost_centers_projects_invoices_reconciliation_fx_and_tax_snapsh
 
 
 def test_module_to_module_semver_compatibility_rejected():
-    """AR-03: Registering a module with incompatible peer version constraint fails clearly."""
+    """Registering a module with incompatible peer version constraint fails clearly."""
     bad_spec = ModuleSpec(
         id="bad_peer_ver",
         version="1.0.0",

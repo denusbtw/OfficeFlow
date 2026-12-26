@@ -1,6 +1,4 @@
-import { Calendars } from "../../pages/resources/Calendars";
-import { FloorPlans } from "../../pages/resources/FloorPlans";
-import { Resources } from "../../pages/resources/Resources";
+import { Calendars, FloorPlans, Resources } from "../pages";
 import type { Session } from "../session";
 import type { AppRoute } from "./types";
 

@@ -1,12 +1,13 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import type { AiRun, ToolProposal, EventT, FinanceRequest, FoodSession } from "../api/types";
 import { ProposalReview } from "../pages/ai/Assistant";
-import { EventBuilder, stepsFor, validate, type Draft } from "../pages/events/EventBuilder";
+import { stepsFor, validate, type Draft } from "../pages/events/draft";
+import { EventBuilder } from "../pages/events/EventBuilder";
 import { availableTransitions } from "../pages/events/EventDetail";
 import { cartToLines } from "../pages/food/Food";
-import { parseAmount } from "../pages/finance/Finance";
+import { parseAmount } from "../pages/finance/amount";
 import { notificationLink } from "../pages/activity/Activity";
 import { bookingError } from "../pages/resources/Resources";
 import { ApiError } from "../api/client";
@@ -216,9 +217,13 @@ describe("finance approval", () => {
     await waitFor(() => expect(server.called("POST", "/finance/requests/q1/approve")[0]?.body).toEqual({ comment: "OK within budget" }));
   });
   it("does not offer approval to the requester", async () => {
-    signedIn(mockServer(), ADMIN).on("GET /finance/requests/q1", req({ requester_user_id: USER_ID }));
+    // Without the inbox the page falls back to the permission, which this requester has.
+    const inbox = vi.fn(() => ({ status: 503, body: { error: { code: "unavailable", message: "x" } } }));
+    signedIn(mockServer(), ADMIN).on("GET /finance/requests/q1", req({ requester_user_id: USER_ID })).on("GET /finance/requests", inbox);
     renderApp("/finance/q1");
     await screen.findByRole("heading", { name: "Projector" });
+    await waitFor(() => expect(inbox).toHaveBeenCalled());
+    await act(() => new Promise((settled) => setTimeout(settled, 50)));
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 });

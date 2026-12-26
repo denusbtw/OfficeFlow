@@ -1,5 +1,4 @@
-"""Regressions for the Food/Finance defects of the final business audit
-(NB-02, 03, 05, 06, 09, 11, 17, 18, 20) and migration 0014."""
+"""Regressions: food, finance and migration 0014."""
 
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -262,7 +261,7 @@ def test_migration_0014_tolerates_duplicate_references_and_downgrades(monkeypatc
 
 
 def test_disable_optional_peer_degrades_cleanly(admin):
-    """C-004: with Finance off, Food keeps working and creates no finance record."""
+    """With Finance off, Food keeps working and creates no finance record."""
     cat = ok(admin.post("finance/categories", {"name": "Food"}))
     v, item = vendor(admin)
     s = session(admin, [v], finance_category_id=cat["id"])

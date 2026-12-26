@@ -16,7 +16,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import errors
-from app.api import ai, knowledge, telegram_booking_cancel, telegram_read, telegram_rsvp
+from app.api import ai, knowledge, telegram_actions, telegram_read
 from app.checkpoints.saver import close_pool
 from app.config import get_settings
 from app.db import get_engine
@@ -134,8 +134,7 @@ def create_app() -> FastAPI:
     app.include_router(ai.router, prefix="/api/v1")
     app.include_router(knowledge.router, prefix="/api/v1")
     app.include_router(telegram_read.router)
-    app.include_router(telegram_rsvp.router)
-    app.include_router(telegram_booking_cancel.router)
+    app.include_router(telegram_actions.router)
 
     @app.get("/healthz", tags=["health"])
     def healthz():

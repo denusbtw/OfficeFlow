@@ -1,0 +1,9 @@
+extend = "../services/platform-api/pyproject.toml"
+
+[lint]
+extend-ignore = ["E501"]  # SQL and messages; the formatter limits code
+
+[lint.per-file-ignores]
+"check_*.py" = ["S101", "S603"]
+# Container entry point: it binds inside the container and replaces itself with a fixed command.
+"telegram_ai_entrypoint.py" = ["S104", "S606"]

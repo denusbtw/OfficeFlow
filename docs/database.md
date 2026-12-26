@@ -6,7 +6,7 @@ AI service cannot reach the platform database.
 
 ## Migration heads and retrieval
 
-Platform revision 0020 and AI revision 0005 use independent Alembic histories.
+The platform (head 0025) and the AI service (head 0005) have independent Alembic histories.
 AI 0004 removed the HNSW index. Retrieval filters by organization, visibility,
 active version, model and dimension, then combines exact cosine and full-text ranks.
 AI 0005 persists background ingestion claims and the approval policy for activation.
@@ -49,7 +49,7 @@ erDiagram
 
 The full list of tables by schema is in `docs/architecture.md` ("data ownership"); columns are
 in the models (`app/core/models.py`, `app/modules/*/models.py`) and the migrations
-(`services/platform-api/migrations/versions/0001` to `0012`).
+(`services/platform-api/migrations/versions`).
 
 AI database: `knowledge.documents -> document_versions -> chunks (embedding vector, model,
 dimension)`, `ai.conversations -> messages`, `ai.runs -> tool_calls`, `ai.actions` (proposals
@@ -83,9 +83,9 @@ migration as a pre-install/pre-upgrade Job. Rules for new migrations:
 - additive first (new nullable column, backfill, then constraint) so the old version keeps
   running during a rolling update;
 - never require the encryption key (0008 only widened columns for this reason);
-- every migration has a working `downgrade`; the platform test suite builds its schema by
-  running the migrations, and the slice reports record `upgrade -> downgrade base -> upgrade`
-  roundtrips.
+- every migration has a working `downgrade`; the platform tests build their schema by
+  running the migrations, compare it with the models, and `test_migration_round_trip.py` goes down to
+  the base and up again.
 
 ## Tenant isolation strategy (ADR-0002)
 

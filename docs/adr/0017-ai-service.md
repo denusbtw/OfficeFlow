@@ -1,6 +1,6 @@
 # ADR-0017: AI service (knowledge assistant + workplace agent)
 
-Status: accepted (slice 13). Date: 2026-12-12.
+Status: accepted. Date: 2026-12-12.
 
 ## Context
 
@@ -34,7 +34,7 @@ New permissions: `knowledge.upload` (event organizer, office manager, admin),
 - Upload: TXT, Markdown, PDF, DOCX only, by extension **and** signature; 2 MiB,
   200 PDF pages, 400k extracted characters; DOCX zip-bomb and macro checks;
   encrypted/scanned PDFs rejected (no OCR). Originals are stored in PostgreSQL
-  behind a `ContentStore` protocol (spec 16.3).
+  behind a `ContentStore` protocol.
 - Versions: a new version becomes active only after it indexed cleanly; a failed
   version is kept with its error and the previous one stays active.
 - Chunking: heading-aware (chunks never cross headings, so citations carry the

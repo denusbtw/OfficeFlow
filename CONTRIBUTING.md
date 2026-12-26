@@ -2,7 +2,7 @@
 
 1. Read `docs/architecture.md` and the ADRs in `docs/adr/`.
 2. Set up: `make setup`. Tests need PostgreSQL (`make test`) and pgvector (`make test-ai`).
-3. Before opening a pull request: `make lint`, `make test`, `make test-n8n`, `make test-ai`,
+3. Before opening a pull request: `make lint`, `make test`, `make test-automation`, `make test-ai`,
    `make test-web`. For behaviour changes also run the browser scenarios (`tests/e2e/README.md`).
 4. Every fix needs a test that fails without it. Never weaken or delete a test to get green.
 5. After an API change run `make contracts` and commit the result.

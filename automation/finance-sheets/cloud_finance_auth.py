@@ -60,12 +60,9 @@ def enroll(cfg, *, google_key=None, tenant=None, client_id=None):
         )
         if (
             "access_token" not in result
-            or result.get("id_token_claims", {}).get("tid", "").lower()
-            != str(UUID(tenant))
+            or result.get("id_token_claims", {}).get("tid", "").lower() != str(UUID(tenant))
             or "files.readwrite"
-            not in [
-                s.lower().rsplit("/", 1)[-1] for s in result.get("scope", "").split()
-            ]
+            not in [s.lower().rsplit("/", 1)[-1] for s in result.get("scope", "").split()]
         ):
             raise ValueError(
                 "Delegated Files.ReadWrite consent in the exact demo tenant is required"
@@ -84,9 +81,7 @@ def enroll(cfg, *, google_key=None, tenant=None, client_id=None):
         "expires_at": expiry.isoformat(),
     }
     # All files remain under an already private owner-only directory.
-    with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=out.parent, delete=False
-    ) as f:
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=out.parent, delete=False) as f:
         temp = Path(f.name)
         try:
             json.dump(payload, f)
@@ -121,9 +116,7 @@ def main():
             client_id=a.microsoft_client_id,
         )
     except Exception as e:  # noqa: BLE001 - redact provider errors, URLs and credential files
-        raise SystemExit(
-            "Authorization did not complete: " + type(e).__name__
-        ) from None
+        raise SystemExit("Authorization did not complete: " + type(e).__name__) from None
 
 
 if __name__ == "__main__":

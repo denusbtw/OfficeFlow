@@ -39,7 +39,8 @@ describe("invitation of a member of another organization", () => {
     await userEvent.click(screen.getByRole("button", { name: "Join organization" }));
     expect(await screen.findByText("Beta", { selector: "p" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: /organization/i })).toHaveValue(BETA);
-    expect(server.calls.at(-1)!.headers["X-Organization-Id"]).toBe(BETA);
+    // Not the last call of all: the preferences are asked for without an organization, at any moment.
+    expect(server.called("GET", "/organizations/current").at(-1)!.headers["X-Organization-Id"]).toBe(BETA);
   });
 });
 

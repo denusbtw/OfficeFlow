@@ -1,10 +1,10 @@
 # ADR-0015: Telegram bot, account linking, Mini App sign-in
 
-Status: accepted (slice 11)
+Status: accepted
 
 ## Context
 
-Spec 6.3 and 20: Telegram is an extra interface. Identity must be linked to a
+Telegram is an extra interface. Identity must be linked to a
 verified account, Mini App `initData` validated on the server, usernames never
 used as identifiers, group membership must grant nothing, and private data must
 stay out of group chats. The default test suite must not need a real Telegram.

@@ -30,6 +30,18 @@ describe("AI message stream", () => {
     vi.stubGlobal("fetch", vi.fn(async () => sse(['event: delta\ndata: {"text":"Hel"}\n\n'])));
     await expect(streamMessage("c1", "hi", () => {}, new AbortController().signal)).rejects.toMatchObject({ code: "stream_interrupted" });
   });
+
+  it("shows the session-expired state when the session ends before a message is sent", async () => {
+    const conv = { id: "c1", title: "Talk", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" };
+    signedIn(mockServer(), ADMIN)
+      .on("GET /ai/status", { model: { provider: "ollama", model: "m" }, embedding: {}, can_use_tools: true })
+      .on("GET /ai/conversations", [conv])
+      .on("GET /ai/conversations/c1", { ...conv, messages: [] })
+      .on("POST /ai/conversations/c1/messages/stream", error(401, "unauthenticated"));
+    renderApp("/assistant");
+    await userEvent.type(await screen.findByRole("textbox", { name: "Message" }), "hi{Enter}");
+    expect(await screen.findByText(/session has expired/i)).toBeInTheDocument();
+  });
 });
 
 describe("conversations", () => {
@@ -45,7 +57,6 @@ describe("conversations", () => {
     expect(await screen.findByRole("button", { name: /Recovered conversation/ })).toBeInTheDocument();
     expect(server.called("GET", "/ai/conversations")).toHaveLength(2);
   });
-
 
   it("takes no text for the old conversation while a new one is being created", async () => {
     const conv = (id: string, title: string) => ({ id, title, created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" });
@@ -115,6 +126,30 @@ describe("answer checks", () => {
     expect(screen.getByRole("textbox", { name: "Message" })).toBeInTheDocument();
     expect(screen.queryByText(/^Sources \(/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+  });
+
+  it("shows a booking made by a confirmed proposal on the bookings page", async () => {
+    const run = {
+      id: "r1", conversation_id: "c1", kind: "AGENT", status: "AWAITING_CONFIRMATION", intent: null, result: {}, error_code: null, error: null,
+      action: { id: "a1", status: "PENDING", proposal_hash: "h", expires_at: new Date(Date.now() + 3600_000).toISOString(), decided_at: null, results: {},
+        proposal: { kind: "module_tool", module: "booking", tool: "book_room", description: "Book the Blue room", parameters: {}, arguments: {} } },
+    };
+    const bookings = (items: object[]) => ({ items, total: items.length, limit: 20, offset: 0 });
+    const server = open([{ id: "m1", role: "assistant", content: "Shall I book it?", run_id: "r1", created_at: "2026-12-01T00:00:00Z", data: { status: "AWAITING_CONFIRMATION" } }])
+      .on("GET /ai/runs/r1", run).on("GET /bookings", bookings([])).on("GET /resources", []).on("GET /waitlist", []);
+    server.on("POST /ai/actions/a1/confirm", () => {
+      server.on("GET /bookings", bookings([{ id: "b1", resource_id: "x", user_id: USER_ID, purpose: "Planning", status: "CONFIRMED", starts_at: "2027-01-10T08:00:00Z", ends_at: "2027-01-10T09:00:00Z" }]));
+      return { ...run, status: "DONE", action: { ...run.action, status: "EXECUTED" } };
+    });
+    renderApp("/resources");
+    await userEvent.click(await screen.findByRole("tab", { name: "My bookings" }));
+    await waitFor(() => expect(server.called("GET", "/bookings").length).toBeGreaterThan(0));
+    await userEvent.click(screen.getByRole("link", { name: "AI assistant" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    await screen.findByText("Done");
+    await userEvent.click(screen.getByRole("link", { name: "Resources" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "My bookings" }));
+    expect(await screen.findByText("Planning")).toBeInTheDocument();
   });
 
   it("marks streamed text as unchecked until the final answer replaces it", async () => {

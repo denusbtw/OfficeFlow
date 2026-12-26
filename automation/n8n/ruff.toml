@@ -1,5 +1,0 @@
-extend = "../../services/platform-api/pyproject.toml"
-
-[lint.per-file-ignores]
-# Test and e2e tooling: asserts, fixed test tokens, subprocess/docker calls.
-"tests/*" = ["S101", "S105", "S108", "S310", "S603", "S607"]

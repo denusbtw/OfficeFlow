@@ -6,49 +6,43 @@ authenticated; the compact callback contains no editable financial parameters. T
 finance service remains the sole owner of all business mutations and policies.
 """
 
-import hashlib
 import hmac
 import re
 import secrets
 import uuid
+from collections.abc import Callable
 from datetime import UTC, date, datetime
+from functools import partial
 from typing import Any, cast
 
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.channels.telegram_native import _context, _reply
 from app.core import modules, telegram
-from app.core.clock import local_today
-from app.core.config import get_settings
+from app.core.clock import local_time, local_today
 from app.core.context import TenantContext
 from app.core.errors import AppError, Forbidden, NotFound
 from app.core.l10n import T, resolve
 from app.core.models import User
 from app.core.money import format_minor, parse_major
 from app.core.permissions import Perm, Role, role_permissions
-from app.core.telegram_profile_grants import lookup as _profile_lookup
-from app.core.telegram_profile_grants import signature_scope
+from app.core.telegram_callbacks import (
+    authorize,
+    button,
+    claim,
+    organization_required,
+    parse,
+    private_context,
+    reply,
+    sign,
+)
+from app.core.telegram_models import TelegramAccount, TelegramMessage
 from app.modules.finance import dimensions, service
 from app.modules.finance.models import ExpenseRequest
 from app.modules.finance.schemas import FinanceSettings, RequestCreate
 
 TTL = 600
-COMMANDS = frozenset(
-    {
-        "finance_categories",
-        "finance_centers",
-        "finance_budgets",
-        "finance_mine",
-        "finance_status",
-        "finance_new",
-        "finance_new_details",
-        "finance_approve",
-        "finance_reject",
-        "approvals_chat",
-    }
-)
+_BUTTON = re.compile(r"tf:([nar]):([A-Za-z0-9_-]{16}):([0-9]{1,10}):([a-f0-9]{24})")
 _HELP = T(
     "Use /finance_categories, /finance_new 125.50 UAH | Category | YYYY-MM-DD | Title, "
     "/finance_approve REQUEST-ID or /finance_reject REQUEST-ID | Reason. "
@@ -77,18 +71,16 @@ class InputHint(ValueError):
         self.message = T(en, uk)
 
 
-def approvals_visible(db: Session, acc: telegram.TelegramAccount) -> bool:
+def approvals_visible(db: Session, acc: TelegramAccount) -> bool:
     """Navigation only. Decisions still authorize the individual request and step."""
     owner = db.get(User, acc.user_id)
     if not owner or owner.status != "ACTIVE":
         return False
     try:
-        ctx = _context(db, owner, "finance")
+        ctx = private_context(db, acc, owner, "finance")
     except AppError:
         return False
-    if ctx is None:
-        return False
-    return any(
+    return ctx is not None and any(
         Perm.FINANCE_APPROVE.value in role_permissions(Role(a.role))
         for a in service.authorities(db, ctx)
     )
@@ -117,21 +109,13 @@ def _values(text: str, count: int) -> list[str]:
     return [line.split(": ", 1)[1] for line in lines]
 
 
-def _sign(acc: telegram.TelegramAccount, ctx: TenantContext, payload: str, text: str) -> str:
-    secret = get_settings().telegram_webhook_secret
-    if secret is None:
-        raise RuntimeError("Telegram webhook is not configured")
-    prefix = (
-        f"officeflow:telegram-finance:v1:{signature_scope(acc)}:"
-        f"{acc.telegram_user_id}:{ctx.org_id}:"
-    )
-    message = (prefix + payload + "\n" + text).encode()
-    return hmac.new(secret.get_secret_value().encode(), message, hashlib.sha256).hexdigest()[:24]
+def _sign(acc: TelegramAccount, ctx: TenantContext, payload: str, text: str) -> str:
+    return sign("finance", acc, f"{ctx.org_id}:{payload}\n{text}", 24)
 
 
 def _confirm(
     db: Session,
-    acc: telegram.TelegramAccount,
+    acc: TelegramAccount,
     ctx: TenantContext,
     locale: str,
     action: str,
@@ -142,14 +126,12 @@ def _confirm(
     exp = int(datetime.now(UTC).timestamp()) + TTL
     payload = f"tf:{action}:{secrets.token_urlsafe(12)}:{exp}"
     data = payload + ":" + _sign(acc, ctx, payload, text)
-    if len(data.encode()) > 64:
-        raise ValueError("confirmation callback too long")
-    button = {
+    label = {
         "n": T("Create and submit request", "Створити й подати заявку"),
         "a": T("Confirm approval", "Підтвердити погодження"),
         "r": T("Confirm rejection", "Підтвердити відхилення"),
     }[action].render(locale)
-    _reply(db, ctx, acc, text, {"inline_keyboard": [[{"text": button, "callback_data": data}]]})
+    reply(db, ctx, acc, text, {"inline_keyboard": [[button(label, data)]]})
 
 
 def _amount(raw: str, ctx: TenantContext) -> tuple[int, str]:
@@ -376,7 +358,7 @@ def _decision_snapshot(
 
 def _offer_decision(
     db: Session,
-    acc: telegram.TelegramAccount,
+    acc: TelegramAccount,
     ctx: TenantContext,
     locale: str,
     request: ExpenseRequest,
@@ -420,231 +402,241 @@ def _page(raw):
     return page
 
 
-def _read_finance(db, ctx, acc, lang, command, arg):
-    if command == "finance_status":
-        parts = (arg or "").split()
-        if len(parts) not in (1, 2):
-            raise InputHint(
-                "Use /finance_status REQUEST-ID [page].",
-                "Введіть /finance_status ID-заявки [сторінка].",
-            )
-        try:
-            req = service.get_visible(db, ctx, uuid.UUID(parts[0]))
-        except (NotFound, ValueError):
-            raise InputHint(
-                "No visible request with that ID. Use /finance_mine.",
-                "Заявку з таким ID не знайдено серед доступних вам. Перевірте /finance_mine.",
-            ) from None
-        steps = service.steps_of(db, req)
-        page = _page(parts[1] if len(parts) == 2 else None)
-        count = 3
-        if page > max(1, (len(steps) + count - 1) // count):
-            raise ValueError("Invalid history page")
-        rows = [
-            _clip(req.title, 190),
-            _label("Status", "Стан", _state(req.status, lang), lang),
-            _label(
-                "Requested",
-                "Запитана сума",
-                format_minor(req.estimated_amount_minor, req.currency),
-                lang,
-            ),
-        ]
-        if req.description:
-            rows.append(_label("Description", "Опис", _clip(req.description, 300), lang))
-        if req.approved_amount_minor is not None:
-            rows.append(
-                _label(
-                    "Approved",
-                    "Погоджена сума",
-                    format_minor(req.approved_amount_minor, req.currency),
-                    lang,
-                )
-            )
-        if req.status_reason:
-            rows.append(_label("Reason", "Причина", _clip(req.status_reason, 200), lang))
-        rows.append(T("Approval history", "Історія погодження").render(lang))
-        for step in steps[(page - 1) * count : page * count]:
-            role = T(
-                step.role,
-                {
-                    "org_admin": "адміністратор",
-                    "finance_approver": "фінансовий погоджувач",
-                    "department_manager": "керівник відділу",
-                }.get(step.role, step.role),
-            ).render(lang)
-            rows.append(f"{step.round}.{step.position} · {role} · {_state(step.status, lang)}")
-            if step.decided_at:
-                rows.append(step.decided_at.isoformat(timespec="minutes"))
-            if step.comment:
-                rows.append(_clip(step.comment, 240))
-        if not steps:
-            rows.append(T("No approval steps yet.", "Кроків погодження ще немає.").render(lang))
-        if page * count < len(steps):
-            rows.append(f"/finance_status {req.id} {page + 1}")
-        _reply(db, ctx, acc, "\n".join(rows))
-        return "native_finance_status"
+def _find_request(db, ctx, code):
+    try:
+        return service.get_visible(db, ctx, uuid.UUID(code))
+    except (NotFound, ValueError):
+        raise InputHint(
+            "No visible request with that ID. Use /finance_mine.",
+            "Заявку з таким ID не знайдено серед доступних вам. Перевірте /finance_mine.",
+        ) from None
 
+
+_ROLES_UK = {
+    "org_admin": "адміністратор",
+    "finance_approver": "фінансовий погоджувач",
+    "department_manager": "керівник відділу",
+}
+STEPS_PER_PAGE = 3
+ROWS_PER_PAGE = 6
+
+
+def _step_rows(ctx, step, lang):
+    role = T(step.role, _ROLES_UK.get(step.role, step.role)).render(lang)
+    rows = [f"{step.round}.{step.position} · {role} · {_state(step.status, lang)}"]
+    if step.decided_at:
+        rows.append(local_time(step.decided_at, ctx.organization.timezone))
+    if step.comment:
+        rows.append(_clip(step.comment, 240))
+    return rows
+
+
+def _status(db, ctx, acc, lang, arg):
+    parts = (arg or "").split()
+    if len(parts) not in (1, 2):
+        raise InputHint(
+            "Use /finance_status REQUEST-ID [page].",
+            "Введіть /finance_status ID-заявки [сторінка].",
+        )
+    req = _find_request(db, ctx, parts[0])
+    steps = service.steps_of(db, req)
+    page = _page(parts[1] if len(parts) == 2 else None)
+    if page > max(1, (len(steps) + STEPS_PER_PAGE - 1) // STEPS_PER_PAGE):
+        raise ValueError("Invalid history page")
+    rows = [_clip(req.title, 190), _label("Status", "Стан", _state(req.status, lang), lang)]
+    requested = format_minor(req.estimated_amount_minor, req.currency)
+    rows.append(_label("Requested", "Запитана сума", requested, lang))
+    if req.description:
+        rows.append(_label("Description", "Опис", _clip(req.description, 300), lang))
+    if req.approved_amount_minor is not None:
+        approved = format_minor(req.approved_amount_minor, req.currency)
+        rows.append(_label("Approved", "Погоджена сума", approved, lang))
+    if req.status_reason:
+        rows.append(_label("Reason", "Причина", _clip(req.status_reason, 200), lang))
+    rows.append(T("Approval history", "Історія погодження").render(lang))
+    for step in steps[(page - 1) * STEPS_PER_PAGE : page * STEPS_PER_PAGE]:
+        rows.extend(_step_rows(ctx, step, lang))
+    if not steps:
+        rows.append(T("No approval steps yet.", "Кроків погодження ще немає.").render(lang))
+    if page * STEPS_PER_PAGE < len(steps):
+        rows.append(f"/finance_status {req.id} {page + 1}")
+    reply(db, ctx, acc, "\n".join(rows))
+    return "native_finance_status"
+
+
+# Each list answers (title, rows of this page, number of all rows).
+
+
+def _list_mine(db, ctx, lang, offset):
+    records, total = service.list_requests(db, ctx, mine=True, limit=ROWS_PER_PAGE, offset=offset)
+    rows = [
+        f"{_clip(r.title, 110)} · {_state(r.status, lang)} · "
+        f"{format_minor(r.estimated_amount_minor, r.currency)}\n/finance_status {r.id}"
+        for r in records
+    ]
+    return T("Your expense requests", "Ваші заявки на витрати"), rows, total
+
+
+def _list_budgets(db, ctx, lang, offset):
+    try:
+        records = service.list_budgets(db, ctx)
+    except Forbidden:
+        raise InputHint(
+            "Your role cannot view budget limits in this organization.",
+            "Ваша роль не має доступу до бюджетних лімітів цієї організації.",
+        ) from None
+    rows = [
+        f"{_clip(b.name, 110)}: {format_minor(b.limit_minor, b.currency)} · "
+        f"{b.period_start.isoformat()} – < {b.period_end.isoformat()}"
+        for b in records[offset : offset + ROWS_PER_PAGE]
+    ]
+    title = T(
+        "Visible budget limits (not balances). Matching limits apply automatically.",
+        "Доступні бюджетні ліміти (не залишки). Відповідні ліміти діють автоматично.",
+    )
+    return title, rows, len(records)
+
+
+def _list_centers(db, ctx, lang, offset):
+    ctx.require(Perm.FINANCE_CREATE_REQUEST)
+    records = dimensions.list_cost_centers(db, ctx)
+    rows = [f"{c.code}: {_clip(c.name, 130)}" for c in records[offset : offset + ROWS_PER_PAGE]]
+    title = T("Active cost centers (use the code)", "Активні центри витрат (вкажіть код)")
+    return title, rows, len(records)
+
+
+def _list_categories(db, ctx, lang, offset):
+    ctx.require(Perm.FINANCE_CREATE_REQUEST)
+    records = service.list_categories(db, ctx)
+    rows = [f"{_clip(c.name, 120)} · {c.id}" for c in records[offset : offset + ROWS_PER_PAGE]]
+    title = T(
+        "Active expense categories (use a name or ID)",
+        "Активні категорії витрат (назва або ID)",
+    )
+    return title, rows, len(records)
+
+
+_LISTS = {
+    "finance_mine": _list_mine,
+    "finance_budgets": _list_budgets,
+    "finance_centers": _list_centers,
+    "finance_categories": _list_categories,
+}
+
+
+def _show_list(db, ctx, acc, lang, arg, *, command):
     page = _page(arg)
-    count = 6
-    offset = (page - 1) * count
-    if command == "finance_mine":
-        records, total = service.list_requests(db, ctx, mine=True, limit=count, offset=offset)
-        rows = [T("Your expense requests", "Ваші заявки на витрати").render(lang)]
-        rows.extend(
-            f"{_clip(r.title, 110)} · {_state(r.status, lang)} · "
-            f"{format_minor(r.estimated_amount_minor, r.currency)}\n/finance_status {r.id}"
-            for r in records
-        )
-    elif command == "finance_budgets":
-        try:
-            records = service.list_budgets(db, ctx)
-        except Forbidden:
-            raise InputHint(
-                "Your role cannot view budget limits in this organization.",
-                "Ваша роль не має доступу до бюджетних лімітів цієї організації.",
-            ) from None
-        total = len(records)
-        rows = [
-            T(
-                "Visible budget limits (not balances). Matching limits apply automatically.",
-                "Доступні бюджетні ліміти (не залишки). Відповідні ліміти діють автоматично.",
-            ).render(lang)
-        ]
-        rows.extend(
-            f"{_clip(b.name, 110)}: {format_minor(b.limit_minor, b.currency)} · "
-            f"{b.period_start.isoformat()} – < {b.period_end.isoformat()}"
-            for b in records[offset : offset + count]
-        )
-    else:
-        ctx.require(Perm.FINANCE_CREATE_REQUEST)
-        if command == "finance_centers":
-            records = dimensions.list_cost_centers(db, ctx)
-            rows = [
-                T(
-                    "Active cost centers (use the code)", "Активні центри витрат (вкажіть код)"
-                ).render(lang)
-            ]
-            rows.extend(f"{c.code}: {_clip(c.name, 130)}" for c in records[offset : offset + count])
-        else:
-            records = service.list_categories(db, ctx)
-            rows = [
-                T(
-                    "Active expense categories (use a name or ID)",
-                    "Активні категорії витрат (назва або ID)",
-                ).render(lang)
-            ]
-            rows.extend(f"{_clip(c.name, 120)} · {c.id}" for c in records[offset : offset + count])
-        total = len(records)
-    if len(rows) == 1:
+    offset = (page - 1) * ROWS_PER_PAGE
+    title, entries, total = _LISTS[command](db, ctx, lang, offset)
+    rows = [title.render(lang), *entries]
+    if not entries:
         rows.append(T("No entries on this page.", "На цій сторінці немає записів.").render(lang))
-    if offset + count < total:
+    if offset + ROWS_PER_PAGE < total:
         rows.append(f"/{command} {page + 1}")
     if command == "finance_categories":
         rows.append(_HELP.render(lang))
-    _reply(db, ctx, acc, "\n".join(rows))
+    reply(db, ctx, acc, "\n".join(rows))
     return "native_" + command
+
+
+def _overview(db, ctx, acc, lang, arg):
+    if arg:
+        raise ValueError("unexpected arguments")
+    requests, _ = service.list_requests(db, ctx, mine=True, limit=8)
+    if not requests:
+        text = T("No personal requests.", "Немає особистих фінансових заявок.")
+        reply(db, ctx, acc, text.render(lang))
+    for request in requests:
+        amount = format_minor(request.estimated_amount_minor, request.currency)
+        card = f"{_clip(request.title, 200)}\n{amount}\n{_state(request.status, lang)}"
+        reply(db, ctx, acc, card, telegram.mini_app_markup(lang))
+    return "native_finance"
+
+
+def _offer_request(db, ctx, acc, lang, arg, *, detailed):
+    body = _request_input(db, ctx, arg, detailed=detailed)
+    text, _, _ = _create_snapshot(db, ctx, body, lang)
+    _confirm(db, acc, ctx, lang, "n", text)
+    return "finance_confirmation"
+
+
+def _approval_queue(db, ctx, acc, lang, arg):
+    if arg:
+        raise ValueError("unexpected arguments")
+    requests, _ = service.list_requests(db, ctx, awaiting_my_approval=True, limit=8)
+    if not requests:
+        text = T("No pending requests.", "Немає заявок на погодження.")
+        reply(db, ctx, acc, text.render(lang))
+    for request in requests:
+        try:
+            _offer_decision(db, acc, ctx, lang, request, "a")
+        except (AppError, ValueError):
+            reply(db, ctx, acc, _ERROR.render(lang), telegram.mini_app_markup(lang))
+            continue
+        hint = T(
+            "To reject this request with a reason: /finance_reject {id} | Reason",
+            "Щоб відхилити заявку з причиною: /finance_reject {id} | Причина",
+            id=request.id,
+        )
+        reply(db, ctx, acc, hint.render(lang))
+    return "native_approvals"
+
+
+def _offer_one_decision(db, ctx, acc, lang, arg, *, action):
+    if not arg:
+        raise ValueError("request ID required")
+    raw_id, reason = arg.strip(), ""
+    if action == "r":
+        raw_id, reason = map(str.strip, arg.split("|", 1))
+        reason = _single(reason, 500)
+    request = service.get_visible(db, ctx, uuid.UUID(raw_id))
+    _offer_decision(db, acc, ctx, lang, request, action, reason)
+    return "finance_confirmation"
+
+
+COMMANDS: dict[str, Callable[..., str]] = {
+    "finance_chat": _overview,
+    "finance_status": _status,
+    "finance_new": partial(_offer_request, detailed=False),
+    "finance_new_details": partial(_offer_request, detailed=True),
+    "finance_approve": partial(_offer_one_decision, action="a"),
+    "finance_reject": partial(_offer_one_decision, action="r"),
+    "approvals_chat": _approval_queue,
+    **{name: partial(_show_list, command=name) for name in _LISTS},
+}
+# Commands whose usage text is a better answer to wrong input than a general refusal.
+_EXPLAINED = ("finance_new", "finance_new_details", "finance_categories")
 
 
 def finance_command(
     db: Session,
-    acc: telegram.TelegramAccount,
+    acc: TelegramAccount,
     owner: User,
     locale: str | None,
     command: str,
     arg: str | None,
 ) -> str:
     """Dispatcher must call only for a verified, private linked account message."""
+    handler = COMMANDS.get(command)
     if (
-        command not in COMMANDS
+        handler is None
         or owner.status != "ACTIVE"
         or acc.blocked_at is not None
         or owner.id != acc.user_id
     ):
         return "ignored"
     lang = resolve(locale, owner.locale)
-    ctx = _context(db, owner, "finance")
+    ctx = private_context(db, acc, owner, "finance")
     if ctx is None:
-        telegram._reply(
-            db,
-            acc.telegram_user_id,
-            T(
-                "Choose an organization in OfficeFlow first.",
-                "Спочатку оберіть організацію в OfficeFlow.",
-            ),
-            lang,
-            telegram.mini_app_markup(lang),
-            user_id=acc.user_id,
-        )
-        return "native_org_required"
+        return organization_required(db, acc, lang)
     try:
-        if command in (
-            "finance_status",
-            "finance_mine",
-            "finance_centers",
-            "finance_categories",
-            "finance_budgets",
-        ):
-            return _read_finance(db, ctx, acc, lang, command, arg)
-        if command in ("finance_new", "finance_new_details"):
-            body = _request_input(db, ctx, arg, detailed=command == "finance_new_details")
-            text, _, _ = _create_snapshot(db, ctx, body, lang)
-            _confirm(db, acc, ctx, lang, "n", text)
-            return "finance_confirmation"
-        if command == "approvals_chat":
-            if arg:
-                raise ValueError("unexpected arguments")
-            requests, _ = service.list_requests(db, ctx, awaiting_my_approval=True, limit=8)
-            if not requests:
-                _reply(
-                    db,
-                    ctx,
-                    acc,
-                    T("No pending requests.", "Немає заявок на погодження.").render(lang),
-                )
-                return "native_approvals"
-            for request in requests:
-                try:
-                    _offer_decision(db, acc, ctx, lang, request, "a")
-                    _reply(
-                        db,
-                        ctx,
-                        acc,
-                        T(
-                            "To reject this request with a reason: /finance_reject {id} | Reason",
-                            "Щоб відхилити заявку з причиною: /finance_reject {id} | Причина",
-                            id=request.id,
-                        ).render(lang),
-                    )
-                except (AppError, ValueError):
-                    _reply(db, ctx, acc, _ERROR.render(lang), telegram.mini_app_markup(lang))
-            return "native_approvals"
-        if not arg:
-            raise ValueError("request ID required")
-        if command == "finance_reject":
-            raw_id, reason = map(str.strip, arg.split("|", 1))
-            reason = _single(reason, 500)
-            action = "r"
-        else:
-            raw_id, reason, action = arg.strip(), "", "a"
-        request_id = uuid.UUID(raw_id)
-        request = service.get_visible(db, ctx, request_id)
-        _offer_decision(db, acc, ctx, lang, request, action, reason)
-        return "finance_confirmation"
+        return handler(db, ctx, acc, lang, arg)
     except InputHint as exc:
-        _reply(db, ctx, acc, exc.message.render(lang))
-        return "finance_input_rejected"
+        reply(db, ctx, acc, exc.message.render(lang))
     except (AppError, ValueError):
-        _reply(
-            db,
-            ctx,
-            acc,
-            _HELP.render(lang)
-            if command in ("finance_new", "finance_new_details", "finance_categories")
-            else _ERROR.render(lang),
-            telegram.mini_app_markup(lang),
-        )
-        return "finance_input_rejected"
+        text = _HELP if command in _EXPLAINED else _ERROR
+        reply(db, ctx, acc, text.render(lang), telegram.mini_app_markup(lang))
+    return "finance_input_rejected"
 
 
 def _confirm_create(db: Session, ctx: TenantContext, text: str):
@@ -709,86 +701,59 @@ def _confirm_decision(db: Session, ctx: TenantContext, action: str, text: str):
     return service.reject(db, ctx, request_id, reason)
 
 
-def finance_callback(db: Session, callback: dict[str, Any]) -> str:
-    sender, message, data = callback.get("from"), callback.get("message"), callback.get("data")
-    if not isinstance(sender, dict) or not isinstance(message, dict) or not isinstance(data, str):
-        return "ignored"
-    chat, tg_id = message.get("chat"), sender.get("id")
-    if (
-        not isinstance(chat, dict)
-        or chat.get("type") != "private"
-        or type(tg_id) is not int
-        or chat.get("id") != tg_id
-    ):
-        return "ignored"
-    if len(data.encode()) > 64:
-        return "ignored"
-    match = re.fullmatch(r"tf:([nar]):([A-Za-z0-9_-]{16}):([0-9]{1,10}):([a-f0-9]{24})", data)
-    if not match:
-        return "ignored"
-    action, _, exp, sig = match.groups()
-    expires, now = int(exp), int(datetime.now(UTC).timestamp())
-    if not now <= expires <= now + TTL:
-        return "callback_expired"
-    acc = _profile_lookup(db, tg_id)
-    owner = db.get(User, acc.user_id) if acc else None
-    if not acc or not owner or owner.status != "ACTIVE" or acc.blocked_at is not None:
-        return "ignored"
-    ctx = _context(db, owner, "finance")
-    if ctx is None:
-        return "ignored"
-    # Resolve only the exact original queued reply for this private actor and tenant.
-    # The nonce makes messages unique; duplicate matches fail closed.
-    rows = db.scalars(
-        select(telegram.TelegramMessage)
+def _confirmed_text(db: Session, tg_id: int, ctx: TenantContext, data: str) -> str | None:
+    """The text of the one queued reply that carries this button. The nonce makes it
+    unique; anything else fails closed."""
+    texts = db.scalars(
+        select(TelegramMessage.text)
         .where(
-            telegram.TelegramMessage.kind == "REPLY",
-            telegram.TelegramMessage.chat_id == tg_id,
-            telegram.TelegramMessage.user_id == acc.user_id,
-            telegram.TelegramMessage.organization_id == ctx.org_id,
-            telegram.TelegramMessage.status.in_(("PENDING", "SENT")),
-            telegram.TelegramMessage.reply_markup.contains(
-                {"inline_keyboard": [[{"callback_data": data}]]}
-            ),
+            TelegramMessage.kind == "REPLY",
+            TelegramMessage.chat_id == tg_id,
+            TelegramMessage.user_id == ctx.user_id,
+            TelegramMessage.organization_id == ctx.org_id,
+            TelegramMessage.status.in_(("PENDING", "SENT")),
+            TelegramMessage.reply_markup.contains({"inline_keyboard": [[{"callback_data": data}]]}),
         )
         .limit(2)
     ).all()
-    if len(rows) != 1 or not hmac.compare_digest(
-        sig, _sign(acc, ctx, data.rsplit(":", 1)[0], rows[0].text)
+    return texts[0] if len(texts) == 1 else None
+
+
+def finance_callback(db: Session, callback: dict[str, Any]) -> str:
+    pressed = parse(callback)
+    match = _BUTTON.fullmatch(pressed.data) if pressed is not None else None
+    if pressed is None or match is None:
+        return "ignored"
+    action, _, raw_expires, signature = match.groups()
+    expires, now = int(raw_expires), int(datetime.now(UTC).timestamp())
+    if not now <= expires <= now + TTL:
+        return "callback_expired"
+    click = authorize(db, pressed, "finance")
+    if click is None:
+        return "ignored"
+    acc, ctx, lang = click.account, click.ctx, click.locale
+    text = _confirmed_text(db, pressed.tg_id, ctx, pressed.data)
+    if text is None or not hmac.compare_digest(
+        signature, _sign(acc, ctx, pressed.data.rpartition(":")[0], text)
     ):
         return "ignored"
-    claimed = db.execute(
-        insert(telegram.TelegramAuthReplay)
-        .values(
-            digest=hashlib.sha256(("telegram-finance:" + data).encode()).hexdigest(),
-            expires_at=datetime.fromtimestamp(expires, UTC),
-        )
-        .on_conflict_do_nothing()
-        .returning(telegram.TelegramAuthReplay.digest)
-    ).scalar()
-    if claimed is None:
+    if not claim(db, "telegram-finance:" + pressed.data, expires):
         return "callback_replayed"
-    lang = resolve(owner.locale, sender.get("language_code"))
     try:
         with db.begin_nested():
             request = (
-                _confirm_create(db, ctx, rows[0].text)
+                _confirm_create(db, ctx, text)
                 if action == "n"
-                else _confirm_decision(db, ctx, action, rows[0].text)
+                else _confirm_decision(db, ctx, action, text)
             )
     except (AppError, ValueError):
-        _reply(db, ctx, acc, _ERROR.render(lang), telegram.mini_app_markup(lang))
+        reply(db, ctx, acc, _ERROR.render(lang), telegram.mini_app_markup(lang))
         return "finance_rejected"
     result = T(
         "Expense request updated: {status}. No payment was executed.",
         "Фінансову заявку оновлено: {status}. Оплату не здійснено.",
-        status=request.status,
+        status=_state(request.status, lang),
     ).render(lang)
-    _reply(
-        db,
-        ctx,
-        acc,
-        f"{request.title}\n"
-        f"{format_minor(request.estimated_amount_minor, request.currency)}\n{result}",
-    )
+    amount = format_minor(request.estimated_amount_minor, request.currency)
+    reply(db, ctx, acc, f"{request.title}\n{amount}\n{result}")
     return {"n": "finance_created", "a": "finance_approved", "r": "finance_declined"}[action]

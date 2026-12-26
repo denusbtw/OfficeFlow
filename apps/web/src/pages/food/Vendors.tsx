@@ -43,7 +43,7 @@ function VendorAdmin() {
   const selected = q.data?.find((v) => v.id === menuOf);
   return (
     <div className="food-workspace">
-      <Link className="domain-back" to="/food">← {t("food.title")}</Link>
+      <Link className="domain-back page-link" to="/food">← {t("food.title")}</Link>
       <PageHeader title={t("food.vendorsMenus")} actions={<Button variant="primary" onClick={() => setEditing("new")}>{t("food.addVendor")}</Button>} />
       <Card title={t("food.vendors")}>
         <Query q={q} empty={(d) => d.length === 0}>

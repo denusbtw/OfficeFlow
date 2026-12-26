@@ -1,9 +1,5 @@
-import { Account } from "../../pages/account/Account";
-import { Activity } from "../../pages/activity/Activity";
-import { Admin } from "../../pages/admin/Admin";
-import { AcceptInvitation } from "../../pages/auth/AuthPages";
+import { AcceptInvitation, Account, Activity, Admin, Integrations } from "../pages";
 import { Dashboard } from "../../pages/Dashboard";
-import { Integrations } from "../../pages/integrations/Integrations";
 import type { Session } from "../session";
 import type { AppRoute } from "./types";
 

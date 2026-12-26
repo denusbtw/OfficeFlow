@@ -64,9 +64,7 @@ NEXT = {
 def build(store, tenants):
     """Keys are per tenant, with separate bridge (submit/read) and operator credentials."""
     tenants = {str(UUID(str(org))): keys for org, keys in tenants.items()}
-    tokens = [
-        keys[role] for keys in tenants.values() for role in ("submit", "operator")
-    ]
+    tokens = [keys[role] for keys in tenants.values() for role in ("submit", "operator")]
     if (
         not tokens
         or any(not isinstance(k, str) or len(k) < 32 for k in tokens)
@@ -96,8 +94,7 @@ def build(store, tenants):
     def guard(org, auth, roles):
         keys = tenants.get(str(org))
         if not keys or not any(
-            hmac.compare_digest(auth.encode(), ("Bearer " + keys[r]).encode())
-            for r in roles
+            hmac.compare_digest(auth.encode(), ("Bearer " + keys[r]).encode()) for r in roles
         ):
             raise HTTPException(403, "Catering access denied")
 
@@ -123,17 +120,11 @@ def build(store, tenants):
         guard(org, authorization, ("submit",))
         pair = str(org), str(data.group_id)
         if idempotency_key != pair[1]:
-            raise HTTPException(
-                422, "Use the fulfillment group ID as the idempotency key"
-            )
-        payload = json.dumps(
-            data.model_dump(mode="json"), sort_keys=True, ensure_ascii=False
-        )
+            raise HTTPException(422, "Use the fulfillment group ID as the idempotency key")
+        payload = json.dumps(data.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
         error = None
         with connection() as db:
-            row = db.execute(
-                "SELECT * FROM orders WHERE org=? AND gid=?", pair
-            ).fetchone()
+            row = db.execute("SELECT * FROM orders WHERE org=? AND gid=?", pair).fetchone()
             if row:
                 if row["payload"] != payload:
                     error = (409, "Conflicting order for this fulfillment group")
@@ -150,9 +141,7 @@ def build(store, tenants):
                     (*pair, reference, payload),
                 )
                 log(db, pair, "ACCEPTED")
-                row = db.execute(
-                    "SELECT * FROM orders WHERE org=? AND gid=?", pair
-                ).fetchone()
+                row = db.execute("SELECT * FROM orders WHERE org=? AND gid=?", pair).fetchone()
                 response.status_code = 201
         if error:
             raise HTTPException(*error)
@@ -165,9 +154,7 @@ def build(store, tenants):
         guard(org, authorization, ("submit", "operator"))
         pair = str(org), str(gid)
         with connection() as db:
-            row = db.execute(
-                "SELECT * FROM orders WHERE org=? AND gid=?", pair
-            ).fetchone()
+            row = db.execute("SELECT * FROM orders WHERE org=? AND gid=?", pair).fetchone()
             if not row:
                 raise HTTPException(404, "Mock order not found")
             return {**receipt(row), "order": json.loads(row["payload"])}
@@ -187,23 +174,17 @@ def build(store, tenants):
         guard(org, authorization, ("operator",))
         with connection() as db:
             pair = str(org), str(gid)
-            if db.execute(
-                "SELECT 1 FROM orders WHERE org=? AND gid=?", pair
-            ).fetchone():
+            if db.execute("SELECT 1 FROM orders WHERE org=? AND gid=?", pair).fetchone():
                 raise HTTPException(409, "Order already accepted")
             db.execute("INSERT OR IGNORE INTO faults VALUES(?,?)", pair)
         return Response(status_code=204)
 
     @app.post(prefix + "/status")
-    def transition(
-        org: UUID, gid: UUID, data: Transition, authorization: str = Header(default="")
-    ):
+    def transition(org: UUID, gid: UUID, data: Transition, authorization: str = Header(default="")):
         guard(org, authorization, ("operator",))
         pair = str(org), str(gid)
         with connection() as db:
-            row = db.execute(
-                "SELECT * FROM orders WHERE org=? AND gid=?", pair
-            ).fetchone()
+            row = db.execute("SELECT * FROM orders WHERE org=? AND gid=?", pair).fetchone()
             if not row:
                 raise HTTPException(404, "Mock order not found")
             if row["status"] != data.status:
@@ -220,7 +201,5 @@ def build(store, tenants):
 
 
 def factory():
-    keys = json.loads(
-        Path(os.environ["CATERING_KEYS_FILE"]).read_text(encoding="utf-8")
-    )
+    keys = json.loads(Path(os.environ["CATERING_KEYS_FILE"]).read_text(encoding="utf-8"))
     return build(os.environ["CATERING_LEDGER_PATH"], keys)

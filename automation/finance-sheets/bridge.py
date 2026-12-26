@@ -38,9 +38,7 @@ class Adapter:
         self.lock = threading.Lock()  # one bridge process and worker per organization
 
     def get(self, path, **params):
-        response = self.api.get(
-            path, params=params, headers={"X-Organization-Id": self.org}
-        )
+        response = self.api.get(path, params=params, headers={"X-Organization-Id": self.org})
         response.raise_for_status()
         return response.json()
 
@@ -152,9 +150,7 @@ def build(adapter, webhook_secret, operator_token):
             return fn(*args)
         except (httpx.HTTPError, ValueError, KeyError, ValidationError, TypeError):
             # No upstream bodies or token-bearing URLs in response or logs. OfficeFlow retries.
-            raise HTTPException(
-                503, "Finance workbook synchronization failed"
-            ) from None
+            raise HTTPException(503, "Finance workbook synchronization failed") from None
 
     @app.post("/webhooks/finance")
     async def event(request: Request):
@@ -172,9 +168,7 @@ def build(adapter, webhook_secret, operator_token):
             if abs(time.time() - ts) > 300:
                 raise ValueError()
             signed = f"{msg}.{ts}.".encode() + raw
-            expected = b"v1," + base64.b64encode(
-                hmac.digest(key, signed, hashlib.sha256)
-            )
+            expected = b"v1," + base64.b64encode(hmac.digest(key, signed, hashlib.sha256))
             if not any(
                 hmac.compare_digest(expected, sig.encode())
                 for sig in request.headers["webhook-signature"].split()
@@ -188,10 +182,7 @@ def build(adapter, webhook_secret, operator_token):
                 raise HTTPException(403, "Organization mismatch")
             if body["type"] == "webhook.ping":
                 return {"mode": "MOCK", "result": "PING"}
-            if (
-                body["type"] != "finance.request_approved"
-                or body.get("payload_version") != 1
-            ):
+            if body["type"] != "finance.request_approved" or body.get("payload_version") != 1:
                 raise HTTPException(422, "Unsupported event")
             rid = UUID(body["data"]["request_id"])
         except (TypeError, ValueError, KeyError, AttributeError):
@@ -200,9 +191,7 @@ def build(adapter, webhook_secret, operator_token):
 
     @app.post("/reconcile")
     def reconcile(authorization: str = Header(default="")):
-        if not hmac.compare_digest(
-            authorization.encode(), f"Bearer {operator_token}".encode()
-        ):
+        if not hmac.compare_digest(authorization.encode(), f"Bearer {operator_token}".encode()):
             raise HTTPException(403, "Reconciliation access denied")
         return call(adapter.reconcile)
 

@@ -1,4 +1,4 @@
-// Scenario G (spec 28.4): the administrator turns Food Orders off. The interface hides it and the
+// Scenario G: the administrator turns Food Orders off. The interface hides it and the
 // API refuses it (the server decides; hiding a menu item is not authorization). Turning it back on
 // restores access to the data, which was never deleted.
 import { expect, test } from "@playwright/test";

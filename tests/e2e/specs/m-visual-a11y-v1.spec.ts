@@ -4,8 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { browserAs, daysFromNow, iso, Org } from "../lib/world";
 
-const AUDIT_DIR = path.resolve(process.cwd(), "../../audit/final-release");
-const SHOTS_DIR = path.join(AUDIT_DIR, "screenshots");
+const EVIDENCE_DIR = path.resolve(process.cwd(), "../../ci-evidence/accessibility");
+const SHOTS_DIR = path.join(EVIDENCE_DIR, "screenshots");
 
 test("v1.0 visual inspection, WCAG 2.2 AA accessibility audit, and end-to-end v1 workflows", async ({ browser }) => {
   fs.mkdirSync(SHOTS_DIR, { recursive: true });
@@ -225,7 +225,7 @@ test("v1.0 visual inspection, WCAG 2.2 AA accessibility audit, and end-to-end v1
     overall_status: a11yResults.every((r) => r.critical_or_serious === 0 && !r.horizontal_overflow) ? "PASS" : "FAIL",
     views: a11yResults,
   };
-  fs.writeFileSync(path.join(AUDIT_DIR, "ACCESSIBILITY_RESULTS.json"), JSON.stringify(summary, null, 2) + "\n", "utf8");
+  fs.writeFileSync(path.join(EVIDENCE_DIR, "results.json"), JSON.stringify(summary, null, 2) + "\n", "utf8");
 
   await context.close();
 });

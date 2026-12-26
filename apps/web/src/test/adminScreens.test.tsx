@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkContract, contractServer, page, uuid } from "./contract";
-import { ADMIN, OTHER_ID, USER_ID, access, me, org, signedIn } from "./fixtures";
+import { ADMIN, OTHER_ID, USER_ID, access, me, modules, org, signedIn } from "./fixtures";
 import { renderApp } from "./render";
 import { error, type Call } from "./server";
 
@@ -198,5 +198,17 @@ describe("role matrix and audit", () => {
     await userEvent.clear(screen.getByLabelText("Entity ID"));
     await userEvent.type(screen.getByLabelText("Entity ID"), "nothing");
     await waitFor(() => expect(screen.queryByText("module.configured")).not.toBeInTheDocument());
+  });
+});
+
+describe("modules", () => {
+  it("reports the new state in the language of the page", async () => {
+    localStorage.setItem("officeflow.locale", "uk");
+    admin().on("POST /modules/events/lifecycle", modules(["events"])[0]);
+    renderApp("/admin");
+    await userEvent.click(await screen.findByRole("tab", { name: "Модулі" }));
+    await userEvent.click(await screen.findByRole("switch", { name: /Події/ }));
+    await userEvent.click((await dialog()).getAllByRole("button").at(-1)!);
+    expect(await screen.findByText(/Події.*вимкнено/)).toBeInTheDocument();
   });
 });

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, del, get, patch, post } from "../../api/client";
 import type { Department, KnowledgeDocument } from "../../api/types";
+import { toggled } from "../../app/lists";
 import { useSession } from "../../app/session";
 import { enumLabel, roleLabel, useI18n } from "../../i18n";
 import { DateTime } from "../../ui/format";
@@ -18,7 +19,6 @@ const KINDS = ["POLICY", "GUIDE", "FAQ", "OTHER"];
 const ACCEPT = ".pdf,.docx,.txt,.md,.markdown";
 const complete = (a: Acl) =>
   a.visibility === "ORGANIZATION" || (a.visibility === "ROLES" ? a.roles.length > 0 : a.departments.length > 0);
-const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
 function AclFields({ value, onChange }: { value: Acl; onChange: (a: Acl) => void }) {
   const { t, locale } = useI18n();
@@ -37,7 +37,7 @@ function AclFields({ value, onChange }: { value: Acl; onChange: (a: Acl) => void
           <legend>{t("kb.roles")}</legend>
           {ROLES.map((r) => (
             <label key={r} className="check"><input type="checkbox" checked={value.roles.includes(r)}
-              onChange={() => onChange({ ...value, roles: toggle(value.roles, r) })} /> {roleLabel(r, locale)}</label>
+              onChange={() => onChange({ ...value, roles: toggled(value.roles, r) })} /> {roleLabel(r, locale)}</label>
           ))}
         </fieldset>
       ) : null}
@@ -47,7 +47,7 @@ function AclFields({ value, onChange }: { value: Acl; onChange: (a: Acl) => void
           <Query q={depts} empty={(d) => d.length === 0}>
             {(rows) => <>{rows.map((d) => (
               <label key={d.id} className="check"><input type="checkbox" checked={value.departments.includes(d.id)}
-                onChange={() => onChange({ ...value, departments: toggle(value.departments, d.id) })} /> {d.name}</label>
+                onChange={() => onChange({ ...value, departments: toggled(value.departments, d.id) })} /> {d.name}</label>
             ))}</>}
           </Query>
         </fieldset>

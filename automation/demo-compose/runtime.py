@@ -40,17 +40,13 @@ def run():
                 if action == "reconcile":
                     r = client.post(
                         "http://127.0.0.1:18488/reconcile",
-                        headers={
-                            "Authorization": "Bearer " + s["SHEET_RECONCILE_TOKEN"]
-                        },
+                        headers={"Authorization": "Bearer " + s["SHEET_RECONCILE_TOKEN"]},
                     )
                 else:
                     suffix = "/status" if action == "status" else ""
                     r = client.get(
                         f"http://sheet-mock:18487/workbooks/{org}{suffix}",
-                        headers={
-                            "Authorization": "Bearer " + s["SHEET_PROVIDER_TOKEN"]
-                        },
+                        headers={"Authorization": "Bearer " + s["SHEET_PROVIDER_TOKEN"]},
                     )
                 r.raise_for_status()
                 data = r.json()

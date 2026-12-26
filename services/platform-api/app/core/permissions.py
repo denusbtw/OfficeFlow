@@ -39,7 +39,7 @@ class Perm(StrEnum):
     FOOD_CREATE_SESSION = "food.create_session"
     FOOD_MANAGE_SESSION = "food.manage_session"  # act on sessions organised by others
     FOOD_MANAGE_VENDORS = "food.manage_vendors"
-    # AI service (slice 13). The AI service enforces these; every action it takes
+    # AI service. The AI service enforces these; every action it takes
     # on the user's behalf is re-authorized here with the user's own session.
     KNOWLEDGE_UPLOAD = "knowledge.upload"
     KNOWLEDGE_MANAGE_ACL = "knowledge.manage_acl"

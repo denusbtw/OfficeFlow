@@ -1,6 +1,6 @@
 # ADR-0012: Encryption of stored integration secrets
 
-Status: accepted (slice 8)
+Status: accepted
 
 ## Context
 

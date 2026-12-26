@@ -80,10 +80,7 @@ def schema_preflight() -> None:
             )
             if protected is not True:
                 raise RuntimeError("queue isolation missing")
-            if (
-                os.environ.get("OFFICEFLOW_TELEGRAM_MULTI_PROFILE_ENABLED", "").lower()
-                == "true"
-            ):
+            if os.environ.get("OFFICEFLOW_TELEGRAM_MULTI_PROFILE_ENABLED", "").lower() == "true":
                 profile_protected = conn.scalar(
                     text("""
                     SELECT c.relrowsecurity AND EXISTS (
@@ -95,10 +92,7 @@ def schema_preflight() -> None:
                 )
                 if profile_protected is not True:
                     raise RuntimeError("profile selection isolation missing")
-            if (
-                os.environ.get("OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_ENABLED", "").lower()
-                == "true"
-            ):
+            if os.environ.get("OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_ENABLED", "").lower() == "true":
                 booking_protected = conn.scalar(
                     text("""
                     SELECT c.relrowsecurity AND EXISTS (
@@ -157,9 +151,7 @@ def configure(role: str) -> None:
     }:
         raise ValueError("distinct channel key required")
     os.environ[
-        "AI_TELEGRAM_CHANNEL_SECRET"
-        if role == "ai"
-        else "OFFICEFLOW_TELEGRAM_AI_SECRET"
+        "AI_TELEGRAM_CHANNEL_SECRET" if role == "ai" else "OFFICEFLOW_TELEGRAM_AI_SECRET"
     ] = channel
     if os.environ.get("OFFICEFLOW_TELEGRAM_RSVP_ENABLED", "").lower() == "true":
         rsvp = mounted("telegram_ai_rsvp_key")
@@ -178,14 +170,9 @@ def configure(role: str) -> None:
         ):
             raise ValueError("distinct RSVP key required")
         os.environ[
-            "AI_TELEGRAM_RSVP_SECRET"
-            if role == "ai"
-            else "OFFICEFLOW_TELEGRAM_RSVP_SECRET"
+            "AI_TELEGRAM_RSVP_SECRET" if role == "ai" else "OFFICEFLOW_TELEGRAM_RSVP_SECRET"
         ] = rsvp
-    if (
-        os.environ.get("OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_ENABLED", "").lower()
-        == "true"
-    ):
+    if os.environ.get("OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_ENABLED", "").lower() == "true":
         cancel = mounted("telegram_ai_booking_cancel_key")
         if (
             len(cancel.encode()) < 32
@@ -231,10 +218,7 @@ def configure(role: str) -> None:
             # The single route is restricted to four typed operations in its handler.
             if rsvp_paths != {"/internal/v1/telegram-rsvp/{op}"}:
                 raise ValueError("typed RSVP routes missing")
-        if (
-            os.environ.get("OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_ENABLED", "").lower()
-            == "true"
-        ):
+        if os.environ.get("OFFICEFLOW_TELEGRAM_BOOKING_CANCEL_ENABLED", "").lower() == "true":
             from app.api import telegram_booking_cancel
 
             cancel_paths = {r.path for r in telegram_booking_cancel.router.routes}

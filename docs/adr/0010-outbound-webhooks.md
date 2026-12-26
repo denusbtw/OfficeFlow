@@ -1,6 +1,6 @@
 # ADR-0010: Outbound webhooks
 
-Status: accepted (slice 5)
+Status: accepted
 
 ## Context
 

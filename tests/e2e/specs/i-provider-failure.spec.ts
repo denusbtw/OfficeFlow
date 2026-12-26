@@ -1,4 +1,4 @@
-// Scenario I (spec 28.4): the corporate calendar (mock provider, ADR-0014) is down while someone
+// Scenario I: the corporate calendar (mock provider, ADR-0014) is down while someone
 // books a room synced to it. The booking is never reported as confirmed while the provider has not
 // accepted it, the slot stays held, the rest of the platform keeps working, and once the provider
 // is back the outbox retry confirms it without anyone re-entering data.

@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import DataError
+from sqlalchemy.exc import DataError, OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.observability import record_error_code
@@ -133,6 +133,19 @@ def install_error_handlers(app: FastAPI) -> None:
         record_error_code("validation_error", 422)
         message = "A value cannot be stored: unsupported character or number out of range"
         return JSONResponse(_body(request, "validation_error", message), 422)
+
+    @app.exception_handler(OperationalError)
+    async def _operational_error(request: Request, exc: OperationalError):
+        # Deadlock victim or serialization failure: PostgreSQL rolled the whole transaction
+        # back, so nothing was changed and the same request can simply be sent again.
+        if getattr(exc.orig, "sqlstate", None) not in ("40P01", "40001"):
+            return await _unhandled(request, exc)
+        logging.getLogger("officeflow").warning("Concurrent update rolled back: %s", exc.orig)
+        record_error_code("concurrent_update", 409)
+        message = "Someone changed the same data at the same time. Nothing was saved; try again."
+        return JSONResponse(
+            _body(request, "concurrent_update", message), 409, headers={"Retry-After": "1"}
+        )
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception):

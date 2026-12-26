@@ -1,3 +1,5 @@
+// First, so that the styles of a page win over the shared ones.
+import "./styles.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -6,7 +8,6 @@ import { App } from "./App";
 import { applyTheme } from "./app/theme";
 import { I18nProvider } from "./i18n";
 import { makeQueryClient } from "./queryClient";
-import "./styles.css";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { ToastProvider } from "./ui/ui";
 

@@ -8,7 +8,7 @@ configuration; tools pass only relative, code-defined paths.
 
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -33,7 +33,6 @@ class PlatformClient:
     organization_id: str
     csrf_token: str | None = None
     request_id: str | None = None
-    calls: list[dict] = field(default_factory=list)
 
     def _client(self) -> httpx.Client:
         s = get_settings()
@@ -72,7 +71,6 @@ class PlatformClient:
             raise PlatformError(
                 502, "platform_unreachable", f"Platform API unreachable: {type(exc).__name__}"
             ) from exc
-        self.calls.append({"method": method, "path": path, "status": r.status_code})
         if r.status_code >= 400:
             try:
                 err = r.json()["error"]
@@ -95,12 +93,6 @@ class PlatformClient:
 
     def post(self, path: str, json: Any = None, *, idempotency_key: str | None = None) -> Any:
         return self.request("POST", path, json=json, idempotency_key=idempotency_key)
-
-    def patch(self, path: str, json: Any = None, *, idempotency_key: str | None = None) -> Any:
-        return self.request("PATCH", path, json=json, idempotency_key=idempotency_key)
-
-    def delete(self, path: str, *, idempotency_key: str | None = None) -> Any:
-        return self.request("DELETE", path, idempotency_key=idempotency_key)
 
 
 def idempotency_key(action_id: uuid.UUID | str, step: str) -> str:

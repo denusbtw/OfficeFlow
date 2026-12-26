@@ -32,7 +32,6 @@ export const booking: Record<keyof typeof source, string> = {
   "resources.colType": "Тип",
   "resources.colLocation": "Розташування",
   "resources.colCapacity": "Місткість",
-  "resources.colAvailability": "Доступність",
   "resources.colWhen": "Коли",
   "resources.colPurpose": "Мета",
   "resources.colStatus": "Статус",

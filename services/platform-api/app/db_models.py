@@ -18,6 +18,7 @@ from app.core import outbox as outbox_models  # noqa: F401
 from app.core import scheduler as scheduler_models  # noqa: F401
 from app.core import telegram as telegram_models  # noqa: F401
 from app.core import telegram_ai_jobs as telegram_ai_models  # noqa: F401
+from app.core import telegram_profile_grants as telegram_profile_models  # noqa: F401
 from app.core import webhooks as webhook_models  # noqa: F401
 
 for _info in pkgutil.iter_modules(app.modules.__path__):

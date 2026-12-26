@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage, get, post } from "../../api/client";
 import type { Module } from "../../api/types";
-import { useI18n } from "../../i18n";
+import { enumLabel, useI18n } from "../../i18n";
 import { Badge, Button, Card, ConfirmDialog, Query, useToast } from "../../ui/ui";
 import { moduleName } from "./moduleName";
 
@@ -18,7 +18,7 @@ export function Modules() {
     mutationFn: ({ m, state }: { m: Module; state: State }) =>
       post<Module>(`modules/${m.id}/lifecycle`, { lifecycle_state: state, confirm: state === "UNINSTALLED" }),
     onSuccess: (m) => {
-      toast(t("admin.moduleState", { name: moduleName(m.id, locale), state: m.lifecycle_state.toLowerCase() }));
+      toast(t("admin.moduleState", { name: moduleName(m.id, locale), state: enumLabel(m.lifecycle_state, locale) }));
       void qc.invalidateQueries({ queryKey: ["modules"] });
     },
     onError: (e) => toast(errorMessage(e), "bad"),
@@ -33,7 +33,7 @@ export function Modules() {
     <Card className="admin-modules-card" title={t("admin.modules")}>
       <Query q={q}>
         {(rows) => (
-          <ul className="list admin-module-grid">
+          <ul className="admin-module-grid">
             {rows.map((m) => (
               <li key={m.id} className="admin-module-panel">
                 <div className="admin-module-description">

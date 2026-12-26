@@ -172,12 +172,12 @@ def test_service_accounts_are_not_people(admin):
     ).json()
     r = admin.post(f"events/{ev['id']}/invitations", {"user_ids": [t["service_user_id"]]})
     assert r.status_code == 422 and r.json()["error"]["code"] == "unknown_users"
-    # the service account cannot log in
+    # the service account cannot log in: its address is refused before any password check
     r = TestClient(admin.app).post(
         "/api/v1/auth/login",
         json={"email": f"svc-{t['id']}@service.officeflow.invalid", "password": "x" * 12},
     )
-    assert r.status_code in (401, 422)
+    assert r.status_code == 422
 
 
 def test_expiry_bounds_and_limit(admin):

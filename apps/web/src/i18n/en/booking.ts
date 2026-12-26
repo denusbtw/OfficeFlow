@@ -30,7 +30,6 @@ export const booking = {
   "resources.colType": "Type",
   "resources.colLocation": "Location",
   "resources.colCapacity": "Capacity",
-  "resources.colAvailability": "Availability",
   "resources.colWhen": "When",
   "resources.colPurpose": "Purpose",
   "resources.colStatus": "Status",

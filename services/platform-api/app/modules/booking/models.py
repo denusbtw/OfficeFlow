@@ -357,7 +357,7 @@ class MockCalendarEvent(Base):
 
 
 class DepartmentQuota(Base):
-    """Per-department booking quota (weekly hours and/or concurrent active bookings, BK-07)."""
+    """Per-department booking quota (weekly hours and/or concurrent active bookings)."""
 
     __tablename__ = "department_quotas"
     __table_args__ = (

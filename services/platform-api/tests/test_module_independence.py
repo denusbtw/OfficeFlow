@@ -1,4 +1,4 @@
-"""Phase 3 mandatory 15-configuration Module Independence verification matrix (AR-14)."""
+"""Module independence: every supported combination of enabled modules."""
 
 from datetime import UTC, date, datetime, timedelta
 

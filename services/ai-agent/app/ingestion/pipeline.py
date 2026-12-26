@@ -171,82 +171,91 @@ def recover_interrupted() -> None:
         process_version_background(document_id, version_id)
 
 
-def process_version_background(
-    document_id: uuid.UUID,
-    version_id: uuid.UUID,
-) -> None:
-    """Process queued versions without replacing a newer successful version."""
-    sessions = get_sessionmaker()
-    with sessions() as db:
-        locked_doc = select(Document).where(Document.id == document_id).with_for_update()
-        doc = db.scalar(locked_doc)
-        version = db.get(DocumentVersion, version_id)
-        if (
-            doc is None
-            or version is None
-            or version.document_id != document_id
-            or doc.deleted_at is not None
-            or version.status not in {"PENDING", "PROCESSING"}
-        ):
-            return
-        now = datetime.now(UTC)
-        if (
-            version.status == "PROCESSING"
-            and version.claimed_at
-            and version.claimed_at > now - LEASE
-        ):
-            return
-        if doc.status == "ARCHIVED":
-            version.status = "ARCHIVED"
-            db.commit()
-            return
-        if version.attempts >= MAX_ATTEMPTS:
-            version.status = "FAILED"
-            version.error = "Interrupted indexing exhausted its retry limit"
-            INDEXING.labels(result="failed").inc()
-            db.commit()
-            return
+def _locked(
+    db: Session, document_id: uuid.UUID, version_id: uuid.UUID
+) -> tuple[Document, DocumentVersion] | None:
+    """A live document, locked, and its version, both as committed now."""
+    doc = db.scalar(
+        select(Document)
+        .where(Document.id == document_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    version = db.get(DocumentVersion, version_id, populate_existing=True)
+    if doc is None or doc.deleted_at is not None:
+        return None
+    if version is None or version.document_id != document_id:
+        return None
+    return doc, version
+
+
+def _superseded(db: Session, doc: Document, version: DocumentVersion) -> bool:
+    active = db.get(DocumentVersion, doc.active_version_id) if doc.active_version_id else None
+    return active is not None and active.version_no > version.version_no
+
+
+def _claim(db: Session, document_id: uuid.UUID, version_id: uuid.UUID) -> bool:
+    """Take a queued or abandoned version, and commit that before the slow work starts."""
+    found = _locked(db, document_id, version_id)
+    if found is None:
+        return False
+    doc, version = found
+    now = datetime.now(UTC)
+    abandoned = version.status == "PROCESSING" and (
+        version.claimed_at is None or version.claimed_at <= now - LEASE
+    )
+    if version.status != "PENDING" and not abandoned:
+        return False
+    claimed = False
+    if doc.status == "ARCHIVED":
+        version.status = "ARCHIVED"
+    elif version.attempts >= MAX_ATTEMPTS:
+        version.status = "FAILED"
+        version.error = "Interrupted indexing exhausted its retry limit"
+        INDEXING.labels(result="failed").inc()
+    else:
         version.attempts += 1
         version.claimed_at = now
-        version.status = "PROCESSING"
-        version.error = None
-        db.commit()
+        version.status, version.error = "PROCESSING", None
+        claimed = True
+    db.commit()
+    return claimed
+
+
+def _activate(db: Session, document_id: uuid.UUID, version_id: uuid.UUID) -> None:
+    """Index a claimed version under the document's lock, unless it was overtaken."""
+    found = _locked(db, document_id, version_id)
+    if found is None:
+        return
+    doc, version = found
+    if version.status != "PROCESSING":
+        return
+    if doc.status == "ARCHIVED":
+        version.status = "ARCHIVED"
+    elif _superseded(db, doc, version):
+        version.status = "OUTDATED"
+    else:
+        index_version(db, doc, version, extracted=None)
+        if version.status == "READY" and version.revoke_on_activation:
+            doc.approved = False
+    db.commit()
+
+
+def process_version_background(document_id: uuid.UUID, version_id: uuid.UUID) -> None:
+    """Process queued versions without replacing a newer successful version."""
+    with get_sessionmaker()() as db:
+        if not _claim(db, document_id, version_id):
+            return
         try:
-            # Commit visible PROCESSING state, then serialize activation.
-            doc = db.scalar(locked_doc.execution_options(populate_existing=True))
-            version = db.get(DocumentVersion, version_id, populate_existing=True)
-            if (
-                doc is None
-                or version is None
-                or version.document_id != document_id
-                or doc.deleted_at is not None
-                or version.status != "PROCESSING"
-            ):
-                return
-            if doc.status == "ARCHIVED":
-                version.status = "ARCHIVED"
-                db.commit()
-                return
-            active = (
-                db.get(DocumentVersion, doc.active_version_id) if doc.active_version_id else None
-            )
-            if active is not None and active.version_no > version.version_no:
-                version.status = "OUTDATED"
-                version.error = None
-                db.commit()
-                return
-            index_version(db, doc, version, extracted=None)
-            if version.status == "READY" and version.revoke_on_activation:
-                doc.approved = False
-            db.commit()
+            _activate(db, document_id, version_id)
         except Exception as exc:  # never leave a version stuck in PROCESSING
             logger.exception("Unexpected error during background ingestion for %s", version_id)
             db.rollback()
-            db.scalar(locked_doc)
-            v2 = db.get(DocumentVersion, version_id, populate_existing=True)
-            if v2 is not None and v2.document_id == document_id and v2.status == "PROCESSING":
-                v2.status = "FAILED"
-                v2.error = f"Background ingestion error: {type(exc).__name__}"[:500]
+            db.execute(select(Document.id).where(Document.id == document_id).with_for_update())
+            version = db.get(DocumentVersion, version_id, populate_existing=True)
+            if version is not None and version.status == "PROCESSING":
+                version.status = "FAILED"
+                version.error = f"Background ingestion error: {type(exc).__name__}"[:500]
                 INDEXING.labels(result="failed").inc()
                 db.commit()
 
@@ -275,8 +284,7 @@ def retry_version(
     db.refresh(version)
     if doc.deleted_at is not None or doc.status == "ARCHIVED" or version.status != "FAILED":
         return None, False
-    active = db.get(DocumentVersion, doc.active_version_id) if doc.active_version_id else None
-    if active is not None and active.version_no > version.version_no:
+    if _superseded(db, doc, version):
         return None, False
     extracted = None if STORE.get(version) is not None else version.extracted_text
     index_version(db, doc, version, extracted=extracted)

@@ -141,7 +141,6 @@ body.mini .mini-app a { color: var(--link, var(--brand)); }
 .mini-content > *,
 .mini-content .card,
 .mini-content .stack,
-.mini-content .grid,
 .mini-content .grid-2,
 .mini-content .chat,
 .mini-content .table-wrap,
@@ -151,8 +150,7 @@ body.mini .mini-app a { color: var(--link, var(--brand)); }
   max-width: 100%;
 }
 
-body.mini .mini-content .grid,
-body.mini .mini-content .grid-2,
+body.mini body.mini .mini-content .grid-2,
 body.mini .mini-content .chat {
   grid-template-columns: minmax(0, 1fr);
 }

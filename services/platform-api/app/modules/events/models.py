@@ -349,7 +349,7 @@ class EventGuest(Base):
 
 
 class EventCheckInToken(Base):
-    """Time-bounded, revocable QR check-in code for an event (EV-06)."""
+    """Time-bounded, revocable QR check-in code for an event."""
 
     __tablename__ = "event_check_in_tokens"
     __table_args__ = (

@@ -4,7 +4,7 @@
 .food-workspace .card, .food-workspace .stack, .food-workspace .table-wrap { min-width: 0; max-width: 100%; }
 .food-workspace .table-wrap td .num { white-space: nowrap; }
 .food-workspace .domain-back { width: fit-content; font-size: .85rem; color: var(--muted); font-weight: 550; text-decoration: none; }
-.food-workspace .domain-back:hover { color: var(--brand); }
+.food-workspace .domain-back:hover { color: var(--link); }
 .food-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem),1fr)); gap: .65rem; }
 .food-metrics .stat { display: flex; flex-direction: column-reverse; align-items: flex-start; gap: .35rem; padding: .9rem 1rem; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .food-metrics .stat-value { font-size: clamp(1.15rem, 2.8vw,1.65rem); font-weight: 650; letter-spacing: -.025em; font-variant-numeric: tabular-nums; max-width: 100%; overflow-wrap: anywhere; }
@@ -16,9 +16,9 @@
 .food-session-card:hover, .food-vendor-card:hover { border-color: var(--control-line); }
 .food-vendor-card[data-selected="true"], .food-menu-item[data-selected="true"] { border-color: var(--brand); background: var(--brand-soft); }
 .food-card-heading { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
-.food-card-mark { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; flex: 0 0 auto; background: var(--brand-soft); color: var(--brand); border-radius: var(--radius-sm); font-size: 1rem; font-weight: 750; }
+.food-card-mark { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; flex: 0 0 auto; background: var(--brand-soft); color: var(--link); border-radius: var(--radius-sm); font-size: 1rem; font-weight: 750; }
 .food-card-title { font-size: 1.02rem; font-weight: 650; color: var(--text); line-height: 1.4; text-decoration: none; overflow-wrap: anywhere; }
-.food-card-title:hover { text-decoration: underline; color: var(--brand); }
+.food-card-title:hover { text-decoration: underline; color: var(--link); }
 .food-vendor-card h3, .food-vendor-card p { margin: 0; }
 .food-vendor-card h3 { font-size: 1.02rem; font-weight: 650; }
 .food-meta { display: grid; grid-template-columns: minmax(5rem,1fr) minmax(0,1.3fr); gap: .45rem .75rem; font-size: .82rem; line-height: 1.45; margin: .2rem 0 0; border-top: 1px solid var(--line); padding-top: .65rem; }

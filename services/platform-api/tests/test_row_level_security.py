@@ -1,4 +1,4 @@
-"""PostgreSQL enforces the tenant boundary for API requests (ADR-0002, DB-06)."""
+"""PostgreSQL enforces the tenant boundary for API requests (ADR-0002)."""
 
 import uuid
 

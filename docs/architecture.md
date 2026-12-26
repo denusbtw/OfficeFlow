@@ -1,7 +1,8 @@
 # Architecture
 
-Decisions and their reasons are in `docs/adr/` (ADR-0001 to ADR-0026); this document is the map.
-Every diagram shows what is implemented. Planned parts are labelled as such.
+Decisions and their reasons are in the [ADRs](adr/README.md), rules that must always hold in
+[invariants.md](invariants.md); this document is the map.
+Every diagram shows what is implemented.
 
 ## System context
 
@@ -68,9 +69,8 @@ platform credentials**: it acts only with the requesting person's session (ADR-0
 | AI `knowledge` | ai-agent | documents, versions, chunks with embeddings |
 | AI `ai` | ai-agent | conversations, messages, runs, actions (proposals), tool calls, LangGraph checkpoints |
 
-Modules call each other only through service functions and the in-process domain event bus
-inside one transaction (ADR-0005); nothing reads another module's tables directly except
-through those functions. External consumers see only the HTTP API and outbox events.
+Modules never import each other. They ask each other through the contracts in `app/core/contracts.py`
+and react to in-process domain events inside one transaction (ADR-0005, ADR-0026); a test enforces it. External consumers see only the HTTP API and outbox events.
 
 ## API contracts
 
@@ -157,13 +157,32 @@ routing configuration. Optional services do not own business transactions.
 
 ## AI agent architecture
 
-LangGraph `StateGraph`: `understand -> (answer | find_rooms | plan) -> confirm -> execute`,
-checkpointed in PostgreSQL. Only `understand` (intent extraction into a validated schema) and
+LangGraph `StateGraph`: `understand -> answer | find_rooms | module_tool | plan`, and from
+`module_tool` or `plan` to `confirm -> execute`; checkpointed in PostgreSQL. Only `understand` (intent extraction into a validated schema) and
 `answer` call the model; rooms, prices, totals and availability always come from the platform.
 `confirm` is an interrupt: the proposal is hashed and stored with a 30-minute expiry; only the
-owner can confirm the exact hash, once. Tools are a fixed allowlist of platform API calls made
-with the user's session; there is no generic HTTP, SQL, shell or file tool. Missing information
+owner can confirm the exact hash, once. Tools are an allowlist of platform API calls, plus those that
+enabled modules declare, made with the user's session; there is no generic HTTP, SQL, shell or file tool. Missing information
 (time, head count, budget when one was requested) is asked for instead of guessed.
+
+## Telegram
+
+Core owns the transport and identity, business modules never see Telegram:
+
+| Part of `services/platform-api/app` | Role |
+|---|---|
+| `core/telegram.py` | Trust in updates and Mini App sign-ins, linking, the delivery queue |
+| `core/telegram_bot.py` | Private commands, menus, connecting a group; dispatch tables that channels fill |
+| `core/telegram_callbacks.py` | What every button shares: person, organization, signature, single use |
+| `channels/` | The bot screens of each module, registered in `channels/register.py` |
+| `core/telegram_ai_*.py`, `telegram_ai_worker.py` | Optional [assistant in private chats](../infrastructure/compose/telegram-ai.md) |
+
+## Optional bridges
+
+`automation/finance-sheets` copies approved finance data to a workbook and `automation/catering` sends
+submitted orders to a caterer. Both are separate processes that receive signed webhooks and read the
+API with a scoped token; both providers are mocks. A
+client for a cloud workbook exists and was never run against one.
 
 ## RAG architecture
 

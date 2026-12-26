@@ -9,7 +9,7 @@ from app.core.context import DbSession, TenantContext
 from app.core.csvio import CsvImportIn, CsvImportOut
 from app.core.idempotency import run_idempotent
 from app.core.modules import require_enabled
-from app.modules.food import service
+from app.modules.food import service, vendors
 from app.modules.food.schemas import (
     GroupAction,
     MenuItemCreate,
@@ -47,33 +47,33 @@ def build_router() -> APIRouter:
 
     @r.get("/vendors", response_model=list[VendorOut])
     def list_vendors(ctx: Ctx, db: DbSession, include_inactive: bool = False):
-        return service.list_vendors(db, ctx, include_inactive)
+        return vendors.list_vendors(db, ctx, include_inactive)
 
     @r.post("/vendors", status_code=201, response_model=VendorOut)
     def create_vendor(body: VendorCreate, ctx: Ctx, db: DbSession):
-        v = service.create_vendor(db, ctx, body)
+        v = vendors.create_vendor(db, ctx, body)
         db.commit()
         return v
 
     @r.patch("/vendors/{vendor_id}", response_model=VendorOut)
     def update_vendor(vendor_id: uuid.UUID, body: VendorUpdate, ctx: Ctx, db: DbSession):
-        v = service.update_vendor(db, ctx, vendor_id, body)
+        v = vendors.update_vendor(db, ctx, vendor_id, body)
         db.commit()
         return v
 
     @r.get("/vendors/{vendor_id}/menu", response_model=list[MenuItemOut])
     def get_menu(vendor_id: uuid.UUID, ctx: Ctx, db: DbSession, include_unavailable: bool = False):
-        return service.menu(db, ctx, vendor_id, include_unavailable)
+        return vendors.menu(db, ctx, vendor_id, include_unavailable)
 
     @r.post("/vendors/{vendor_id}/menu", status_code=201, response_model=MenuItemOut)
     def add_item(vendor_id: uuid.UUID, body: MenuItemCreate, ctx: Ctx, db: DbSession):
-        m = service.add_menu_item(db, ctx, vendor_id, body)
+        m = vendors.add_menu_item(db, ctx, vendor_id, body)
         db.commit()
         return m
 
     @r.post("/vendors/{vendor_id}/menu/import", response_model=CsvImportOut)
     def import_menu(vendor_id: uuid.UUID, body: CsvImportIn, ctx: Ctx, db: DbSession):
-        out = service.import_menu(db, ctx, vendor_id, body)
+        out = vendors.import_menu(db, ctx, vendor_id, body)
         db.commit()
         return out
 
@@ -84,14 +84,14 @@ def build_router() -> APIRouter:
     )
     def export_menu(vendor_id: uuid.UUID, ctx: Ctx, db: DbSession):
         return Response(
-            service.export_menu(db, ctx, vendor_id),
+            vendors.export_menu(db, ctx, vendor_id),
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="menu.csv"'},
         )
 
     @r.patch("/menu-items/{item_id}", response_model=MenuItemOut)
     def update_item(item_id: uuid.UUID, body: MenuItemUpdate, ctx: Ctx, db: DbSession):
-        m = service.update_menu_item(db, ctx, item_id, body)
+        m = vendors.update_menu_item(db, ctx, item_id, body)
         db.commit()
         return m
 

@@ -247,7 +247,7 @@ class CalendarConnectionCreate(Strict):
     name: str = Field(min_length=1, max_length=200)
     provider: CalendarProvider
     # GOOGLE: the service-account key JSON as issued by Google Cloud. Never a
-    # user's password (spec 14.3). Stored encrypted, never returned.
+    # user's password. Stored encrypted, never returned.
     credentials: dict | None = None
 
 

@@ -1,4 +1,4 @@
-import { Finance, FinanceRequestPage } from "../../pages/finance/Finance";
+import { Finance, FinanceRequestPage } from "../pages";
 import type { AppRoute } from "./types";
 
 export const financeRoutes: AppRoute[] = [

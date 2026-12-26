@@ -33,14 +33,14 @@ function NavIcon({ name }: { name: string }) {
   );
 }
 
-export function useNavItems() {
+function useNavItems() {
   const s = useSession();
   return navRoutes(s.modules.filter((m) => m.enabled).map((m) => m.id))
     .filter((r) => r.nav!.visible?.(s) ?? true)
     .map((r) => ({ to: r.path, label: r.nav!.label }));
 }
 
-export function usePluginNavItems() {
+function usePluginNavItems() {
   const s = useSession();
   const { locale } = useI18n();
   return (s.manifest?.modules ?? [])

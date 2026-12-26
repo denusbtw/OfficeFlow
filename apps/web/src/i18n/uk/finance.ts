@@ -76,7 +76,6 @@ export const finance: Record<keyof typeof source, string> = {
   "finance.period": "Період",
   "finance.limit": "Ліміт",
   "finance.limitIn": "Ліміт ({currency})",
-  "finance.committed": "Зарезервовано",
   "finance.remaining": "Залишок",
   "finance.used": "Використано",
   "finance.usedOf": "{name}: використано",

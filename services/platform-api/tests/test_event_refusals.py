@@ -78,6 +78,7 @@ def test_only_the_organizer_changes_an_event(admin):
     match = {"If-Match": str(ev["version"])}
     moved = {"starts_at": iso(future(50)), "ends_at": iso(future(51))}
     period = {"title": "One", **moved}
+    here = {"user_id": stranger.user_id, "status": "PRESENT"}
     for r in (
         stranger.patch(url, {"title": "Mine"}, headers=match),
         stranger.post(f"{url}/reschedule", moved, headers=match),
@@ -89,13 +90,15 @@ def test_only_the_organizer_changes_an_event(admin):
         stranger.post(f"{url}/check-in-code", {}),
         stranger.post(f"{url}/sessions", period),
         stranger.request("DELETE", f"{url}/participants/{admin.user_id}"),
-        stranger.put(f"{url}/attendance", {"entries": []}),
+        stranger.put(f"{url}/attendance", {"entries": [here]}),
     ):
-        assert r.status_code in (403, 404, 422), r.text
+        assert r.status_code == 403, (r.request.method, r.request.url, r.text)
     after = ok(admin.get(url))
-    assert (after["title"], after["status"], after["version"]) == ("Talk", "SCHEDULED", 2) or (
-        after["title"] == "Talk" and after["version"] == ev["version"]
-    )
+    assert [after[k] for k in ("title", "status", "version")] == [
+        "Talk",
+        "SCHEDULED",
+        ev["version"],
+    ]
     assert ok(admin.get(f"{url}/guests")) == [] == ok(admin.get(f"{url}/sessions"))
 
 
@@ -126,7 +129,7 @@ def test_transitions_follow_the_state(admin):
     ev = make(admin)
     url = f"events/{ev['id']}"
     assert code(admin.post(f"{url}/submit"), 409) == "approval_not_required"
-    assert admin.post(f"{url}/complete").status_code in (404, 409)
+    assert admin.post(f"{url}/complete").status_code == 409
     assert admin.post(f"{url}/explode").status_code in (404, 405)
     ok(admin.post(f"{url}/cancel", {"reason": "no budget"}))
     assert admin.post(f"{url}/publish").status_code == 409
@@ -208,7 +211,7 @@ def test_a_check_in_code_works_for_those_who_attend(admin):
     arrived = [ok(admin.post(f"{url}/guests/{visitor['id']}/check-in")) for _ in range(2)]
     assert arrived[0] == arrived[1] and arrived[0]["status"] == "CHECKED_IN"
 
-    assert admin.put(f"{url}/attendance", {"entries": []}).status_code in (409, 422)
+    assert admin.put(f"{url}/attendance", {"entries": []}).status_code == 422
     tomorrow = publish(admin, make(admin))
     assert code(guest.post(f"events/{tomorrow['id']}/check-in"), 409) == "check_in_closed"
 

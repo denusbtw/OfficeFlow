@@ -11,7 +11,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 
-from app.core import telegram
+from app.core import telegram, telegram_bot
 from app.core.config import Settings, get_settings
 from tests.conftest import add_member, drain, future, iso, signup_login, template_id
 
@@ -418,7 +418,7 @@ def test_private_navigation_keeps_existing_auth_boundary(admin, tg):
     assert _outcome(admin, 31, "/organization") == "organization"
 
 
-def test_private_callback_menu_persistent_and_legacy_refresh(admin, tg, monkeypatch):
+def test_private_callback_menu_persistent_and_legacy_refresh(admin, tg):
     link(admin, 31)
     assert _outcome(admin, 31, "/help") == "help"
     markup = _sql(
@@ -461,15 +461,14 @@ def test_private_callback_menu_persistent_and_legacy_refresh(admin, tg, monkeypa
     group_callback = dict(callback, id="group-menu", message={"chat": {"id": -99, "type": "group"}})
     assert _update(admin, callback_query=group_callback).json()["outcome"] == "ignored"
     assert not _messages(-99)
-    now = telegram._menu_now()
+    now = int(time.time())
     aid = _sql("select id from identity.telegram_accounts where telegram_user_id=:t", t=31)[0][0]
     with _sf()() as db:
         account = db.get(telegram.TelegramAccount, aid)
-        expires = now + telegram.MENU_TTL_SECONDS
+        expires = now - 1
         nonce = "0123456789ab"
-        sig = telegram._menu_signature(account, "events", expires, nonce)
+        sig = telegram_bot._legacy_menu_signature(account, "events", expires, nonce)
         legacy = f"m:events:{expires}:{nonce}:{sig}"
-    monkeypatch.setattr(telegram, "_menu_now", lambda: now + telegram.MENU_TTL_SECONDS + 1)
     # Even a long-lived read-only button reauthorizes; legacy expiring buttons refresh.
     assert _update(admin, callback_query=callback).json()["outcome"] == "callback_navigation"
     assert (
@@ -491,6 +490,8 @@ def test_private_callback_menu_persistent_and_legacy_refresh(admin, tg, monkeypa
     )
     assert fresh.startswith("p:events:") and fresh != legacy
     assert any("expired" in message.lower() for message in _messages(31))
+    forged = dict(callback, id="legacy-forged", data=legacy[:-1] + ("1" if sig[-1] == "0" else "0"))
+    assert _update(admin, callback_query=forged).json()["outcome"] == "ignored"
 
 
 def _outcome(api, tg_id, txt):
@@ -733,10 +734,12 @@ def test_native_private_finance_menus(admin, tg):
     assert any("Native personal request" in m for m in _messages(1908))
     before = len(_messages(1908))
     assert _update(admin, _private(1908, "/finance_chat")).json()["outcome"] == "native_finance"
-    assert all("Native personal request" not in m for m in _messages(1908)[before:])
+    answer = _messages(1908)[before:]
+    assert answer and all("Native personal request" not in m for m in answer)
     before = len(_messages(1907))
     assert _update(u, _private(1907, "/approvals_chat")).json()["outcome"] == "native_approvals"
-    assert all("Native personal request" not in m for m in _messages(1907)[before:])
+    answer = _messages(1907)[before:]
+    assert answer and all("Native personal request" not in m for m in answer)
 
 
 def test_all_private_menu_buttons_dispatch_and_offer_back_and_main(admin, tg):

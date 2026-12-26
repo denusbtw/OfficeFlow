@@ -21,12 +21,14 @@ from typing import Any, Literal
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, String, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from app.core import audit, modules
-from app.core.context import resolve_tenant_context
+from app.core import audit
+from app.core import telegram_callbacks as callbacks
+from app.core.clock import local_time
 from app.core.db import Base
 from app.core.errors import AppError
-from app.core.models import Membership, Organization, User
 from app.core.permissions import Perm
+from app.core.telegram_ai_channel import PrivateAiUnavailable
+from app.core.telegram_profile_grants import Scope
 from app.modules.events import service
 from app.modules.events.models import EventParticipant
 from app.modules.events.schemas import RsvpChoice
@@ -34,6 +36,7 @@ from app.modules.events.schemas import RsvpChoice
 Choice = Literal["ACCEPTED", "DECLINED", "TENTATIVE"]
 Decision = Literal["confirm", "cancel"]
 TTL = timedelta(minutes=5)
+_BUTTON = re.compile(r"ar:[A-Za-z0-9_-]{32}")
 
 
 class RsvpGrant(Base):
@@ -109,41 +112,17 @@ def _hash(value: str) -> str:
 
 
 def _ctx(db, tg_id: int):
-    from app.core import telegram_profile_grants as profiles
-
-    st, acc = profiles.transport(db, tg_id)
-    if (st and st.blocked_at is not None) or (acc and acc.blocked_at is not None):
+    person = callbacks.linked(db, tg_id)
+    ctx = callbacks.private_context(db, *person, "events") if person is not None else None
+    if person is None or ctx is None:
         return None
-    owner = db.get(User, acc.user_id) if acc else None
-    if not acc or not owner or owner.status != "ACTIVE":
+    if not ctx.has(Perm.AI_USE_TOOLS, ctx.membership.department_id):
         return None
-    orgs = db.scalars(
-        select(Membership.organization_id)
-        .join(Organization, Organization.id == Membership.organization_id)
-        .where(
-            Membership.user_id == owner.id,
-            Membership.kind == "MEMBER",
-            Membership.status == "ACTIVE",
-            Organization.status == "ACTIVE",
-        )
-    ).all()
-    if st and (st.epoch or st.organization_id is not None):
-        orgs = [org for org in orgs if org == st.organization_id]
-    if len(orgs) != 1:
-        return None
-    ctx = resolve_tenant_context(db, owner, orgs[0])
-    if not modules.is_enabled(db, ctx.org_id, "events") or not ctx.has(
-        Perm.AI_USE_TOOLS, ctx.membership.department_id
-    ):
-        return None
-    return acc, ctx
+    return person[0], ctx
 
 
 def _epoch(db, acc):
-    from app.core.telegram_profile_grants import Scope
-
-    st = db.get(Scope, acc.id)
-    return st.epoch if st else 0
+    return db.get_one(Scope, acc.id).epoch
 
 
 def _snap(db, ctx, ev):
@@ -215,27 +194,25 @@ def create(db: Session, *, tg_id: int, action: BoundAction, locale: str) -> Card
         )
     )
     audit.record_by(db, ctx, "telegram.ai.rsvp.proposed", "ai_action", action.action_id)
-    names = {
-        "ACCEPTED": ("Беру участь", "Attending"),
-        "DECLINED": ("Не беру участі", "Not attending"),
-        "TENTATIVE": ("Можливо", "Maybe"),
-    }
+    return _card(action, ev, tokens, locale)
+
+
+_ANSWERS = {
+    "ACCEPTED": ("Беру участь", "Attending"),
+    "DECLINED": ("Не беру участі", "Not attending"),
+    "TENTATIVE": ("Можливо", "Maybe"),
+}
+
+
+def _card(action: BoundAction, ev, tokens: list[str], locale: str) -> Card:
     i = int(locale != "uk")
     title = " ".join("".join(c if c.isprintable() else " " for c in ev.title).split())
-    text = f"{title}\n{ev.starts_at.isoformat()}\nRSVP: {names[action.choice][i]}"
+    text = f"{title}\n{local_time(ev.starts_at, ev.timezone)}\nRSVP: {_ANSWERS[action.choice][i]}"
     labels = (("Підтвердити", "Скасувати"), ("Confirm", "Cancel"))[i]
-    return Card(
-        action,
-        text,
-        {
-            "inline_keyboard": [
-                [
-                    {"text": label, "callback_data": "ar:" + token}
-                    for label, token in zip(labels, tokens, strict=True)
-                ]
-            ]
-        },
-    )
+    buttons = [
+        callbacks.button(label, "ar:" + token) for label, token in zip(labels, tokens, strict=True)
+    ]
+    return Card(action, text, {"inline_keyboard": [buttons]})
 
 
 def presented(db: Session, card: Card, *, chat_id: int, message_id: int) -> bool:
@@ -260,6 +237,27 @@ def presented(db: Session, card: Card, *, chat_id: int, message_id: int) -> bool
     return True
 
 
+def _pressed_grant(db, pressed, acc, ctx) -> RsvpGrant | None:
+    hashed = _hash(pressed.data[3:])
+    return db.scalar(
+        select(RsvpGrant)
+        .where(
+            RsvpGrant.account_id == acc.id,
+            RsvpGrant.organization_id == ctx.org_id,
+            RsvpGrant.user_id == ctx.user_id,
+            RsvpGrant.message_id == pressed.message_id,
+            RsvpGrant.status == "PRESENTED",
+            RsvpGrant.profile_epoch == _epoch(db, acc),
+            (RsvpGrant.confirm_hash == hashed) | (RsvpGrant.cancel_hash == hashed),
+        )
+        .with_for_update()
+    )
+
+
+def bound_action(g: RsvpGrant) -> BoundAction:
+    return BoundAction(**{name: getattr(g, name) for name in BoundAction.__dataclass_fields__})
+
+
 def decide(
     db: Session,
     *,
@@ -267,87 +265,57 @@ def decide(
     confirm_at_ai: Callable[[BoundAction, Decision], DecisionReceipt],
 ) -> str:
     """Invoke only via already verified Telegram webhook. No effect without an exact AI receipt."""
-    sender = callback.get("from")
-    msg = callback.get("message")
-    data = callback.get("data")
+    pressed = callbacks.parse(callback)
     if (
-        not isinstance(sender, dict)
-        or sender.get("is_bot") is not False
-        or not isinstance(msg, dict)
-        or not isinstance(data, str)
-        or not re.fullmatch(r"ar:[A-Za-z0-9_-]{32}", data)
+        pressed is None
+        or not pressed.declared_human
+        or pressed.message_id is None
+        or not _BUTTON.fullmatch(pressed.data)
     ):
         return "ignored"
-    chat = msg.get("chat")
-    tg_id = sender.get("id")
-    msg_id = msg.get("message_id")
-    if (
-        type(tg_id) is not int
-        or tg_id <= 0
-        or type(msg_id) is not int
-        or msg_id <= 0
-        or not isinstance(chat, dict)
-        or chat.get("type") != "private"
-        or type(chat.get("id")) is not int
-        or chat["id"] != tg_id
-    ):
-        return "ignored"
-    current = _ctx(db, tg_id)
+    current = _ctx(db, pressed.tg_id)
     if not current:
         return "ignored"
     acc, ctx = current
-    hashed = _hash(data[3:])
-    g = db.scalar(
-        select(RsvpGrant)
-        .where(
-            RsvpGrant.account_id == acc.id,
-            RsvpGrant.organization_id == ctx.org_id,
-            RsvpGrant.user_id == ctx.user_id,
-            RsvpGrant.message_id == msg_id,
-            (RsvpGrant.confirm_hash == hashed) | (RsvpGrant.cancel_hash == hashed),
-        )
-        .with_for_update()
-    )
-    if not g or g.status != "PRESENTED" or g.profile_epoch != _epoch(db, acc):
+    g = _pressed_grant(db, pressed, acc, ctx)
+    if g is None:
         return "ignored"
-    action = BoundAction(
-        g.action_id,
-        g.account_id,
-        g.organization_id,
-        g.user_id,
-        g.event_id,
-        g.event_version,
-        g.participant_revision,
-        g.choice,
-        g.expires_at,
-    )
-    decision: Decision = "confirm" if hmac.compare_digest(hashed, g.confirm_hash) else "cancel"
+    confirmed = hmac.compare_digest(_hash(pressed.data[3:]), g.confirm_hash)
+    outcome = _outcome(db, ctx, g, confirmed, confirm_at_ai)
+    if outcome is None:
+        return "not_confirmed"
+    g.status = outcome
+    audit.record_by(db, ctx, "telegram.ai.rsvp." + outcome.lower(), "ai_action", g.action_id)
+    return outcome.lower()
 
-    def stale():
-        g.status = "STALE"
-        audit.record_by(db, ctx, "telegram.ai.rsvp.stale", "ai_action", g.action_id)
-        return "stale"
 
+def _outcome(db, ctx, g: RsvpGrant, confirmed: bool, confirm_at_ai) -> str | None:
+    """The final state of the card, or None if the AI service did not record the decision:
+    the card then stays open."""
+    action = bound_action(g)
     if g.expires_at <= datetime.now(UTC) or not hmac.compare_digest(action.digest, g.proposal_hash):
-        return stale()
-    if decision == "confirm":
+        return "STALE"
+    if confirmed:
         try:
             ev = service.get_visible(db, ctx, action.event_id, lock=True)
         except AppError:
-            return stale()
+            return "STALE"
         if ev.version != action.event_version or _snap(db, ctx, ev) != action.participant_revision:
-            return stale()
-    receipt = confirm_at_ai(action, decision)
-    if receipt != DecisionReceipt(action.action_id, action.digest, acc.id, decision):
-        return "not_confirmed"
+            return "STALE"
+    decision: Decision = "confirm" if confirmed else "cancel"
+    try:
+        receipt = confirm_at_ai(action, decision)
+    except PrivateAiUnavailable:
+        return None
+    if receipt != DecisionReceipt(action.action_id, action.digest, action.account_id, decision):
+        return None
     if g.expires_at <= datetime.now(UTC):
-        return stale()
-    if decision == "confirm":
-        try:
-            with db.begin_nested():
-                service.rsvp(db, ctx, action.event_id, RsvpChoice(action.choice), waitlist=False)
-        except AppError:
-            return stale()
-    g.status = "EXECUTED" if decision == "confirm" else "CANCELLED"
-    audit.record_by(db, ctx, "telegram.ai.rsvp." + g.status.lower(), "ai_action", g.action_id)
-    return g.status.lower()
+        return "STALE"
+    if not confirmed:
+        return "CANCELLED"
+    try:
+        with db.begin_nested():
+            service.rsvp(db, ctx, action.event_id, RsvpChoice(action.choice), waitlist=False)
+    except AppError:
+        return "STALE"
+    return "EXECUTED"

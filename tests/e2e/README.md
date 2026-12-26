@@ -1,4 +1,4 @@
-# Browser end-to-end tests (spec 28.4)
+# Browser end-to-end tests
 
 Playwright drives the real web app against the real platform API, worker and AI service. Nothing
 is mocked inside the browser except one thing in scenario J (the AI calls are routed to a second
@@ -17,8 +17,12 @@ the public API, so specs are independent, can run in parallel and never touch th
 | `h-cross-tenant` | H, Demo 5 | Organization B ids under A return 404 on every module; lists never leak; the AI never retrieves B's documents |
 | `i-provider-failure` | I, Demo 5 | Calendar outage: booking stays `PENDING_EXTERNAL`, conflicts still enforced, other work continues; after the outage the worker syncs it to `CONFIRMED` |
 | `j-llm-offline` | J, Demo 5 | LLM down: `/llmz` 503 but `/readyz` 200; a chat turn is recorded as a FAILED run with `llm_error` and no invented answer; the UI says the model is unreachable; knowledge listing, events and bookings keep working |
-| `k-mobile-employee` | spec 35 "responsive" | At 390 x 844 with touch: menu navigation, RSVP and a lunch order work, and no page scrolls horizontally |
-| `l-account-and-files` | spec 35 self-service | The language picked in the browser is used for notifications; a changed password ends the other session; a menu CSV is checked, refused by line, then imported; a finished event is archived and found again |
+| `k-mobile-employee` | K, phone | At 390 x 844 with touch: menu navigation, RSVP and a lunch order work, and no page scrolls horizontally |
+| `l-account-and-files` | L, self-service | The language picked in the browser is used for notifications; a changed password ends the other session; a menu CSV is checked, refused by line, then imported; a finished event is archived and found again |
+| `l-reschedule` | L, reschedule | An organizer moves a published event from its page |
+| `m-visual-a11y-v1` | M | Screenshots and axe checks of the main pages; no serious or critical violation |
+| `n-invoice` | N | An invoice can be reconciled only after it was approved and paid |
+| `o-office-map` | O | A desk is picked on the office map with the keyboard and booked; the map then shows it as busy |
 
 ## Running
 
@@ -55,5 +59,5 @@ It shares the database with the main AI instance; only the model endpoint is unr
 ## In CI
 
 `.github/workflows/e2e.yml` builds the Compose stack, starts the offline-model instance for
-scenario J and runs the suite weekly, manually, on `reengineering/*` pull requests and on any
+scenario J and runs the suite weekly, manually, on pull requests from `release/*` and `reengineering/*` branches and on any
 pull request labelled `run-e2e`.

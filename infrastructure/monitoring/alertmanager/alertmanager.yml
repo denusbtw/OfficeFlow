@@ -1,4 +1,4 @@
-# Alertmanager configuration for OfficeFlow observability profile (ADR-0019, D-067).
+# Alertmanager configuration for OfficeFlow observability profile (ADR-0019).
 # Routes alerts by owner and severity; operators configure real SMTP / webhook
 # receivers via environment substitution or an override mount.
 global:

@@ -1,4 +1,4 @@
-// Scenario J (spec 28.10): the language model is unreachable. The AI service must say so plainly
+// Scenario J: the language model is unreachable. The AI service must say so plainly
 // (no invented answer, no silent fallback to the test model) while the rest of OfficeFlow keeps
 // working: events, bookings and the knowledge list do not depend on the model.
 // Needs a second AI service instance configured with an unreachable LLM endpoint, e.g.

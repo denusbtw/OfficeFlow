@@ -2,9 +2,20 @@
 
 ## Unreleased (1.0 candidate, not released)
 
-See [release evidence](audit/final-release/FINAL_RELEASE_READINESS.md).
-The 1.0 designation describes the product candidate. Package build versions and
-the /api/v1 compatibility boundary evolve independently.
+Open limitations: [release status](docs/release-readiness.md).
+
+- Fixed: deactivating a person in one organization signed them out of all others; a Telegram Mini App
+  sign-in failed when a second profile was selected; saving an event after a conflict overwrote the
+  other person's change; editing an order before it had loaded dropped its lines; cancelling an
+  assistant run could mark an executed plan as cancelled.
+- Budgets that differ only in cost center or project can coexist (migration 0025, which also adds
+  indexes). Closing a food order after the organization changed its currency answers 409
+  `currency_mismatch`.
+- Two changes that block each other answer 409 `concurrent_update` instead of 500, and moving
+  departments at the same time can no longer create a loop.
+- `food.group_submitted` also carries `currency`.
+- Buttons of old Telegram messages answer that they expired and send a new menu.
+- The first page of the web app loads about a third less JavaScript.
 
 - Core Compose startup no longer requires AI. Optional profiles cover AI, automation, monitoring and mail.
 - Finance can reserve budget when submitting a request. Existing organizations retain final-approval checks.

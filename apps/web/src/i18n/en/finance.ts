@@ -74,7 +74,6 @@ export const finance = {
   "finance.period": "Period",
   "finance.limit": "Limit",
   "finance.limitIn": "Limit ({currency})",
-  "finance.committed": "Committed",
   "finance.remaining": "Remaining",
   "finance.used": "Used",
   "finance.usedOf": "{name}: used",

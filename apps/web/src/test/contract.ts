@@ -113,7 +113,7 @@ function bodyProblems(call: Call, op: Operation, c: Contract): string[] {
   return Object.keys(call.body).length ? ["body: is not expected"] : [];
 }
 
-export function contractProblems(call: Call): string[] {
+function contractProblems(call: Call): string[] {
   const found = find(call);
   if (!found) return [`${call.method} ${call.path}: no such operation`];
   return [...queryProblems(call, found.op, found.contract), ...bodyProblems(call, found.op, found.contract)]

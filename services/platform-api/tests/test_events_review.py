@@ -16,8 +16,12 @@ from app.core.db import session_factory
 from app.core.outbox import OutboxEvent
 from app.core.scheduler import run_due
 from app.modules.events import notifications, recurrence
+from app.modules.events.service import OUTBOX_ATTENDANCE_MILESTONE
+from app.modules.food.service import EV_PARTICIPATION
 from tests import test_migration_round_trip
 from tests.conftest import TEST_URL, add_member, create_department, drain, future, iso
+from tests.test_fix_business_food_finance import order, vendor
+from tests.test_fix_business_food_finance import session as food_session
 
 copy = test_migration_round_trip.copy
 HOUR = timedelta(hours=1)
@@ -624,3 +628,24 @@ def test_reminder_is_sent_again_after_a_move(admin):
     )
     run_due(session_factory(), now=future(96) - 2 * HOUR, **remind)
     assert titles(emp).count("Reminder: Planning") == 2
+
+
+def test_a_person_who_leaves_is_not_announced_as_a_milestone(admin):
+    def buckets(kind):
+        with session_factory()() as db:
+            rows = db.scalars(
+                select(OutboxEvent).where(OutboxEvent.event_type == kind).order_by(OutboxEvent.id)
+            )
+            return sorted(e.payload["bucket"] for e in rows)
+
+    people = [admin, *(add_member(admin) for _ in range(19))]
+    ev = published(admin)
+    v, item = vendor(admin)
+    sid = food_session(admin, [v])["id"]
+    for person in people:
+        ok(person.post(f"events/{ev['id']}/rsvp", {"status": "ACCEPTED"}))
+        ok(order(person, sid, item))
+    ok(people[-1].post(f"events/{ev['id']}/rsvp", {"status": "DECLINED"}))
+    ok(people[-1].put(f"food/sessions/{sid}/my-order", {"lines": []}))
+    assert buckets(OUTBOX_ATTENDANCE_MILESTONE) == [10, 20]
+    assert buckets(EV_PARTICIPATION) == [10, 20]

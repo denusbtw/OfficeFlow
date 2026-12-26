@@ -37,7 +37,7 @@ def _spec(module_id: str = "sdk_t", version: str = "1.0.0", **kw) -> ModuleSpec:
     )
 
 
-# ------------------------------------------------------------------ versions (AR-03)
+# ------------------------------------------------------------------ versions
 
 
 @pytest.mark.parametrize(
@@ -69,7 +69,7 @@ def test_malformed_versions_are_rejected(bad):
         modules.register(_spec(version=bad))
 
 
-# ----------------------------------------------------------------- contracts (AR-04)
+# ----------------------------------------------------------------- contracts
 
 
 @pytest.mark.parametrize(
@@ -161,7 +161,7 @@ def test_inconsistent_declarations_are_rejected(app, kw, message):
     assert modules.registry.find("sdk_t") is None
 
 
-# ------------------------------------------------------------------ registry (AR-02)
+# ------------------------------------------------------------------ registry
 
 
 def test_registries_are_independent(app):

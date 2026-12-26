@@ -2,12 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { get, post } from "../../api/client";
 import type { AiRun, Answer, ChatMessage, Conversation, ConversationDetail, Proposal, ToolProposal } from "../../api/types";
+import { useRefreshAreas } from "../../app/cache";
 import { useSession } from "../../app/session";
 import { enumLabel, hasKey, translate, useI18n, type Locale } from "../../i18n";
 import { DateTime, Money } from "../../ui/format";
 import {
   Badge, Button, Card, ErrorState, Loading, PageHeader, TabPanel, Tabs, useToast,
 } from "../../ui/ui";
+import { EVENT_AREAS } from "../events/refresh";
 import { aiCodeText, aiError } from "./errors";
 import { Knowledge } from "./Knowledge";
 import { streamMessage } from "./stream";
@@ -82,7 +84,7 @@ function Chat() {
     onError: (e) => toast(aiError(e), "bad"),
   });
   return (
-    <div className="chat assistant-chat">
+    <div className="assistant-chat">
       <Card className="convs assistant-history">
         <div className="assistant-history-header"><h2>{t("ai.conversations")}</h2><Button variant="primary" busy={create.isPending} onClick={() => create.mutate(t("ai.newChat"))}>{t("ai.newChat")}</Button></div>
         {(convs.data?.length ?? 0) > 3 ? <input type="search" aria-label={t("ai.searchConversations")} placeholder={t("ai.searchConversations")} value={search} onChange={(e) => setSearch(e.target.value)} /> : null}
@@ -229,7 +231,14 @@ function RunPanel({ runId }: { runId: string }) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const qc = useQueryClient();
+  const refresh = useRefreshAreas();
   const q = useQuery({ queryKey: ["ai", "run", runId], queryFn: () => get<AiRun>(`ai/runs/${runId}`) });
+  // The assistant writes through the same modules as the pages do, and through their plugins.
+  const executed = (u: AiRun) => {
+    qc.setQueryData(["ai", "run", runId], u);
+    void qc.invalidateQueries({ queryKey: ["ai", "conversation"] });
+    refresh([...EVENT_AREAS, "plugin"]);
+  };
   const cancel = useMutation({
     mutationFn: () => post<AiRun>(`ai/runs/${runId}/cancel`),
     onSuccess: (u) => {
@@ -241,10 +250,7 @@ function RunPanel({ runId }: { runId: string }) {
   });
   const resume = useMutation({
     mutationFn: (actionId: string) => post<AiRun>(`ai/actions/${actionId}/resume`),
-    onSuccess: (u) => {
-      qc.setQueryData(["ai", "run", runId], u);
-      void qc.invalidateQueries({ queryKey: ["ai", "conversation"] });
-    },
+    onSuccess: executed,
     onError: (e) => toast(aiError(e), "bad"),
   });
   if (q.isPending) return <Loading />;
@@ -255,7 +261,7 @@ function RunPanel({ runId }: { runId: string }) {
   return (
     <div className="run">
       {run.action?.status === "PENDING" && run.status === "AWAITING_CONFIRMATION"
-        ? <ProposalReview run={run} onDone={(u) => { qc.setQueryData(["ai", "run", runId], u); void qc.invalidateQueries({ queryKey: ["ai", "conversation", run.conversation_id] }); }} />
+        ? <ProposalReview run={run} onDone={executed} />
         : null}
       {run.action && run.action.status !== "PENDING" ? (
         <div className="small">{t("ai.proposal")} <Badge value={run.action.status} /></div>

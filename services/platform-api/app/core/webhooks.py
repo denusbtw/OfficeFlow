@@ -28,6 +28,7 @@ from typing import Any
 from urllib.parse import SplitResult, urlsplit
 
 import httpx
+from cryptography.exceptions import InvalidTag
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -217,7 +218,8 @@ def _split(url: str) -> SplitResult:
         parts = urlsplit(url)
         _ = parts.port
         (parts.hostname or "").encode("idna")
-    except ValueError:
+        httpx.URL(url)
+    except (ValueError, httpx.InvalidURL):
         raise UnprocessableEntity("Webhook URL is malformed", code="webhook_url_invalid") from None
     return parts
 
@@ -389,12 +391,16 @@ def _attempt(
 ) -> tuple[int | None, str | None, int]:
     body = json.dumps(d.body, separators=(",", ":"), sort_keys=True).encode()
     ts = int(now.timestamp())
+    try:
+        signature = signature_header(sub, str(d.message_id), ts, body, now)
+    except (ValueError, InvalidTag) as exc:  # e.g. its key left the keyring too early
+        return None, f"secret unreadable: {type(exc).__name__}", 0
     headers = {
         "Content-Type": "application/json",
         "User-Agent": "OfficeFlow-Webhooks/1",
         "webhook-id": str(d.message_id),
         "webhook-timestamp": str(ts),
-        "webhook-signature": signature_header(sub, str(d.message_id), ts, body, now),
+        "webhook-signature": signature,
     }
     started = time.monotonic()
     try:
