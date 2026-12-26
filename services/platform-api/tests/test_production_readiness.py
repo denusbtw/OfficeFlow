@@ -466,7 +466,7 @@ def test_full_employee_offboarding_cascade_and_approval_reassignment(admin, monk
 
 
 def test_events_waitlist_promotion_guests_reschedule_and_rejected_cancel(admin):
-    # E2: cancel REJECTED event
+    # Cancel REJECTED event
     emp = add_member(admin, name="Organ")
     ev_rej = emp.post(
         "events",
@@ -480,7 +480,7 @@ def test_events_waitlist_promotion_guests_reschedule_and_rejected_cancel(admin):
     admin.post(f"events/{ev_rej}/reject", {"reason": "no budget"})
     assert emp.post(f"events/{ev_rej}/cancel").json()["status"] == "CANCELLED"
 
-    # E3: agenda session shifts on reschedule, rejects shrink outside bounds
+    # Agenda session shifts on reschedule, rejects shrink outside bounds
     ev = admin.post(
         "events",
         {
@@ -506,8 +506,8 @@ def test_events_waitlist_promotion_guests_reschedule_and_rejected_cancel(admin):
     )
     assert upd.status_code == 200
     shifted = admin.get(f"events/{eid}/sessions").json()[0]
-    assert shifted["starts_at"].startswith(future(50, 30).strftime("%Y-%m-%dT%H"))
-    # E11: event_updated emitted in outbox
+    assert datetime.fromisoformat(shifted["starts_at"]) == future(50, 30)
+    # event_updated emitted in outbox
     outbox_evs = admin.get(
         "outbox/deliveries", params={"event_type": "events.event_updated"}
     ).json()
@@ -600,11 +600,11 @@ def test_booking_universal_types_floor_plans_shared_capacity_concurrency_and_fea
     [t.join() for t in threads]
     assert sorted(codes) == [201, 201, 201, 409, 409, 409]
 
-    # Exclusive room: recurring, waitlist, ETag If-Match, past block rejected, private masking (B9)
+    # Exclusive room: recurring, waitlist, ETag If-Match, past block rejected, private masking
     room = admin.post(
         "resources", {"resource_type": "PARKING", "name": "Spot P1", "capacity": 1}
     ).json()["id"]
-    # B2: past block rejected
+    # Past block rejected
     assert (
         admin.post(
             "bookings/blocks",
@@ -694,7 +694,7 @@ def test_booking_universal_types_floor_plans_shared_capacity_concurrency_and_fea
         for n in notices.json()["items"]
     )
 
-    # B9: private INVITE_ONLY event purpose masked for non-invited employee
+    # Private INVITE_ONLY event purpose masked for non-invited employee
     priv_ev = admin.post(
         "events",
         {
@@ -717,7 +717,7 @@ def test_booking_universal_types_floor_plans_shared_capacity_concurrency_and_fea
     seen_by_emp = u_a.get(f"bookings/{pb}").json()
     assert seen_by_emp["purpose"] == "Private event" and seen_by_emp["event_id"] is None
 
-    # B10: /mock/* gated in production
+    # /mock/* gated in production
     cid = admin.post("calendar-connections", {"name": "M", "provider": "MOCK"}).json()["id"]
     monkeypatch.setattr(get_settings(), "environment", "production")
     assert (
@@ -747,12 +747,12 @@ def test_food_delivery_fee_snapshot_price_preservation_allergens_subsidy_and_fin
         {"name": "Pasta", "price_minor": 200_00, "allergens": ["gluten", "dairy"]},
     ).json()
     assert m1["allergens"] == ["gluten", "dairy"]
-    # F9: MenuItemUpdate edits name & allergens
+    # MenuItemUpdate edits name & allergens
     upd = om.patch(f"food/menu-items/{m1['id']}", {"name": "Penne Pasta", "allergens": ["gluten"]})
     assert upd.status_code == 200 and upd.json()["name"] == "Penne Pasta"
     m2 = om.post(f"food/vendors/{v}/menu", {"name": "Salad", "price_minor": 100_00}).json()
 
-    # F7: delivery_at < deadline_at rejected
+    # delivery_at < deadline_at rejected
     assert (
         om.post(
             "food/sessions",
@@ -782,7 +782,7 @@ def test_food_delivery_fee_snapshot_price_preservation_allergens_subsidy_and_fin
         },
     ).json()["id"]
 
-    # F2: u1 orders Pasta at 200_00; price raises to 350_00; u1 adds Salad -> Pasta keeps 200_00!
+    # u1 orders Pasta at 200_00; price raises to 350_00; u1 adds Salad -> Pasta keeps 200_00
     u1.put(f"food/sessions/{sid}/my-order", {"lines": [{"menu_item_id": m1["id"], "quantity": 1}]})
     om.patch(f"food/menu-items/{m1['id']}", {"price_minor": 350_00})
     order = u1.put(
@@ -805,14 +805,14 @@ def test_food_delivery_fee_snapshot_price_preservation_allergens_subsidy_and_fin
     s2 = u1.post(f"food/sessions/{sid}/shared-items", sh_body, headers={"Idempotency-Key": "sh-1"})
     assert s1.status_code == s2.status_code == 201 and s2.headers["Idempotent-Replayed"] == "true"
 
-    # Lock session -> F1: mutate vendor delivery fee to 999_00 -> snapshot stays 50_00!
+    # Lock session -> mutate vendor delivery fee to 999_00 -> snapshot stays 50_00
     om.post(f"food/sessions/{sid}/close")
     om.patch(f"food/vendors/{v}", {"delivery_fee_minor": 999_00})
     summ = om.get(f"food/sessions/{sid}/summary").json()
     assert summ["groups"][0]["delivery_fee_minor"] == 50_00
     assert summ["total_minor"] == 450_00  # 300 + 100 + 50
 
-    # Finalize -> Approve -> Cancel Finance Request (FN3/F6) -> Session reverts to LOCKED!
+    # Finalize -> Approve -> Cancel Finance Request -> Session reverts to LOCKED
     fin_req_id = om.post(f"food/sessions/{sid}/finalize").json()["finance_request_id"]
     admin.post(f"finance/requests/{fin_req_id}/approve")
     assert om.get(f"food/sessions/{sid}").json()["status"] == "READY_FOR_SUBMISSION"
@@ -844,7 +844,7 @@ def test_food_delivery_fee_snapshot_price_preservation_allergens_subsidy_and_fin
         == 204
     )
     assert om.get(f"food/sessions/{sid}").json()["status"] == "COMPLETED"
-    # F3: ExpenseRecord auto-recorded and request completed!
+    # ExpenseRecord auto-recorded and request completed
     fin_req = admin.get(f"finance/requests/{fin_req_id2}").json()
     assert fin_req["status"] == "COMPLETED" and fin_req["actual_amount_minor"] == 400_00
     # Refund adjusts linked finance request!
@@ -856,7 +856,7 @@ def test_food_delivery_fee_snapshot_price_preservation_allergens_subsidy_and_fin
     )
     assert admin.get(f"finance/requests/{fin_req_id2}").json()["actual_amount_minor"] == 350_00
 
-    # F4: All groups failing cancels session
+    # All groups failing cancels session
     sid_fail = om.post(
         "food/sessions",
         {
@@ -901,7 +901,7 @@ def test_food_delivery_fee_snapshot_price_preservation_allergens_subsidy_and_fin
 def test_finance_budgets_adjustments_variance_csv_and_tax_adapters(admin):
     from app.modules.finance.notifications import format_minor
 
-    # FN12: ISO currency minor-unit formatting
+    # ISO currency minor-unit formatting
     assert format_minor(12345, "USD") == "123.45 USD"
     assert format_minor(500, "JPY") == "500 JPY"
     assert format_minor(12345, "KWD") == "12.345 KWD"
@@ -917,7 +917,7 @@ def test_finance_budgets_adjustments_variance_csv_and_tax_adapters(admin):
     today = date.today()
     day = (today + timedelta(days=5)).isoformat()
 
-    # Budget CRUD + FN1: record_expense enforces Budget.limit_minor even with overspend tolerance!
+    # Budget CRUD: record_expense enforces Budget.limit_minor even with overspend tolerance
     admin.patch("modules/finance", {"settings": {"overspend_tolerance_percent": 20}})
     bud = admin.post(
         "finance/budgets",
@@ -936,11 +936,11 @@ def test_finance_budgets_adjustments_variance_csv_and_tax_adapters(admin):
         admin.patch(f"finance/budgets/{bud['id']}", {"name": "Eng Cloud Q4"}).json()["name"]
         == "Eng Cloud Q4"
     )
-    # FN10: dept manager with department-scoped FINANCE_VIEW_REPORTS sees budgets & approvals
+    # Dept manager with department-scoped FINANCE_VIEW_REPORTS sees budgets & approvals
     assert mgr.get("finance/reports/budgets").status_code == 200
     assert mgr.get("finance/reports/approvals").status_code == 200
 
-    # Request 1000_00, approve reduced to 950_00 (FN11), record 1050_00 -> exceeds budget -> 409!
+    # Request 1000_00, approve reduced to 950_00, record 1050_00 -> exceeds budget -> 409
     req = emp.post(
         "finance/requests",
         {
@@ -992,7 +992,7 @@ def test_finance_budgets_adjustments_variance_csv_and_tax_adapters(admin):
     csv_text = admin.get("finance/reports/export.csv").text
     assert "'=SUM(1,2) AWS" in csv_text and "REFUND" in csv_text
 
-    # FN2: Cancelled/rejected excluded from estimated_minor & approved_minor in summary
+    # Cancelled/rejected excluded from estimated_minor & approved_minor in summary
     req2 = emp.post(
         "finance/requests",
         {
@@ -1092,11 +1092,11 @@ def test_finance_budgets_adjustments_variance_csv_and_tax_adapters(admin):
     assert v2_calc.json()["unverified_warning"] is None
 
 
-def test_finance_fn4_fn5_fn6_fn9(admin):
+def test_finance_validation_self_approval_policy_steps_and_service_delegation(admin):
     cat = admin.post("finance/categories", {"name": "Office"}).json()["id"]
     day = (date.today() + timedelta(days=5)).isoformat()
 
-    # FN4: description=None rejected with 422
+    # description=None rejected with 422
     req = admin.post(
         "finance/requests",
         {"title": "Pens", "category_id": cat, "estimated_amount_minor": 100_00, "expected_on": day},
@@ -1107,12 +1107,12 @@ def test_finance_fn4_fn5_fn6_fn9(admin):
     )
     assert r.status_code == 422
 
-    # FN5: allow_self_approval=True allows sole org_admin to submit & approve
+    # allow_self_approval=True allows sole org_admin to submit & approve
     admin.patch("modules/finance", {"settings": {"allow_self_approval": True}})
     assert admin.post(f"finance/requests/{req['id']}/submit").status_code == 200
     assert admin.post(f"finance/requests/{req['id']}/approve").json()["status"] == "APPROVED"
 
-    # FN6: multi-step policy rejects submit if step 2 has no eligible approver
+    # Multi-step policy rejects submit if step 2 has no eligible approver
     admin.patch("modules/finance", {"settings": {"allow_self_approval": False}})
     admin.post(
         "finance/policies",
@@ -1137,7 +1137,7 @@ def test_finance_fn4_fn5_fn6_fn9(admin):
     assert r.status_code == 409 and r.json()["error"]["code"] == "no_eligible_approver"
     assert r.json()["error"]["details"]["position"] == 2
 
-    # FN9: delegation to SERVICE account (API token) rejected
+    # Delegation to SERVICE account (API token) rejected
     tok = admin.post("api-tokens", {"name": "svc", "scopes": ["events.create"]}).json()
     now = datetime.now(UTC)
     r = admin.post(
@@ -1152,7 +1152,7 @@ def test_finance_fn4_fn5_fn6_fn9(admin):
 
 
 def test_events_series_submit_null_guard_and_booking_quota_delegation(admin):
-    # E4 + E5 + E6: approval-required series submit, null guard, invite_series validation
+    # Approval-required series submit, null guard, invite_series validation
     emp = add_member(admin, name="SeriesOrg")
     s = emp.post(
         "event-series",
@@ -1166,18 +1166,18 @@ def test_events_series_submit_null_guard_and_booking_quota_delegation(admin):
     assert s.status_code == 201, s.text
     sid = s.json()["id"]
     etag = s.headers["ETag"]
-    # E4: null description rejected
+    # Null description rejected
     assert (
         emp.patch(
             f"event-series/{sid}", {"description": None}, headers={"If-Match": etag}
         ).status_code
         == 422
     )
-    # E5: submit_series transitions occurrences to PENDING_APPROVAL
+    # submit_series transitions occurrences to PENDING_APPROVAL
     sub = emp.post(f"event-series/{sid}/submit")
     assert sub.status_code == 200
     assert all(o["status"] == "PENDING_APPROVAL" for o in sub.json()["occurrences"])
-    # E6: invite_series validates unknown user even if needed
+    # invite_series validates unknown user even if needed
     assert (
         emp.post(f"event-series/{sid}/invitations", {"user_ids": [str(uuid.uuid4())]}).status_code
         == 422

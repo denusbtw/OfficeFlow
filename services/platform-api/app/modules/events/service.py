@@ -557,7 +557,7 @@ def update_event(db, ctx, event_id, body: EventUpdate, if_match_version: int) ->
     if ev.series_id is not None and changes:
         ev.is_exception = True  # series-level edits no longer override this occurrence
     _validate(ev, _settings(db, ctx))
-    # E3: check or shift agenda items on reschedule.
+    # Check or shift agenda items on reschedule.
     if ev.starts_at != old_starts or ev.ends_at != old_ends:
         _shift_agenda(db, ev, old_starts)
     _check_capacity(db, ev)

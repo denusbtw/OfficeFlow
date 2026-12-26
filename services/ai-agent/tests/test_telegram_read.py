@@ -236,3 +236,29 @@ def test_a_second_question_searches_for_itself(internal, organizer, employee, pl
     second = req(internal, {**payload, "update_id": 2, "question": QUESTION})
     assert second.status_code == 200, second.text
     assert second.json()["status"] == "answered"
+
+
+def test_native_text_includes_conflict_notice_when_sources_disagree():
+    base = {
+        "answer": "Policy A says 300 UAH [S1], Policy B says 500 UAH [S2].",
+        "grounded": True,
+        "abstained": False,
+        "conflict": True,
+        "conflict_note": "Policy A and Policy B state different meal limits.",
+        "citations": [
+            {"ref": "S1", "title": "Policy A", "version_no": 1},
+            {"ref": "S2", "title": "Policy B", "version_no": 2},
+        ],
+    }
+    en = telegram_read._native_text(base, "en")
+    assert "Note: sources disagree. Policy A and Policy B state different meal limits." in en
+    assert "[S1] Policy A (v1)" in en
+
+    uk = telegram_read._native_text({**base, "conflict_note": None}, "uk")
+    assert "Примітка: джерела суперечать одне одному" in uk
+
+    abstained = telegram_read._native_text({**base, "abstained": True}, "en")
+    assert "sources disagree" not in abstained
+
+    no_conflict = telegram_read._native_text({**base, "conflict": False}, "en")
+    assert "sources disagree" not in no_conflict

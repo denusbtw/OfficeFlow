@@ -40,6 +40,7 @@ from app.core.telegram_models import (
 _COMMAND = re.compile(r"^/([a-z_]+)(?:@(\w+))?(?:\s+(\S+))?\s*$", re.IGNORECASE)
 # Private business commands accept structured multi-word values.
 _PRIVATE_COMMAND = re.compile(r"^/([a-z_]+)(?:@(\w+))?(?:[ \t]+([^\r\n]{1,1500}))?$", re.IGNORECASE)
+_ASK_COMMAND = re.compile(r"^/ask(?:@(\w+))?(?:\s+(.+))?$", re.IGNORECASE | re.DOTALL)
 MAX_MESSAGE = 1600
 
 # ------------------------------------------------------------------ registry
@@ -290,6 +291,10 @@ def _on_callback(db: Session, callback: Any, uid: int) -> str:
     return result
 
 
+def _bot_matches(bot: str | None) -> bool:
+    return not bot or bot.lower() == (get_settings().telegram_bot_username or "").lower()
+
+
 def _on_message(db: Session, message: Any, uid: int) -> str:
     if not isinstance(message, dict) or not isinstance(message.get("text"), str):
         return "ignored"
@@ -297,24 +302,58 @@ def _on_message(db: Session, message: Any, uid: int) -> str:
     if type(chat.get("id")) is not int or type(sender.get("id")) is not int:
         return "ignored"
     raw = message["text"].strip()
+    if chat.get("type") == "private":
+        if chat["id"] != sender["id"]:
+            return "ignored"
+        return _on_private_message(db, uid, chat, sender, raw)
+    return _on_group_message(db, chat, sender, raw)
+
+
+def _on_private_message(db: Session, uid: int, chat: dict, sender: dict, raw: str) -> str:
+    ask = _ASK_COMMAND.fullmatch(raw)
+    if ask is not None:
+        bot, arg = ask.group(1), ask.group(2)
+        if not _bot_matches(bot):
+            return "ignored"
+        if len(raw) > MAX_MESSAGE:
+            return _reply_ai_limit(db, chat, sender)
+        question = arg.strip() if arg else None
+        if question:
+            return _ask_ai(db, uid, chat, sender, question)
+        return _private(db, sender, "ask", None)
     if len(raw) > MAX_MESSAGE:
+        if not raw.startswith("/") and telegram_ai_jobs.enabled():
+            return _reply_ai_limit(db, chat, sender)
         return "ignored"
-    private = chat.get("type") == "private"
-    if private and chat["id"] != sender["id"]:
-        return "ignored"
-    found = (_PRIVATE_COMMAND if private else _COMMAND).fullmatch(raw)
+    found = _PRIVATE_COMMAND.fullmatch(raw)
     if found is None:
-        if private and raw and not raw.startswith("/") and telegram_ai_jobs.enabled():
+        if raw and not raw.startswith("/") and telegram_ai_jobs.enabled():
             return _ask_ai(db, uid, chat, sender, raw)
         return "ignored"
     command, bot, arg = found.group(1).lower(), found.group(2), found.group(3)
-    if bot and bot.lower() != (get_settings().telegram_bot_username or "").lower():
+    if not _bot_matches(bot):
+        return "ignored"
+    return _on_private_command(db, uid, chat, sender, command, arg)
+
+
+def _on_group_message(db: Session, chat: dict, sender: dict, raw: str) -> str:
+    if len(raw) > MAX_MESSAGE or chat.get("type") not in ("group", "supergroup"):
+        return "ignored"
+    found = _COMMAND.fullmatch(raw)
+    if found is None:
+        return "ignored"
+    command, bot, arg = found.group(1).lower(), found.group(2), found.group(3)
+    if not _bot_matches(bot):
         return "ignored"  # addressed to another bot in a group
-    if private:
-        return _on_private_command(db, uid, chat, sender, command, arg)
-    if chat.get("type") in ("group", "supergroup") and command == "connect" and arg:
+    if command == "connect" and arg:
         return _connect_group(db, chat, sender, arg)
     return "ignored"  # nothing else is answered in groups: no data leaks there
+
+
+def _reply_ai_limit(db: Session, chat: dict, sender: dict) -> str:
+    code = "private_ai_too_long" if telegram_ai_jobs.enabled() else "private_ai_disabled"
+    reply(db, chat["id"], _AI_FEEDBACK[code], telegram.reader_locale(db, sender))
+    return code
 
 
 def _on_private_command(
@@ -345,6 +384,10 @@ _AI_FEEDBACK = {
         "Link your OfficeFlow account first.", "Спочатку прив'яжіть обліковий запис OfficeFlow."
     ),
     "private_ai_invalid": T("Enter a short question.", "Введіть коротке запитання."),
+    "private_ai_too_long": T(
+        "Your question is too long (maximum 1,600 characters).",
+        "Запитання занадто довге (максимум 1600 символів).",
+    ),
     "private_ai_disabled": T(
         "Native AI is unavailable. Use OfficeFlow.",
         "AI у Telegram недоступний. Відкрийте OfficeFlow.",

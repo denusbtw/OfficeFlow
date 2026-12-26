@@ -193,7 +193,7 @@ class MockCalendarProvider(CalendarProvider):
         e.status, e.etag, e.seq = "cancelled", e.etag + 1, self._next_seq()
         self.db.flush()
 
-    def changes(self, calendar_id, sync_token):
+    def changes(self, calendar_id: str, sync_token: str | None) -> tuple[list[ExternalEvent], str]:
         self._check_outage(calendar_id)
         cal = self._calendar(calendar_id)
         since = 0
@@ -388,7 +388,7 @@ class GoogleCalendarProvider(CalendarProvider):
         if r.status_code not in (200, 204, 404, 410):
             raise ProviderError(f"event delete returned {r.status_code}")
 
-    def changes(self, calendar_id, sync_token):
+    def changes(self, calendar_id: str, sync_token: str | None) -> tuple[list[ExternalEvent], str]:
         cal = self._cal(calendar_id)
         params: dict[str, str] = {"singleEvents": "true", "maxResults": "250"}
         if sync_token:

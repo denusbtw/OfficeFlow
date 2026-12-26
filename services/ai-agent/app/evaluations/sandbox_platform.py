@@ -21,7 +21,7 @@ ALL_EMPLOYEE = ["ai.use_tools", "bookings.create", "events.create", "finance.cre
 
 
 class FakePlatform:
-    def __init__(self):
+    def __init__(self) -> None:
         self.org_id = str(uuid.uuid4())
         self.sessions: dict[str, dict] = {}
         self.csrf: dict[str, str] = {}
@@ -41,7 +41,7 @@ class FakePlatform:
                 "archived": False,
             }
         ]
-        self.rooms = []
+        self.rooms: list[dict] = []
         self.bookings: list[dict] = []
         self.vendors: list[dict] = []
         self.menus: dict[str, list[dict]] = {}

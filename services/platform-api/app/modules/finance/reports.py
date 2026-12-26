@@ -31,7 +31,7 @@ def summary(db, ctx, *, group_by: str, starts: date | None, ends: date | None):
     }[group_by]
     actual = net_actual()
     active_req = ExpenseRequest.status.not_in(("CANCELLED", "REJECTED"))
-    # FN2: exclude CANCELLED and REJECTED from estimated_minor and approved_minor.
+    # Exclude CANCELLED and REJECTED from estimated_minor and approved_minor.
     stmt = (
         select(
             key.label("key"),
@@ -75,7 +75,7 @@ def summary(db, ctx, *, group_by: str, starts: date | None, ends: date | None):
 
 
 def approval_stats(db, ctx, starts: date | None, ends: date | None) -> dict:
-    # FN10: allow department-scoped FINANCE_VIEW_REPORTS.
+    # Allow department-scoped FINANCE_VIEW_REPORTS.
     if not ctx.has_any_scope(Perm.FINANCE_VIEW_REPORTS):
         raise Forbidden("Missing permission: finance.view_reports", code="permission_denied")
     stmt = select(

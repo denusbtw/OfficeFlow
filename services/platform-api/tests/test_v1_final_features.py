@@ -31,7 +31,7 @@ def test_core_manifest_org_units_traceparent_audit_immutability_and_rls(app, adm
     assert set(manifest["enabled_modules"]) >= {"events", "booking", "food", "finance"}
     assert all("health" in m and "frontend_routes" in m for m in manifest["modules"])
 
-    # 2. Flexible OrgUnits: branches, offices, floors, teams (CO-05)
+    # 2. Flexible OrgUnits: branches, offices, floors, teams
     branch = admin.post(
         "organizations/current/org-units",
         {"unit_type": "BRANCH", "name": "Ukraine HQ", "code": "UA-HQ"},
@@ -64,7 +64,7 @@ def test_core_manifest_org_units_traceparent_audit_immutability_and_rls(app, adm
     assert members.status_code == 200
     assert len(members.json()) == 1 and members.json()[0]["role_in_unit"] == "LEAD"
 
-    # 3. Append-only audit trigger rejects UPDATE and DELETE (CO-13)
+    # 3. Append-only audit trigger rejects UPDATE and DELETE
     with core_db.session_factory()() as db:
         ev = db.query(AuditEvent).first()
         assert ev is not None
@@ -113,12 +113,12 @@ def test_events_qr_checkin_and_ics_export(admin):
     ).json()
     assert admin.post(f"events/{ev['id']}/publish").status_code == 200
 
-    # Export ICS (EV-15)
+    # Export ICS
     ics = emp.get(f"events/{ev['id']}/export.ics")
     assert ics.status_code == 200
     assert "BEGIN:VCALENDAR" in ics.text and "All Hands Q4" in ics.text
 
-    # Issue QR code (only organizer) (EV-06)
+    # Issue QR code (only organizer)
     assert emp.post(f"events/{ev['id']}/check-in-code").status_code == 403
     issued = admin.post(f"events/{ev['id']}/check-in-code", {"ttl_minutes": 60})
     assert issued.status_code == 201
@@ -160,7 +160,9 @@ def test_booking_approvals_priorities_and_department_quotas(admin):
     assert res.status_code == 201
     rid = res.json()["id"]
 
-    start = datetime.now(UTC) + timedelta(days=2)
+    # Anchor on Tuesday 10:00 UTC so b1 and b2 always share one calendar week in any timezone.
+    base = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0) + timedelta(days=2)
+    start = base + timedelta(days=(1 - base.weekday()) % 7)
     end = start + timedelta(hours=2)
 
     # Priority below min_priority refused for employee
@@ -271,7 +273,7 @@ def test_food_canteen_dietary_notes_and_offboarding_handover(admin):
     assert order.status_code == 200
     assert order.json()["lines"][0]["dietary_note"] == "Lactose-free"
 
-    # Offboarding emp hands over food session ownership to admin (CO-09)
+    # Offboarding emp hands over food session ownership to admin
     members = admin.get("organizations/current/members").json()["items"]
     emp_m = next(m for m in members if m["user_id"] == emp.user_id)
     off = admin.patch(

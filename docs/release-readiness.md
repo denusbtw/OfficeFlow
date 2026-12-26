@@ -31,19 +31,14 @@ limitations; other documents link here. What each requirement is checked by is i
   the quality of a real one.
 - Settling the result of an interrupted run needs the permission the person has now, not the one
   they had when they confirmed.
-- A run that was in progress when the service stopped keeps the status `RUNNING`.
-- In Telegram the assistant does not say when its sources disagree; the web app does.
 
 **Telegram**
 
-- A multi-line `/ask` and private questions over 1,600 characters get no answer and no explanation.
 - When a group becomes a supergroup its chat id changes, and the group has to be connected again.
 - The bot and the Mini App were never run inside Telegram.
 
 **Catering and finance**
 
-- After a substitution the exported order lines can differ from the subtotal of the group. The
-  catering bridge then answers 503 and the delivery is retried until it is dead.
 - `finance.approval_policy_steps` has no `organization_id` of its own and no row-level security
   policy; it is reached only through its policy, which has both.
 - A budget milestone can be announced again after spending falls below it and rises.
@@ -64,5 +59,10 @@ limitations; other documents link here. What each requirement is checked by is i
   7.2 s for bookings ([record](https://github.com/denusbtw/OfficeFlow/blob/3854d9effeb66852bfa0a2e30975fdd74a16ac93/audit/final-release/CONCURRENCY_RESULTS.json)).
   Its script is gone and the code has changed since. A 20-second run of
   `scripts/load_test.py` at 100 clients gave p95 1.5 s without errors or double bookings
-  (24 December 2026, one API replica, 4 CPUs shared with the database and the client). This is a
-  different workload, so it does not close the earlier failure. No sustained test exists.
+  (24 December 2026, one API replica, 4 CPUs shared with the database and the client). A subsequent
+  20-second run against the 2-worker Docker Compose stack (`WEB_CONCURRENCY=2`, `500` people,
+  `5,000` events, `20,000` bookings, `5,000` requests, `think=0`, shared Windows Docker Desktop VM)
+  completed with `0.0%` unexpected errors, `0` lost/duplicated writes, `0` double bookings,
+  `db_connections_max=66`, read p95 `3.25 s`, write p95 `3.49 s`, and `GET /resources/availability`
+  p95 `3.17 s` (25 December 2026). These are different workloads from the retired script, so they do
+  not close the earlier failure retroactively. No sustained multi-hour soak test exists.

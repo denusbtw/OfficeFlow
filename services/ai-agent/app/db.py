@@ -21,7 +21,12 @@ class Base(DeclarativeBase):
 
 @lru_cache
 def get_engine():
-    return create_engine(get_settings().database_url, pool_pre_ping=True, hide_parameters=True)
+    return create_engine(
+        get_settings().database_url,
+        connect_args={"options": "-c timezone=UTC"},
+        pool_pre_ping=True,
+        hide_parameters=True,
+    )
 
 
 @lru_cache

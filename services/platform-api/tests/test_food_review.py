@@ -563,3 +563,39 @@ def test_the_delivery_fee_is_fixed_at_closing_and_the_last_to_become_free(admin)
     body = {"delivered_amount_minor": 50_00}
     ok(admin.post(f"food/groups/{gid}/partial-deliver", body))
     assert paid() == (40_00, 10_00)
+
+
+@pytest.mark.parametrize("delta", [25_00, 101, -40_00, -200_00])
+def test_exported_vendor_csv_reconciles_after_substitution(admin, delta):
+    v, item = vendor(admin, delivery_fee_minor=15_00)
+    salad = ok(admin.post(f"food/vendors/{v['id']}/menu", {"name": "Salad", "price_minor": 50_00}))
+    s = session(admin, [v], funding="EMPLOYEE")
+    ok(
+        admin.put(
+            f"food/sessions/{s['id']}/my-order",
+            {
+                "lines": [
+                    {"menu_item_id": item["id"], "quantity": 2, "dietary_note": "hot"},
+                    {"menu_item_id": salad["id"], "quantity": 1},
+                ]
+            },
+        )
+    )
+    (gid,) = closed(admin, s["id"])
+    ok(admin.post(f"food/groups/{gid}/submit"))
+    ok(substitute(admin, gid, item, delta))
+
+    sm = summary(admin, s["id"])
+    grp = sm["groups"][0]
+    assert sum(ln["total_minor"] for ln in grp["lines"]) == grp["subtotal_minor"]
+    assert all(ln["quantity"] * ln["unit_price_minor"] == ln["total_minor"] for ln in grp["lines"])
+    assert any(ln["name"] == "Other" for ln in grp["lines"])
+
+    text = admin.get(f"food/groups/{gid}/export.csv").text
+    rows = list(csv.reader(io.StringIO(text)))
+    item_rows = rows[5:-3]
+    subtotal_row = rows[-3]
+    total_row = rows[-1]
+    assert sum(int(r[3]) for r in item_rows) == int(subtotal_row[3]) == grp["subtotal_minor"]
+    assert all(int(r[1]) * int(r[2]) == int(r[3]) for r in item_rows)
+    assert int(subtotal_row[3]) + 15_00 == int(total_row[3])
