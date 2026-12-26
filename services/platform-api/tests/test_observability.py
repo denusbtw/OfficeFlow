@@ -123,6 +123,16 @@ def test_json_log_lines_carry_the_correlation_id():
     assert line["level"] == "INFO"
 
 
+def test_metrics_payload_supports_multiprocess_dir(admin, tmp_path, monkeypatch):
+    from app.core.observability import metrics_payload
+
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    body, content_type = metrics_payload()
+    text = body.decode()
+    assert content_type.startswith("text/plain")
+    assert "officeflow_outbox_pending" in text
+
+
 def test_request_id_is_echoed(admin):
     r = admin.get("auth/me", org=None, headers={"X-Request-ID": "abc-123"})
     assert r.headers["X-Request-ID"] == "abc-123"

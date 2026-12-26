@@ -101,6 +101,7 @@ For a full shutdown without deleting data, use `docker compose --profile "*" dow
 ## Development references
 
 [Architecture](docs/architecture.md) · [Product](docs/product.md) ·
+[User Guide](docs/user-guide.md) · [Administrator Guide](docs/admin-guide.md) ·
 [Database](docs/database.md) · [ADRs](docs/adr/) · [Contributing](CONTRIBUTING.md) ·
 [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
