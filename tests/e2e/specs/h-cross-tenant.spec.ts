@@ -1,4 +1,4 @@
-// Scenario H (spec 28.4): an employee of organization A tries to reach organization B's data by
+// Scenario H: an employee of organization A tries to reach organization B's data by
 // switching the organization header, by guessing B's ids under A, through the UI and through the
 // AI knowledge base. Every path is refused without revealing that the object exists.
 import { expect, test } from "@playwright/test";

@@ -2,8 +2,8 @@
 {{- $np := .Values.networkPolicy }}
 {{- $ingressFrom := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $np.ingressNamespace)) }}
 {{- $monFrom := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $np.monitoringNamespace)) }}
-# Platform API: from the ingress controller, the AI service and n8n (same release), and
-# Prometheus. Everything else in the cluster is denied.
+# Platform API: ingress from ingress controller, AI service, n8n (same release), and Prometheus.
+# Egress limited to DNS, PostgreSQL (5432), and HTTPS (443).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -12,7 +12,7 @@ metadata:
 spec:
   podSelector:
     matchLabels: {{- include "of.selector" (dict "root" . "component" "platform-api") | nindent 6 }}
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
   ingress:
     - from:
         - {{ toJson $ingressFrom }}
@@ -28,27 +28,71 @@ spec:
         - {{ toJson $monFrom }}
         {{- end }}
       ports:
-        - {port: {{ .Values.platformApi.port }}}
-{{- range $comp := list "ai-agent" "web" }}
+        - {protocol: TCP, port: {{ .Values.platformApi.port }}}
+  egress:
+    - ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 443}
+{{- if .Values.aiAgent.enabled }}
 ---
+# AI agent: ingress from ingress controller and Prometheus; egress to DNS, PostgreSQL,
+# Platform API (same release), Ollama (11434), and HTTPS (443).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "of.name" (dict "root" $ "component" $comp) }}
-  labels: {{- include "of.labels" (dict "root" $ "component" $comp) | nindent 4 }}
+  name: {{ include "of.name" (dict "root" . "component" "ai-agent") }}
+  labels: {{- include "of.labels" (dict "root" . "component" "ai-agent") | nindent 4 }}
 spec:
   podSelector:
-    matchLabels: {{- include "of.selector" (dict "root" $ "component" $comp) | nindent 6 }}
-  policyTypes: [Ingress]
+    matchLabels: {{- include "of.selector" (dict "root" . "component" "ai-agent") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
   ingress:
     - from:
         - {{ toJson $ingressFrom }}
-        {{- if and $np.monitoringNamespace (eq $comp "ai-agent") }}
+        {{- if $np.monitoringNamespace }}
         - {{ toJson $monFrom }}
         {{- end }}
+      ports:
+        - {protocol: TCP, port: {{ .Values.aiAgent.port }}}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: platform-api
+      ports:
+        - {protocol: TCP, port: {{ .Values.platformApi.port }}}
+    - ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 11434}
+        - {protocol: TCP, port: 443}
+{{- end }}
+{{- if .Values.web.enabled }}
+---
+# Web: static files only; ingress from ingress controller, deny all egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "of.name" (dict "root" . "component" "web") }}
+  labels: {{- include "of.labels" (dict "root" . "component" "web") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "of.selector" (dict "root" . "component" "web") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - {{ toJson $ingressFrom }}
+      ports:
+        - {protocol: TCP, port: {{ .Values.web.port }}}
+  egress: []
 {{- end }}
 ---
 # Worker: only Prometheus may connect (it has no API).
+# Egress limited to DNS, PostgreSQL, HTTPS/SMTP outbound integrations, and optional n8n.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -57,12 +101,72 @@ metadata:
 spec:
   podSelector:
     matchLabels: {{- include "of.selector" (dict "root" . "component" "outbox-worker") | nindent 6 }}
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
+  {{- if $np.monitoringNamespace }}
   ingress:
-    {{- if $np.monitoringNamespace }}
     - from:
         - {{ toJson $monFrom }}
       ports:
-        - {port: {{ .Values.worker.metricsPort }}}
+        - {protocol: TCP, port: {{ .Values.worker.metricsPort }}}
+  {{- else }}
+  ingress: []
+  {{- end }}
+  egress:
+    {{- if .Values.n8n.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: n8n
+      ports:
+        - {protocol: TCP, port: {{ .Values.n8n.port }}}
     {{- end }}
+    - ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 587}
+        - {protocol: TCP, port: 465}
+{{- if .Values.n8n.enabled }}
+---
+# n8n: internal only (no Ingress). Accepts webhooks from platform-api and outbox-worker;
+# egress limited to DNS, PostgreSQL (officeflow_n8n), Platform API, HTTPS, and SMTP.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "of.name" (dict "root" . "component" "n8n") }}
+  labels: {{- include "of.labels" (dict "root" . "component" "n8n") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "of.selector" (dict "root" . "component" "n8n") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: platform-api
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: outbox-worker
+      ports:
+        - {protocol: TCP, port: {{ .Values.n8n.port }}}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: platform-api
+      ports:
+        - {protocol: TCP, port: {{ .Values.platformApi.port }}}
+    - ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 587}
+        - {protocol: TCP, port: 465}
+{{- end }}
 {{- end }}

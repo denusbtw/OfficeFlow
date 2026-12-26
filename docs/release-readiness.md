@@ -1,141 +1,68 @@
-# Release readiness (spec 35)
+# Release status
 
-Assessed 2026-12-12 after slice 16. **Verdict: feature-complete for a local or classroom
-deployment with the test model; not production-ready.** The gaps below are verification gaps
-(things built but never run against the real service or infrastructure) plus a short list of
-missing product pieces. Nothing here was declared verified without a test or a recorded run.
+**OfficeFlow 1.0 is not released and is not ready for production.** It is suitable for a supervised
+demonstration with synthetic data and controlled providers. This page is the only list of open
+limitations; other documents link here. What each requirement is checked by is in
+[requirements-traceability.csv](requirements-traceability.csv), how to run the checks in
+[testing.md](testing.md).
 
-Legend: **Verified** = automated test or recorded run in this repository. **Partial** = built,
-verified only in part. **Not verified** = built, never run against the real dependency.
+## Needs an owner or an outside party
 
-## Platform
+| Blocker | What is missing |
+|---|---|
+| License | No `LICENSE` file, so nobody may legally reuse the code ([options](licensing-decision.md)) |
+| Live providers | Google Calendar, SMTP and Telegram ran only against mocks and local receivers |
+| Tax rules | No qualified person has checked them; the platform refuses them for official filing |
+| Security | Only an [internal review](../audit/security-review.md); no independent penetration test |
+| Kubernetes | The chart passes lint, template and schema checks; it was never installed on a cluster |
+| Pilot | No organization has used the product |
+| Signup | Anybody can create an organization, and signup tells whether an address is registered. Invitation-only signup would be a product change |
 
-| Criterion | Status | Evidence |
-|---|---|---|
-| Users can authenticate | Verified | `test_auth.py`; every E2E scenario signs in |
-| Organizations are isolated | Verified | `test_isolation.py`, composite keys, E2E H |
-| Roles and permissions work | Verified | `test_tenancy.py`, approval tests, E2E A, E, G |
-| Departments are supported | Verified | department scoping in events, finance, food; E2E B |
-| Modules can be enabled and disabled | Verified | `test_modules.py`, E2E G |
-| Administrative configuration persists | Verified | E2E G (module re-enabled keeps data), tenancy tests |
+## Known failures and gaps
 
-## Events
+**Assistant**
 
-| Criterion | Status | Evidence |
-|---|---|---|
-| Universal event creation | Verified | E2E A, B, F |
-| Templates are functional | Verified | builder steps follow template capabilities (E2E A, B, G) |
-| Event lifecycle | Verified | `test_events.py`, E2E A (to COMPLETED) |
-| RSVP | Verified | capacity under concurrency in platform tests; E2E A, K |
-| Cancellation | Verified | platform tests (cancel cascades to bookings and requests) |
-| Associated modules are optional | Verified | E2E B, G |
-| Recurring events and exceptions | Verified | `test_recurrence.py`, `test_series.py` |
+- The last run against a real model (Qwen3 4B, commit `a243e12`) passed 196 of 200 cases. Failed:
+  `kr-09` and `kr-30` (right source found, answer declined), `kr-22` (required acronym missing) and
+  `ap-01` (a manager's approval limit attributed to Finance). The command requires every case to
+  pass, so that run failed. Treat answers about policies as advisory.
+- The AI service has changed since that run. It has to be repeated before the numbers describe the
+  current code. CI runs the same cases with a deterministic test model, which says nothing about
+  the quality of a real one.
+- Settling the result of an interrupted run needs the permission the person has now, not the one
+  they had when they confirmed.
 
-## Booking
+**Telegram**
 
-| Criterion | Status | Evidence |
-|---|---|---|
-| Resources registered | Verified | `test_booking.py`, E2E D, F |
-| Availability checked | Verified | `test_booking.py`, perf probe |
-| Conflicts prevented | Verified | exclusion constraint; E2E D (6 concurrent, 1 wins); perf probe (50 concurrent, 1 wins) |
-| Reservations cancelled | Verified | `test_booking.py` |
-| External sync failures represented accurately | Verified (mock provider) | E2E I; real Google Calendar not verified |
+- When a group becomes a supergroup its chat id changes, and the group has to be connected again.
+- The bot and the Mini App were never run inside Telegram.
 
-## Food
+**Catering and finance**
 
-| Criterion | Status | Evidence |
-|---|---|---|
-| Sessions opened, orders created | Verified | `test_food.py`, E2E C, K |
-| Shared items | Verified | `test_allocation.py`, E2E C |
-| Totals correct | Verified | allocation tests (rounding), E2E C |
-| Deadlines enforced | Verified | E2E C (409 after lock), deadline job tests |
-| Vendor grouping | Verified | E2E C |
-| Independent sessions | Verified | E2E C (no event) |
+- `finance.approval_policy_steps` has no `organization_id` of its own and no row-level security
+  policy; it is reached only through its policy, which has both.
+- A budget milestone can be announced again after spending falls below it and rises.
 
-## Finance
+**Calendar**
 
-| Criterion | Status | Evidence |
-|---|---|---|
-| Expense requests valid | Verified | `test_finance.py` |
-| Approval rules enforced, multi-stage | Verified | `test_finance.py`, E2E E |
-| Unauthorized approvals rejected | Verified | E2E E (requester, peer, out-of-turn), token tests |
-| Reports use correct data | Partial | report endpoints tested; no estimated-versus-actual variance view |
+- `outlook_graph.py` is a client tested against a simulated service, without a way to switch it on ([ADR-0028](adr/0028-outlook-calendar-review.md)).
 
-## Automation
+**Web app**
 
-| Criterion | Status | Evidence |
-|---|---|---|
-| Events trigger workflows | Verified | `test_outbox.py`, n8n checks, slice 7 and 8 live runs |
-| Notifications dispatched | Verified (in-app, local SMTP, mock Telegram) | `test_email.py`, `test_telegram.py`; real Telegram and real SMTP provider not verified |
-| Retries | Verified | outbox backoff tests, E2E I |
-| Duplicate execution controlled | Verified | unique delivery per consumer, idempotency keys, AI step keys |
-| Failures visible | Verified | DEAD deliveries API and UI, sync issues, alerts |
-| State consistent when integrations fail | Verified | E2E I, J |
+- Choosing a person offers the first 200 people of an organization only.
+- Tables scroll sideways on a phone. Accessibility was checked automatically in Chromium only: no
+  screen reader, no manual audit, no Firefox or Safari.
 
-## AI
+**Performance**
 
-| Criterion | Status | Evidence |
-|---|---|---|
-| RAG retrieves authorized documents | Verified (test embeddings) | `test_knowledge.py`, evals, E2E H |
-| Answers include sources | Verified | citation validation tests, E2E F |
-| Tool calls use permitted interfaces | Verified | allowlist test, user-session forwarding |
-| Draft creation, human confirmation | Verified | `test_agent.py`, E2E F |
-| Approval boundaries respected | Verified | E2E F (results wait for approvers; organizer cannot approve) |
-| AI unavailability does not disable the platform | Verified | E2E J |
-| Quality with a real local model | **Not verified** | no GPU or model registry access in the build environment |
-
-## Frontend
-
-| Criterion | Status | Evidence |
-|---|---|---|
-| Principal workflows usable | Verified | E2E A to K drive the UI |
-| Forms save real data | Verified | E2E assertions read back through the API |
-| Role-specific navigation | Verified | E2E A (no Approve for organizer), G (module hidden), component tests |
-| Employee interface responsive | Verified (Chromium, 390 px) | E2E K; no Safari or Firefox runs |
-| AI action confirmation understandable | Verified | E2E F: questions, proposal, confirmation, step results |
-| Important error states represented | Verified | conflict (D), module off (G), not found (H), sync pending (I), model down (J) |
-
-## Infrastructure
-
-| Criterion | Status | Evidence |
-|---|---|---|
-| Docker Compose environment works | Verified | one `docker compose up` with all profiles: 10 services healthy; seed and the 11 E2E scenarios passed against it (`docs/implementation-status.md`) |
-| Migrations run | Verified | test suites build schemas from migrations; roundtrips recorded |
-| Synthetic data seeded | Verified | `make seed`, idempotent (slice 15) |
-| Unit and integration tests run | Verified | 221 + 40 + 23 + 35 |
-| E2E tests run | Verified locally | 11 scenarios, three consecutive green runs against local processes and three against the Compose stack; not in CI |
-| Helm templates validate | Verified | helm lint, template, kubeconform for three profiles; **no cluster install** |
-| Observability operational | Verified locally | Prometheus and Grafana runs in slice 15; no Alertmanager routing, no tracing |
-
-## Documentation
-
-| Criterion | Status | Where |
-|---|---|---|
-| Setup instructions match reality | Verified for local processes | `README.md`, `docs/operations.md` (commands used in slice 16) |
-| Architecture diagrams reflect service boundaries | Yes | `docs/architecture.md` |
-| API documentation exists | Yes | OpenAPI contracts, `/api/v1/docs` |
-| Known limitations listed | Yes | below, `docs/implementation-status.md`, `docs/testing.md` |
-| Implemented versus unimplemented distinguished | Yes | `docs/implementation-status.md` |
-
-## Blocking before any production use
-
-1. Run the AI service against a real local model and re-run `make eval-ai`; tune the evidence
-   thresholds on real embeddings.
-2. Install the Helm chart on a real cluster; verify Ingress, TLS, NetworkPolicies, the migration
-   hook and rolling upgrades.
-3. Add the E2E suite as a GitHub workflow on top of the Compose stack (the four existing
-   workflows pass on GitHub, see below).
-4. Connect Google Calendar, Telegram and an SMTP provider with real credentials in a staging
-   organization.
-5. External security review or penetration test; red-team the AI with a real model.
-6. Decide on PostgreSQL row-level security before any managed SaaS offering (ADR-0002).
-
-## Known limitations (product)
-
-- Finance policies, categories and delegations have no admin screens (API only).
-- No estimated-versus-actual variance view in finance reports.
-- Ukrainian translation covers navigation and common strings only.
-- Offset pagination; member list visible to every member; signup reveals registered e-mails.
-- Recurring series cannot change frequency in place; no "this and following" edits.
-- No tracing (OpenTelemetry), no Alertmanager routing.
-- Typing debt tracked by the mypy ratchet (24 platform and 12 AI modules).
+- An earlier load test failed its limit of 4 s at 100 clients: p95 was 5.4 s for resources and
+  7.2 s for bookings ([record](https://github.com/denusbtw/OfficeFlow/blob/3854d9effeb66852bfa0a2e30975fdd74a16ac93/audit/final-release/CONCURRENCY_RESULTS.json)).
+  Its script is gone and the code has changed since. A 20-second run of
+  `scripts/load_test.py` at 100 clients gave p95 1.5 s without errors or double bookings
+  (24 December 2026, one API replica, 4 CPUs shared with the database and the client). A subsequent
+  20-second run against the 2-worker Docker Compose stack (`WEB_CONCURRENCY=2`, `500` people,
+  `5,000` events, `20,000` bookings, `5,000` requests, `think=0`, shared Windows Docker Desktop VM)
+  completed with `0.0%` unexpected errors, `0` lost/duplicated writes, `0` double bookings,
+  `db_connections_max=66`, read p95 `3.25 s`, write p95 `3.49 s`, and `GET /resources/availability`
+  p95 `3.17 s` (25 December 2026). These are different workloads from the retired script, so they do
+  not close the earlier failure retroactively. No sustained multi-hour soak test exists.

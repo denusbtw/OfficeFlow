@@ -28,7 +28,7 @@ spec:
       {{- include "of.podSecurity" (dict "root" $ "uid" $v.uid) | nindent 6 }}
       containers:
         - name: migrate
-          image: {{ include "of.image" (dict "root" $ "repository" $v.repository) }}
+          image: {{ include "of.image" (dict "root" $ "repository" $v.repository "digest" $v.imageDigest) }}
           imagePullPolicy: {{ $.Values.image.pullPolicy }}
           {{- if eq $job "platform" }}
           args: ["alembic", "upgrade", "head"]
@@ -36,11 +36,15 @@ spec:
           args: ["python", "-m", "app.manage", "migrate"]
           {{- end }}
           envFrom:
+            # Optional on first pre-install before the ConfigMap exists; mounted on upgrades.
+            - configMapRef:
+                name: {{ include "of.name" (dict "root" $ "component" $job) }}
+                optional: true
             - secretRef:
                 name: {{ $v.existingSecret }}
           resources:
             requests: {cpu: 50m, memory: 128Mi}
-            limits: {memory: 256Mi}
+            limits: {cpu: 500m, memory: 256Mi}
           securityContext: {{- toYaml $.Values.containerSecurityContext | nindent 12 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}

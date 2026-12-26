@@ -12,14 +12,17 @@ Echoes of our own writes are skipped by etag (loop prevention).
 
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core import audit, outbox
+from app.core import audit, modules, outbox
 from app.core.config import get_settings
+from app.core.l10n import T
 from app.core.notifications import Message
 from app.core.scheduler import Job, JobContext, register_job
 from app.modules.booking import providers
@@ -98,6 +101,30 @@ def _summary(b: Booking) -> str:
 # ------------------------------------------------------------------ push
 
 
+def _write_event(prov: providers.CalendarProvider, r: Resource, b: Booking):
+    """The provider's event for the booking. A declined move takes the old event away
+    too: the booking is over, and nothing would ever delete it."""
+    calendar_id, event_id = r.external_calendar_id or "", providers.event_id_for(b.id)
+    try:
+        return prov.upsert(calendar_id, event_id, b.starts_at, b.ends_at, _summary(b))
+    except providers.SlotTaken:
+        if b.external_event_id:
+            prov.delete(calendar_id, event_id)
+        raise
+
+
+def _calendar_is_behind(db: Session, b: Booking) -> bool:
+    """Another booking of the resource was moved or cancelled here, but the calendar does
+    not know it yet, so a declined slot may be free in fact."""
+    other = select(Booking.id).where(
+        Booking.resource_id == b.resource_id,
+        Booking.id != b.id,
+        Booking.external_event_id.is_not(None),
+        Booking.external_sync == "PENDING",
+    )
+    return db.scalar(other.limit(1)) is not None
+
+
 def push(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDelivery) -> None:
     b = db.scalar(
         select(Booking)
@@ -110,44 +137,24 @@ def push(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDelivery
     if b is None or b.external_sync != "PENDING":
         return  # already settled (duplicate delivery) or not an external booking
     r = db.get(Resource, b.resource_id)
+    if r is None:
+        return
     conn = (
         db.get(CalendarConnection, r.calendar_connection_id) if r.calendar_connection_id else None
     )
     last_attempt = delivery.attempts + 1 >= PUSH_MAX_ATTEMPTS
-    wants_event = b.status in ("PENDING_EXTERNAL", "CONFIRMED")
     try:
-        if conn is None or r.external_calendar_id is None:
-            raise providers.AuthError("resource is no longer mapped to a calendar")
-        prov = providers.for_connection(db, conn)
-        if wants_event:
-            ext = prov.upsert(
-                r.external_calendar_id,
-                providers.event_id_for(b.id),
-                b.starts_at,
-                b.ends_at,
-                _summary(b),
-            )
-        elif b.external_event_id or b.status in ("CANCELLED", "REJECTED"):
-            prov.delete(r.external_calendar_id, providers.event_id_for(b.id))
-            ext = None
-        else:
-            ext = None
+        ext = _write_or_delete(db, conn, r, b)
     except providers.SlotTaken as e:
-        b.status, b.external_sync, b.sync_error = "REJECTED", "SYNCED", str(e)[:2000]
-        b.external_synced_at = datetime.now(UTC)
-        record_issue(
-            db, b.organization_id, "EXTERNAL_REJECTED", str(e), resource_id=r.id, booking_id=b.id
-        )
-        _audit(db, b, "booking.external_rejected", {"reason": str(e)})
-        _notify(db, b, OUTBOX_REJECTED, reason=str(e))
+        if not last_attempt and _calendar_is_behind(db, b):
+            raise providers.ProviderError(f"{e}; an earlier change is still on its way") from e
+        _reject(db, b, r, str(e))
         return
     except providers.ProviderError as e:
         permanent = isinstance(e, providers.AuthError)
         if conn is not None and permanent:
-            conn.status, conn.last_error = (
-                "REVOKED" if conn.status == "REVOKED" else "ERROR",
-                str(e)[:2000],
-            )
+            conn.status = "REVOKED" if conn.status == "REVOKED" else "ERROR"
+            conn.last_error = str(e)[:2000]
         if not (last_attempt or permanent):
             raise
         _fail(db, b, r, str(e))
@@ -161,6 +168,30 @@ def push(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDelivery
             _audit(db, b, "booking.external_confirmed", {"external_event_id": ext.id})
             _notify(db, b, OUTBOX_CONFIRMED)
     db.flush()
+
+
+def _write_or_delete(
+    db: Session, conn: CalendarConnection | None, r: Resource, b: Booking
+) -> providers.ExternalEvent | None:
+    """Make the calendar show the booking as it is here. Returns the event, if there is one."""
+    if conn is None or r.external_calendar_id is None:
+        raise providers.AuthError("resource is no longer mapped to a calendar")
+    prov = providers.for_connection(db, conn)
+    if b.status in ("PENDING_EXTERNAL", "CONFIRMED"):
+        return _write_event(prov, r, b)
+    if b.external_event_id or b.status in ("CANCELLED", "REJECTED"):
+        prov.delete(r.external_calendar_id, providers.event_id_for(b.id))
+    return None
+
+
+def _reject(db: Session, b: Booking, r: Resource, reason: str) -> None:
+    b.status, b.external_sync, b.sync_error = "REJECTED", "SYNCED", reason[:2000]
+    b.external_synced_at = datetime.now(UTC)
+    record_issue(
+        db, b.organization_id, "EXTERNAL_REJECTED", reason, resource_id=r.id, booking_id=b.id
+    )
+    _audit(db, b, "booking.external_rejected", {"reason": reason})
+    _notify(db, b, OUTBOX_REJECTED, reason=reason)
 
 
 def _fail(db: Session, b: Booking, r: Resource, error: str) -> None:
@@ -180,59 +211,72 @@ def _fail(db: Session, b: Booking, r: Resource, error: str) -> None:
 # ------------------------------------------------------------------ pull
 
 
-def _apply_external(
-    db: Session, r: Resource, conn: CalendarConnection, ev: providers.ExternalEvent
-) -> str:
-    b = db.scalar(
-        select(Booking)
-        .where(Booking.resource_id == r.id, Booking.external_event_id == ev.id)
-        .with_for_update()
-    )
-    if b is None:
+def _booking_of(db: Session, r: Resource, event_id: str) -> Booking | None:
+    mine = select(Booking).where(Booking.resource_id == r.id).with_for_update()
+    b = db.scalar(mine.where(Booking.external_event_id == event_id))
+    if b is None and (own := providers.booking_id_from(event_id)) is not None:
         # Our event whose id was never stored (crash between provider write and
         # commit): recognize it by the deterministic id.
-        own = providers.booking_id_from(ev.id)
-        if own is not None:
-            b = db.scalar(
-                select(Booking)
-                .where(Booking.id == own, Booking.resource_id == r.id)
-                .with_for_update()
-            )
-    if b is None:
-        if ev.cancelled:
-            return "ignored"
-        b = Booking(
-            organization_id=r.organization_id,
-            resource_id=r.id,
-            user_id=conn.created_by_user_id,
-            kind="EXTERNAL",
-            purpose=("External: " + ev.summary)[:300],
-            starts_at=ev.starts_at,
-            ends_at=ev.ends_at,
-            timezone="UTC",
-            status="CONFIRMED",
-            external_sync="SYNCED",
-            external_event_id=ev.id,
-            external_etag=ev.etag,
-            external_synced_at=datetime.now(UTC),
-        )
-        try:
-            with db.begin_nested():
-                db.add(b)
-                db.flush()
-        except IntegrityError as e:
-            if getattr(e.orig, "sqlstate", None) != EXCLUSION_VIOLATION:
-                raise
-            record_issue(
-                db,
-                r.organization_id,
-                "CONFLICT",
-                f"external event {ev.id} ({ev.starts_at.isoformat()} - "
-                f"{ev.ends_at.isoformat()}) overlaps a local booking",
-                resource_id=r.id,
-            )
-            return "conflict"
+        b = db.scalar(mine.where(Booking.id == own))
+    return b
+
+
+def _fits(db: Session, change: Callable[[], None]) -> bool:
+    """Apply the change unless the slot is taken by another booking."""
+    try:
+        with db.begin_nested():
+            change()
+            db.flush()
+    except IntegrityError as e:
+        if getattr(e.orig, "sqlstate", None) != EXCLUSION_VIOLATION:
+            raise
+        return False
+    return True
+
+
+def _import_event(
+    db: Session, r: Resource, conn: CalendarConnection, ev: providers.ExternalEvent
+) -> str:
+    if ev.cancelled or ev.ends_at <= ev.starts_at:
+        return "ignored"
+    b = Booking(
+        organization_id=r.organization_id,
+        resource_id=r.id,
+        user_id=conn.created_by_user_id,
+        kind="EXTERNAL",
+        purpose=("External: " + ev.summary)[:300],
+        starts_at=ev.starts_at,
+        ends_at=ev.ends_at,
+        timezone="UTC",
+        status="CONFIRMED",
+        external_sync="SYNCED",
+        external_event_id=ev.id,
+        external_etag=ev.etag,
+        external_synced_at=datetime.now(UTC),
+    )
+    if _fits(db, lambda: db.add(b)):
         return "imported"
+    record_issue(
+        db,
+        r.organization_id,
+        "CONFLICT",
+        f"external event {ev.id} ({ev.starts_at.isoformat()} - "
+        f"{ev.ends_at.isoformat()}) overlaps a local booking",
+        resource_id=r.id,
+    )
+    return "conflict"
+
+
+def _apply_external(
+    db: Session,
+    r: Resource,
+    conn: CalendarConnection,
+    ev: providers.ExternalEvent,
+    freed: list[tuple[datetime, datetime]],
+) -> str:
+    b = _booking_of(db, r, ev.id)
+    if b is None:
+        return _import_event(db, r, conn, ev)
     if b.external_etag == ev.etag and b.external_event_id == ev.id:
         return "unchanged"  # echo of our own write
     if b.external_sync == "PENDING":
@@ -250,30 +294,48 @@ def _apply_external(
         return "conflict"
     b.external_event_id, b.external_etag = ev.id, ev.etag
     b.external_synced_at = datetime.now(UTC)
+    db.flush()
     if ev.cancelled:
-        if b.status in ACTIVE_STATUSES:
-            b.status, b.cancelled_at = "CANCELLED", datetime.now(UTC)
-            b.cancel_reason = "cancelled in the external calendar"
-            _audit(db, b, "booking.cancelled_externally")
-            if b.kind != "EXTERNAL":
-                _notify(db, b, OUTBOX_CHANGED_EXTERNALLY, change="cancelled")
-        db.flush()
+        _cancel_from_outside(db, b, freed)
         return "cancelled"
     if b.status not in ACTIVE_STATUSES:
         return "ignored"  # we cancelled it; our delete is pending or done
     if (b.starts_at, b.ends_at) == (ev.starts_at, ev.ends_at):
-        db.flush()
         return "unchanged"
-    old = (b.starts_at.isoformat(), b.ends_at.isoformat())
-    try:
-        with db.begin_nested():
-            b.starts_at, b.ends_at = ev.starts_at, ev.ends_at
-            if b.status == "PENDING_EXTERNAL":
-                b.status = "CONFIRMED"
-            db.flush()
-    except IntegrityError as e:
-        if getattr(e.orig, "sqlstate", None) != EXCLUSION_VIOLATION:
-            raise
+    if ev.ends_at <= ev.starts_at:
+        return "ignored"
+    return _move_from_outside(db, r, b, ev, freed)
+
+
+def _cancel_from_outside(db: Session, b: Booking, freed: list[tuple[datetime, datetime]]) -> None:
+    if b.status not in ACTIVE_STATUSES:
+        return
+    freed.append((b.starts_at, b.ends_at))
+    b.status, b.cancelled_at = "CANCELLED", datetime.now(UTC)
+    b.cancel_reason = "cancelled in the external calendar"
+    _audit(db, b, "booking.cancelled_externally")
+    if b.kind != "EXTERNAL":
+        _notify(db, b, OUTBOX_CHANGED_EXTERNALLY, change="cancelled")
+    db.flush()
+
+
+def _move_from_outside(
+    db: Session,
+    r: Resource,
+    b: Booking,
+    ev: providers.ExternalEvent,
+    freed: list[tuple[datetime, datetime]],
+) -> str:
+    old_period = (b.starts_at, b.ends_at)
+
+    def move() -> None:
+        if b.starts_at != ev.starts_at:
+            b.checked_in_at = None
+        b.starts_at, b.ends_at = ev.starts_at, ev.ends_at
+        if b.status == "PENDING_EXTERNAL":
+            b.status = "CONFIRMED"
+
+    if not _fits(db, move):
         db.refresh(b)
         record_issue(
             db,
@@ -286,11 +348,15 @@ def _apply_external(
             booking_id=b.id,
         )
         return "conflict"
+    freed.append(old_period)
     _audit(
         db,
         b,
         "booking.changed_externally",
-        {"from": old, "to": (b.starts_at.isoformat(), b.ends_at.isoformat())},
+        {
+            "from": tuple(t.isoformat() for t in old_period),
+            "to": (b.starts_at.isoformat(), b.ends_at.isoformat()),
+        },
     )
     if b.kind != "EXTERNAL":
         _notify(db, b, OUTBOX_CHANGED_EXTERNALLY, change="rescheduled")
@@ -298,6 +364,8 @@ def _apply_external(
 
 
 def pull_resource(db: Session, r: Resource) -> dict:
+    from app.modules.booking.service import promote_waitlist
+
     conn = db.get(CalendarConnection, r.calendar_connection_id)
     if conn is None or conn.status == "REVOKED" or r.external_calendar_id is None:
         return {"skipped": "no active connection"}
@@ -317,11 +385,12 @@ def pull_resource(db: Session, r: Resource) -> dict:
         full = True
     stats: dict[str, int] = {}
     seen: set[str] = set()
+    freed: list[tuple[datetime, datetime]] = []
     for ev in items:
         seen.add(ev.id)
-        outcome = _apply_external(db, r, conn, ev)
+        outcome = _apply_external(db, r, conn, ev, freed)
         stats[outcome] = stats.get(outcome, 0) + 1
-    if full:
+    if full and prov.full_listing_is_complete:
         # A full listing omits deleted events: whatever we hold as synced and
         # upcoming but the provider no longer lists is gone there.
         missing = db.scalars(
@@ -337,6 +406,8 @@ def pull_resource(db: Session, r: Resource) -> dict:
             .with_for_update()
         ).all()
         for b in missing:
+            if b.external_event_id is None:
+                continue
             _apply_external(
                 db,
                 r,
@@ -344,6 +415,7 @@ def pull_resource(db: Session, r: Resource) -> dict:
                 providers.ExternalEvent(
                     b.external_event_id, b.starts_at, b.ends_at, "", True, "gone"
                 ),
+                freed,
             )
             stats["cancelled"] = stats.get("cancelled", 0) + 1
     r.sync_token, r.last_pulled_at = token, datetime.now(UTC)
@@ -351,23 +423,39 @@ def pull_resource(db: Session, r: Resource) -> dict:
     if conn.status == "ERROR":
         conn.status = "ACTIVE"
     db.flush()
+    for starts_at, ends_at in freed:  # after every change: another event may have moved in
+        promote_waitlist(db, r.id, starts_at, ends_at, None)
     return stats
+
+
+def _has_open_issue(db: Session, r: Resource, kind: str) -> bool:
+    issue = select(CalendarSyncIssue.id).where(
+        CalendarSyncIssue.resource_id == r.id,
+        CalendarSyncIssue.kind == kind,
+        CalendarSyncIssue.status == "OPEN",
+    )
+    return db.scalar(issue.limit(1)) is not None
 
 
 def pull_job(db: Session, ctx: JobContext) -> dict:
     due = ctx.now - timedelta(seconds=get_settings().calendar_pull_interval_seconds)
     resources = db.scalars(
         select(Resource)
+        .join(CalendarConnection, CalendarConnection.id == Resource.calendar_connection_id)
         .where(
             Resource.calendar_mode == "EXTERNAL",
+            CalendarConnection.status != "REVOKED",
             (Resource.last_pulled_at.is_(None)) | (Resource.last_pulled_at <= due),
         )
         .order_by(Resource.last_pulled_at.nulls_first())
         .limit(get_settings().job_batch_size)
-        .with_for_update(skip_locked=True)
+        .with_for_update(skip_locked=True, of=Resource)
     ).all()
     totals: dict[str, int] = {"resources": 0, "errors": 0}
     for r in resources:
+        if not modules.is_enabled(db, r.organization_id, "booking"):
+            r.last_pulled_at = ctx.now  # to the back of the queue
+            continue
         try:
             with db.begin_nested():
                 stats = pull_resource(db, r)
@@ -378,6 +466,8 @@ def pull_job(db: Session, ctx: JobContext) -> dict:
                 conn.last_error, conn.last_checked_at = str(e)[:2000], ctx.now
                 if isinstance(e, providers.AuthError) and conn.status == "ACTIVE":
                     conn.status = "ERROR"
+            if not _has_open_issue(db, r, "PULL_FAILED"):  # one outage, one issue
+                record_issue(db, r.organization_id, "PULL_FAILED", str(e), resource_id=r.id)
             r.last_pulled_at = ctx.now  # back off until the next interval
             log.warning("calendar pull failed for resource %s: %s", r.id, e)
             continue
@@ -391,22 +481,48 @@ def pull_job(db: Session, ctx: JobContext) -> dict:
 # ------------------------------------------------------------------ notifications
 
 
-def _owner(title: str):
+_CHANGES = {
+    "cancelled": T("cancelled", "скасовано"),
+    "rescheduled": T("rescheduled", "перенесено"),
+}
+
+
+def _detail(payload: dict) -> str | T:
+    if payload.get("change"):
+        change = payload["change"]
+        return T(" - {change}", " - {change}", change=_CHANGES.get(change, change))
+    # The provider's own message, in whatever language it came.
+    detail = payload.get("reason") or payload.get("error")
+    return f" - {detail}" if detail else ""
+
+
+def _owner(title: T):
     def build(db: Session, ev: outbox.OutboxEvent) -> list[Message]:
         b = db.get(Booking, uuid.UUID(ev.payload["booking_id"]))
         if b is None:
             return []
-        body = f"{b.starts_at.isoformat()} - {b.ends_at.isoformat()}"
-        for k in ("reason", "error", "change"):
-            if ev.payload.get(k):
-                body += f" - {ev.payload[k]}"
+        tz = ZoneInfo(b.timezone)
+        body = T(
+            "{start} - {end}{detail}",
+            "{start} - {end}{detail}",
+            start=f"{b.starts_at.astimezone(tz):%Y-%m-%d %H:%M}",
+            end=f"{b.ends_at.astimezone(tz):%Y-%m-%d %H:%M}",
+            detail=_detail(ev.payload),
+        )
         return [
             Message(
-                b.user_id,
-                f"{title}: {b.purpose or 'booking'}",
+                user_id,
+                T(
+                    "{what}: {purpose}",
+                    "{what}: {purpose}",
+                    what=title,
+                    purpose=b.purpose or T("booking", "бронювання"),
+                ),
                 body,
                 {"booking_id": str(b.id), "resource_id": str(b.resource_id)},
             )
+            for user_id in {b.user_id, b.booked_for_user_id}
+            if user_id is not None
         ]
 
     return build
@@ -420,8 +536,19 @@ def register() -> None:
             PUSH_CONSUMER, push, frozenset({OUTBOX_SYNC}), max_attempts=PUSH_MAX_ATTEMPTS
         )
     )
-    register_builder(OUTBOX_CONFIRMED, _owner("Booking confirmed by calendar"))
-    register_builder(OUTBOX_REJECTED, _owner("Booking declined by calendar"))
-    register_builder(OUTBOX_SYNC_FAILED, _owner("Booking calendar sync failed"))
-    register_builder(OUTBOX_CHANGED_EXTERNALLY, _owner("Booking changed in calendar"))
+    register_builder(
+        OUTBOX_CONFIRMED,
+        _owner(T("Booking confirmed by calendar", "Календар підтвердив бронювання")),
+    )
+    register_builder(
+        OUTBOX_REJECTED, _owner(T("Booking declined by calendar", "Календар відхилив бронювання"))
+    )
+    register_builder(
+        OUTBOX_SYNC_FAILED,
+        _owner(T("Booking calendar sync failed", "Не вдалося синхронізувати бронювання")),
+    )
+    register_builder(
+        OUTBOX_CHANGED_EXTERNALLY,
+        _owner(T("Booking changed in calendar", "Бронювання змінено в календарі")),
+    )
     register_job(Job("calendar.pull", timedelta(minutes=1), pull_job))

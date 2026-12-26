@@ -4,6 +4,14 @@ PostgreSQL 16 (14+ works). Two databases: the platform database (`officeflow`) a
 database (`officeflow_ai`, with the `vector` extension). Separate roles in Compose and Helm; the
 AI service cannot reach the platform database.
 
+## Migration heads and retrieval
+
+The platform (head 0025) and the AI service (head 0005) have independent Alembic histories.
+AI 0004 removed the HNSW index. Retrieval filters by organization, visibility,
+active version, model and dimension, then combines exact cosine and full-text ranks.
+AI 0005 persists background ingestion claims and the approval policy for activation.
+Use the service management command to initialize LangGraph storage too.
+
 ## Entity relationships (platform, main tables)
 
 Every tenant-owned table carries `organization_id`; child tables reference their parent through a
@@ -41,7 +49,7 @@ erDiagram
 
 The full list of tables by schema is in `docs/architecture.md` ("data ownership"); columns are
 in the models (`app/core/models.py`, `app/modules/*/models.py`) and the migrations
-(`services/platform-api/migrations/versions/0001` to `0012`).
+(`services/platform-api/migrations/versions`).
 
 AI database: `knowledge.documents -> document_versions -> chunks (embedding vector, model,
 dimension)`, `ai.conversations -> messages`, `ai.runs -> tool_calls`, `ai.actions` (proposals
@@ -66,7 +74,7 @@ Alembic, one linear history per service. Run them before starting a new version:
 
 ```bash
 make migrate                                          # platform, uses OFFICEFLOW_DATABASE_URL
-cd services/ai-agent && uv run alembic upgrade head   # AI, uses AI_DATABASE_URL
+cd services/ai-agent && uv run python -m app.manage migrate   # AI, uses AI_DATABASE_URL
 ```
 
 Compose runs both as one-shot `migrate` and `ai-migrate` services; Helm runs the platform
@@ -75,9 +83,9 @@ migration as a pre-install/pre-upgrade Job. Rules for new migrations:
 - additive first (new nullable column, backfill, then constraint) so the old version keeps
   running during a rolling update;
 - never require the encryption key (0008 only widened columns for this reason);
-- every migration has a working `downgrade`; the platform test suite builds its schema by
-  running the migrations, and the slice reports record `upgrade -> downgrade base -> upgrade`
-  roundtrips.
+- every migration has a working `downgrade`; the platform tests build their schema by
+  running the migrations, compare it with the models, and `test_migration_round_trip.py` goes down to
+  the base and up again.
 
 ## Tenant isolation strategy (ADR-0002)
 
@@ -92,9 +100,14 @@ Shared schema with `organization_id` on every tenant-owned row:
 5. The AI database filters every retrieval by organization and by the caller's roles and
    departments as reported by the platform.
 
-PostgreSQL row-level security was considered and deferred (ADR-0002): it needs a non-owner
-application role and `SET LOCAL app.org_id` per transaction, and it turns mistakes into silently
-empty results. It is listed as a step to revisit before any managed SaaS launch.
+Row-level security backs this up (migration 0017, ADR-0002): API requests run as the role
+`officeflow_tenant`, which sees only the organization set for the transaction and nothing without
+one. The login role needs `CREATEROLE` for that migration, or an administrator runs beforehand:
 
-Evidence: `services/platform-api/tests/test_isolation.py`, `test_database_rejects_cross_tenant_rows`,
+```sql
+CREATE ROLE officeflow_tenant NOLOGIN;
+GRANT officeflow_tenant TO <login role>;
+```
+
+Evidence: `services/platform-api/tests/test_isolation.py`, `test_row_level_security.py`, `test_database_rejects_cross_tenant_rows`,
 and E2E scenario H.

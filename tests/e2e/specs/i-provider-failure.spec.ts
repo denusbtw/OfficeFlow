@@ -1,4 +1,4 @@
-// Scenario I (spec 28.4): the corporate calendar (mock provider, ADR-0014) is down while someone
+// Scenario I: the corporate calendar (mock provider, ADR-0014) is down while someone
 // books a room synced to it. The booking is never reported as confirmed while the provider has not
 // accepted it, the slot stays held, the rest of the platform keeps working, and once the provider
 // is back the outbox retry confirms it without anyone re-entering data.
@@ -25,7 +25,10 @@ test("I: calendar outage keeps business state consistent and recovers", async ({
   await page.getByLabel("Date").fill(day);
   await page.getByLabel(/^From/).fill("10:00");
   await page.getByLabel("To").fill("11:00");
-  await page.getByRole("row", { name: /Boardroom/ }).getByRole("button", { name: "Book" }).click();
+  const boardroom = page.getByRole("list", { name: "Find and book" })
+    .getByRole("listitem").filter({ has: page.getByText("Boardroom", { exact: true }) });
+  await expect(boardroom).toHaveCount(1);
+  await boardroom.getByRole("button", { name: "Book", exact: true }).click();
   await page.getByRole("button", { name: "Confirm booking" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
 

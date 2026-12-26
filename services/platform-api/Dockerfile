@@ -8,9 +8,11 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY app ./app
+# Example plugin, loadable with OFFICEFLOW_EXTRA_MODULES=examples.inventory_module.plugin
+COPY examples ./examples
 RUN useradd --system --uid 10001 officeflow
 USER officeflow
 ENV PATH="/srv/.venv/bin:$PATH"
 EXPOSE 8000
 # Migrations run as a separate one-shot service in compose, not here.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+CMD ["sh", "-c", "if [ -n \"$PROMETHEUS_MULTIPROC_DIR\" ]; then rm -rf \"$PROMETHEUS_MULTIPROC_DIR\" && mkdir -p \"$PROMETHEUS_MULTIPROC_DIR\"; fi && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --workers \"${WEB_CONCURRENCY:-1}\""]

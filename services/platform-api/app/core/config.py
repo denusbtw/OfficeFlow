@@ -9,6 +9,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="OFFICEFLOW_", env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+psycopg://officeflow:officeflow@localhost:5432/officeflow"
+    # Connections per process: pool_size kept open plus max_overflow on demand.
+    db_pool_size: int = Field(default=10, ge=1, le=100)
+    db_max_overflow: int = Field(default=30, ge=0, le=200)
     environment: str = "development"
     # Observability (ADR-0019): JSON logs by default; "text" for local reading.
     log_format: str = Field(default="json", pattern="^(json|text)$")
@@ -27,8 +30,17 @@ class Settings(BaseSettings):
 
     login_max_failures: int = Field(default=5, ge=1)
     login_lockout_minutes: int = Field(default=15, ge=1)
+    # Per-IP sliding-window limit on auth endpoints (/auth/login, /auth/signup,
+    # /invitations/accept). 0 disables (useful for test suites).
+    auth_rate_limit_per_minute: int = Field(default=60, ge=0)
+    # Comma-separated Python module paths for dynamic plugin discovery.
+    extra_modules: str = ""
+    # Reverse proxies in front of the API that append to X-Forwarded-For (the bundled
+    # nginx is one). 0 when clients connect directly.
+    trusted_proxy_hops: int = Field(default=1, ge=0, le=5)
 
     invitation_ttl_hours: int = Field(default=7 * 24, ge=1)
+    password_reset_ttl_minutes: int = Field(default=30, ge=5, le=24 * 60)
     max_request_body_bytes: int = Field(default=1_000_000, ge=1024)
 
     # Background jobs (ADR-0009).
@@ -62,6 +74,7 @@ class Settings(BaseSettings):
     telegram_bot_username: str | None = None
     telegram_mini_app_url: str | None = None
     telegram_init_data_max_age_seconds: int = Field(default=300, ge=30, le=86_400)
+    telegram_multi_profile_enabled: bool = False
     telegram_link_code_ttl_minutes: int = Field(default=10, ge=1, le=60)
 
     # E-mail (ADR-0016). off: nothing is queued. console: queued and logged
@@ -81,18 +94,27 @@ class Settings(BaseSettings):
     # one encrypts. Required outside development.
     secrets_keys: str | None = Field(default=None, repr=False)
 
+    @property
+    def _development(self) -> bool:
+        return self.environment in ("development", "test")
+
     @model_validator(mode="after")
     def _check_secrets(self):
         from app.core.crypto import parse_keyring
 
         if self.secrets_keys:
             parse_keyring(self.secrets_keys)  # fail fast on a malformed keyring
-        elif self.environment not in ("development", "test"):
+        elif not self._development:
             raise ValueError("OFFICEFLOW_SECRETS_KEYS is required outside development")
-        if self.environment not in ("development", "test") and (
-            self.webhook_allow_http or self.webhook_allow_private_networks
-        ):
-            raise ValueError("webhook_allow_* switches are for development only")
+        if not self._development:
+            if self.webhook_allow_http or self.webhook_allow_private_networks:
+                raise ValueError("webhook_allow_* switches are for development only")
+            if not self.cookie_secure:
+                raise ValueError("OFFICEFLOW_COOKIE_SECURE=false is for development only")
+        return self
+
+    @model_validator(mode="after")
+    def _check_telegram(self):
         if self.telegram_mode != "off":
             if not (
                 self.telegram_bot_token
@@ -102,17 +124,21 @@ class Settings(BaseSettings):
                 raise ValueError("telegram_mode needs bot token, webhook secret and bot username")
             if len(self.telegram_webhook_secret.get_secret_value()) < 32:
                 raise ValueError("telegram_webhook_secret must be at least 32 characters")
-            if self.telegram_mode == "mock" and self.environment not in ("development", "test"):
+            if self.telegram_mode == "mock" and not self._development:
                 raise ValueError("telegram_mode=mock is for development only")
+        if self.telegram_mini_app_url and not self.telegram_mini_app_url.startswith("https://"):
+            raise ValueError("telegram_mini_app_url must be https (Telegram requirement)")
+        return self
+
+    @model_validator(mode="after")
+    def _check_email(self):
         if self.email_mode == "smtp" and not self.smtp_host:
             raise ValueError("email_mode=smtp needs smtp_host")
-        if self.environment not in ("development", "test"):
+        if not self._development:
             if self.email_mode == "console":
                 raise ValueError("email_mode=console is for development only")
             if self.email_mode == "smtp" and self.smtp_security == "none" and self.smtp_password:
                 raise ValueError("SMTP credentials over an unencrypted connection")
-        if self.telegram_mini_app_url and not self.telegram_mini_app_url.startswith("https://"):
-            raise ValueError("telegram_mini_app_url must be https (Telegram requirement)")
         return self
 
     def internal_webhook_targets(self) -> set[str]:

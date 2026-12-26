@@ -1,6 +1,6 @@
 # ADR-0018: Web frontend and Telegram Mini App
 
-Status: accepted (slice 14)
+Status: accepted
 
 ## Context
 

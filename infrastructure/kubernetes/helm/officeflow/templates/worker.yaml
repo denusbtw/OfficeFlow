@@ -27,7 +27,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: outbox-worker
-          image: {{ include "of.image" (dict "root" . "repository" .Values.platformApi.repository) }}
+          image: {{ include "of.image" (dict "root" . "repository" .Values.platformApi.repository "digest" .Values.platformApi.imageDigest) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["python", "-m", "app.worker"]
           {{- include "of.platformEnv" (dict "root" .) | nindent 10 }}

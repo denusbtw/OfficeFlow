@@ -1,4 +1,6 @@
-# Production: pin images by digest from the release pipeline, external secrets, TLS on ingress.
+# Production: pin per-component images by SHA-256 digest from the release pipeline
+# (--set web.imageDigest=sha256:... --set platformApi.imageDigest=sha256:... --set aiAgent.imageDigest=sha256:...),
+# external secrets, TLS on ingress.
 global:
   environment: production
 image:
@@ -6,15 +8,18 @@ image:
 ingress:
   host: officeflow.example.com
 web:
+  imageDigest: ""
   replicas: 2
 platformApi:
+  imageDigest: ""
   replicas: 3
   resources:
     requests: {cpu: 250m, memory: 256Mi}
-    limits: {memory: 768Mi}
+    limits: {cpu: 1000m, memory: 768Mi}
 worker:
   replicas: 2
 aiAgent:
+  imageDigest: ""
   replicas: 2
   pdb: {enabled: true, minAvailable: 1}
 n8n:

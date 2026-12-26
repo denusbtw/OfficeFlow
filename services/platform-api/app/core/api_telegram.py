@@ -5,16 +5,19 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Header, Query, Request, Response
+from fastapi import APIRouter, Body, Header, Request, Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import select
 
-from app.core import audit, telegram
+from app.core import audit, telegram, telegram_bot
+from app.core import telegram_group_announcements as announcements
+from app.core import telegram_profile_grants as profiles
 from app.core.api_auth import start_session
 from app.core.config import get_settings
 from app.core.context import CurrentPrincipal, DbSession, Tenant
-from app.core.errors import AppError, Conflict, NotFound, Unauthenticated
+from app.core.errors import AppError, Conflict, Forbidden, NotFound, Unauthenticated
 from app.core.models import User
+from app.core.paging import Paging, paginate
 from app.core.permissions import Perm
 from app.core.schemas import LoginOut, Page, Strict
 
@@ -35,6 +38,7 @@ def _require_enabled() -> None:
 
 
 class LinkedOut(BaseModel):
+    active_profile: bool = True
     telegram_user_id: int
     username: str | None
     first_name: str | None
@@ -50,6 +54,7 @@ class PendingOut(BaseModel):
 
 
 class TelegramStatusOut(BaseModel):
+    profile_switch_available: bool = False
     enabled: bool
     bot_username: str | None
     linked: LinkedOut | None
@@ -69,8 +74,18 @@ def _status(db, user_id) -> TelegramStatusOut:
     acc = db.scalar(
         select(telegram.TelegramAccount).where(telegram.TelegramAccount.user_id == user_id)
     )
+    inactive = (
+        db.execute(
+            select(profiles.ProfileGrant, profiles.Scope)
+            .join(profiles.Scope, profiles.Scope.account_id == profiles.ProfileGrant.account_id)
+            .where(profiles.ProfileGrant.user_id == user_id)
+        ).first()
+        if acc is None
+        else None
+    )
     claim = telegram.pending_claim(db, user_id)
     return TelegramStatusOut(
+        profile_switch_available=profiles.switching_enabled(),
         enabled=telegram.enabled(),
         bot_username=get_settings().telegram_bot_username,
         linked=LinkedOut(
@@ -82,13 +97,23 @@ def _status(db, user_id) -> TelegramStatusOut:
             linked_at=acc.linked_at,
         )
         if acc
+        else LinkedOut(
+            active_profile=False,
+            telegram_user_id=inactive[1].telegram_user_id,
+            username=None,
+            first_name=None,
+            notifications_enabled=inactive[0].notifications_enabled,
+            blocked=inactive[1].blocked_at is not None,
+            linked_at=inactive[0].linked_at,
+        )
+        if inactive
         else None,
         pending=PendingOut(
             username=claim.claimed_username,
             first_name=claim.claimed_first_name,
             claimed_at=claim.claimed_at,
         )
-        if claim
+        if claim and claim.claimed_at is not None
         else None,
     )
 
@@ -110,6 +135,8 @@ def create_link_code(principal: CurrentPrincipal, db: DbSession):
     ):
         raise Conflict("Unlink the current Telegram account first", code="telegram_linked")
     code, expires = telegram.new_link_code(db, principal.user.id, "USER")
+    if profiles.switching_enabled():
+        profiles.issue(db, principal, token=code)
     db.commit()
     bot = get_settings().telegram_bot_username
     return LinkCodeOut(deep_link=f"https://t.me/{bot}?start={code}", expires_at=expires)
@@ -118,6 +145,28 @@ def create_link_code(principal: CurrentPrincipal, db: DbSession):
 @router.post("/me/telegram/confirm", response_model=TelegramStatusOut)
 def confirm_link(principal: CurrentPrincipal, db: DbSession, request: Request):
     _require_enabled()
+    claim = telegram.pending_claim(db, principal.user.id)
+    proof = db.get(profiles.Proof, claim.code_hash, with_for_update=True) if claim else None
+    if proof or profiles.switching_enabled():
+        session = profiles._password_session(db, principal)
+        if (
+            not profiles.switching_enabled()
+            or not proof
+            or not claim
+            or proof.used
+            or proof.expires_at <= datetime.now(UTC)
+            or proof.web_session_id != session.id
+            or proof.user_id != principal.user.id
+        ):
+            raise Forbidden(
+                "Sign in again and create a new link", code="profile_web_confirmation_required"
+            )
+        if proof.claimed_account_id:
+            profiles.confirm_proof(db, principal, proof)
+            claim.used_at = datetime.now(UTC)
+            db.commit()
+            return _status(db, principal.user.id)
+        proof.used = True
     telegram.confirm_link(db, principal.user, request.state.correlation_id)
     db.commit()
     return _status(db, principal.user.id)
@@ -131,8 +180,16 @@ def update_prefs(body: TelegramPrefsIn, principal: CurrentPrincipal, db: DbSessi
         )
     )
     if acc is None:
-        raise NotFound("No linked Telegram account")
-    acc.notifications_enabled = body.notifications_enabled
+        inactive = db.scalar(
+            select(profiles.ProfileGrant)
+            .where(profiles.ProfileGrant.user_id == principal.user.id)
+            .with_for_update()
+        )
+        if not inactive:
+            raise NotFound("No linked Telegram account")
+        inactive.notifications_enabled = body.notifications_enabled
+    else:
+        acc.notifications_enabled = body.notifications_enabled
     db.commit()
     return _status(db, principal.user.id)
 
@@ -166,11 +223,18 @@ def mini_app_auth(body: MiniAppAuthIn, db: DbSession, request: Request, response
         ) from None
     if not telegram.consume_init_data(db, data):
         raise Unauthenticated("Telegram init data was already used", code="init_data_replayed")
-    acc = db.scalar(
-        select(telegram.TelegramAccount).where(
-            telegram.TelegramAccount.telegram_user_id == data["telegram_user_id"]
-        )
-    )
+    acc = profiles.lookup(db, data["telegram_user_id"])
+    auth_actor = None
+    if acc is not None:
+        auth_actor = profiles.actor(db, acc.telegram_user_id)
+        scope = db.get(profiles.Scope, acc.id)
+        # Missing lineage or initData predating the switch cannot authenticate the active user.
+        if scope is None or (
+            scope.switched_at is not None
+            and int(data["auth_date"].timestamp()) <= int(scope.switched_at.timestamp())
+        ):
+            db.commit()
+            raise Unauthenticated("Reopen the Mini App", code="telegram_profile_changed")
     user = db.get(User, acc.user_id) if acc else None
     if user is None or user.status != "ACTIVE":
         db.commit()  # keep the replay record
@@ -178,7 +242,9 @@ def mini_app_auth(body: MiniAppAuthIn, db: DbSession, request: Request, response
             "This Telegram account is not linked to an active OfficeFlow account",
             code="telegram_not_linked",
         )
-    return start_session(db, user, request, response, method="telegram_mini_app")
+    return start_session(
+        db, user, request, response, method="telegram_mini_app", telegram_actor=auth_actor
+    )
 
 
 # ------------------------------------------------------------------ bot webhook
@@ -193,8 +259,15 @@ def webhook(
     _require_enabled()
     if not telegram.verify_webhook_secret(secret):
         raise Unauthenticated("Bad webhook secret", code="bad_webhook_secret")
-    outcome = telegram.handle_update(db, update)
+    outcome = telegram_bot.handle_update(db, update)
+    callback = update.get("callback_query")
+    locale = telegram.reader_locale(
+        db, callback.get("from") if isinstance(callback, dict) else None
+    )
     db.commit()
+    if callback is not None:
+        telegram.log.info("telegram callback outcome=%s", outcome)
+        telegram.acknowledge_callback(callback, outcome, locale)
     return {"ok": True, "outcome": outcome}
 
 
@@ -219,7 +292,7 @@ class DestinationUpdate(Strict):
     @field_validator("event_types")
     @classmethod
     def _known(cls, v: list[str]) -> list[str]:
-        unknown = set(v) - set(telegram.group_event_types())
+        unknown = set(v) - set(announcements.event_types())
         if unknown:
             raise ValueError(f"not group-safe event types: {sorted(unknown)}")
         return sorted(set(v))
@@ -256,7 +329,7 @@ def _dest(db, ctx, dest_id, *, lock=False) -> telegram.TelegramDestination:
 @router.get("/telegram/group-event-types", response_model=list[str])
 def group_event_types(ctx: Tenant):
     ctx.require(Perm.TELEGRAM_MANAGE)
-    return telegram.group_event_types()
+    return announcements.event_types()
 
 
 @router.get("/telegram/destinations", response_model=list[DestinationOut])
@@ -330,8 +403,7 @@ def revoke_destination(dest_id: uuid.UUID, ctx: Tenant, db: DbSession):
 def group_messages(
     ctx: Tenant,
     db: DbSession,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    paging: Paging,
 ):
     """Delivery log of group announcements. Direct messages are never listed:
     their text is private to the recipient."""
@@ -340,8 +412,5 @@ def group_messages(
         telegram.TelegramMessage.organization_id == ctx.org_id,
         telegram.TelegramMessage.kind == "GROUP",
     )
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    items = db.scalars(
-        stmt.order_by(telegram.TelegramMessage.created_at.desc()).limit(limit).offset(offset)
-    ).all()
-    return Page(items=items, total=total, limit=limit, offset=offset)
+    ordered = stmt.order_by(telegram.TelegramMessage.created_at.desc(), telegram.TelegramMessage.id)
+    return paginate(db, ordered, paging)

@@ -131,6 +131,7 @@ def test_outbox_retention_keeps_pending_and_dead(admin):
         ids = {}
         for name, status, created in (
             ("done_old", "DELIVERED", old),
+            ("discarded_old", "DISCARDED", old),
             ("pending", "PENDING", old),
             ("dead", "DEAD", old),
             ("done_new", "DELIVERED", now),
@@ -150,7 +151,7 @@ def test_outbox_retention_keeps_pending_and_dead(admin):
             ids[name] = ev.id
         db.commit()
     r = run_due(sf, now=now, only={"outbox.retention"})
-    assert r["outbox.retention"]["deleted_events"] == 2
+    assert r["outbox.retention"]["deleted_events"] == 3
     with sf() as db:
         left = set(db.scalars(select(OutboxEvent.id).where(OutboxEvent.id.in_(ids.values()))))
     assert left == {ids["pending"], ids["dead"], ids["done_new"]}

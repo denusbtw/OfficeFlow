@@ -1,0 +1,17 @@
+export const mini = {
+  "mini.openFromBot": "Open this app from the OfficeFlow bot in Telegram.",
+  "mini.notLinked": "This Telegram account is not linked to OfficeFlow yet. Open OfficeFlow in a browser, go to Account → Telegram and link it, then reopen this app.",
+  "mini.invalidInitData": "Telegram did not confirm who you are. Close and reopen the app from the bot.",
+  "mini.replayed": "This launch was already used. Close and reopen the app from the bot.",
+  "mini.sessionEnded": "Your session ended. Close and reopen the app from the bot.",
+  "mini.noOrg": "You are not a member of any organization yet.",
+  "mini.sections": "Sections",
+  "mini.upcomingEvents": "Upcoming events",
+  "mini.openFood": "Open food orders",
+  "mini.bookings": "Bookings",
+  "mini.food": "Food",
+  "mini.ai": "AI",
+  "mini.inbox": "Inbox",
+  "mini.retry": "Try again",
+  "mini.webOnly": "This screen is available in the web app.",
+} as const;

@@ -1,4 +1,4 @@
-// Scenario J (spec 28.10): the language model is unreachable. The AI service must say so plainly
+// Scenario J: the language model is unreachable. The AI service must say so plainly
 // (no invented answer, no silent fallback to the test model) while the rest of OfficeFlow keeps
 // working: events, bookings and the knowledge list do not depend on the model.
 // Needs a second AI service instance configured with an unreachable LLM endpoint, e.g.
@@ -57,7 +57,11 @@ test("J: LLM offline, platform keeps working", async ({ browser }) => {
   await expect(page.getByText(/Model: ollama/)).toBeVisible();
   await expect(page.getByText(/Test mode/)).toHaveCount(0);
   await page.getByRole("button", { name: "New conversation" }).click();
-  await page.getByRole("textbox", { name: "Message" }).fill("Organize a meeting for 5 people tomorrow");
+  await expect(page.getByRole("list", { name: "Conversations" }).getByRole("button", { name: "New conversation" })).toHaveAttribute("aria-current", "true");
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await composer.fill("Organize a meeting for 5 people tomorrow");
+  await expect(composer).toHaveValue("Organize a meeting for 5 people tomorrow");
+  await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText(/language model is not reachable/).first()).toBeVisible();
   await expect(page.getByRole("region", { name: /review/i }).or(page.locator("section.proposal"))).toHaveCount(0);

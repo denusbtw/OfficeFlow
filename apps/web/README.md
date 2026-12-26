@@ -17,19 +17,14 @@ HTTP on localhost, otherwise the browser drops the session cookie.
 Upstreams for the dev server: `OFFICEFLOW_API_URL` (default `http://127.0.0.1:8000`)
 and `OFFICEFLOW_AI_URL` (default `http://127.0.0.1:8100`).
 
-Live smoke against running backends (signup → organization → department → room →
-booking → event through the builder → AI question → integrations → sign out):
-
-```bash
-BASE=http://localhost:5173 node scripts/live-smoke.mjs
-```
+Browser scenarios against a running stack: [tests/e2e](../../tests/e2e/README.md).
 
 ## Layout
 
 ```
 src/api/        fetch client (cookie session, CSRF, organization header), generated types
 src/app/        session/permissions/modules state, time-zone helpers
-src/i18n/       en (complete) and uk (partial, falls back to en)
+src/i18n/       en (complete) and uk (a test keeps their keys equal)
 src/ui/         components: buttons, fields, dialog, toasts, tabs, states
 src/layout/     app shell and permission-aware navigation
 src/pages/      dashboard, events (list, builder, detail), resources, food, finance,

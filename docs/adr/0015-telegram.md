@@ -1,10 +1,10 @@
 # ADR-0015: Telegram bot, account linking, Mini App sign-in
 
-Status: accepted (slice 11)
+Status: accepted
 
 ## Context
 
-Spec 6.3 and 20: Telegram is an extra interface. Identity must be linked to a
+Telegram is an extra interface. Identity must be linked to a
 verified account, Mini App `initData` validated on the server, usernames never
 used as identifiers, group membership must grant nothing, and private data must
 stay out of group chats. The default test suite must not need a real Telegram.
@@ -30,7 +30,9 @@ confirms in the authenticated web session, which shows the claiming Telegram
 name. An intercepted link therefore cannot silently attach someone else's
 Telegram; a second claimant is refused; a new code discards an unconfirmed
 claim. One Telegram id ↔ one user (unique both ways). Unlink from the web or
-`/unlink`. All of this is audited.
+`/unlink`. A password reset also unlinks, because a stolen session could have
+created the link, and the owner gets an e-mail about every new link. All of this
+is audited.
 
 **Mini App sign-in.** `POST /auth/telegram/mini-app {init_data}` verifies the
 HMAC-SHA256 signature (key = HMAC("WebAppData", bot token)) over the sorted data

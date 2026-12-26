@@ -18,6 +18,7 @@ from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
     Counter,
+    Gauge,
     Histogram,
     generate_latest,
 )
@@ -81,10 +82,43 @@ INDEXING = Counter(
     ["result"],
     registry=REGISTRY,
 )
+AI_GPU_QUEUE_DEPTH = Gauge(
+    "officeflow_ai_gpu_queue_depth",
+    "Number of requests waiting for the GPU inference semaphore",
+    registry=REGISTRY,
+)
+
+
+def _has_ollama_model(tags: list[str], want: str) -> bool:
+    if want in tags:
+        return True
+    if ":" not in want:
+        if f"{want}:latest" in tags:
+            return True
+        return any(t.split(":", 1)[0] == want for t in tags)
+    return False
+
+
+def _missing_ollama_models(base_urls: dict[str, str], timeout: float) -> str | None:
+    """What is wrong with the `{model: base URL}` an Ollama setup needs; None if nothing."""
+    tags: dict[str, list[str]] = {}
+    for model, base in base_urls.items():
+        url = f"{base.rstrip('/')}/api/tags"
+        if url not in tags:
+            r = httpx.get(url, timeout=timeout)
+            if r.status_code != 200:
+                return f"HTTP {r.status_code} for {model}"
+            try:
+                tags[url] = [m.get("name", "") for m in r.json().get("models", [])]
+            except ValueError:
+                return f"invalid tags payload for {model}"
+        if not _has_ollama_model(tags[url], model):
+            return f"model {model} not found"
+    return None
 
 
 def llm_probe(timeout: float = 2.0) -> tuple[bool, str]:
-    """Is the configured language model reachable? Cheap listing call, no generation."""
+    """Is the configured language model (and embedding model, for Ollama) reachable and present?"""
     from app.config import get_settings
 
     s = get_settings()
@@ -92,10 +126,13 @@ def llm_probe(timeout: float = 2.0) -> tuple[bool, str]:
         return True, "deterministic test implementation"
     try:
         if s.llm_provider == "ollama":
-            r = httpx.get(f"{s.llm_base_url.rstrip('/')}/api/tags", timeout=timeout)
-        else:
-            headers = {"Authorization": f"Bearer {s.llm_api_key}"} if s.llm_api_key else {}
-            r = httpx.get(f"{s.llm_base_url.rstrip('/')}/models", headers=headers, timeout=timeout)
+            needed = {s.llm_model: s.llm_base_url}
+            if s.embedding_provider == "ollama":
+                needed[s.embedding_model] = s.embedding_base_url
+            problem = _missing_ollama_models(needed, timeout)
+            return problem is None, problem or "ok"
+        headers = {"Authorization": f"Bearer {s.llm_api_key}"} if s.llm_api_key else {}
+        r = httpx.get(f"{s.llm_base_url.rstrip('/')}/models", headers=headers, timeout=timeout)
         return r.status_code == 200, f"HTTP {r.status_code}"
     except httpx.HTTPError as e:
         return False, type(e).__name__

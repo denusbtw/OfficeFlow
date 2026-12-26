@@ -23,12 +23,16 @@ class Access:
     roles: tuple[tuple[str, uuid.UUID | None], ...]
     organization_permissions: frozenset[str]
     department_permissions: dict[uuid.UUID, frozenset[str]] = field(default_factory=dict)
+    # None when the platform does not report enabled_modules (backward-compatible fallback).
+    enabled_modules: frozenset[str] | None = None
 
     @classmethod
     def from_platform(cls, body: dict) -> "Access":
         def u(v):
             return uuid.UUID(v) if v else None
 
+        raw_modules = body.get("enabled_modules")
+        enabled_modules = frozenset(raw_modules) if isinstance(raw_modules, list) else None
         return cls(
             user_id=uuid.UUID(body["user_id"]),
             organization_id=uuid.UUID(body["organization_id"]),
@@ -41,16 +45,31 @@ class Access:
                 uuid.UUID(d["department_id"]): frozenset(d["permissions"])
                 for d in body["department_permissions"]
             },
+            enabled_modules=enabled_modules,
         )
 
-    def has(self, perm: str) -> bool:
-        """Org-wide, or in at least one department scope."""
-        return perm in self.organization_permissions or any(
-            perm in ps for ps in self.department_permissions.values()
-        )
+    def has(
+        self,
+        perm: str,
+        department_id: uuid.UUID | None = None,
+        *,
+        any_department: bool = False,
+    ) -> bool:
+        """Org-wide grant satisfies any department; dept-scoped grant satisfies only
+        matching department_id (or None only when any_department=True)."""
+        if perm in self.organization_permissions:
+            return True
+        if department_id is not None:
+            return perm in self.department_permissions.get(department_id, frozenset())
+        if any_department:
+            return any(perm in ps for ps in self.department_permissions.values())
+        return False
 
     def has_org_wide(self, perm: str) -> bool:
         return perm in self.organization_permissions
+
+    def module_enabled(self, module: str) -> bool:
+        return self.enabled_modules is None or module in self.enabled_modules
 
     @property
     def role_names(self) -> frozenset[str]:
@@ -105,6 +124,12 @@ def get_caller(request: Request) -> Caller:
     return Caller(access=Access.from_platform(body), platform=client, request_id=client.request_id)
 
 
-def require(caller: Caller, perm: str) -> None:
-    if not caller.access.has(perm):
+def require(
+    caller: Caller,
+    perm: str,
+    department_id: uuid.UUID | None = None,
+    *,
+    any_department: bool = False,
+) -> None:
+    if not caller.access.has(perm, department_id, any_department=any_department):
         raise Forbidden(f"Missing permission {perm}")

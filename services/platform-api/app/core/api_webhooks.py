@@ -4,13 +4,16 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 
 from app.core import audit, crypto, webhooks
 from app.core.context import DbSession, Tenant
 from app.core.errors import Conflict, NotFound, UnprocessableEntity
+from app.core.idempotency import run_idempotent
+from app.core.paging import fetch_page
 from app.core.permissions import Perm
 from app.core.schemas import Page, PageParams, Strict, page_params
 from app.core.webhooks import WebhookDelivery, WebhookSubscription
@@ -146,7 +149,7 @@ def create_subscription(body: SubscriptionCreate, ctx: Tenant, db: DbSession):
         .select_from(WebhookSubscription)
         .where(WebhookSubscription.organization_id == ctx.org_id)
     )
-    if count >= webhooks.MAX_SUBSCRIPTIONS_PER_ORG:
+    if (count or 0) >= webhooks.MAX_SUBSCRIPTIONS_PER_ORG:
         raise Conflict(
             "Webhook limit reached",
             code="webhook_limit",
@@ -206,20 +209,39 @@ def delete_subscription(sub_id: uuid.UUID, ctx: Tenant, db: DbSession):
 
 
 @router.post("/{sub_id}/rotate-secret", response_model=SubscriptionWithSecret)
-def rotate_secret(sub_id: uuid.UUID, ctx: Tenant, db: DbSession):
+def rotate_secret(
+    sub_id: uuid.UUID,
+    ctx: Tenant,
+    db: DbSession,
+    idempotency_key: Annotated[str | None, Header()] = None,
+):
     """New secret now; the old one keeps signing for 24 h alongside it."""
     ctx.require(Perm.WEBHOOKS_MANAGE)
-    s = _get(db, ctx, sub_id, lock=True)
-    now = datetime.now(UTC)
-    old = webhooks.plain_secret(s)
-    s.previous_secret = crypto.encrypt(old, webhooks._aad(s, "previous_secret"))
-    s.previous_secret_expires_at = now + webhooks.PREVIOUS_SECRET_GRACE
-    plain = webhooks.new_secret()
-    webhooks.set_secret(s, plain)
-    s.updated_at = now
-    _audit(db, ctx, "webhook.secret_rotated", s.id)
-    db.commit()
-    return _out(s, SubscriptionWithSecret, secret=plain)
+
+    def _do():
+        s = _get(db, ctx, sub_id, lock=True)
+        now = datetime.now(UTC)
+        old = webhooks.plain_secret(s)
+        s.previous_secret = crypto.encrypt(old, webhooks._aad(s, "previous_secret"))
+        s.previous_secret_expires_at = now + webhooks.PREVIOUS_SECRET_GRACE
+        plain = webhooks.new_secret()
+        webhooks.set_secret(s, plain)
+        s.updated_at = now
+        _audit(db, ctx, "webhook.secret_rotated", s.id)
+        return _out(s, SubscriptionWithSecret, secret=plain)
+
+    code, payload, replayed = run_idempotent(
+        db,
+        ctx,
+        f"webhooks.rotate.{sub_id}",
+        idempotency_key,
+        {"sub_id": str(sub_id)},
+        _do,
+        status_code=200,
+        secret=True,
+    )
+    headers = {"Idempotent-Replayed": "true"} if replayed else None
+    return JSONResponse(payload, status_code=code, headers=headers)
 
 
 @router.post("/{sub_id}/ping", response_model=DeliveryOut, status_code=202)
@@ -249,14 +271,14 @@ def list_deliveries(
     )
     if status:
         stmt = stmt.where(WebhookDelivery.status == status)
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    rows = db.scalars(
-        stmt.order_by(WebhookDelivery.created_at.desc(), WebhookDelivery.id)
-        .limit(paging.limit)
-        .offset(paging.offset)
-    )
+    ordered = stmt.order_by(WebhookDelivery.created_at.desc(), WebhookDelivery.id)
+    result, total = fetch_page(db, ordered, paging.limit, paging.offset)
+    rows = result.scalars()
     return Page(
-        items=[_dout(d) for d in rows], total=total, limit=paging.limit, offset=paging.offset
+        items=[_dout(d) for d in rows],
+        total=total,
+        limit=paging.limit,
+        offset=paging.offset,
     )
 
 

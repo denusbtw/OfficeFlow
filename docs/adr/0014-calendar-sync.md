@@ -1,10 +1,10 @@
 # ADR-0014: Booking calendar modes and synchronization
 
-Status: accepted (slice 10)
+Status: accepted
 
 ## Context
 
-Spec 9.4–9.5 and 14.3–14.4: a resource is either owned by OfficeFlow (internal
+A resource is either owned by OfficeFlow (internal
 mode) or by a corporate calendar (external mode). A local insert must never be
 presented as an external confirmation. Sync must be bidirectional, idempotent,
 loop-free and recover from expired sync tokens. A real Google Workspace is not
@@ -35,7 +35,9 @@ Never fabricated: a revoked or failing connection cannot confirm anything, and
 new bookings on such a resource fail with 409 `calendar_unavailable`.
 
 **Provider decides conflicts.** The provider declining an overlapping event →
-`REJECTED` (slot released, issue, notification). The mock declines overlaps the
+`REJECTED` (slot released, issue, notification). A declined move also deletes the event at the old
+time. While another change of the same resource is still on its way to the provider, a refusal is
+retried instead: the slot may be free in fact. The mock declines overlaps the
 way room resource calendars do. The Google Calendar API has no atomic
 "insert if free": the adapter checks `events.list` in the window first; the
 remaining race is closed only if the room calendar auto-declines conflicts
@@ -61,11 +63,11 @@ Push channels need a public HTTPS endpoint; deferred.
 **Mapping changes are conservative.** Switching a resource to external, or to
 another calendar, is refused while it has upcoming active bookings
 (`resource_has_upcoming_bookings`); switching back to internal is refused while
-bookings wait for the calendar, and cancels imported busy blocks.
+bookings or deletions wait for the calendar, and cancels imported busy blocks.
 
 **Credentials.** Google uses a service-account key (JWT bearer grant, RS256 via
 `cryptography`), optionally with domain-wide delegation (`subject`). No user
-passwords (spec 14.3). The key is validated, `token_uri` is pinned to Google's
+passwords. The key is validated, `token_uri` is pinned to Google's
 endpoint (a stored URL elsewhere would exfiltrate the signed assertion), stored
 with AES-GCM (ADR-0012, AAD bound to the connection id), never returned by the
 API; revoke wipes it. Managing connections and mappings needs
@@ -80,7 +82,7 @@ calendar edits, token expiry and outages; they work only on MOCK connections.
 **ICS.** `GET /bookings/{id}/ics` and `GET /resources/{id}/ics?from&to`
 (RFC 5545: CRLF, escaping, 75-octet folding, UTC times, SEQUENCE = version).
 
-## Compensation (spec 12.2)
+## Compensation
 
 - Room reserved but calendar sync failed → `SYNC_ERROR`, visible in the booking,
   the issue list and a notification; retry or cancel.
@@ -92,4 +94,4 @@ calendar edits, token expiry and outages; they work only on MOCK connections.
 - Live run against Google Calendar: needs a Workspace, a service account and a
   shared room calendar. The adapter is tested only against `httpx.MockTransport`.
 - Microsoft 365 / Outlook adapter.
-- Operating hours and recurring bookings.
+- Operating hours.

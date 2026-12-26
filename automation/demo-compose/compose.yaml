@@ -1,0 +1,119 @@
+# Standalone optional sidecars, one Compose project per synthetic tenant; never a new OfficeFlow stack.
+name: ofdemo-${MOCK_TENANT:?short tenant label}
+x-base: &base
+  image: ${MOCK_RUNTIME_IMAGE:?use a pinned local platform API image}
+  pull_policy: never
+  profiles: ["demo"]
+  user: "10001"
+  entrypoint: ["python", "/opt/demo/runtime.py"]
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  restart: unless-stopped
+  mem_limit: 128m
+  cpus: "0.25"
+  pids_limit: 64
+  logging:
+    options: {max-size: "1m", max-file: "2"}
+  healthcheck:
+    test: ["CMD", "python", "-S", "/opt/demo/runtime.py", "probe"]
+    interval: 30s
+    timeout: 8s
+    retries: 3
+    start_period: 60s
+    start_interval: 3s
+services:
+  sheet-mock:
+    <<: *base
+    environment:
+      MODE: sheet-mock
+    volumes:
+      - type: bind
+        source: ./runtime.py
+        target: /opt/demo/runtime.py
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ../finance-sheets
+        target: /opt/adapter
+        read_only: true
+        bind: {create_host_path: false}
+      - sheet-data:/var/tmp
+    secrets: [sheet-provider]
+    networks:
+      sheets: {}
+  sheet-bridge:
+    <<: *base
+    environment:
+      MODE: sheet-bridge
+    volumes:
+      - type: bind
+        source: ./runtime.py
+        target: /opt/demo/runtime.py
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ../finance-sheets
+        target: /opt/adapter
+        read_only: true
+        bind: {create_host_path: false}
+    secrets: [sheet-bridge]
+    networks:
+      sheets: {}
+      platform: {aliases: ["of-${MOCK_TENANT}-sheets"]}
+    depends_on: {sheet-mock: {condition: service_healthy}}
+  catering-mock:
+    <<: *base
+    environment:
+      MODE: catering-mock
+      CATERING_KEYS_FILE: /run/secrets/catering-provider
+      CATERING_LEDGER_PATH: /var/tmp/officeflow-catering.sqlite3
+    volumes:
+      - type: bind
+        source: ./runtime.py
+        target: /opt/demo/runtime.py
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ../catering
+        target: /opt/adapter
+        read_only: true
+        bind: {create_host_path: false}
+      - catering-data:/var/tmp
+    secrets: [catering-provider]
+    networks:
+      catering: {}
+  catering-bridge:
+    <<: *base
+    environment:
+      MODE: catering-bridge
+      CATERING_BRIDGE_CONFIG_FILE: /run/secrets/catering-bridge
+    volumes:
+      - type: bind
+        source: ./runtime.py
+        target: /opt/demo/runtime.py
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ../catering
+        target: /opt/adapter
+        read_only: true
+        bind: {create_host_path: false}
+    secrets: [catering-bridge]
+    networks:
+      catering: {}
+      platform: {aliases: ["of-${MOCK_TENANT}-catering"]}
+    depends_on: {catering-mock: {condition: service_healthy}}
+networks:
+  platform: {external: true, name: "${MOCK_PLATFORM_NETWORK:?existing OfficeFlow network}"}
+  catering: {internal: true}
+  sheets: {internal: true}
+volumes:
+  sheet-data: {}
+  catering-data: {}
+secrets:
+  sheet-provider: {file: "${MOCK_SECRET_DIR:?absolute path outside Git}/sheet-provider.json"}
+  sheet-bridge: {file: "${MOCK_SECRET_DIR:?absolute path outside Git}/sheet-bridge.json"}
+  catering-provider: {file: "${MOCK_SECRET_DIR:?absolute path outside Git}/catering-provider.json"}
+  catering-bridge: {file: "${MOCK_SECRET_DIR:?absolute path outside Git}/catering-bridge.json"}

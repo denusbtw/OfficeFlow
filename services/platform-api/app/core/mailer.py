@@ -10,6 +10,7 @@ import logging
 import smtplib
 import ssl
 import uuid
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from email.headerregistry import Address
 from email.message import EmailMessage
@@ -35,7 +36,8 @@ from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 from app.core import crypto, outbox
 from app.core.config import get_settings
 from app.core.db import Base, created_at_col, uuid_pk
-from app.core.models import Membership, User
+from app.core.l10n import T, render, resolve
+from app.core.models import Membership, Organization, User
 
 log = logging.getLogger(__name__)
 
@@ -47,8 +49,8 @@ REDACTED = "[removed after sending]"
 class EmailMessageRow(Base):
     __tablename__ = "email_messages"
     __table_args__ = (
-        CheckConstraint("kind IN ('NOTIFICATION','INVITATION')", name="kind"),
-        CheckConstraint("status IN ('PENDING','SENT','DEAD')", name="status"),
+        CheckConstraint("kind IN ('NOTIFICATION','INVITATION','PASSWORD')", name="kind"),
+        CheckConstraint("status IN ('PENDING','SENT','DEAD','SUPPRESSED')", name="status"),
         UniqueConstraint("source_delivery_id", "to_address", name="uq_email_messages_source"),
         Index("ix_email_messages_due", "next_attempt_at", postgresql_where="status = 'PENDING'"),
         {"schema": "integration"},
@@ -133,10 +135,7 @@ def _consume(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDeli
     opt out."""
     from app.core import notifications
 
-    builder = notifications._builders.get(event.event_type)
-    if builder is None:
-        return
-    messages = builder(db, event)
+    messages = notifications.build(db, event)
     if not messages:
         return
     rows = db.execute(
@@ -154,11 +153,13 @@ def _consume(db: Session, event: outbox.OutboxEvent, delivery: outbox.OutboxDeli
     base = get_settings().public_web_url.rstrip("/")
     for m in messages:
         if m.user_id in address:
-            body = (
-                (m.body + "\n\n" if m.body else "")
-                + f"Open OfficeFlow: {base}/\n\nYou receive this because of your OfficeFlow "
-                "notification settings."
-            )
+            body = (m.body + "\n\n" if m.body else "") + T(
+                "Open OfficeFlow: {base}/\n\nYou receive this because of your OfficeFlow "
+                "notification settings.",
+                "Відкрити OfficeFlow: {base}/\n\nВи отримали цей лист відповідно до своїх "
+                "налаштувань сповіщень в OfficeFlow.",
+                base=base,
+            ).render(m.locale)
             queue(
                 db,
                 to=address[m.user_id],
@@ -187,26 +188,124 @@ def queue_invitation(
     inviter_name: str,
     token: str,
     expires_at: datetime,
+    locale: str | None = None,
 ) -> bool:
     if not enabled():
         return False
-    link = f"{get_settings().public_web_url.rstrip('/')}/invitations/accept?token={token}"
-    body = (
-        f"{inviter_name} invited you to {organization_name} on OfficeFlow.\n\n"
-        f"Accept the invitation: {link}\n\n"
-        f"The link expires at {expires_at:%Y-%m-%d %H:%M} UTC. If you did not expect "
-        "this e-mail, ignore it."
+    link = f"{get_settings().public_web_url.rstrip('/')}/invite?token={token}"
+    body = T(
+        "{inviter} invited you to {organization} on OfficeFlow.\n\n"
+        "Accept the invitation: {link}\n\n"
+        "The link expires at {expires} UTC. If you did not expect this e-mail, ignore it.",
+        "{inviter} запрошує вас до {organization} в OfficeFlow.\n\n"
+        "Прийняти запрошення: {link}\n\n"
+        "Посилання діє до {expires} UTC. Якщо ви не чекали на цей лист, проігноруйте його.",
+        inviter=inviter_name,
+        organization=organization_name,
+        link=link,
+        expires=f"{expires_at:%Y-%m-%d %H:%M}",
     )
     queue(
         db,
         to=to,
-        subject=f"Invitation to {organization_name} on OfficeFlow",
-        body=body,
+        subject=T(
+            "Invitation to {organization} on OfficeFlow",
+            "Запрошення до {organization} в OfficeFlow",
+            organization=organization_name,
+        ).render(locale),
+        body=body.render(locale),
         kind="INVITATION",
         organization_id=organization_id,
         sensitive=True,
     )
     return True
+
+
+def _user_locale(db: Session, user: User) -> str:
+    """For account e-mails, which belong to no organization: the user's language,
+    or the language of the first organization they are an active member of."""
+    org = db.scalar(
+        select(Organization.locale)
+        .join(Membership, Membership.organization_id == Organization.id)
+        .where(Membership.user_id == user.id, Membership.status == "ACTIVE")
+        .order_by(Membership.created_at)
+        .limit(1)
+    )
+    return resolve(user.locale, org)
+
+
+def _queue_account(db: Session, user: User, subject: T, body: T, *, sensitive: bool) -> None:
+    locale = _user_locale(db, user)
+    queue(
+        db,
+        to=user.email,
+        subject=render(subject, locale),
+        body=render(body, locale),
+        kind="PASSWORD",
+        user_id=user.id,
+        sensitive=sensitive,
+    )
+
+
+def queue_password_reset(db: Session, user: User, *, token: str, expires_at: datetime) -> None:
+    # In the fragment: it is never sent to a server, so it stays out of access logs.
+    link = f"{get_settings().public_web_url.rstrip('/')}/reset-password#token={token}"
+    _queue_account(
+        db,
+        user,
+        T("Reset your OfficeFlow password", "Скидання пароля OfficeFlow"),
+        T(
+            "Somebody asked to reset the password of your OfficeFlow account.\n\n"
+            "Choose a new password: {link}\n\n"
+            "The link works once and expires at {expires} UTC. If this was not you, "
+            "ignore this e-mail; your password stays the same.",
+            "Хтось попросив скинути пароль вашого облікового запису OfficeFlow.\n\n"
+            "Задати новий пароль: {link}\n\n"
+            "Посилання одноразове й діє до {expires} UTC. Якщо це були не ви, "
+            "проігноруйте цей лист: пароль не зміниться.",
+            link=link,
+            expires=f"{expires_at:%Y-%m-%d %H:%M}",
+        ),
+        sensitive=True,
+    )
+
+
+def queue_password_changed(db: Session, user: User) -> None:
+    if not enabled():
+        return
+    _queue_account(
+        db,
+        user,
+        T("Your OfficeFlow password was changed", "Пароль OfficeFlow змінено"),
+        T(
+            "The password of your OfficeFlow account was changed and your other sessions "
+            "were signed out. If this was not you, reset the password right away: {link}",
+            "Пароль вашого облікового запису OfficeFlow змінено, інші сеанси завершено. "
+            "Якщо це були не ви, негайно скиньте пароль: {link}",
+            link=f"{get_settings().public_web_url.rstrip('/')}/forgot-password",
+        ),
+        sensitive=False,
+    )
+
+
+def queue_telegram_linked(db: Session, user: User) -> None:
+    if not enabled():
+        return
+    _queue_account(
+        db,
+        user,
+        T("Telegram was linked to your OfficeFlow account", "До OfficeFlow підключено Telegram"),
+        T(
+            "A Telegram account was linked to your OfficeFlow account and can sign in to it. "
+            "If this was not you, reset the password right away; this also removes the "
+            "Telegram account: {link}",
+            "До вашого облікового запису OfficeFlow підключено Telegram, з якого тепер можна "
+            "входити. Якщо це були не ви, негайно скиньте пароль; це також відключить "
+            "Telegram: {link}",
+            link=f"{get_settings().public_web_url.rstrip('/')}/forgot-password",
+        ),
+        sensitive=False,
+    )
 
 
 # ------------------------------------------------------------------ sender
@@ -259,14 +358,60 @@ def _classify(exc: Exception) -> str:
     return "retry"  # 4xx, disconnects, timeouts, DNS: transient
 
 
+class _Connection:
+    """One SMTP connection for a round: opened by the first message, dropped after an error."""
+
+    def __init__(self) -> None:
+        self._smtp: Any = None
+
+    def send(self, m: EmailMessageRow) -> None:
+        msg = _build(m)
+        if get_settings().email_mode == "console":
+            log.info("email (console mode) to=%s subject=%r", m.to_address, m.subject)
+            return
+        if self._smtp is None:
+            self._smtp = _connect()
+        self._smtp.send_message(msg)
+
+    def drop(self) -> None:
+        smtp, self._smtp = self._smtp, None
+        if smtp is not None:
+            with suppress(Exception):  # already failing
+                smtp.close()
+
+    def quit(self) -> None:
+        if self._smtp is not None:
+            with suppress(Exception):  # best effort
+                self._smtp.quit()
+
+
+def _attempt(conn: _Connection, m: EmailMessageRow, now: datetime) -> str:
+    """Send one message and record the result on its row: sent | retried | dead"""
+    m.attempts += 1
+    try:
+        conn.send(m)
+    except Exception as exc:  # noqa: BLE001 - classified and recorded
+        conn.drop()
+        m.last_error = f"{type(exc).__name__}: {getattr(exc, 'smtp_code', '')}".strip()
+        if _classify(exc) == "retry" and m.attempts < MAX_ATTEMPTS:
+            m.next_attempt_at = now + outbox.backoff(m.attempts)
+            return "retried"
+        m.status = "DEAD"
+    else:
+        m.last_error = None
+        m.status, m.sent_at = "SENT", now
+    if m.body_encrypted:
+        m.body, m.body_encrypted = REDACTED, False
+    return "sent" if m.status == "SENT" else "dead"
+
+
 def send_due(
     session_factory: sessionmaker, *, limit: int = 20, now: datetime | None = None
 ) -> dict[str, int]:
     stats = {"sent": 0, "retried": 0, "dead": 0}
     if not enabled():
         return stats
-    mode = get_settings().email_mode
-    conn = None
+    conn = _Connection()
     try:
         for _ in range(limit):
             with session_factory() as db:
@@ -283,47 +428,54 @@ def send_due(
                 )
                 if m is None:
                     break
-                m.attempts += 1
-                error, outcome = None, "sent"
-                try:
-                    msg = _build(m)
-                    if mode == "console":
-                        log.info("email (console mode) to=%s subject=%r", m.to_address, m.subject)
-                    else:
-                        if conn is None:
-                            conn = _connect()
-                        conn.send_message(msg)
-                except Exception as exc:  # noqa: BLE001 - classified and recorded
-                    error = f"{type(exc).__name__}: {getattr(exc, 'smtp_code', '')}".strip()
-                    outcome = _classify(exc)
-                    if conn is not None:
-                        try:
-                            conn.close()
-                        except Exception:  # noqa: BLE001, S110 - already failing
-                            pass
-                        conn = None
-                m.last_error = error
-                if outcome == "sent":
-                    m.status, m.sent_at = "SENT", current
-                    if m.body_encrypted:
-                        m.body, m.body_encrypted = REDACTED, False
-                    stats["sent"] += 1
-                elif outcome == "retry" and m.attempts < MAX_ATTEMPTS:
-                    m.next_attempt_at = current + outbox.backoff(m.attempts)
-                    stats["retried"] += 1
-                else:
-                    m.status = "DEAD"
-                    if m.body_encrypted:
-                        m.body, m.body_encrypted = REDACTED, False
-                    stats["dead"] += 1
+                stats[_attempt(conn, m, current)] += 1
                 db.commit()
     finally:
-        if conn is not None:
-            try:
-                conn.quit()
-            except Exception:  # noqa: BLE001, S110 - best effort
-                pass
+        conn.quit()
     return stats
+
+
+def suppress_pending_for_user(db: Session, organization_id: uuid.UUID, user_id: uuid.UUID) -> int:
+    """Suppress queued PENDING emails for a deactivated member in an organization."""
+    rows = db.scalars(
+        select(EmailMessageRow)
+        .where(
+            EmailMessageRow.organization_id == organization_id,
+            EmailMessageRow.user_id == user_id,
+            EmailMessageRow.status == "PENDING",
+        )
+        .with_for_update()
+    ).all()
+    for m in rows:
+        m.status = "SUPPRESSED"
+        if m.body_encrypted:
+            m.body, m.body_encrypted = REDACTED, False
+    return len(rows)
+
+
+def reencrypt_pending(db: Session, batch_size: int) -> int:
+    """Re-encrypt PENDING sensitive emails under the active keyring kid."""
+    kid = crypto.active_kid()
+    if kid is None:
+        return 0
+    current = f"{crypto.PREFIX}{kid}:%"
+    rows = db.scalars(
+        select(EmailMessageRow)
+        .where(
+            EmailMessageRow.status == "PENDING",
+            EmailMessageRow.body_encrypted.is_(True),
+            ~EmailMessageRow.body.like(current),
+        )
+        .limit(batch_size)
+        .with_for_update(skip_locked=True)
+    ).all()
+    changed = 0
+    for m in rows:
+        aad = f"email_messages:{m.id}:body"
+        if crypto.needs_reencrypt(m.body):
+            m.body = crypto.encrypt(crypto.decrypt(m.body, aad), aad)
+            changed += 1
+    return changed
 
 
 def cleanup(db: Session, now: datetime) -> dict:
@@ -336,7 +488,14 @@ def cleanup(db: Session, now: datetime) -> dict:
         )
         .limit(s.job_batch_size)
     )
-    n = db.execute(
-        delete(EmailMessageRow).where(EmailMessageRow.id.in_(ids.scalar_subquery()))
-    ).rowcount
+    n = int(
+        getattr(
+            db.execute(
+                delete(EmailMessageRow).where(EmailMessageRow.id.in_(ids.scalar_subquery()))
+            ),
+            "rowcount",
+            0,
+        )
+        or 0
+    )
     return {"email_messages": n}

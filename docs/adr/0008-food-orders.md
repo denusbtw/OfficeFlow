@@ -33,7 +33,13 @@ Status: accepted, 2026-12-09
   deterministic reference. No real provider (Glovo, Bolt Food, etc.) is
   integrated, and none is claimed.
 - **CSV export** per vendor group for manual ordering; cell values starting with
-  `= + - @` are prefixed to prevent spreadsheet formula injection.
+  `= + - @` are prefixed to prevent spreadsheet formula injection. Dietary and other
+  notes of the participants are in the `notes` column, without names.
+- **Substitutions** change the shares of those who ordered the replaced item. Nobody
+  is charged for a vendor whose group FAILED.
+- **Money at the vendor.** A group is submitted only within the amount Finance approved,
+  and the linked request cannot be cancelled once the order is SUBMITTED. If Finance could
+  not record the final expense, the session says so in `status_reason`.
 
 ## Not done
 

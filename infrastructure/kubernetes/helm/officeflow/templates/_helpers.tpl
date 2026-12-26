@@ -20,10 +20,11 @@ app.kubernetes.io/instance: {{ .root.Release.Name }}
 app.kubernetes.io/component: {{ .component }}
 {{- end -}}
 
-{{/* image: registry/repository:tag or @digest */}}
+{{/* image: registry/repository@digest (per-component digest) or registry/repository:tag */}}
 {{- define "of.image" -}}
 {{- $i := .root.Values.image -}}
-{{- if $i.digest -}}{{ printf "%s/%s@%s" $i.registry .repository $i.digest }}
+{{- $digest := default "" .digest -}}
+{{- if $digest -}}{{ printf "%s/%s@%s" $i.registry .repository $digest }}
 {{- else -}}{{ printf "%s/%s:%s" $i.registry .repository (default .root.Chart.AppVersion $i.tag) }}{{- end -}}
 {{- end -}}
 
@@ -69,6 +70,9 @@ envFrom:
 {{- end -}}
 {{- if and (eq $env "production") .Values.aiAgent.enabled (eq .Values.aiAgent.config.LLM_PROVIDER "fake") -}}
 {{- fail "LLM_PROVIDER=fake is a test implementation; not allowed in production" -}}
+{{- end -}}
+{{- if .Values.image.digest -}}
+{{- fail "shared image.digest is not supported; pin per-component web.imageDigest, platformApi.imageDigest, and aiAgent.imageDigest" -}}
 {{- end -}}
 {{- if and (eq $env "production") .Values.ingress.enabled (not .Values.ingress.tls.enabled) -}}
 {{- fail "production ingress requires TLS (session cookies are Secure)" -}}

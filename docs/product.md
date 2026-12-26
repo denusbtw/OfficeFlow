@@ -1,5 +1,12 @@
 # Product
 
+## Release boundary
+
+Four standard modules cover events, booking, catering and finance. Administrative
+requests are limited to domain workflows such as expense and booking approvals.
+Activity, notifications and integrations support operational communication. Neither
+a general employee ticket queue nor a staff messaging product is specified for 1.0.
+
 ## Vision
 
 OfficeFlow automates the internal coordination work of a small or medium company (10 to 100
@@ -85,7 +92,7 @@ single sign-on (SAML/OIDC), tenant-defined custom roles (roles are code, ADR-000
 apps, multi-currency conversion within one organization, OCR of scanned documents.
 
 Implemented but not verified against the real service: Google Calendar, Telegram, SMTP to a real
-provider, a real local LLM (Ollama). See `docs/release-readiness.md`.
+provider. See `docs/release-readiness.md`.
 
 ## User stories and acceptance criteria
 

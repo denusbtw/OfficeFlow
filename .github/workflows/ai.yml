@@ -7,6 +7,7 @@ on:
       - services/ai-agent/**
       - packages/api-contracts/ai-openapi.json
       - scripts/export_openapi.py
+      - scripts/check_licenses.py
       - .github/workflows/ai.yml
   pull_request:
     paths: *paths
@@ -58,9 +59,10 @@ jobs:
           enable-cache: true
       - run: uv sync --frozen
       # LLM_PROVIDER=fake: the labelled deterministic test implementation (ADR-0017).
-      - run: uv run pytest
+      - run: uv run pytest --cov=app --cov-branch --cov-report=json --junitxml=../../ci-evidence/ai-pytest.xml
         env:
           AI_TEST_ADMIN_URL: postgresql://postgres@localhost:5432/postgres
+      - run: python3 ../../scripts/coverage_notice.py coverage.json
       - name: Evaluation suite (deterministic model)
         env:
           AI_DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/ci_eval
@@ -69,7 +71,18 @@ jobs:
         run: |
           psql -h localhost -U postgres -c "CREATE DATABASE ci_eval"
           uv run python -m app.manage migrate
-          uv run python -m app.evaluations.run
+          uv run python -m app.evaluations.run --out ../../ci-evidence/ai-fake-evaluation.json --rag-out ../../ci-evidence/rag-fake-evaluation.json
+      - name: Retain synthetic AI reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: officeflow-ai-tests
+          path: |
+            ci-evidence/ai-pytest.xml
+            ci-evidence/ai-fake-evaluation.json
+            ci-evidence/rag-fake-evaluation.json
+          if-no-files-found: warn
+          retention-days: 30
 
   audit:
     runs-on: ubuntu-24.04
@@ -77,8 +90,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
       - run: uv export --frozen --no-emit-project --format requirements-txt -o /tmp/requirements.txt
       - run: uvx pip-audit==2.10.1 -r /tmp/requirements.txt --disable-pip --progress-spinner off
+      - name: Dependency licences
+        run: uv run python ../../scripts/check_licenses.py python
 
   image:
     runs-on: ubuntu-24.04
@@ -92,5 +110,5 @@ jobs:
           context: services/ai-agent
           push: false
           tags: officeflow-ai-agent:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=officeflow-ai
+          cache-to: type=gha,scope=officeflow-ai,mode=max,ignore-error=true

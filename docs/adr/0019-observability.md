@@ -1,6 +1,6 @@
 # ADR-0019: Observability (metrics, logs, alerts, dashboards)
 
-Status: accepted (slice 15)
+Status: accepted
 
 ## Context
 

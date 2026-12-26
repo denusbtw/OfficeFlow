@@ -5,10 +5,11 @@ on:
     branches: [main]
     paths: &paths
       - services/platform-api/**
-      - automation/n8n/**
+      - automation/**
+      - infrastructure/compose/*.py
       - data/**
       - packages/api-contracts/openapi.json
-      - scripts/export_openapi.py
+      - scripts/**
       - .github/workflows/platform.yml
   pull_request:
     paths: *paths
@@ -36,9 +37,8 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen
-      - run: uv run ruff check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py
-      - run: uv run ruff format --check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py
-      # Ratchet: modules listed under [[tool.mypy.overrides]] are legacy debt (ADR-0020).
+      - run: uv run ruff check . ../../automation ../../data ../../infrastructure ../../scripts
+      - run: uv run ruff format --check . ../../automation ../../data ../../infrastructure ../../scripts
       - run: uv run mypy
       - name: OpenAPI contract is up to date
         run: uv run python ../../scripts/export_openapi.py platform --check
@@ -61,9 +61,10 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen
-      - run: uv run pytest
+      - run: uv run pytest -vv --cov=app --cov-branch --cov-report=json --junitxml=../../ci-evidence/platform-pytest.xml
         env:
           OFFICEFLOW_TEST_ADMIN_URL: postgresql://postgres@localhost:5432/postgres
+      - run: python3 ../../scripts/coverage_notice.py coverage.json
       - name: Migrations upgrade/downgrade roundtrip
         env:
           OFFICEFLOW_DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/ci_roundtrip
@@ -72,8 +73,18 @@ jobs:
           uv run alembic upgrade head
           uv run alembic downgrade base
           uv run alembic upgrade head
-      - name: n8n workflow checks
-        run: uv run pytest ../../automation/n8n/tests -q
+      - name: Automation checks (n8n workflows, finance sheets, catering, demo sidecars)
+        run: uv run pytest ../../automation -q --junitxml=../../ci-evidence/automation-pytest.xml
+      - name: Retain synthetic test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: officeflow-platform-tests
+          path: |
+            ci-evidence/platform-pytest.xml
+            ci-evidence/automation-pytest.xml
+          if-no-files-found: warn
+          retention-days: 30
 
   audit:
     runs-on: ubuntu-24.04
@@ -81,8 +92,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
       - run: uv export --frozen --no-emit-project --format requirements-txt -o /tmp/requirements.txt
       - run: uvx pip-audit==2.10.1 -r /tmp/requirements.txt --disable-pip --progress-spinner off
+      - name: Dependency licences
+        run: uv run python ../../scripts/check_licenses.py python
 
   image:
     runs-on: ubuntu-24.04
@@ -97,5 +113,5 @@ jobs:
           context: services/platform-api
           push: false
           tags: officeflow-platform-api:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=officeflow-platform
+          cache-to: type=gha,scope=officeflow-platform,mode=max,ignore-error=true

@@ -1,6 +1,6 @@
 # ADR-0009: Background jobs in the worker process
 
-Status: accepted (slice 4)
+Status: accepted
 
 ## Context
 

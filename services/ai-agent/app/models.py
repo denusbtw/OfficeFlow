@@ -38,9 +38,9 @@ def _in(col: str, values) -> str:
 TS = DateTime(timezone=True)
 
 DOC_KINDS = ("POLICY", "GUIDE", "FAQ", "OTHER")
-DOC_STATUSES = ("ACTIVE", "INACTIVE")
+DOC_STATUSES = ("ACTIVE", "INACTIVE", "ARCHIVED", "DELETED")
 VISIBILITIES = ("ORGANIZATION", "ROLES", "DEPARTMENTS")
-VERSION_STATUSES = ("PROCESSING", "READY", "FAILED")
+VERSION_STATUSES = ("PENDING", "PROCESSING", "READY", "FAILED", "OUTDATED", "ARCHIVED")
 
 RUN_KINDS = ("ASSISTANT", "AGENT")
 RUN_STATUSES = (
@@ -88,6 +88,7 @@ class Document(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     created_at: Mapped[datetime] = mapped_column(TS, nullable=False, default=_now)
     updated_at: Mapped[datetime] = mapped_column(TS, nullable=False, default=_now)
+    deleted_at: Mapped[datetime | None] = mapped_column(TS)
 
 
 class DocumentVersion(Base):
@@ -107,7 +108,7 @@ class DocumentVersion(Base):
     content_type: Mapped[str] = mapped_column(String(100), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
-    # Small originals live in PostgreSQL (spec 16.3); see app/ingestion/storage.py.
+    # Small originals live in PostgreSQL; see app/ingestion/storage.py.
     content: Mapped[bytes | None] = mapped_column(LargeBinary)
     extracted_text: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="PROCESSING")
@@ -116,6 +117,11 @@ class DocumentVersion(Base):
     embedding_dimension: Mapped[int | None] = mapped_column(Integer)
     chunking_version: Mapped[str | None] = mapped_column(String(50))
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    claimed_at: Mapped[datetime | None] = mapped_column(TS)
+    revoke_on_activation: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
     indexed_at: Mapped[datetime | None] = mapped_column(TS)
     created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     created_at: Mapped[datetime] = mapped_column(TS, nullable=False, default=_now)
@@ -239,7 +245,7 @@ class Action(Base):
 
 
 class ToolCall(Base):
-    """Bounded execution trace (spec 18.3). Arguments are summarized, never raw
+    """Bounded execution trace. Arguments are summarized, never raw
     documents or credentials."""
 
     __tablename__ = "tool_calls"

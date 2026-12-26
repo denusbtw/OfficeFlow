@@ -7,20 +7,14 @@
  * - Errors arrive as {"error": {code, message, details}} and become ApiError.
  */
 
-export const CSRF_COOKIE = "of_csrf";
+import { apiErrorMessage } from "../i18n/labels";
+import { ApiError } from "./error";
+
+const CSRF_COOKIE = "of_csrf";
 const ORG_KEY = "officeflow.org";
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    public code: string,
-    message: string,
-    public details?: unknown,
-  ) {
-    super(message);
-  }
-}
+export { ApiError };
 
 let currentOrg: string | null = typeof localStorage !== "undefined" ? localStorage.getItem(ORG_KEY) : null;
 const listeners = new Set<(e: ApiError) => void>();
@@ -57,7 +51,8 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
-export async function api<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+/** Sends an authenticated request and returns the successful response; every failure becomes an ApiError. */
+export async function request(method: string, path: string, opts: RequestOptions = {}): Promise<Response> {
   const url = new URL(`/api/v1/${path.replace(/^\//, "")}`, window.location.origin);
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
@@ -81,23 +76,27 @@ export async function api<T>(method: string, path: string, opts: RequestOptions 
     if ((e as Error).name === "AbortError") throw e;
     throw new ApiError(0, "network_error", "Network error: the server could not be reached.");
   }
-  if (res.status === 204) return undefined as T;
+  if (res.ok) return res;
+  const err = ((await readBody(res)) as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
+  const e = new ApiError(res.status, err?.code ?? "error", err?.message ?? res.statusText, err?.details);
+  if (res.status === 401) listeners.forEach((fn) => fn(e));
+  throw e;
+}
+
+/** Parsed JSON, the plain text of any other body, or null for an empty one. */
+async function readBody(res: Response): Promise<unknown> {
   const text = await res.text();
-  let data: unknown = null;
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = text;
-    }
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
   }
-  if (!res.ok) {
-    const err = (data as { error?: { code?: string; message?: string; details?: unknown } })?.error;
-    const e = new ApiError(res.status, err?.code ?? "error", err?.message ?? res.statusText, err?.details);
-    if (res.status === 401) listeners.forEach((fn) => fn(e));
-    throw e;
-  }
-  return data as T;
+}
+
+export async function api<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+  const res = await request(method, path, opts);
+  return (res.status === 204 ? undefined : await readBody(res)) as T;
 }
 
 export const get = <T>(path: string, query?: RequestOptions["query"], opts?: RequestOptions) =>
@@ -110,13 +109,21 @@ export const put = <T>(path: string, body?: unknown, opts?: RequestOptions) =>
   api<T>("PUT", path, { ...opts, body });
 export const del = <T>(path: string, opts?: RequestOptions) => api<T>("DELETE", path, opts);
 
+/** Saves an authenticated download (CSV, ICS) as a file. */
+export async function downloadFile(path: string, filename: string, query?: RequestOptions["query"]): Promise<void> {
+  const res = await request("GET", path, { query, headers: { Accept: "*/*" } });
+  const blob = await res.blob();
+  const objUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(objUrl);
+}
+
+/** Localized text for a thrown value (see i18n/labels). */
 export function errorMessage(e: unknown): string {
-  if (e instanceof ApiError) {
-    if (e.code === "validation_error" && Array.isArray(e.details)) {
-      const first = e.details[0] as { loc?: unknown[]; msg?: string };
-      return `${e.message}: ${first?.loc?.slice(1).join(".") ?? ""} ${first?.msg ?? ""}`.trim();
-    }
-    return e.message;
-  }
-  return e instanceof Error ? e.message : String(e);
+  return apiErrorMessage(e);
 }

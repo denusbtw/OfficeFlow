@@ -37,6 +37,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
+from app.core.context import TenantContext
 from app.core.db import Base, created_at_col, uuid_pk
 
 log = logging.getLogger("officeflow.outbox")
@@ -65,7 +66,7 @@ class OutboxDelivery(Base):
     __tablename__ = "outbox_deliveries"
     __table_args__ = (
         UniqueConstraint("event_id", "consumer", name="uq_outbox_deliveries_event_consumer"),
-        CheckConstraint("status IN ('PENDING','DELIVERED','DEAD')", name="status"),
+        CheckConstraint("status IN ('PENDING','DELIVERED','DEAD','DISCARDED')", name="status"),
         Index("ix_outbox_deliveries_due", "status", "next_attempt_at"),
         Index("ix_outbox_deliveries_org", "organization_id", "status"),
         {"schema": "integration"},
@@ -152,6 +153,19 @@ def emit(
             )
     db.flush()
     return ev
+
+
+def emit_by(
+    db: Session, ctx: TenantContext, event_type: str, payload: dict[str, Any]
+) -> OutboxEvent:
+    """`emit` for something the current user did in their organization."""
+    return emit(
+        db,
+        organization_id=ctx.org_id,
+        event_type=event_type,
+        payload=payload,
+        correlation_id=ctx.correlation_id,
+    )
 
 
 BACKOFF_BASE = timedelta(seconds=10)

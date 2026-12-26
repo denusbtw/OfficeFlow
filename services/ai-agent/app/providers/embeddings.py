@@ -4,6 +4,7 @@ generation model; every stored vector records model id and dimension."""
 import hashlib
 import math
 import re
+from collections.abc import Callable
 from functools import lru_cache
 
 from langchain_core.embeddings import Embeddings
@@ -61,6 +62,16 @@ def embedding_model_id() -> str:
     return f"{prefix}:{s.embedding_model}"
 
 
+MXBAI_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
+
+
+def _format_query(text: str) -> str:
+    s = get_settings()
+    if s.embedding_provider == "ollama" and "mxbai-embed" in s.embedding_model.lower():
+        return f"{MXBAI_QUERY_PREFIX}{text}"
+    return text
+
+
 def _check(vectors: list[list[float]]) -> list[list[float]]:
     dim = get_settings().embedding_dimension
     for v in vectors:
@@ -72,17 +83,29 @@ def _check(vectors: list[list[float]]) -> list[list[float]]:
     return vectors
 
 
-def embed_documents(texts: list[str]) -> list[list[float]]:
+def _call[T](embed: Callable[[Embeddings], T]) -> T:
+    """Embedding shares the GPU with generation, so a real model waits for its turn."""
+    s = get_settings()
+    turn = None
+    if s.embedding_provider != "fake":
+        from app.providers.llm import gpu_semaphore
+
+        turn = gpu_semaphore()
+        if not turn.acquire(timeout=s.llm_timeout):
+            raise EmbeddingError("Embedding model is busy; try again shortly")
     try:
-        vectors = get_embeddings().embed_documents(texts)
+        return embed(get_embeddings())
     except Exception as exc:
         raise EmbeddingError(f"Embedding call failed: {type(exc).__name__}") from exc
-    return _check(vectors)
+    finally:
+        if turn is not None:
+            turn.release()
+
+
+def embed_documents(texts: list[str]) -> list[list[float]]:
+    return _check(_call(lambda model: model.embed_documents(texts)))
 
 
 def embed_query(text: str) -> list[float]:
-    try:
-        vector = get_embeddings().embed_query(text)
-    except Exception as exc:
-        raise EmbeddingError(f"Embedding call failed: {type(exc).__name__}") from exc
-    return _check([vector])[0]
+    formatted = _format_query(text)
+    return _check([_call(lambda model: model.embed_query(formatted))])[0]

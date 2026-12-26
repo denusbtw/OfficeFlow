@@ -3,7 +3,7 @@ AI := services/ai-agent
 WEB := apps/web
 COMPOSE := docker compose -f infrastructure/compose/docker-compose.yml
 
-.PHONY: setup seed obs-up e2e perf contracts contracts-check install test test-n8n e2e-n8n test-ai eval-ai e2e-ai test-web build-web run-web lint migrate run up down
+.PHONY: setup seed obs-up e2e perf contracts contracts-check install test test-automation e2e-n8n test-ai eval-ai e2e-ai test-web build-web run-web lint migrate run up down backup restore dr-verify license-check
 
 # First-time local setup: dependencies + platform schema.
 setup: install migrate
@@ -17,9 +17,9 @@ install:
 test:
 	cd $(API) && OFFICEFLOW_TEST_ADMIN_URL=$${OFFICEFLOW_TEST_ADMIN_URL:-postgresql://postgres@localhost:5432/postgres} uv run pytest
 
-# n8n workflow checks (structure, secrets, Code nodes under Node.js).
-test-n8n:
-	cd $(API) && uv run pytest ../../automation/n8n/tests -q
+# n8n workflows (structure, secrets, Code nodes under Node.js) and the Python bridges.
+test-automation:
+	cd $(API) && uv run pytest ../../automation -q
 
 # Runs the event-announcement workflow in the real n8n image (needs Docker).
 e2e-n8n:
@@ -47,8 +47,8 @@ build-web:
 run-web:
 	cd $(WEB) && npm run dev
 
-# Browser end-to-end scenarios A-J against a running stack (tests/e2e/README.md).
-# Not part of CI: it needs the whole stack and, for J, a second AI instance with an offline LLM.
+# Browser end-to-end scenarios against a running stack (tests/e2e/README.md).
+# Needs the whole stack and, for J, a second AI instance with an offline LLM.
 e2e:
 	cd tests/e2e && npm ci && npx playwright test
 
@@ -58,8 +58,8 @@ perf:
 
 # Same checks as CI (.github/workflows), minus tests.
 lint:
-	cd $(API) && uv run ruff check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py
-	cd $(API) && uv run ruff format --check . ../../data/seed ../../automation/n8n/tests ../../scripts/export_openapi.py ../../scripts/perf_probe.py
+	cd $(API) && uv run ruff check . ../../automation ../../data ../../infrastructure ../../scripts
+	cd $(API) && uv run ruff format --check . ../../automation ../../data ../../infrastructure ../../scripts
 	cd $(API) && uv run mypy
 	cd $(AI) && uv run ruff check app tests migrations scripts
 	cd $(AI) && uv run ruff format --check app tests migrations scripts
@@ -96,3 +96,22 @@ obs-up:
 
 down:
 	$(COMPOSE) down
+
+# Dump PostgreSQL databases + non-secret config manifests with SHA-256 manifest.json.
+backup:
+	bash scripts/backup.sh $(BACKUP_ROOT)
+
+# Validate SHA-256 manifest and restore databases (pass BACKUP_DIR=...; optional ARGS=--clean).
+restore:
+	@test -n "$(BACKUP_DIR)" || (echo "Usage: make restore BACKUP_DIR=backups/officeflow-backup-..." >&2; exit 2)
+	bash scripts/restore.sh "$(BACKUP_DIR)" $(ARGS)
+
+# Disaster Recovery drill: backup.sh + restore.sh against a throwaway PostgreSQL container.
+dr-verify:
+	uv run --project $(API) python scripts/dr_verify.py $(ARGS)
+
+# Dependency licences of both services and the web app.
+license-check:
+	uv run --project $(API) python scripts/check_licenses.py python
+	uv run --project $(AI) python scripts/check_licenses.py python
+	python3 scripts/check_licenses.py npm $(WEB)/package-lock.json

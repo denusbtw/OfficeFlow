@@ -12,6 +12,7 @@ export const org: Organization = {
 };
 
 export const me: Me = {
+  is_platform_operator: false,
   user: { id: USER_ID, email: "olena@acme.test", full_name: "Olena" },
   memberships: [{ organization_id: ORG_ID, organization_name: "Acme", organization_slug: "acme", membership_id: "m1", roles: [] }],
 };
@@ -31,7 +32,19 @@ export function access(perms: string[], roles = ["employee"]): Access {
 
 export function modules(off: string[] = []): Module[] {
   return ["events", "booking", "food", "finance"].map((id) => ({
-    id, version: "1.0", description: id, enabled: !off.includes(id), depends_on: [], permissions: [], settings: {}, business_events: [],
+    id,
+    version: "1.0",
+    description: id,
+    enabled: !off.includes(id),
+    lifecycle_state: off.includes(id) ? "DISABLED" : "ENABLED",
+    depends_on: [],
+    capabilities: [],
+    permissions: [],
+    settings: {},
+    settings_schema: {},
+    business_events: [],
+    frontend_routes: [],
+    ai_tools: [],
   }));
 }
 

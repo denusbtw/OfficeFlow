@@ -1,4 +1,4 @@
-// Scenario D (spec 28.4): two people try to book the same room for the same time. Both see it as
+// Scenario D: two people try to book the same room for the same time. Both see it as
 // free; the database exclusion constraint lets exactly one win and the other gets a clear message.
 import { expect, test } from "@playwright/test";
 import { Org, browserAs, daysFromNow, items } from "../lib/world";
@@ -18,7 +18,7 @@ test("D: two users book the same room - one wins, one gets a conflict", async ({
     await page.getByLabel("Date").fill(day);
     await page.getByLabel(/^From/).fill("10:00");
     await page.getByLabel("To").fill("11:00");
-    await page.getByRole("row", { name: /Focus room/ }).getByRole("button", { name: "Book" }).click();
+    await page.getByRole("listitem").filter({ hasText: "Focus room" }).getByRole("button", { name: "Book", exact: true }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
   }
   // Anna confirms first, then Petro.

@@ -1,6 +1,6 @@
 # ADR-0010: Outbound webhooks
 
-Status: accepted (slice 5)
+Status: accepted
 
 ## Context
 
@@ -33,7 +33,7 @@ channel that is reliable, verifiable and safe for a multi-tenant SaaS.
   metadata, ULA, CGNAT); redirects are not followed; the check runs on create,
   update and before every send. Two settings relax it for local development.
 - **Limits.** 10 subscriptions per organization (advisory-locked count);
-  5 s timeout per request.
+  5 s timeout for the whole attempt; the answer body is not read.
 - Management: `integrations.manage_webhooks`, granted to org_admin only.
 
 ## Consequences / known gaps

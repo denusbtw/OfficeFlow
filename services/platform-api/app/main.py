@@ -1,7 +1,9 @@
 import hmac
+from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI, Header, Response
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core import (
     api_auth,
@@ -18,35 +20,47 @@ from app.core import (
 )
 from app.core.config import get_settings
 from app.core.db import get_engine
-from app.core.errors import install_error_handlers
-from app.core.middleware import BodySizeLimitMiddleware, CorrelationIdMiddleware
+from app.core.errors import AppError, install_error_handlers
+from app.core.middleware import (
+    BodySizeLimitMiddleware,
+    ConcurrencyLimitMiddleware,
+    CorrelationIdMiddleware,
+)
 from app.core.observability import (
     MetricsMiddleware,
     configure_logging,
     install_backlog_metrics,
     metrics_payload,
 )
+from app.core.openapi import install_openapi
 
 API_PREFIX = "/api/v1"
 
 
-def _register_builtin_modules() -> None:
-    from app.modules import booking, events, finance, food
+def _register_modules() -> None:
+    from app.modules import registry
 
     jobs.register()
+    registry.load_all()
+    from app.channels import register as channel_registry
 
-    for spec in (events.SPEC, booking.SPEC, finance.SPEC, food.SPEC):
-        if spec.id not in {s.id for s in modules.registered()}:
-            modules.register(spec)
+    channel_registry.register()
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_format, settings.log_level)
     install_backlog_metrics(get_engine)
-    _register_builtin_modules()
+    _register_modules()
     webhooks.register()  # after modules: subscribes to their business events
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        modules.migrate_modules(get_engine())
+        yield
+
     app = FastAPI(
+        lifespan=lifespan,
         title="OfficeFlow Platform API",
         version="0.1.0",
         openapi_url=f"{API_PREFIX}/openapi.json",
@@ -56,6 +70,9 @@ def create_app() -> FastAPI:
     # before the body-size check emits an error.
     # Metrics innermost: it must see the matched route, which BaseHTTPMiddleware hides.
     app.add_middleware(MetricsMiddleware)
+    # A few connections stay free for readiness probes and nested sessions.
+    capacity = settings.db_pool_size + settings.db_max_overflow
+    app.add_middleware(ConcurrencyLimitMiddleware, limit=max(1, capacity - 8))
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_body_bytes)
     app.add_middleware(CorrelationIdMiddleware)
     install_error_handlers(app)
@@ -80,17 +97,23 @@ def create_app() -> FastAPI:
     @app.get("/metrics", tags=["ops"], include_in_schema=False)
     def metrics(authorization: str | None = Header(default=None)):
         token = settings.metrics_token.get_secret_value() if settings.metrics_token else ""
-        if token and not hmac.compare_digest(authorization or "", f"Bearer {token}"):
+        if token and not hmac.compare_digest(
+            (authorization or "").encode(), f"Bearer {token}".encode()
+        ):
             return Response(status_code=401)
         body, ctype = metrics_payload()
         return Response(body, media_type=ctype)
 
     @app.get("/readyz", tags=["ops"])
     def readyz():
-        with get_engine().connect() as conn:
-            conn.execute(text("SELECT 1"))
+        try:
+            with get_engine().connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except SQLAlchemyError as exc:
+            raise AppError("Database is unavailable", code="not_ready", status_code=503) from exc
         return {"status": "ready"}
 
+    install_openapi(app)
     return app
 
 

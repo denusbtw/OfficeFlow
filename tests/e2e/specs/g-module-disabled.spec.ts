@@ -1,4 +1,4 @@
-// Scenario G (spec 28.4): the administrator turns Food Orders off. The interface hides it and the
+// Scenario G: the administrator turns Food Orders off. The interface hides it and the
 // API refuses it (the server decides; hiding a menu item is not authorization). Turning it back on
 // restores access to the data, which was never deleted.
 import { expect, test } from "@playwright/test";
@@ -16,8 +16,9 @@ test("G: disabling Food Orders closes UI and API", async ({ browser }) => {
   const admin = await browserAs(browser, org.owner);
   await admin.page.goto("/admin");
   await admin.page.getByRole("tab", { name: "Modules" }).click();
-  const foodRow = admin.page.locator("li", { has: admin.page.getByText("food", { exact: true }) });
+  const foodRow = admin.page.locator("li", { has: admin.page.getByText("Food", { exact: true }) });
   await foodRow.getByRole("switch").click(); // controlled switch: state follows the server response
+  await admin.page.getByRole("dialog").getByRole("button", { name: "Turn off" }).click();
   await expect(foodRow.getByRole("switch")).not.toBeChecked();
 
   // Employee: no menu entry, a direct link explains the module is off.

@@ -1,9 +1,14 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { get, setOrganization } from "../api/client";
-import { translate } from "../i18n";
+import { ApiError, get, setOrganization } from "../api/client";
+import { navRoutes } from "../app/routes";
+import { zonedToIso } from "../app/time";
+import { apiErrorMessage, enumLabel, translate, translateCount } from "../i18n";
+import { domains as enDomains } from "../i18n/en";
+import { domains as ukDomains } from "../i18n/uk";
+import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { ADMIN, EMPLOYEE, signedIn } from "./fixtures";
-import { renderApp } from "./render";
+import { renderApp, renderWith } from "./render";
 import { error, mockServer } from "./server";
 
 const nav = async () => within(await screen.findByRole("navigation", { name: "Main" }));
@@ -22,6 +27,21 @@ describe("authentication", () => {
     expect(server.called("POST", "/auth/login")[0].body).toEqual({ email: "a@b.c", password: "correct-horse-battery" });
     // No membership yet: the organization setup screen follows.
     expect(await screen.findByText("Set up your organization")).toBeInTheDocument();
+  });
+
+  it("generates the complete organization slug until the user edits it", async () => {
+    setOrganization(null);
+    mockServer().on("GET /auth/me", { user: { id: "u", email: "a@b.c", full_name: "A" }, memberships: [] });
+    renderApp();
+    const name = await screen.findByLabelText("Organization name");
+    const slug = screen.getByLabelText("Short name (URL)");
+    await userEvent.type(name, "Acme Office");
+    expect(slug).toHaveValue("acme-office");
+    expect(screen.getByRole("button", { name: /^Create$/ })).toBeEnabled();
+    await userEvent.clear(slug);
+    await userEvent.type(slug, "custom-office");
+    await userEvent.type(name, " HQ");
+    expect(slug).toHaveValue("custom-office");
   });
 
   it("shows the session-expired notice after a 401 on a signed-in session", async () => {
@@ -87,9 +107,70 @@ describe("role dashboards", () => {
 });
 
 describe("i18n", () => {
-  it("falls back to English for keys missing in Ukrainian", () => {
-    expect(translate("uk", "nav.events")).not.toBe("");
+  it("fills placeholders", () => {
     expect(translate("en", "common.page", { page: 2, pages: 5 })).toBe("Page 2 of 5");
+  });
+
+  it("picks the plural form of the language", () => {
+    expect(translateCount("en", "count.items", 1)).toBe("1 item");
+    expect(translateCount("en", "count.items", 5)).toBe("5 items");
+    expect(translateCount("uk", "count.items", 1)).toBe("1 позиція");
+    expect(translateCount("uk", "count.items", 3)).toBe("3 позиції");
+    expect(translateCount("uk", "count.items", 11)).toBe("11 позицій");
+  });
+
+  it("translates server enums and error codes", () => {
+    expect(enumLabel("PENDING_APPROVAL", "en")).toBe("pending approval");
+    expect(enumLabel("PENDING_APPROVAL", "uk")).toBe("очікує погодження");
+    expect(enumLabel("SOMETHING_NEW", "uk")).toBe("something new");
+    const e = new ApiError(409, "booking_conflict", "Already booked");
+    expect(apiErrorMessage(e, "en")).toBe("Already booked");
+    expect(apiErrorMessage(e, "uk")).toBe("Ресурс уже заброньовано на цей час.");
+    expect(apiErrorMessage(new ApiError(400, "brand_new_code", "Server text"), "uk")).toBe("Server text");
+  });
+
+  it.each(Object.keys(enDomains) as (keyof typeof enDomains)[])("keeps %s in parity", (domain) => {
+    const en: Record<string, string> = enDomains[domain];
+    const uk: Record<string, string> = ukDomains[domain];
+    expect(Object.keys(uk).sort()).toEqual(Object.keys(en).sort());
+    const placeholders = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort();
+    for (const key of Object.keys(en)) {
+      expect(uk[key].trim(), key).not.toBe("");
+      expect(placeholders(uk[key]), key).toEqual(placeholders(en[key]));
+    }
+  });
+
+  it("never defines one key in two dictionaries", () => {
+    const keys = Object.values(enDomains).flatMap((d) => Object.keys(d));
+    expect(keys.length).toBe(new Set(keys).size);
+  });
+
+  it("switches the whole shell to Ukrainian and titles the page", async () => {
+    signedIn(mockServer(), EMPLOYEE);
+    renderApp("/activity");
+    await userEvent.selectOptions(await screen.findByLabelText("Language"), "uk");
+    expect(screen.getByRole("navigation", { name: "Головне меню" })).toBeInTheDocument();
+    expect(document.title).toBe("Моя активність · OfficeFlow");
+    expect(document.documentElement.lang).toBe("uk");
   });
 });
 
+describe("shell resilience", () => {
+  it("contains a crashing page", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const Broken = (): never => {
+      throw new Error("boom");
+    };
+    renderWith(<ErrorBoundary><Broken /></ErrorBoundary>);
+    expect(screen.getByRole("alert")).toHaveTextContent("This page stopped working.");
+  });
+
+  it("treats a cleared date input as no value instead of throwing", () => {
+    expect(zonedToIso("", "Europe/Kyiv")).toBe("");
+    expect(zonedToIso("2026-12-21T15:00", "Europe/Kyiv")).toBe("2026-12-21T13:00:00.000Z");
+  });
+
+  it("follows the manifest order and hides modules without a web page", () => {
+    expect(navRoutes(["food", "inventory", "events"]).map((r) => r.path).slice(0, 4)).toEqual(["/", "/food", "/events", "/assistant"]);
+  });
+});

@@ -25,6 +25,7 @@ TEST_URL = f"{_base}/{TEST_DB}".replace("postgresql://", "postgresql+psycopg://"
 
 os.environ["OFFICEFLOW_DATABASE_URL"] = TEST_URL
 os.environ["OFFICEFLOW_COOKIE_SECURE"] = "false"
+os.environ.setdefault("OFFICEFLOW_AUTH_RATE_LIMIT_PER_MINUTE", "0")
 # Stored secrets are encrypted in tests too (ADR-0012); random key per run.
 os.environ.setdefault(
     "OFFICEFLOW_SECRETS_KEYS", "t1:" + __import__("base64").b64encode(os.urandom(32)).decode()
@@ -34,6 +35,7 @@ from app.core.config import get_settings  # noqa: E402
 from app.core.db import reset_engine  # noqa: E402
 
 TABLES = [
+    "identity.telegram_profile_scopes",
     "food.fulfillment_groups",
     "food.shared_item_shares",
     "food.shared_items",
@@ -42,12 +44,18 @@ TABLES = [
     "food.sessions",
     "food.menu_items",
     "food.vendors",
+    "finance.exchange_rates",
+    "finance.invoices",
+    "finance.tax_rules",
+    "finance.expense_adjustments",
     "finance.expense_records",
     "finance.approval_steps",
     "finance.expense_requests",
     "finance.approval_policy_steps",
     "finance.approval_policies",
     "finance.budgets",
+    "finance.projects",
+    "finance.cost_centers",
     "finance.delegations",
     "finance.categories",
     "core.notifications",
@@ -56,12 +64,17 @@ TABLES = [
     "integration.outbox_deliveries",
     "integration.outbox_events",
     "integration.scheduled_jobs",
+    "events.event_check_in_tokens",
     "events.event_reminders",
+    "events.event_guests",
+    "booking.department_quotas",
+    "booking.waitlist",
     "booking.calendar_sync_issues",
     "booking.mock_calendar_events",
     "booking.mock_calendars",
     "booking.bookings",
     "booking.resources",
+    "booking.floor_plans",
     "booking.calendar_connections",
     "events.event_participants",
     "events.events",
@@ -74,6 +87,8 @@ TABLES = [
     "core.invitations",
     "core.role_assignments",
     "core.memberships",
+    "core.org_unit_members",
+    "core.org_units",
     "core.departments",
     "integration.email_messages",
     "integration.telegram_messages",
@@ -167,6 +182,9 @@ class Api:
 
     def patch(self, path, json=None, **kw):
         return self.request("PATCH", path, json=json, **kw)
+
+    def delete(self, path, **kw):
+        return self.request("DELETE", path, **kw)
 
     def put(self, path, json=None, **kw):
         return self.request("PUT", path, json=json, **kw)

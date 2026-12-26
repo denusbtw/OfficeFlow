@@ -25,7 +25,7 @@ TRANSITIONS: dict[str, tuple[frozenset[S], S]] = {
     "start": (frozenset({S.SCHEDULED}), S.ACTIVE),
     "complete": (frozenset({S.ACTIVE}), S.COMPLETED),
     "cancel": (
-        frozenset({S.DRAFT, S.PENDING_APPROVAL, S.APPROVED, S.SCHEDULED, S.ACTIVE}),
+        frozenset({S.DRAFT, S.PENDING_APPROVAL, S.APPROVED, S.REJECTED, S.SCHEDULED, S.ACTIVE}),
         S.CANCELLED,
     ),
 }
